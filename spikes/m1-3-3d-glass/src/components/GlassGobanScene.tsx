@@ -116,7 +116,7 @@ function FpsMonitor({ onFps, onSlowFrameRate }: {
   const elapsed = useRef(0);
   useFrame((_, delta) => {
     const ms = delta * 1000;
-    if (!Number.isFinite(ms) || ms <= 0 || ms > 250) {
+    if (!Number.isFinite(ms) || ms <= 0 || (ms > 2000 && document.hidden)) {
       samples.current = [];
       elapsed.current = 0;
       return;
@@ -331,6 +331,8 @@ const mobileCrystal: THREE.MeshStandardMaterial['onBeforeCompile'] = shader => {
       vec3 direction = inverseTransformDirection(through, viewMatrix);
       vec3 transmitted = textureCubeUV(envMap, envMapRotation * direction, .065).rgb;
       float incidence = clamp(dot(normalize(vViewPosition), normal), 0., 1.);
+      float rim = pow(1.0 - incidence, 3.0);
+      outgoingLight += rim * vec3(.20,.82,.96);
       outgoingLight += transmitted * mix(vec3(.36,.74,.78), vec3(.84,.93,.94), incidence);
     #endif
     #include <opaque_fragment>
@@ -367,7 +369,7 @@ function CameraRig({
     }
 
     const aspect = Math.max(1, viewport.width) / Math.max(1, viewport.height);
-    const portraitScale = aspect < 1 ? Math.min(1.88, 1.05 / aspect) : 1;
+    const portraitScale = aspect < 1 ? Math.min(2.4, 1.4 / aspect) : 1;
 
     let panX = 0;
     let panZ = 0;
@@ -396,7 +398,7 @@ function CameraRig({
       desiredTarget.set(0, -0.1, -0.5);
     } else {
       // Keep tiny +Z offset so camera.lookAt preserves world-up (+Y) -> board stays perfectly square upright!
-      const height = (14.2 * portraitScale) / zoom;
+      const height = (14.2 * (aspect < 1 ? Math.min(1.88, 1.05 / aspect) : 1)) / zoom;
       desiredPos.set(panX, height, panZ + 0.06);
       desiredTarget.set(panX, 0, panZ);
     }
@@ -611,10 +613,10 @@ function GobanBoardAndStones({
       </mesh>
       <mesh geometry={rim}>
         {quality === 'high' ? (
-          <meshPhysicalMaterial color="#d8f0ef" transmission={.96} ior={1.5} thickness={.50}
-            attenuationColor="#88cfce" attenuationDistance={1.8} roughness={.055} emissiveIntensity={0} />
+          <meshPhysicalMaterial color="#e0faff" transmission={.96} ior={1.5} thickness={.50}
+            attenuationColor="#6ad9e8" attenuationDistance={1.25} envMapIntensity={2.15} clearcoat={1} clearcoatRoughness={.045} roughness={.055} emissiveIntensity={0} />
         ) : (
-          <meshStandardMaterial onBeforeCompile={mobileCrystal} color="#bddddd" metalness={.91} roughness={.065} envMapIntensity={1.2} />
+          <meshStandardMaterial onBeforeCompile={mobileCrystal} color="#9acbd4" metalness={.64} roughness={.065} envMapIntensity={1.65} />
         )}
       </mesh>
       <mesh position={[0,(BOARD_TOP_Y - TOP)/2,0]}>
@@ -622,7 +624,7 @@ function GobanBoardAndStones({
         {Array.from({length:6}, (_, face) => (
           <meshPhysicalMaterial key={face} attach={`material-${face}`}
             map={face === 2 ? field : null} color={face === 2 ? 'white' : '#080b10'}
-            roughness={.23} clearcoat={1} clearcoatRoughness={.055} envMapIntensity={.62} />
+            roughness={.26} clearcoat={1} clearcoatRoughness={.16} envMapIntensity={.36} />
         ))}
       </mesh>
 
@@ -633,13 +635,13 @@ function GobanBoardAndStones({
       </instancedMesh>
       <instancedMesh ref={whiteReflRef} args={[undefined, undefined, 361]} frustumCulled={false}>
         <planeGeometry args={[1, 1]} />
-        <meshBasicMaterial map={whiteReflTex} opacity={.22} transparent depthWrite={false} />
+        <meshBasicMaterial map={whiteReflTex} opacity={.34} transparent depthWrite={false} />
       </instancedMesh>
 
       {/* Instanced Smoked Teal-Obsidian Black Crystal Glass Stones */}
       <instancedMesh ref={blackMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false} castShadow>
         <meshPhysicalMaterial
-          color="#06131c" roughness={.045} ior={1.52} clearcoat={1} clearcoatRoughness={.035}
+          color="#05151f" roughness={.045} ior={1.52} clearcoat={1} clearcoatRoughness={.035}
           transmission={quality === 'high' ? .62 : 0} thickness={stoneScale * .30}
           attenuationColor="#43888e" attenuationDistance={stoneScale * .23} envMapIntensity={1.45}
         />
@@ -648,10 +650,11 @@ function GobanBoardAndStones({
       {/* Instanced Luminous Diamond-Crystal White Glass Stones */}
       <instancedMesh ref={whiteMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false} castShadow>
         <meshPhysicalMaterial
-          color="#eef4fa" roughness={.045} ior={1.53} clearcoat={1} clearcoatRoughness={.035}
-          transmission={quality === 'high' ? .92 : 0} thickness={stoneScale * .30}
-          transparent={quality === 'mobile'} opacity={quality === 'mobile' ? .47 : 1}
-          metalness={quality === 'mobile' ? .75 : 0} envMapIntensity={1.4}
+          color={quality === 'high' ? '#f6faff' : '#eef5fc'} roughness={.05} ior={1.53} clearcoat={1} clearcoatRoughness={.035}
+          transmission={quality === 'high' ? .58 : 0} thickness={stoneScale * .34}
+          attenuationColor="#e6f1fa" attenuationDistance={stoneScale * .45}
+          transparent={quality === 'mobile'} opacity={quality === 'mobile' ? .86 : 1}
+          metalness={quality === 'mobile' ? .12 : 0} envMapIntensity={1.9}
         />
       </instancedMesh>
 
@@ -714,9 +717,25 @@ function GobanCanvas(props: GlassGobanSceneProps) {
       <ambientLight intensity={0.4} />
       <directionalLight position={[6, 12, 6]} intensity={0.75} color="#cbd5e1" />
       <Environment resolution={256}>
-        <Lightformer intensity={4} position={[-3,8,-5]} rotation={[Math.PI/2,0,.58]} scale={[10,1.15,1]} color="#f1f5fa" />
-        <Lightformer intensity={3} position={[8,3,0]} rotation={[0,-Math.PI/2,-.18]} scale={[8,.65,1]} color="#d4e5ed" />
-        <Lightformer intensity={2.8} position={[-8,2,1]} rotation={[0,Math.PI/2,.15]} scale={[8,.38,1]} color="#e5edf2" />
+        <color attach="background" args={['#536878']} />
+        <Lightformer form="circle" position={[3, 8, -6]} rotation={[Math.PI / 2, 0, -.58]} scale={[6, 2, 1]}>
+          <shaderMaterial
+            side={THREE.DoubleSide}
+            vertexShader={`varying vec2 panelUv;
+              void main() {
+                panelUv = uv;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+              }`}
+            fragmentShader={`varying vec2 panelUv;
+              void main() {
+                float glow = 1.0 - smoothstep(0.0, 0.5, distance(panelUv, vec2(0.5)));
+                gl_FragColor = vec4(mix(vec3(.086,.138,.188), vec3(1.4,1.6,1.8), glow), 1.0);
+              }`}
+          />
+        </Lightformer>
+        <Lightformer position={[-7, 4, 2]} scale={[7, 2, 1]} intensity={3.5} color="#e4f8ff" />
+        <Lightformer position={[8, 1, -2]} scale={[9, .75, 1]} intensity={5} color="#96e8ff" />
+        <Lightformer position={[1, -2, 8]} scale={[10, .55, 1]} intensity={4} color="#b7f8ff" />
       </Environment>
 
       {theme.starFactor > 0 && (
@@ -746,7 +765,7 @@ function GobanCanvas(props: GlassGobanSceneProps) {
         mood={props.mood}
         xianxiaTheme={props.xianxiaTheme}
         reducedMotion={props.reducedMotion}
-        visible={props.cameraPreset !== 'topdown'}
+        visible={props.cameraPreset !== 'topdown' && props.cameraPreset !== 'compare65'}
       />
 
       <CameraRig

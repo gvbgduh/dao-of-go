@@ -74,8 +74,8 @@ export function fieldTexture(size: BoardSize, ornament: boolean, anisotropy: num
   }
   if (ornament) {
     const scroll = new Path2D('M .04 .91 Q .08 .55 .13 .48 C .27 .32 .03 .29 .08 .16 C .13 .04 .31 .13 .25 .22 C .20 .29 .12 .21 .18 .18 M .12 .45 C .23 .46 .28 .36 .22 .32 Q .16 .29 .16 .36');
-    ctx.strokeStyle = '#70c6cb';
-    ctx.lineWidth = .011;
+    ctx.strokeStyle = '#64e3ee';
+    ctx.lineWidth = .015;
     for (let corner = 0; corner < 4; corner++) {
       ctx.stroke(scroll);
       ctx.save();
