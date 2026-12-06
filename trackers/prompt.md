@@ -1,35 +1,52 @@
-# Current Handoff
+# Current Handoff — Ready for Fresh Session
 
-## Status
+## Project State at Handoff
 
-**`M0 (Foundation & design)` is complete**, **`M1-1 (Go rules & assessor analysis)` is locked**, and **`M1-3 (3D glass & camera-flip prototype)` is built & visually validated**:
-- **3D Glass Spike (`spikes/m1-3-3d-glass/`):** Refined crystal-teal beveled glass board, piano-black core, Xianxia corner filigree, `InstancedMesh` reflective crystal stones, **3D Angle Switcher** (`Side 3/4` default, `Low Horizon`, `Front`, `Orbit`), upright 1-tap Top-Down flip remembering your last 3D angle, `1×`/`1.8×`/`2.6×` zoom, nudge arrows, & **2D Clarity** fallback. Re-verified across `1440×900` and `430×932` with 0 console errors & 0 overflow (`D4 (3D rendering stack)` validated). Starter ruleset locked to Chinese Area (`7.5` komi, PSK), with additional rulesets tracked in `M6-4 (Additional Go rulesets: AGA & Japanese)`.
-- **Locked Engine & Rules (`M1-1 (Go rules & assessor analysis)`):** `@sabaki/go-board` + `@sabaki/sgf` (`packages/go-core`, Chinese area scoring v0) + first-class **`KataGo + Human-SL`** (`KataGo Standard`, `Offline Demo`; zero production GNU Go) + latest **Node.js `v26.13.1`+** (`D7 (Backend runtime: Node vs Deno)`) + **Max-Context-First** prompt packets.
-- **Curated Roster Staging (`M1-4 (Curated Xianxia roster)`):** Initialized root `fellow-daoists/` workspace (`fellow-daoists/README.md`) and staged Draft 1 in `fellow-daoists/drafts/neon/` (`README.md`, `types.ts`, `roster.v1.json`) with strict `defaultSafe` vs. gated `reminiscencePack` separation (`D8 (Spoiler Mode toggle)`).
+**Repository:** `/home/gvbgduh/dao-of-go` (`https://github.com/gvbgduh/dao-of-go`, branch `main`)
 
-## Best Next Step
+### Completed in Phase `M0 (Foundation & design)` & `M1 (Validation & architecture spikes)`
+1. **Governance & Repo Setup (`M0 (Foundation & design)` — Complete):**
+   - [AGENTS.md](../AGENTS.md) & byte-identical [CLAUDE.md](../CLAUDE.md): `docs/` vs. `trackers/` separation, **Task & Decision ID Disclosure Rule**, **Commit Often**, **Latest Versions (`Node v26.13.1+`)**, **`Max-Context-First`**, default-OFF **`Spoiler Mode`**, and multi-model roles (**Neon**, **Hydrogen**, **Sol 6.2** checker, **Astra 6.2** design/visuals, selective **Carbon**, critical **Opus 5.5**, **no Fable**).
+2. **Locked Stack & Rules (`M1-1 (Go rules & assessor analysis)` — Complete):**
+   - **Starter Go Rules:** **Chinese Area + Positional Superko (skipping `PASS`) + Suicide Disallowed + `7.5` komi**, wrapped in `packages/go-core` (`@sabaki/go-board` + `@sabaki/sgf`) with `RulesConfig`, branded 4-way coords, and `playing -> scoring -> finished` state machine. Additional rulesets (`AGA`, `Japanese Territory`) queued in `M6-4 (Additional Go rulesets: AGA & Japanese)`.
+   - **First-Class Engine:** **`KataGo + Human-SL`** (`includePolicy: true`, policy sampling for `20k`→`9d` rank play, `-cuda` on RTX 4070 / `-eigenavx2` `b10c128` CPU) + `KataGo Standard` + `Offline Demo` (**zero GNU Go runtime**).
+   - **Backend Runtime (`D7 (Backend runtime: Node vs Deno)`):** Latest **Node.js (`v26.13.1`+) + TypeScript** (`tsx` / `tsc --build`), upgrading WSL Node at `M2-1 (TypeScript monorepo scaffold)`.
+3. **3D Camera Mechanics Spike (`M1-3 (3D glass & camera-flip prototype)` — Complete):**
+   - Built `spikes/m1-3-3d-glass/` (React 19, Vite 6, Three.js / R3F v9, Drei v10, Tailwind v4) validating **3D Angle Switcher** (`Side 3/4` default, `Low Horizon`, `Front`, `Orbit`), upright **1-tap Top-Down Surface flip** remembering `last3dAngle`, `1×`/`1.8×`/`2.6×` zoom, arrow nudge, and **2D Clarity** fallback.
+4. **Full Multi-Model Review (`M1-5 (Cross-model design review)` — Complete):**
+   - Synthesized isolated critiques from **Carbon**, **Opus 5.5**, **Sonnet 5.5** (`/swarm`), plus **Sol 6.2** (`gpt-6.2-sol`) & **Astra 6.2** (`gpt-6.2-astra`) via authenticated WSL `codex exec`.
+   - All `Sol 6.2` engineering hardenings (`gameRevision` CAS, `includePolicy: true` sampling, CLI isolation probe, `selectedCandidateId`-only contract, pointer-capture fixes) and `Astra 6.2` visual/UX fixes (`Ask` vs `Place`, Flow 1 `9×9` capture opener, chamfered crystal bezel blueprint) are integrated into [docs/design-overview.md](../docs/design-overview.md), [trackers/status.md](./status.md), and [trackers/tasks.md](./tasks.md).
 
-1. **`M1-4 (Curated Xianxia roster)`:** Both parallel drafts are staged. Read [the reconciliation log](./roster-reconciliation.md), compare `fellow-daoists/drafts/neon/` with `fellow-daoists/drafts/astra/`, resolve core/reserve and schema choices, and source-review the requested immortal ensemble. Then converge final runtime files into `fellow-daoists/` and factor durable roster docs into `docs/`.
-2. **`M1-2 (CLI harnesses & context strategy)`:** Design & test sandboxed (`empty /tmp cwd`, tools/MCP/settings disabled) non-interactive JSON invocation across `claude`, `codex`, `agy`, `kimi`, and optional `pi`, verify `Max-Context-First` continuity, and finalize `D3 (AI session vs context replay)`.
-3. **At PC (`M1-5 (Cross-model design review)` & `M2 (Core engine plumbing)`):**
-   - Run targeted **`Sol 6.2`** and **`Astra 6.2`** mid/low-level reviews on the spike & engine/orchestrator design.
-   - Upgrade WSL Node to `v26.13.1`+ and start `M2-1 (TypeScript monorepo scaffold)`.
+### Active Parallel Work
+- **`M1-4 (Curated Xianxia roster)` — In Progress:** `fellow-daoists/drafts/neon/` is staged in the repo; parallel character research (`fellow-daoists/drafts/astra/`) is underway before converging into `fellow-daoists/` and `docs/`.
+
+---
+
+## Best Next Steps (Start of Next Session)
+
+Open your next session with `/home/gvbgduh/dao-of-go` set as the active workspace, confirm whether parallel `M1-4 (Curated Xianxia roster)` drafts are ready to converge, and run:
+
+1. **`M1-3b (3D glass material & proportion rework)` *(Great First Coding Task — Give Astra 6.2 a Shot + Neon)*:**
+   - Implement **Astra 6.2**'s concrete blueprint inside `spikes/m1-3-3d-glass/`:
+     - Replace overlapping rim/slab boxes with a **single indexed hollow square ring** (`10.25` outer, `9.55` field, `0.50` thick, `0.10` top / `0.06` bottom **45° chamfers** + inner lip bevel): clear refractive glass on High (`transmission=0.96, ior=1.5, roughness=0.055`, pale ice tint `#d8f0ef`, zero teal paint/emission) and env-reflection shader on mobile.
+     - Single `#080b10` clearcoat playing insert with silver grid, `hoshi`, and Xianxia corner filigree composited beneath the clearcoat.
+     - Ground the board on an opaque `#10141b` charcoal table with contact shadow.
+     - Shrink stones to **`r=0.43 × cellStep, h=0.30 × cellStep`** with flattened foot, neutral studio lighting, and crystal edge sheen/refraction hint (no cyan rings).
+     - Add **`Ask`** vs **`Place D4`** separation, `65°` comparison camera, frame-time DPR scaling (`p95 <= 33 ms`), and `Sol 6.2`'s single-`pointerId` gesture capture + WebGL retry fixes.
+   - Verify via `tsc --noEmit`, `vite build`, headless Chrome comparison vs `ref_board`, and physical iPhone/iPad Safari check once on tailnet.
+2. **`M1-2 (CLI harnesses & context strategy)`:**
+   - Probe `codex` (already logged in), `claude` (log in at PC), `agy`, `kimi`, and optional `pi` with `Sol 6.2`'s uniform isolation probe, test `Max-Context-First` window budgeting, and finalize `D3 (AI session vs context replay)`.
+3. **Transition to `M2 (Core engine plumbing)`:**
+   - Upgrade WSL Node to **`v26.13.1`+** (`M2-1 (TypeScript monorepo scaffold)`), build `packages/go-core` + `KataGo + Human-SL` supervisor (`M2-2 (Deterministic Go core & KataGo)`), `gameRevision`-safe JSON `GameRepository` (`M2-3 (Local JSON GameRepository)`), sandboxed AI orchestrator (`M2-4 (Pluggable CLI-first AI orchestrator)`), and resumable SSE API (`M2-5 (Backend HTTP & resumable SSE API)`), checked by **`Sol 6.2`**.
+
+---
 
 ## Non-Negotiable Watch-Outs
 
-- **Commit Often:** Make small, focused, verified commits at each logical checkpoint and push cleanly ([AGENTS.md](../AGENTS.md)).
-- **Latest Versions Policy:** Use latest stable dependencies (`Node v26.13.1+`, React 19, Vite 6, R3F v9, Drei v10, Three.js, TypeScript) and keep local WSL tooling updated.
-- **Max-Context-First:** Keep full verbatim banter history + per-turn engine annotations + board transitions in LLM turns (no premature banter summarization).
-- **Task & Decision ID Disclosure Rule:** NEVER emit bare IDs like `M1-1` or `D2` in prose, headings, commit messages, or replies—always include a short parenthetical disclosure like `M1-1 (Go rules & assessor analysis)`.
-- **Model Governance:** **Sol 6.2** (implementation checker), **Astra 6.2** (design/architecture/visuals), **Carbon** (selective oracle), **Opus 5.5** (critical cross-family reviewer on both design & code—never blindly agree), **Neon** (orchestrator/implementer), **Hydrogen** (bulk work), **never use Fable**.
-- **Spoiler Mode OFF by Default:** Keep default docs, personas, and prompts 100% spoiler-free; gate reminiscence lore strictly behind Settings (`D8 (Spoiler Mode toggle)`).
-- **Docs vs. Trackers Separation & Sync:** Keep durable specs in `docs/` and living trackers in `trackers/`, keep `AGENTS.md` byte-for-byte identical to `CLAUDE.md`, and keep `data/` strictly `.gitignore`d on WSL `ext4`.
-- **Tailscale Safety:** Never modify `:8443`, `:8444`, `:8787`, or `:9119`; reserve `:8445` for `dao-of-go` in `M6 (Tailscale & OSS launch)`.
-
-## Latest roster handoff
-
-Astra draft is staged and checked (strict TypeScript, JSON, rank overrides, spoiler gates, Classic/safe projections, and quality/event coexistence). User confirmed Big Senior Sister Yun Zhi. Do not implement canned speech: examples are non-binding guidance for generated dialogue. Keep explicit rank overrides independent of role choice. Preserve both drafts until convergence; use [the reconciliation log](./roster-reconciliation.md) rather than losing unique candidates or re-opening accepted feedback.
-
-## Spoiler policy correction — single default-off toggle
-
-User feedback supersedes the earlier completion/allowlist design: `spoilersEnabled` is the only player permission. OFF by default; ON directly enables reminiscence guidance. Neither personal reading logs nor completion records control access. Both parallel drafts, shared docs and gating checks now reflect this. See [reconciliation](./roster-reconciliation.md). Final roster convergence remains pending.
+- **Task & Decision ID Disclosure Rule:** NEVER emit bare IDs like `M1-3` or `D4` in prose, headings, commits, or replies—always include a short parenthetical disclosure (`M1-3b (3D glass material & proportion rework)`).
+- **Commit Often & Keep Workspace Clean:** Small, verified, logical commits pushed to `origin/main` ([AGENTS.md](../AGENTS.md)).
+- **Latest Versions & `Max-Context-First`:** Target Node `v26.13.1+` and latest stable deps; feed full verbatim banter + turn annotations unless hitting hard window limits.
+- **Model Governance:** **Sol 6.2** (`gpt-6.2-sol`) implementation checker; **Astra 6.2** (`gpt-6.2-astra`) design/architecture/visuals; **Carbon** selective oracle; **Opus 5.5** critical cross-family review (never blindly agree); **Neon** orchestrator/implementer; **Hydrogen** bulk worker; **never use Fable**.
+- **Spoiler Mode OFF by Default (`D8 (Spoiler Mode toggle)`):** Keep default docs, bios, and prompts 100% spoiler-free; gate reminiscence lore strictly behind Settings.
+- **Docs vs. Trackers & Sync:** Durable specs in `docs/`, living trackers in `trackers/`, `AGENTS.md === CLAUDE.md` (`cmp -s`), `.gitignore`d `data/` on WSL `ext4`.
+- **Tailscale Safety:** Never touch `:8443`, `:8444`, `:8787`, or `:9119`; reserve `:8445` for `dao-of-go` in `M6 (Tailscale & OSS launch)`.
