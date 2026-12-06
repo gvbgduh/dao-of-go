@@ -16,8 +16,8 @@ export type BackdropId = typeof BACKDROP_IDS[number];
 export type ThemeMode = 'xianxia'|'classic';
 export interface SpoilerSettings {
   readonly spoilersEnabled: boolean;
-  readonly spoilerAllowlist: readonly string[]; // Existing contract: SERIES IDs.
 }
+export const DEFAULT_SPOILER_SETTINGS: SpoilerSettings = Object.freeze({ spoilersEnabled: false });
 export type InspirationSource =
   | { readonly kind:'original'; readonly seriesId:null; readonly archetypeNote:string }
   | { readonly kind:'inspired-by'; readonly seriesId:string; readonly archetypeNote:string };
@@ -36,15 +36,8 @@ export interface ReminiscencePack {
   readonly spoilerGated: true; // Cannot declare an ungated pack.
   readonly promptDirective: string; // Editorial direction, never actual novel lore.
   readonly callbackThemes: readonly string[];
-  readonly status: 'metadata_only'|'reviewed_scope';
-  readonly bookIds: readonly string[];
-  readonly completionScopeId: string|null;
-}
-/** Local completion acknowledgement binds a frozen scope to series + edition-specific books. */
-export interface CompletedReadingScope {
-  readonly scopeId: string;
-  readonly seriesId: string;
-  readonly bookIds: readonly string[];
+  readonly status: 'metadata_only'; // Editorial state, not a player permission gate.
+  readonly bookIds: readonly string[]; // Optional content tags, never reading prerequisites.
 }
 export interface CuratedPersona {
   readonly id: string;
@@ -93,21 +86,16 @@ export function resolveReactionContext(input:{moveQuality:MoveQuality|null; capt
   };
 }
 
-/** Eligible editorial metadata only. This is NOT a loader or authorisation for invented lore. */
-export function selectReminiscenceDirective(persona:CuratedPersona, settings:SpoilerSettings,
-  completion:{readonly completedScopes:readonly CompletedReadingScope[]}, theme:ThemeMode):ReminiscencePack|null {
+/** One user-controlled spoiler switch. Theme/content checks are not reading locks.
+ * Returns editorial metadata; no actual novel lore is supplied by this draft.
+ */
+export function selectReminiscenceDirective(persona:CuratedPersona,
+  settings:SpoilerSettings=DEFAULT_SPOILER_SETTINGS, theme:ThemeMode='xianxia'):ReminiscencePack|null {
   const pack=persona.reminiscencePack;
-  if (theme!=='xianxia' || !pack || pack.spoilerGated!==true || settings.spoilersEnabled!==true) return null;
-  if (persona.inspirationSource.kind!=='inspired-by' || persona.inspirationSource.seriesId!==pack.seriesId) return null;
-  if (!settings.spoilerAllowlist.includes(pack.seriesId) || pack.status!=='reviewed_scope') return null;
-  if (!pack.completionScopeId?.trim() || pack.bookIds.length===0 || pack.bookIds.some(id=>!id.trim())) return null;
-  const uniqueBooks=new Set(pack.bookIds);
-  if (uniqueBooks.size!==pack.bookIds.length) return null;
-  const acknowledged=completion.completedScopes.some(scope=>
-    scope.scopeId===pack.completionScopeId && scope.seriesId===pack.seriesId &&
-    scope.bookIds.length===uniqueBooks.size && new Set(scope.bookIds).size===scope.bookIds.length &&
-    scope.bookIds.every(id=>uniqueBooks.has(id)));
-  return acknowledged ? pack : null;
+  if (settings.spoilersEnabled!==true || theme!=='xianxia' || !pack) return null;
+  if (pack.spoilerGated!==true || persona.inspirationSource.kind!=='inspired-by' ||
+      persona.inspirationSource.seriesId!==pack.seriesId) return null;
+  return pack;
 }
 
 function projectHooks(hooks:Readonly<Record<TurnReactionKey,string>>):Readonly<Record<TurnReactionKey,string>> {
@@ -204,7 +192,7 @@ export function assertRoster(value:unknown):asserts value is CuratedRosterCatalo
       }
       if (p.reminiscencePack!==null) {
         const pack=object(p.reminiscencePack,'pack');
-        exactKeys(pack,['seriesId','spoilerGated','promptDirective','callbackThemes','status','bookIds','completionScopeId'],'pack');
+        exactKeys(pack,['seriesId','spoilerGated','promptDirective','callbackThemes','status','bookIds'],'pack');
         text(pack.seriesId,'pack series');
         if (pack.seriesId!==source.seriesId || source.kind!=='inspired-by') fail('pack source mismatch');
         oneOf(pack.spoilerGated,[true],'spoilerGated');
@@ -212,11 +200,7 @@ export function assertRoster(value:unknown):asserts value is CuratedRosterCatalo
         strings(pack.callbackThemes,'callback themes',1);
         strings(pack.bookIds,'bookIds');
         if (new Set(pack.bookIds).size!==pack.bookIds.length) fail('duplicate bookIds');
-        oneOf(pack.status,['metadata_only','reviewed_scope'],'pack status');
-        if (pack.status==='reviewed_scope') {
-          text(pack.completionScopeId,'completionScopeId');
-          if (!pack.bookIds.length) fail('empty completion scope');
-        } else if (pack.completionScopeId!==null || pack.bookIds.length!==0) fail('unreviewed scope');
+        oneOf(pack.status,['metadata_only'],'pack status');
       }
     }
   }

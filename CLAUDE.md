@@ -96,7 +96,7 @@ To balance engineering craft, throughput, quota efficiency, and cross-model obje
 
 ### 2. Spoiler-Free Default & Opt-In Spoiler Mode Toggle
 - **Default (`Spoiler Mode = OFF`):** ALL repository docs, UI copy, default character bios, and default AI prompt templates MUST remain **100% spoiler-free** for *Beyond the Timescape* (including Master Seventh and any plot twists) and all other Xianxia/cultivation novels. Draw strictly on surface tone, archetypes, dry humor, and general cultivation tropes.
-- **Opt-In (`Spoiler Mode = ON` in Settings):** Once a player finishes a novel/series, they may explicitly enable **Spoiler / Reminiscence Mode** in Settings (globally or per completed work) to unlock opt-in lore callbacks and reminiscent banter in local play. Any spoiler-tagged lore pack MUST stay strictly gated behind that setting and never leak into default flows or documentation.
+- **Opt-In (`Spoiler Mode = ON` in Settings):** A player may explicitly enable the single **Spoiler / Reminiscence Mode** toggle in Settings without reading-log checks, completion acknowledgements, or a second per-series lock to unlock opt-in lore callbacks and reminiscent banter in local play. Any spoiler-tagged lore pack MUST stay strictly gated behind that setting and never leak into default flows or documentation.
 
 ### 3. Deterministic Go Correctness & Engine-Driven Play
 - Never rely on an LLM alone to track board state, captures, ko, suicide rules, liberties, or judge turn quality.

@@ -2,6 +2,14 @@
 
 Living comparison log for `M1-4 (Curated Xianxia roster)`. The final runtime roster and durable specification are **not yet converged**. Drafts remain separately reviewable in [Neon](../fellow-daoists/drafts/neon/README.md) and [Astra](../fellow-daoists/drafts/astra/README.md).
 
+## 2026-12-06 — User correction: one spoiler lock
+
+**Accepted and implemented in both drafts:** one `spoilersEnabled` toggle, default OFF, directly overridable by the player. The personal reading log must not influence access. Remove completion records, reading-scope unlocks, and mandatory per-series allowlists. Series/book IDs remain content metadata only.
+
+This supersedes the initial allowlist/completion/reviewed-scope permission proposals and their historical validation notes below. Editorial review and source grounding are content-quality work, not additional player locks. Metadata briefs can be selected immediately when ON; the drafts still do not contain actual deep-lore payloads. Classic remains lore-free by theme choice. Switching OFF removes reminiscence from subsequent generation and eligible replay.
+
+Both draft helpers and metadata guidance now follow this policy. Checks verify OFF by default, ON without any reading data, legacy empty allowlist/completion fields not blocking ON, OFF after ON, and invalid/nonboolean toggle values remaining disabled. No personal reading data was imported.
+
 ## 2026-12-06 — User feedback, recorded before convergence
 
 | Feedback | Accepted interpretation | Astra implementation | Remaining convergence work |
@@ -28,7 +36,7 @@ Living comparison log for `M1-4 (Curated Xianxia roster)`. The final runtime ros
 | Requested Captain / Heir / Big Senior Sister | Three new core entries | Opportunistic expedition enthusiasm / composed examination / precise absurdity-resistant authority. All use original Go-facing surface copy. |
 | Requested immortals ensemble | Reserve tutor pilot + explicit source-review expansion | Do not fabricate a complete canon roster or conflate different immortals. Later entries should earn distinct voices rather than multiply titles. |
 
-## Technical drift requiring an explicit convergence decision
+## Initial technical drift (spoiler-lock proposals superseded below)
 
 | Topic | Observed difference | Astra proposal / status |
 |---|---|---|
@@ -44,7 +52,7 @@ Living comparison log for `M1-4 (Curated Xianxia roster)`. The final runtime ros
 | Full-history replay | Earlier unlocked lore may persist after toggling off. | Filter eligible history, summaries, retrieval, cached prompts and resumed transcript views whenever permissions change. Preserve full eligible history, not forbidden content. |
 | Scope | Initial ask: 4 mentors + 10–12 opponents; later asks broaden source coverage. | Four mentors + twelve core opponents + four fully specified reserves. Whole immortals ensemble still needs source review. No final selection-size decision implied. |
 
-## Validation record
+## Initial validation record (historical; completion gates since removed)
 
 - Strict TypeScript 5.9.3 compilation with `erasableSyntaxOnly`; complete JSON literal checked with `satisfies CuratedRosterCatalog`.
 - Runtime validator passed on four mentors and sixteen opponents (twelve core, four reserve), unique IDs, required fields/hooks, valid ranks/backdrops, original/inspired consistency and pack/series matches.

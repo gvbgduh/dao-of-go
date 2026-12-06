@@ -37,7 +37,7 @@ When dropping Draft 2 into `drafts/astra/`, match the exact 3-file layout (`READ
    - Identity & metadata: `id`, `role` (`flow2_mentor` | `flow3_opponent`), optional `isDefault`, `name`, `title`, `inspirationSource` (`original` vs. `inspired-by` + `seriesId` + `archetypeNote`), `classicCounterpartName`, `classicCounterpartBio`.
    - Engine calibration (`KataGo + Human-SL`): `humanSLProfile` (`rank_20k` .. `rank_9d`), `playstyleBias` (`territory` | `moyo` | `aggressive_fight` | `trickster` | `balanced`), `recommendedBackdrop` (valid backdrop ID).
    - `defaultSafe` block: `bio`, `speechStyle`, `signatureVerbalTics` (at least 2–3 examples), all 6 `turnReactions` hooks, `sampleOpenerLine`, and `sampleBlunderRoast`.
-   - `reminiscencePack`: `null` or `{ seriesId, spoilerGated, promptDirective, callbackThemes }` strictly gated behind `spoilersEnabled && spoilerAllowlist.includes(seriesId)`.
+   - `reminiscencePack`: `null` or `{ seriesId, spoilerGated, promptDirective, callbackThemes }` strictly gated behind `spoilersEnabled === true` (one user toggle; series/book tags are not access gates).
 3. **`TurnAssessment` v1 Alignment:**
    - Every persona MUST implement all 6 `TurnReactionKey` hooks aligning with `docs/m1-1-go-stack-analysis.md`: `brilliant`, `good`, `inaccuracy`, `mistake`, `blunder`, and `hugeCaptureOrKo` (for multi-stone captures and ko battles).
 4. **TypeScript Policy (`D7 (Backend runtime: Node vs Deno)`):**

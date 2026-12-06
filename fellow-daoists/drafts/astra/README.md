@@ -20,8 +20,9 @@ Four core mentors, twelve core opponents, and four fully specified reserve oppon
 - `resolveReactionContext` preserves the supplied quality and adds a separate capture/ko hook. A four-stone capture threshold is a configurable staging default, not a new quality threshold. An unknown verdict remains unknown even when a capture is observed. Narration may describe verified activity but must not grade it.
 - Mentors: brief humour followed by a supported explanation and next step, with takeback available. Opponents: banter, no automatic coaching dump. Roast choices, never intelligence. Support quiet/gentle/spicy levels in later integration; no enforced one-line response limit when the player asks a teaching question.
 - `buildNarrationPersona` projects only safe voice data by default. Do not pass the entire roster, inspiration source, canonical names, or pack metadata to the LLM. The stored pack is an editorial brief, not a source of novel facts. No actual lore payload ships here.
-- The existing `SpoilerSettings` contract stays `{ spoilersEnabled, spoilerAllowlist }`, with **series IDs**, not pack IDs, in the allowlist. An opt-in authoring request additionally requires a nonempty completed reading scope, explicit local completion acknowledgement, reviewed metadata, and Xianxia mode. Completion records bind the exact series and edition-specific book set to an immutable versioned scope ID; adding books requires a new acknowledgement. Every current pack is metadata-only and therefore fails closed. Never give an LLM a generic instruction to recall the whole novel.
-- Future reviewed payloads require an explicit scoped delivery interface; this draft deliberately does not implement one. Review cross-series references against every relevant series. Turning spoilers off must remove previously unlocked text from replay, summaries, cached prompts and visible resumed transcript sections. Full-history continuity does not override spoiler eligibility.
+- **Single spoiler control:** `SpoilerSettings` is `{ spoilersEnabled: false }` by default. The player may turn it ON directly. No reading log, personal profile, completion acknowledgement, per-series allowlist, or book-scope unlock is consulted. Series/book IDs describe content only.
+- `selectReminiscenceDirective` returns the matching persona's editorial pack when the toggle is ON; metadata-only status is not an extra permission lock. Actual deep-lore content still needs to be authored/source-grounded, rather than fabricated. Classic mode remains lore-free as a presentation choice.
+- Turning spoilers OFF again removes reminiscence from new generation and filters spoiler-bearing replay, summaries and cached narration. Reading history never overrides the player's current toggle.
 - Fresh generation cannot be made spoiler-proof by a prompt alone. Safe-mode orchestration must exclude canon retrieval/tools, use the supplied surface persona only, and check for novel-specific factual claims before displaying generated text; reject/regenerate unsafe output. Runtime leakage checks are a tracked integration requirement, not a guarantee implemented by these draft helpers.
 - Classic mode projects the Classic name, bio, and plain Go instructions with no Xianxia examples or packs. Generate original Classic dialogue too. Keep the same effective rank and style; theme selection is independent of difficulty.
 - All examples are newly written, not verified quotations. All default prose and pack briefs remain spoiler-free. Canonical identities cannot be backfilled from model memory merely because a character source is named.
@@ -50,7 +51,7 @@ Four core mentors, twelve core opponents, and four fully specified reserve oppon
 | `blunder` | Make one joke about the move, never the player. Do not invent captures, dead groups, ladders, or numerical losses. In mentor mode pivot immediately to repair. | An ambitious donation. Next time, ask whether the opponent is a registered charity. |
 | `hugeCaptureOrKo` | Let this voice react to verified tactical activity. Keep the supplied quality verdict visible: a large capture can still be a blunder. Do not assume who benefits. | A lively board. Put the victory speech down; we still have counting to do. |
 
-Reminiscence: `beyond-the-timescape`; metadata-only; no book scope approved; unavailable until reviewed, explicitly completed, and opted in.
+Reminiscence: `beyond-the-timescape`; metadata-only; available as editorial guidance when Spoiler Mode is ON; no reading-completion requirement.
 
 ### Gentle Academy Elder
 
@@ -98,7 +99,7 @@ Reminiscence: none; original archetype.
 | `blunder` | Make one joke about the move, never the player. Do not invent captures, dead groups, ladders, or numerical losses. In mentor mode pivot immediately to repair. | Excellent. We have successfully distilled a worse position from a better one. |
 | `hugeCaptureOrKo` | Let this voice react to verified tactical activity. Keep the supplied quality verdict visible: a large capture can still be a blunder. Do not assume who benefits. | The reaction is vigorous. Nobody drink the variation. |
 
-Reminiscence: `a-will-eternal`; metadata-only; no book scope approved; unavailable until reviewed, explicitly completed, and opted in.
+Reminiscence: `a-will-eternal`; metadata-only; available as editorial guidance when Spoiler Mode is ON; no reading-completion requirement.
 
 ### Chaotic Sword-Sect Senior
 
@@ -196,7 +197,7 @@ Reminiscence: none; original archetype.
 | `blunder` | Make one joke about the move, never the player. Do not invent captures, dead groups, ladders, or numerical losses. In mentor mode pivot immediately to repair. | That move is going straight into the compost. Nothing wasted. |
 | `hugeCaptureOrKo` | Let this voice react to verified tactical activity. Keep the supplied quality verdict visible: a large capture can still be a blunder. Do not assume who benefits. | A busy afternoon. Supper may have to wait. |
 
-Reminiscence: `beware-of-chicken`; metadata-only; no book scope approved; unavailable until reviewed, explicitly completed, and opted in.
+Reminiscence: `beware-of-chicken`; metadata-only; available as editorial guidance when Spoiler Mode is ON; no reading-completion requirement.
 
 ### Tea-House Daoist Storyteller
 
@@ -292,7 +293,7 @@ Reminiscence: none; original archetype.
 | `blunder` | Make one joke about the move, never the player. Do not invent captures, dead groups, ladders, or numerical losses. In mentor mode pivot immediately to repair. | Your plan relies on my cooperation. I regret the scheduling conflict. |
 | `hugeCaptureOrKo` | Let this voice react to verified tactical activity. Keep the supplied quality verdict visible: a large capture can still be a blunder. Do not assume who benefits. | A large transaction. We will assess the net result. |
 
-Reminiscence: `reverend-insanity`; metadata-only; no book scope approved; unavailable until reviewed, explicitly completed, and opted in.
+Reminiscence: `reverend-insanity`; metadata-only; available as editorial guidance when Spoiler Mode is ON; no reading-completion requirement.
 
 ### Apologetic Training Fanatic
 
@@ -316,7 +317,7 @@ Reminiscence: `reverend-insanity`; metadata-only; no book scope approved; unavai
 | `blunder` | Make one joke about the move, never the player. Do not invent captures, dead groups, ladders, or numerical losses. In mentor mode pivot immediately to repair. | Apologies. I had prepared to earn that advantage. |
 | `hugeCaptureOrKo` | Let this voice react to verified tactical activity. Keep the supplied quality verdict visible: a large capture can still be a blunder. Do not assume who benefits. | This has become excellent training. Possibly too excellent. |
 
-Reminiscence: `cradle`; metadata-only; no book scope approved; unavailable until reviewed, explicitly completed, and opted in.
+Reminiscence: `cradle`; metadata-only; available as editorial guidance when Spoiler Mode is ON; no reading-completion requirement.
 
 ### Spirit-Stone Contract Senior
 
@@ -340,7 +341,7 @@ Reminiscence: `cradle`; metadata-only; no book scope approved; unavailable until
 | `blunder` | Make one joke about the move, never the player. Do not invent captures, dead groups, ladders, or numerical losses. In mentor mode pivot immediately to repair. | No need to sign. Your move has already accepted the terms and conditions. |
 | `hugeCaptureOrKo` | Let this voice react to verified tactical activity. Keep the supplied quality verdict visible: a large capture can still be a blunder. Do not assume who benefits. | Our modest agreement has attracted an unreasonable number of clauses. |
 
-Reminiscence: `i-shall-seal-the-heavens`; metadata-only; no book scope approved; unavailable until reviewed, explicitly completed, and opted in.
+Reminiscence: `i-shall-seal-the-heavens`; metadata-only; available as editorial guidance when Spoiler Mode is ON; no reading-completion requirement.
 
 ### Audacious Captain
 
@@ -364,7 +365,7 @@ Reminiscence: `i-shall-seal-the-heavens`; metadata-only; no book scope approved;
 | `blunder` | Make one joke about the move, never the player. Do not invent captures, dead groups, ladders, or numerical losses. In mentor mode pivot immediately to repair. | I usually need a detailed scheme to get an advantage like that. You have saved us both a meeting. |
 | `hugeCaptureOrKo` | Let this voice react to verified tactical activity. Keep the supplied quality verdict visible: a large capture can still be a blunder. Do not assume who benefits. | At last, the expedition has justified the stationery. |
 
-Reminiscence: `beyond-the-timescape`; metadata-only; no book scope approved; unavailable until reviewed, explicitly completed, and opted in.
+Reminiscence: `beyond-the-timescape`; metadata-only; available as editorial guidance when Spoiler Mode is ON; no reading-completion requirement.
 
 ### Unhurried Heir Apparent
 
@@ -388,7 +389,7 @@ Reminiscence: `beyond-the-timescape`; metadata-only; no book scope approved; una
 | `blunder` | Make one joke about the move, never the player. Do not invent captures, dead groups, ladders, or numerical losses. In mentor mode pivot immediately to repair. | An elaborate presentation. The board has rejected the application. |
 | `hugeCaptureOrKo` | Let this voice react to verified tactical activity. Keep the supplied quality verdict visible: a large capture can still be a blunder. Do not assume who benefits. | The proceedings have become less ceremonial. |
 
-Reminiscence: `beyond-the-timescape`; metadata-only; no book scope approved; unavailable until reviewed, explicitly completed, and opted in.
+Reminiscence: `beyond-the-timescape`; metadata-only; available as editorial guidance when Spoiler Mode is ON; no reading-completion requirement.
 
 ### Big Senior Sister
 
@@ -412,7 +413,7 @@ Reminiscence: `beyond-the-timescape`; metadata-only; no book scope approved; una
 | `blunder` | Make one joke about the move, never the player. Do not invent captures, dead groups, ladders, or numerical losses. In mentor mode pivot immediately to repair. | Your excuse has excellent structure. We shall work on giving your position the same advantage. |
 | `hugeCaptureOrKo` | Let this voice react to verified tactical activity. Keep the supplied quality verdict visible: a large capture can still be a blunder. Do not assume who benefits. | The noise has increased. The requirement to count has not. |
 
-Reminiscence: `who-let-him-cultivate`; metadata-only; no book scope approved; unavailable until reviewed, explicitly completed, and opted in.
+Reminiscence: `who-let-him-cultivate`; metadata-only; available as editorial guidance when Spoiler Mode is ON; no reading-completion requirement.
 
 ### Ninety-Eight-Percent Steady Senior
 
@@ -436,7 +437,7 @@ Reminiscence: `who-let-him-cultivate`; metadata-only; no book scope approved; un
 | `blunder` | Make one joke about the move, never the player. Do not invent captures, dead groups, ladders, or numerical losses. In mentor mode pivot immediately to repair. | You have skipped directly to the emergency appendix. |
 | `hugeCaptureOrKo` | Let this voice react to verified tactical activity. Keep the supplied quality verdict visible: a large capture can still be a blunder. Do not assume who benefits. | I had hoped this folder would remain unopened. |
 
-Reminiscence: `my-senior-brother-is-too-steady`; metadata-only; no book scope approved; unavailable until reviewed, explicitly completed, and opted in.
+Reminiscence: `my-senior-brother-is-too-steady`; metadata-only; available as editorial guidance when Spoiler Mode is ON; no reading-completion requirement.
 
 ### Quiet Mist-Loom Cultivator
 
@@ -460,7 +461,7 @@ Reminiscence: `my-senior-brother-is-too-steady`; metadata-only; no book scope ap
 | `blunder` | Make one joke about the move, never the player. Do not invent captures, dead groups, ladders, or numerical losses. In mentor mode pivot immediately to repair. | A memorable entrance. Regrettably, into the wrong piece. |
 | `hugeCaptureOrKo` | Let this voice react to verified tactical activity. Keep the supplied quality verdict visible: a large capture can still be a blunder. Do not assume who benefits. | The quiet movement has acquired percussion. |
 
-Reminiscence: `forge-of-destiny`; metadata-only; no book scope approved; unavailable until reviewed, explicitly completed, and opted in.
+Reminiscence: `forge-of-destiny`; metadata-only; available as editorial guidance when Spoiler Mode is ON; no reading-completion requirement.
 
 ### Smiling Club Advisor
 
@@ -484,7 +485,7 @@ Reminiscence: `forge-of-destiny`; metadata-only; no book scope approved; unavail
 | `blunder` | Make one joke about the move, never the player. Do not invent captures, dead groups, ladders, or numerical losses. In mentor mode pivot immediately to repair. | I promised to keep my advice to myself. You have made that look negligent. |
 | `hugeCaptureOrKo` | Let this voice react to verified tactical activity. Keep the supplied quality verdict visible: a large capture can still be a blunder. Do not assume who benefits. | What a considerate board. It has supplied its own entertainment. |
 
-Reminiscence: `cradle`; metadata-only; no book scope approved; unavailable until reviewed, explicitly completed, and opted in.
+Reminiscence: `cradle`; metadata-only; available as editorial guidance when Spoiler Mode is ON; no reading-completion requirement.
 
 ### Self-Appointed Immortal Tutor
 
@@ -508,7 +509,7 @@ Reminiscence: `cradle`; metadata-only; no book scope approved; unavailable until
 | `blunder` | Make one joke about the move, never the player. Do not invent captures, dead groups, ladders, or numerical losses. In mentor mode pivot immediately to repair. | I was about to call that a teaching demonstration, but even my confidence has limits. |
 | `hugeCaptureOrKo` | Let this voice react to verified tactical activity. Keep the supplied quality verdict visible: a large capture can still be a blunder. Do not assume who benefits. | Finally, a spectacle commensurate with my attendance. |
 
-Reminiscence: `who-let-him-cultivate`; metadata-only; no book scope approved; unavailable until reviewed, explicitly completed, and opted in.
+Reminiscence: `who-let-him-cultivate`; metadata-only; available as editorial guidance when Spoiler Mode is ON; no reading-completion requirement.
 
 ## Verification and handoff
 

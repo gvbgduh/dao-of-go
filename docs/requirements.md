@@ -53,7 +53,7 @@
 - **Classic / Generic Mode Toggle:** One-click toggle that switches terminology, persona archetypes (e.g., *Patient Club Teacher*, *Stoic Pro*), and backdrop labels cleanly to traditional/minimalist Go without losing any gameplay, tutoring, or chat features.
 - **Settings → Spoiler / Novel Lore Toggle (OFF by Default):**
   - By default (**OFF**), every persona, prompt, and UI string stays **100% spoiler-free** for *Beyond the Timescape* and all other cultivation novels.
-  - An explicit Settings option lets the player turn **Spoiler / Reminiscence Mode ON** (globally or per completed book/series) once they finish reading, unlocking nostalgic lore callbacks, late-series banter, and reminiscent humor without endangering unspoiled defaults.
+  - One explicit Settings toggle lets the player turn **Spoiler / Reminiscence Mode ON** directly, without reading-history checks, completion acknowledgements, or a second per-series lock, enabling nostalgic lore callbacks, late-series banter, and reminiscent humor without endangering unspoiled defaults.
 
 ### FR-4: Glossy 3D Glass Visuals, Backdrops & Precision Mobile Controls
 - **3D Glass Board & Stones:** Glossy black and white glass board slab with recessed glowing grid lines and star points (hoshi), paired with glossy black and white biconvex glass stones rendered in 3D perspective.

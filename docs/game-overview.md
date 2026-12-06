@@ -36,7 +36,7 @@ Live practice matches where your AI opponent is simultaneously your sparring par
   - **Pre-Move Hint / "Consult Elder":** Ask for a nudge before committing a stone without spoiling the whole move immediately.
   - **Conversational Q&A:** Attach any question in the turn message bubble (*"Why couldn't I cut at D5?"*, *"Is this group alive?"*, or *"What did I miss 10 moves ago?"*) and receive an answer grounded in full match history and engine annotations.
 - **Mentor Roles (Selectable, Default = Sect Master):**
-  - *Default — Dry Sect Master:* Deadpan, understated, surprisingly patient beneath gruff sarcasm (channeled in the dry, grounded spirit of a weary seventh-peak master—**100% spoiler-free** unless you explicitly enable Spoiler Mode after finishing the novel).
+  - *Default — Dry Sect Master:* Deadpan, understated, surprisingly patient beneath gruff sarcasm (channeled in the dry, grounded spirit of a weary seventh-peak master—**100% spoiler-free** unless you explicitly enable Spoiler Mode).
   - *Gentle Academy Elder:* Encouraging, step-by-step explanations ideal for first-day beginners.
   - *Eccentric Daoist Grandmaster:* Teaches via absurd metaphors and sudden sharp tactical quizzes.
   - *Classic Go Sensei (Generic Mode):* Clear, warm, zero-lore Go instruction.
@@ -79,7 +79,7 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
 
 ### Settings → Spoiler / Novel Lore Toggle *(OFF by Default)*
 - **Spoiler Mode OFF (Default):** All curated novel-inspired characters and prompts capture **surface tone, comedy, and early/timeless archetype only**—zero plot spoilers, secret identities, or late-book events.
-- **Spoiler Mode ON (Opt-In Reminiscence):** Once you finish reading a novel (such as *Beyond the Timescape*), you can flip **Spoiler / Reminiscence Mode ON** in Settings (globally or per finished series) to let matching personas weave affectionate deep-lore jokes, shared memories, and late-story callbacks into your post-read Go duels.
+- **Spoiler Mode ON (Opt-In Reminiscence):** You can turn **Spoiler / Reminiscence Mode ON** directly in Settings, with no reading-log, completion, or per-series access requirement to let matching personas weave affectionate deep-lore jokes, shared memories, and late-story callbacks into your post-read Go duels.
 
 ### Curated Xianxia Roster (Seed List — To Expand & Refine in `M1-4 (Curated Xianxia roster)`)
 

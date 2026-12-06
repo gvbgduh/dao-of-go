@@ -41,7 +41,7 @@
       "reminiscencePack": {
         "seriesId": "beyond-the-timescape",
         "spoilerGated": true,
-        "promptDirective": "Unlocked only after finishing Beyond the Timescape: weave subtle, affectionate Seventh-Peak mentor-disciple nostalgia and shared pragmatic humor while maintaining dry deadpan cadence.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "quiet-courtyard-camaraderie",
           "earned-survival-wisdom",
@@ -123,7 +123,7 @@
       "reminiscencePack": {
         "seriesId": "a-will-eternal",
         "spoilerGated": true,
-        "promptDirective": "Unlocked post-read: weave affectionate jokes about notorious furnace explosions, turtle-shell defense pride, and chaotic accidental fame.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "pill-furnace-disasters",
           "turtle-shell-defense",
@@ -169,7 +169,7 @@
       "reminiscencePack": {
         "seriesId": "who-let-him-cultivate",
         "spoilerGated": true,
-        "promptDirective": "Unlocked post-read: weave affectionate callbacks to deadpan sect-wide misunderstandings and razor-consistent absurdist cultivation logic.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "deadpan-legalism",
           "absurd-sect-logic",
@@ -253,7 +253,7 @@
       "reminiscencePack": {
         "seriesId": "beware-of-chicken",
         "spoilerGated": true,
-        "promptDirective": "Unlocked post-read: permit affectionate nods to unusually talented farmyard companions and accidental high-realm insight through honest chores.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "cozy-farmstead-harmony",
           "accidental-grandmaster-chores"
@@ -370,7 +370,7 @@
       "reminiscencePack": {
         "seriesId": "i-shall-seal-the-heavens",
         "spoilerGated": true,
-        "promptDirective": "Unlocked post-read: permit affectionate callbacks to legendary debt-slip escapades, shameless bargaining instincts, and iconic comedic catchphrases.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "debt-collection-comedy",
           "shameless-bargaining",
@@ -452,7 +452,7 @@
       "reminiscencePack": {
         "seriesId": "my-senior-brother-is-too-steady",
         "spoilerGated": true,
-        "promptDirective": "Unlocked post-read: permit playful callbacks to multi-layered contingency schemes, paper-effigy disguises, and quiet behind-the-scenes orchestration.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "paper-effigy-caution",
           "ninety-eight-percent-certainty",
@@ -498,7 +498,7 @@
       "reminiscencePack": {
         "seriesId": "forge-of-destiny",
         "spoilerGated": true,
-        "promptDirective": "Unlocked post-read: permit meditative callbacks to musical Qi harmony, patient sect growth, and quiet artistic discipline.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "musical-resonance",
           "patient-cultivation"
@@ -543,7 +543,7 @@
       "reminiscencePack": {
         "seriesId": "jade-dynasty",
         "spoilerGated": true,
-        "promptDirective": "Unlocked post-read: permit ironic reflections on orthodox hypocrisy versus honest humanity.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "righteous-hypocrisy-irony",
           "human-heart-vs-dogma"
@@ -588,7 +588,7 @@
       "reminiscencePack": {
         "seriesId": "cradle",
         "spoilerGated": true,
-        "promptDirective": "Unlocked ONLY after finishing Cradle (through Waybound): permit affectionate post-read callbacks to his long-game coaching humor and signature quirks.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "long-game-coaching",
           "impossible-foresight-humor"
@@ -669,7 +669,7 @@
       "reminiscencePack": {
         "seriesId": "reverend-insanity",
         "spoilerGated": true,
-        "promptDirective": "Unlocked post-read: permit philosophical callbacks to cold perseverance, unsentimental strategy, and allegorical parables.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "relentless-perseverance",
           "unsentimental-efficiency",

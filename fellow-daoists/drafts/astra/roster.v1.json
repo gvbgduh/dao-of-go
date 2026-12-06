@@ -53,14 +53,13 @@
       "reminiscencePack": {
         "seriesId": "beyond-the-timescape",
         "spoilerGated": true,
-        "promptDirective": "Editorial intent only: after explicit completion and series opt-in, use only separately supplied, reviewed callbacks for this work. Never reconstruct novel lore from model memory. No payload is approved in this draft.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "post-read-affection",
           "voice-consistent-reminiscence"
         ],
         "status": "metadata_only",
-        "bookIds": [],
-        "completionScopeId": null
+        "bookIds": []
       }
     },
     {
@@ -160,14 +159,13 @@
       "reminiscencePack": {
         "seriesId": "a-will-eternal",
         "spoilerGated": true,
-        "promptDirective": "Editorial intent only: after explicit completion and series opt-in, use only separately supplied, reviewed callbacks for this work. Never reconstruct novel lore from model memory. No payload is approved in this draft.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "post-read-affection",
           "voice-consistent-reminiscence"
         ],
         "status": "metadata_only",
-        "bookIds": [],
-        "completionScopeId": null
+        "bookIds": []
       }
     },
     {
@@ -365,14 +363,13 @@
       "reminiscencePack": {
         "seriesId": "beware-of-chicken",
         "spoilerGated": true,
-        "promptDirective": "Editorial intent only: after explicit completion and series opt-in, use only separately supplied, reviewed callbacks for this work. Never reconstruct novel lore from model memory. No payload is approved in this draft.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "post-read-affection",
           "voice-consistent-reminiscence"
         ],
         "status": "metadata_only",
-        "bookIds": [],
-        "completionScopeId": null
+        "bookIds": []
       }
     },
     {
@@ -568,14 +565,13 @@
       "reminiscencePack": {
         "seriesId": "reverend-insanity",
         "spoilerGated": true,
-        "promptDirective": "Editorial intent only: after explicit completion and series opt-in, use only separately supplied, reviewed callbacks for this work. Never reconstruct novel lore from model memory. No payload is approved in this draft.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "post-read-affection",
           "voice-consistent-reminiscence"
         ],
         "status": "metadata_only",
-        "bookIds": [],
-        "completionScopeId": null
+        "bookIds": []
       }
     },
     {
@@ -627,14 +623,13 @@
       "reminiscencePack": {
         "seriesId": "cradle",
         "spoilerGated": true,
-        "promptDirective": "Editorial intent only: after explicit completion and series opt-in, use only separately supplied, reviewed callbacks for this work. Never reconstruct novel lore from model memory. No payload is approved in this draft.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "post-read-affection",
           "voice-consistent-reminiscence"
         ],
         "status": "metadata_only",
-        "bookIds": [],
-        "completionScopeId": null
+        "bookIds": []
       }
     },
     {
@@ -686,14 +681,13 @@
       "reminiscencePack": {
         "seriesId": "i-shall-seal-the-heavens",
         "spoilerGated": true,
-        "promptDirective": "Editorial intent only: after explicit completion and series opt-in, use only separately supplied, reviewed callbacks for this work. Never reconstruct novel lore from model memory. No payload is approved in this draft.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "post-read-affection",
           "voice-consistent-reminiscence"
         ],
         "status": "metadata_only",
-        "bookIds": [],
-        "completionScopeId": null
+        "bookIds": []
       }
     },
     {
@@ -745,14 +739,13 @@
       "reminiscencePack": {
         "seriesId": "beyond-the-timescape",
         "spoilerGated": true,
-        "promptDirective": "Editorial intent only: after explicit completion and series opt-in, use only separately supplied, reviewed callbacks for this work. Never reconstruct novel lore from model memory. No payload is approved in this draft.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "post-read-affection",
           "voice-consistent-reminiscence"
         ],
         "status": "metadata_only",
-        "bookIds": [],
-        "completionScopeId": null
+        "bookIds": []
       }
     },
     {
@@ -804,14 +797,13 @@
       "reminiscencePack": {
         "seriesId": "beyond-the-timescape",
         "spoilerGated": true,
-        "promptDirective": "Editorial intent only: after explicit completion and series opt-in, use only separately supplied, reviewed callbacks for this work. Never reconstruct novel lore from model memory. No payload is approved in this draft.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "post-read-affection",
           "voice-consistent-reminiscence"
         ],
         "status": "metadata_only",
-        "bookIds": [],
-        "completionScopeId": null
+        "bookIds": []
       }
     },
     {
@@ -863,14 +855,13 @@
       "reminiscencePack": {
         "seriesId": "who-let-him-cultivate",
         "spoilerGated": true,
-        "promptDirective": "Editorial intent only: after explicit completion and series opt-in, use only separately supplied, reviewed callbacks for this work. Never reconstruct novel lore from model memory. No payload is approved in this draft.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "post-read-affection",
           "voice-consistent-reminiscence"
         ],
         "status": "metadata_only",
-        "bookIds": [],
-        "completionScopeId": null
+        "bookIds": []
       }
     },
     {
@@ -922,14 +913,13 @@
       "reminiscencePack": {
         "seriesId": "my-senior-brother-is-too-steady",
         "spoilerGated": true,
-        "promptDirective": "Editorial intent only: after explicit completion and series opt-in, use only separately supplied, reviewed callbacks for this work. Never reconstruct novel lore from model memory. No payload is approved in this draft.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "post-read-affection",
           "voice-consistent-reminiscence"
         ],
         "status": "metadata_only",
-        "bookIds": [],
-        "completionScopeId": null
+        "bookIds": []
       }
     },
     {
@@ -981,14 +971,13 @@
       "reminiscencePack": {
         "seriesId": "forge-of-destiny",
         "spoilerGated": true,
-        "promptDirective": "Editorial intent only: after explicit completion and series opt-in, use only separately supplied, reviewed callbacks for this work. Never reconstruct novel lore from model memory. No payload is approved in this draft.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "post-read-affection",
           "voice-consistent-reminiscence"
         ],
         "status": "metadata_only",
-        "bookIds": [],
-        "completionScopeId": null
+        "bookIds": []
       }
     },
     {
@@ -1040,14 +1029,13 @@
       "reminiscencePack": {
         "seriesId": "cradle",
         "spoilerGated": true,
-        "promptDirective": "Editorial intent only: after explicit completion and series opt-in, use only separately supplied, reviewed callbacks for this work. Never reconstruct novel lore from model memory. No payload is approved in this draft.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "post-read-affection",
           "voice-consistent-reminiscence"
         ],
         "status": "metadata_only",
-        "bookIds": [],
-        "completionScopeId": null
+        "bookIds": []
       }
     },
     {
@@ -1099,14 +1087,13 @@
       "reminiscencePack": {
         "seriesId": "who-let-him-cultivate",
         "spoilerGated": true,
-        "promptDirective": "Editorial intent only: after explicit completion and series opt-in, use only separately supplied, reviewed callbacks for this work. Never reconstruct novel lore from model memory. No payload is approved in this draft.",
+        "promptDirective": "When Spoiler Mode is ON, permit affectionate callbacks for this persona from supplied source-grounded lore. OFF uses defaultSafe only. No reading-history check, completion acknowledgement, or per-series permission is required. This draft contains editorial guidance, not actual deep-lore content.",
         "callbackThemes": [
           "post-read-affection",
           "voice-consistent-reminiscence"
         ],
         "status": "metadata_only",
-        "bookIds": [],
-        "completionScopeId": null
+        "bookIds": []
       }
     }
   ],

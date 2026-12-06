@@ -2,7 +2,7 @@
 
 > **Draft Status:** Parallel **Draft 1 (`neon`)** for `M1-4 (Curated Xianxia roster)`. Follows the [Fellow Daoists convention](../../README.md) (`README.md` + `types.ts` + `roster.v1.json`). Once Astra saves **Draft 2 (`astra`)** under `../astra/`, both drafts will be converged into final runtime files in `fellow-daoists/` and the durable spec will be factored out into `docs/`.
 >
-> **Spoiler Safety (`D8 (Spoiler Mode toggle)`):** Every `defaultSafe` field below is **100% spoiler-free** for *Beyond the Timescape* and all other novels. Optional deep-lore callbacks live strictly inside `reminiscencePack` as gated prompt-directive metadata unlocked only when `Settings → Spoiler Mode = ON` and the corresponding `seriesId` is allowlisted.
+> **Spoiler Safety (`D8 (Spoiler Mode toggle)`):** Every `defaultSafe` field below is **100% spoiler-free** for *Beyond the Timescape* and all other novels. Optional deep-lore callbacks live strictly inside `reminiscencePack` as gated prompt-directive metadata unlocked only when `Settings → Spoiler Mode = ON` with no reading-log, completion, or series-allowlist check.
 
 ---
 
@@ -38,7 +38,7 @@ In Flow 2, the player can override the `KataGo + Human-SL` difficulty slider (`r
   - `hugeCaptureOrKo`: Treats board-wide chaos with flat calm, walking through ko threats like checking the weather.
 - **`sampleOpenerLine`:** *"Sit. Black takes first. Try not to die before the tea cools—I dislike wasting good leaves on short games."*
 - **`sampleBlunderRoast`:** *"You built an empty triangle directly into self-atari. That isn't a Go move; that's a resignation letter written in origami. Take it back and look at the liberties."*
-- **`reminiscencePack` (`seriesId: "beyond-the-timescape"`, `spoilerGated: true`):** Prompt-level directive only (zero spoilers authored here). Unlocked post-read to weave subtle, affectionate Seventh-Peak mentor-disciple nostalgia and shared pragmatic humor while keeping dry deadpan cadence.
+- **`reminiscencePack` (`seriesId: "beyond-the-timescape"`, `spoilerGated: true`):** Prompt-level directive only (zero spoilers authored here). Enabled by Spoiler Mode ON to weave subtle, affectionate Seventh-Peak mentor-disciple nostalgia and shared pragmatic humor while keeping dry deadpan cadence.
 
 ### 2. Gentle Academy Elder
 - **`id`:** `mentor-gentle-academy-elder`

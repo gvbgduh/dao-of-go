@@ -91,3 +91,7 @@
 - **Todo — Converge roster:** evaluate both drafts against [user feedback and reconciliation](./roster-reconciliation.md); decide core/reserve entries and final IDs.
 - **Todo — Immortal ensemble source review:** verify requested Who Let Him Cultivate coverage and surface voices without exposing identities or status reveals in defaults.
 - **Todo — Generation integration:** implement grounded fresh dialogue, spoiler-output checks, Classic projection, and permission-aware history replay; metadata helpers alone do not supply lore payloads.
+
+## Spoiler policy correction — single default-off toggle
+
+User feedback supersedes the earlier completion/allowlist design: `spoilersEnabled` is the only player permission. OFF by default; ON directly enables reminiscence guidance. Neither personal reading logs nor completion records control access. Both parallel drafts, shared docs and gating checks now reflect this. See [reconciliation](./roster-reconciliation.md). Final roster convergence remains pending.

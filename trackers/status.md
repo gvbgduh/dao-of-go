@@ -33,7 +33,7 @@
 | **D5** | **Persistence backend** | Atomic temp-rename local JSON files under `.gitignore`d `data/games/` on **WSL `ext4`** with per-`gameId` write mutex | **Locked for v0:** Drop-in upgrade to **`better-sqlite3`** when indexed queries are needed (`M6 (Tailscale & OSS launch)`). |
 | **D6** | **Tailscale endpoint** | Reserve `https://darksteel.tailee1762.ts.net:8445/` with loopback bind + Tailscale identity allowlist | **Reserved:** Configure only in `M6 (Tailscale & OSS launch)`; never modify `:8443`, `:8444`, `:8787`, or `:9119`. |
 | **D7** | **Backend runtime: Node vs Deno** | **Latest Node.js (`v26.13.1`+) + TypeScript** (`tsx` / `tsc --build` with `erasableSyntaxOnly`) + latest stable packages | **Locked:** Upgrade WSL Node from `v22.23.1` to `v26.13.1`+ at `M2-1 (TypeScript monorepo scaffold)`. |
-| **D8** | **Spoiler Mode toggle** | **Settings → Spoiler / Novel Lore Toggle** (**OFF by default**; opt-in ON globally or per completed book/series) | **Confirmed:** Default stays 100% spoiler-free; opt-in lore gated behind Settings in `M4-4 (Atmosphere & spoiler toggles)`. |
+| **D8** | **Spoiler Mode toggle** | **Settings → Spoiler / Novel Lore Toggle** (**OFF by default**; one user-controlled ON override; no reading-log/completion/series locks) | **Confirmed:** Default stays 100% spoiler-free; opt-in lore gated behind Settings in `M4-4 (Atmosphere & spoiler toggles)`. |
 
 ---
 
@@ -59,3 +59,7 @@ Isolated read-only reviews run via `/swarm` (`carbon-oracle` on `Gemini 4 Carbon
 ## 2026-12-06 — `M1-4 (Curated Xianxia roster)` Astra parallel draft
 
 Added the three-file Astra draft with four mentors, twelve core opponents and four reserve candidates. Incorporated user feedback on rank presets/overrides, generated dialogue, overlap merging, Captain/Heir-inspired roles and user-confirmed Big Senior Sister Yun Zhi. The requested whole immortals ensemble remains an explicit source-review expansion; the pilot does not claim complete coverage. Strict TypeScript/JSON validation and executable rank, gate, projection and reaction checks passed. See [roster reconciliation](./roster-reconciliation.md) for crosswalk, technical drift, validation limits and next steps. Neon artifacts remain unchanged; final convergence and durable-doc factoring remain open.
+
+## Spoiler policy correction — single default-off toggle
+
+User feedback supersedes the earlier completion/allowlist design: `spoilersEnabled` is the only player permission. OFF by default; ON directly enables reminiscence guidance. Neither personal reading logs nor completion records control access. Both parallel drafts, shared docs and gating checks now reflect this. See [reconciliation](./roster-reconciliation.md). Final roster convergence remains pending.

@@ -92,7 +92,7 @@
 ## 4. Pluggable AI Orchestrator (CLI-First + Max-Context-First)
 
 ### Uniform `AiProvider` & Max-Context-First Enrichment
-- **Inputs:** `providerId`, `model`, `thinkingLevel` (`minimal | low | medium | high`), `flow`, `themeMode` (`xianxia | classic`), `spoilerSettings` (`{ spoilersEnabled: false, spoilerAllowlist: [] }`), `persona`, **Max-Context-First Match Packet**:
+- **Inputs:** `providerId`, `model`, `thinkingLevel` (`minimal | low | medium | high`), `flow`, `themeMode` (`xianxia | classic`), `spoilerSettings` (`{ spoilersEnabled: false }`), `persona`, **Max-Context-First Match Packet**:
   - Static persona, Flow rules & spoiler gating placed **first** (prompt-cache friendly);
   - **Full verbatim banter history** (every player & opponent message across the match so callbacks like *"12 turns ago you mocked my triangle"* work accurately);
   - **Full ordered per-turn engine annotations** (`TurnAssessment` summaries: move quality, score/winrate swing, missed best moves, `humanPolicy` signals, overall momentum arc);

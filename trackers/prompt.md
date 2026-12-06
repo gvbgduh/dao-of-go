@@ -29,3 +29,7 @@
 ## Latest roster handoff
 
 Astra draft is staged and checked (strict TypeScript, JSON, rank overrides, spoiler gates, Classic/safe projections, and quality/event coexistence). User confirmed Big Senior Sister Yun Zhi. Do not implement canned speech: examples are non-binding guidance for generated dialogue. Keep explicit rank overrides independent of role choice. Preserve both drafts until convergence; use [the reconciliation log](./roster-reconciliation.md) rather than losing unique candidates or re-opening accepted feedback.
+
+## Spoiler policy correction — single default-off toggle
+
+User feedback supersedes the earlier completion/allowlist design: `spoilersEnabled` is the only player permission. OFF by default; ON directly enables reminiscence guidance. Neither personal reading logs nor completion records control access. Both parallel drafts, shared docs and gating checks now reflect this. See [reconciliation](./roster-reconciliation.md). Final roster convergence remains pending.

@@ -73,7 +73,7 @@ export interface DefaultSafePersonaContent {
 export interface ReminiscencePack {
   readonly seriesId: string;
   readonly spoilerGated: boolean;
-  /** Prompt-level callback directive injected ONLY when Settings -> Spoiler Mode = ON AND seriesId is allowlisted. */
+  /** Prompt-level callback directive injected ONLY when Settings -> Spoiler Mode = ON. Series IDs are content tags, not permission gates. */
   readonly promptDirective: string;
   readonly callbackThemes: readonly string[];
 }
@@ -114,18 +114,13 @@ export function resolveTurnReactionKey(input: {
   return input.moveQuality;
 }
 
-/**
- * Runtime Spoiler Gate matching docs/design-overview.md spoilerSettings.
- * Guarantees zero reminiscencePack injection unless BOTH global spoilersEnabled
- * AND per-series allowlist match.
- */
+/** Single default-off user override. No reading log, completion check or series allowlist. */
 export function selectReminiscenceDirective(
   persona: CuratedPersona,
-  spoilerSettings: { readonly spoilersEnabled: boolean; readonly spoilerAllowlist: readonly string[] },
+  spoilerSettings: { readonly spoilersEnabled: boolean } = { spoilersEnabled: false },
 ): ReminiscencePack | null {
+  if (spoilerSettings.spoilersEnabled !== true) return null;
   const pack = persona.reminiscencePack;
-  if (!pack) return null;
-  if (!pack.spoilerGated) return pack;
-  if (!spoilerSettings.spoilersEnabled) return null;
-  return spoilerSettings.spoilerAllowlist.includes(pack.seriesId) ? pack : null;
+  if (!pack || pack.spoilerGated !== true) return null;
+  return pack;
 }
