@@ -39,6 +39,11 @@ Learning Go takes serious time and mental investment. **Dao of Go** turns every 
 | [docs/design-overview.md](docs/design-overview.md) | System architecture: R3F/Three.js glass stack, Node.js `v26.13.1+` TS backend, `KataGo + Human-SL`, Max-Context-First CLI AI, persistence, Tailscale |
 | [docs/m1-1-go-stack-analysis.md](docs/m1-1-go-stack-analysis.md) | `M1-1 (Go rules & assessor analysis)` — locked rules core, `KataGo + Human-SL` first-class design, Node vs. Deno, & `M1-5 (Cross-model design review)` log |
 
+### Character Roster Staging (`fellow-daoists/`)
+| Document | Purpose |
+| --- | --- |
+| [fellow-daoists/README.md](fellow-daoists/README.md) | `M1-4 (Curated Xianxia roster)` staging workspace for Flow 2 mentors & Flow 3 opponents (`drafts/neon/` staged; `drafts/astra/` parallel draft → converged roster code/JSON & factored `docs/`) |
+
 ### Project Trackers & Handoff (`trackers/`)
 | Document | Purpose |
 | --- | --- |

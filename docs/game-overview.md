@@ -82,6 +82,9 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
 - **Spoiler Mode ON (Opt-In Reminiscence):** Once you finish reading a novel (such as *Beyond the Timescape*), you can flip **Spoiler / Reminiscence Mode ON** in Settings (globally or per finished series) to let matching personas weave affectionate deep-lore jokes, shared memories, and late-story callbacks into your post-read Go duels.
 
 ### Curated Xianxia Roster (Seed List — To Expand & Refine in `M1-4 (Curated Xianxia roster)`)
+
+> **Drafting Workspace (`M1-4 (Curated Xianxia roster)`):** Parallel roster drafts (character prose specs, `erasableSyntaxOnly` TypeScript schema, and JSON seeds) are staged in [fellow-daoists/README.md](../fellow-daoists/README.md) (`drafts/neon/` ready; `drafts/astra/` next). After convergence review, final runtime artifacts remain in `fellow-daoists/` and the durable roster specification will be factored back into `docs/`.
+
 | Archetype / Character Seed | Vibe & Comedy Style | Go Personality |
 | --- | --- | --- |
 | **Seventh-Peak Dry Master** *(Default Flow 2 Mentor)* | Deadpan, pragmatic, terrifyingly observant, secretly protective, perpetually unimpressed by flashy bluffs. | Punishes overextension cleanly; teaches fundamentals with dry one-liners. |

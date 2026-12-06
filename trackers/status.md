@@ -3,7 +3,7 @@
 > **Update Policy:** Update this tracker at the end of every completed task or work session per [AGENTS.md](../AGENTS.md). Keep durable specs in [docs/](../docs/design-overview.md) and living trackers here in `trackers/`. Never write bare task/decision IDs without a short parenthetical disclosure.
 
 **Current Phase:** `M1 (Validation & architecture spikes)` — **In Progress**  
-**Active Focus:** `M1-1 (Go rules & assessor analysis)` **Locked** · `M1-3 (3D glass & camera-flip prototype)` **Validated** · Ready for `M1-2 (CLI harnesses & context strategy)` or `M1-4 (Curated Xianxia roster)` (with mid/low-level `Sol 6.2` & `Astra 6.2` review deferred until PC).  
+**Active Focus:** `M1-1 (Go rules & assessor analysis)` **Locked** · `M1-3 (3D glass & camera-flip prototype)` **Validated** · `M1-4 (Curated Xianxia roster)` **In Progress** (`fellow-daoists/drafts/neon/` staged; awaiting Astra parallel draft in `fellow-daoists/drafts/astra/`) · `M1-2 (CLI harnesses & context strategy)` pending (with mid/low-level `Sol 6.2` & `Astra 6.2` review deferred until PC).  
 **Last Updated:** 2026-12-06
 
 ---
@@ -13,7 +13,7 @@
 | Milestone | Scope & Goal | Status |
 | --- | --- | --- |
 | **M0** | **Foundation & design:** WSL repository, public GitHub remote, `.gitignore`/MIT `LICENSE`, `AGENTS.md`/`CLAUDE.md`, `README.md`, separated `docs/` and `trackers/`. | **Complete** |
-| **M1** | **Validation & architecture spikes:** `M1-1 (Go rules & assessor analysis)` (**Done**); `M1-3 (3D glass & camera-flip prototype)` (**Done**); `M1-2 (CLI harnesses & context strategy)` (`claude`/`codex`/`agy`/`kimi`/optional `pi`); `M1-4 (Curated Xianxia roster)`; `M1-5 (Cross-model design review)` (**High-Level Done; Mid/Low-Level Sol 6.2 & Astra 6.2 Deferred Until PC**). | **In Progress** |
+| **M1** | **Validation & architecture spikes:** `M1-1 (Go rules & assessor analysis)` (**Done**); `M1-3 (3D glass & camera-flip prototype)` (**Done**); `M1-4 (Curated Xianxia roster)` (**In Progress** — `fellow-daoists/drafts/neon/` staged, awaiting `drafts/astra/` before convergence); `M1-2 (CLI harnesses & context strategy)` (`claude`/`codex`/`agy`/`kimi`/optional `pi`); `M1-5 (Cross-model design review)` (**High-Level Done; Mid/Low-Level Sol 6.2 & Astra 6.2 Deferred Until PC**). | **In Progress** |
 | **M2** | **Core engine plumbing:** Upgrade WSL Node to **`v26.13.1`+**, monorepo scaffold (`apps/web`, `apps/server`, `packages/shared`, `packages/go-core`), `@sabaki/*` + first-class `KataGo + Human-SL` (`KataGo Standard`, `Offline Demo`), JSON `GameRepository` + `.sgf` export, sandboxed CLI AI orchestrator with Max-Context-First prompts, and resumable HTTP/SSE API. | Planned |
 | **M3** | **3D glass board & responsive shell:** Glossy glass slab + `InstancedMesh` clearcoat stones across `9×9`/`13×13`/`19×19`, selectable backdrops, opponent presence, camera presets + 1-tap Top-Down Surface flip + zoom/loupe/nudge + 2D Clarity fallback, chat & turn bubble across PC/iPad/iPhone Max. | Planned |
 | **M4** | **Flow 2 (Tutor) & Flow 3 (Duel):** Guided Cultivation interactive tutor (visual error highlights, prevention explanations, Q&A, takebacks, handicap/reverse komi) + Daoist Duel free play (turn-quality-aware mood/tone banter, stories, curated roster + procedural cultivator generator + Classic & Spoiler toggles). | Planned |
