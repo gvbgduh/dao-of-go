@@ -9,6 +9,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./sgf": {
+      "types": "./dist/sgf.d.ts",
+      "default": "./dist/sgf.js"
+    },
+    "./katago": {
+      "types": "./dist/engine/katago-supervisor.d.ts",
+      "default": "./dist/engine/katago-supervisor.js"
     }
   },
   "scripts": {

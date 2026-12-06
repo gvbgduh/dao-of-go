@@ -1,0 +1,285 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { describe, expect, it } from 'vitest';
+import {
+  createRulesConfig,
+  GoGameSession,
+  IncompatibleRulesWarningError,
+  OfflineDemoEngineAdapter,
+  sampleHumanSLMove,
+} from '../src/index.js';
+import {
+  KataGoQueryCancelledError,
+  KataGoSupervisor,
+  renderKataGoAnalysisConfig,
+  type KataGoProcessTransport,
+} from '../src/engine/katago-supervisor.js';
+
+class MockKataGoChild extends EventEmitter implements KataGoProcessTransport {
+  readonly stdin = new PassThrough();
+  readonly stdout = new PassThrough();
+  readonly stderr = new PassThrough();
+  readonly received: Array<Record<string, unknown>> = [];
+  private buffer = '';
+
+  constructor(
+    private readonly onMessage: (msg: Record<string, unknown>, child: MockKataGoChild) => void,
+  ) {
+    super();
+    this.stdin.setEncoding('utf8');
+    this.stdin.on('data', (chunk: string) => {
+      this.buffer += chunk;
+      let idx = this.buffer.indexOf('\n');
+      while (idx >= 0) {
+        const line = this.buffer.slice(0, idx).trim();
+        this.buffer = this.buffer.slice(idx + 1);
+        if (line) {
+          const parsed = JSON.parse(line) as Record<string, unknown>;
+          this.received.push(parsed);
+          this.onMessage(parsed, this);
+        }
+        idx = this.buffer.indexOf('\n');
+      }
+    });
+  }
+
+  emitSplitStdout(jsonText: string, chunkSize = 7): void {
+    const full = `${jsonText}\n`;
+    for (let i = 0; i < full.length; i += chunkSize) {
+      this.stdout.write(full.slice(i, i + chunkSize));
+    }
+  }
+
+  kill(): boolean {
+    this.emit('close', 0, null);
+    return true;
+  }
+}
+
+describe('KataGo + Human-SL supervisor, policy sampler & OfflineDemoEngineAdapter', () => {
+  it('samples Human-SL policy including pass slot filtered through legality without moveInfos[0] fallback', () => {
+    const rules = createRulesConfig({ boardSize: 9, komi: 7.5 });
+    const session = GoGameSession.create(rules);
+    session.playGtp('B', 'E5'); // [4,4] now occupied!
+
+    // Give humanPolicy huge weight on occupied [4,4] (illegal!) and positive weight on [3,3] (D6) and pass slot (81).
+    const humanPolicy = new Array<number>(82).fill(0);
+    humanPolicy[4 * 9 + 4] = 0.90; // illegal occupied spot!
+    humanPolicy[3 * 9 + 3] = 0.04; // D6
+    humanPolicy[81] = 0.06;        // pass slot!
+
+    const pickStone = sampleHumanSLMove({
+      session,
+      mover: 'W',
+      gameRevision: 7,
+      humanPolicy,
+      moveInfos: [{ move: 'C3', visits: 200, winrate: 0.49, scoreLead: -0.2, order: 0 }],
+      randomFn: () => 0.1, // falls in [0, 0.04) -> D6 (never occupied E5, never C3)
+    });
+    expect(pickStone.samplingSource).toBe('human_sl_policy');
+    expect(pickStone.chosenMove.gtpCoord).toBe('D6');
+    expect(pickStone.chosenMove.gameRevision).toBe(7);
+
+    const pickPass = sampleHumanSLMove({
+      session,
+      mover: 'W',
+      gameRevision: 7,
+      humanPolicy,
+      moveInfos: [{ move: 'C3', visits: 200, winrate: 0.49, scoreLead: -0.2, order: 0 }],
+      randomFn: () => 0.95, // falls in pass slot 81!
+    });
+    expect(pickPass.samplingSource).toBe('human_sl_policy');
+    expect(pickPass.chosenMove.isPass).toBe(true);
+    expect(pickPass.chosenMove.gtpCoord).toBe('pass');
+  });
+
+  it('handles split JSON chunks, stderr floods, ponder cache, allowMoves, terminate+noResults, and crash generation bump', async () => {
+    expect(renderKataGoAnalysisConfig()).toContain('reportAnalysisWinratesAs = BLACK');
+
+    let childInstance!: MockKataGoChild;
+    let spawnCount = 0;
+
+    const supervisor = new KataGoSupervisor({
+      modelPath: 'std.bin.gz',
+      humanModelPath: 'human.bin.gz',
+      queryTimeoutMs: 2_000,
+      warmupTimeoutMs: 2_000,
+      spawnProcess: () => {
+        spawnCount++;
+        childInstance = new MockKataGoChild((msg, child) => {
+          // Simulate heavy stderr flood during queries to ensure continuous drain avoids deadlock.
+          child.stderr.write('KataGo tuning log line...\n'.repeat(20));
+
+          if (msg.action === 'terminate') {
+            child.emitSplitStdout(
+              JSON.stringify({ id: msg.id, action: 'terminate', terminateId: msg.terminateId }),
+            );
+            // Emit late final noResults for the terminated query ID (must be safely ignored).
+            child.emitSplitStdout(
+              JSON.stringify({ id: msg.terminateId, noResults: true, isDuringSearch: false }),
+            );
+            return;
+          }
+
+          const id = String(msg.id);
+          const turnNumber = Array.isArray(msg.moves) ? msg.moves.length : 0;
+          if (id.startsWith('warmup_')) {
+            const hpWarm = new Array<number>(82).fill(0);
+            hpWarm[40] = 1.0;
+            child.emitSplitStdout(
+              JSON.stringify({
+                id,
+                turnNumber,
+                isDuringSearch: false,
+                rootInfo: { visits: 1, winrate: 0.5, scoreLead: 0 },
+                moveInfos: [],
+                humanPolicy: hpWarm,
+              }),
+            );
+            return;
+          }
+
+          if (id.includes('warn_test')) {
+            child.emitSplitStdout(
+              JSON.stringify({ id, turnNumber, warning: 'Rule mismatch warning' }),
+            );
+            return;
+          }
+
+          if (Array.isArray(msg.allowMoves)) {
+            const targetMove = ((msg.allowMoves[0] as { moves: string[] }).moves[0]) ?? 'D4';
+            child.emitSplitStdout(
+              JSON.stringify({
+                id,
+                turnNumber,
+                isDuringSearch: false,
+                rootInfo: { visits: 40, winrate: 0.45, scoreLead: -1.5 },
+                moveInfos: [
+                  { move: targetMove, visits: 40, winrate: 0.45, scoreLead: -1.5, order: 0 },
+                ],
+              }),
+            );
+            return;
+          }
+
+          if (msg.holdOpen) {
+            return;
+          }
+
+          // Normal analysis reply with humanPolicy included!
+          const hp = new Array<number>(82).fill(0);
+          hp[5 * 9 + 5] = 0.7; // F4
+          hp[3 * 9 + 3] = 0.3; // D6
+          child.emitSplitStdout(
+            JSON.stringify({
+              id,
+              turnNumber,
+              isDuringSearch: false,
+              rootInfo: { visits: 150, winrate: 0.55, scoreLead: 1.2 },
+              moveInfos: [
+                { move: 'E5', visits: 110, winrate: 0.58, scoreLead: 2.0, order: 0, pv: ['E5', 'D4'] },
+                { move: 'D4', visits: 35, winrate: 0.52, scoreLead: 0.5, order: 1, pv: ['D4'] },
+              ],
+              humanPolicy: hp,
+            }),
+          );
+        });
+        return childInstance;
+      },
+    });
+
+    await supervisor.start();
+    expect(supervisor.isReady()).toBe(true);
+    expect(supervisor.getDaemonGeneration()).toBe(1);
+    expect(supervisor.getRecentStderr().length).toBeGreaterThan(0);
+
+    const rules = createRulesConfig({ boardSize: 9, komi: 7.5 });
+    const parentSession = GoGameSession.create(rules);
+    const childSession = GoGameSession.replayFromPrefix(rules, []);
+    // Play C3 (unsampled in mock moveInfos!) so supervisor triggers allowMoves query!
+    const playRes = childSession.playGtp('B', 'C3');
+    expect(playRes.ok).toBe(true);
+    if (!playRes.ok) throw new Error('expected ok');
+
+    // Verify speculative ponder populates cache.
+    await supervisor.ponderPosition(parentSession, 'B', 'katago_human_sl', 'rank_15k', 150);
+    expect(supervisor.getPonderCacheSize()).toBe(1);
+
+    const turnOut = await supervisor.analyzeAndSampleTurn({
+      session: childSession,
+      parentSession,
+      playerMove: playRes.move,
+      playerMover: 'B',
+      engineMode: 'katago_human_sl',
+      humanSLProfile: 'rank_15k',
+      gameRevision: 3,
+      tacticalFacts: playRes.tacticalFacts,
+      maxVisits: 150,
+      randomFn: () => 0.1,
+    });
+
+    // Check explicit allowMoves was queried for unsampled C3!
+    expect(childInstance.received.some((m) => Array.isArray(m.allowMoves))).toBe(true);
+    expect(turnOut.playerAssessment.playedMoveVisits).toBe(40);
+    expect(turnOut.playerAssessment.scoreLoss).toBeCloseTo(3.5); // 2.0 best - (-1.5) played
+    expect(turnOut.aiSelection.samplingSource).toBe('human_sl_policy');
+    expect(['F4', 'D6']).toContain(turnOut.aiSelection.chosenMove.gtpCoord);
+
+    // Check explicit rules JSON & includePolicy: true were sent.
+    const sentQuery = childInstance.received.find((m) => Array.isArray(m.moves) && !String(m.id).startsWith('warmup_'));
+    expect(sentQuery?.includePolicy).toBe(true);
+    expect(sentQuery?.rules).toEqual({
+      ko: 'POSITIONAL',
+      scoring: 'AREA',
+      suicide: false,
+      tax: 'NONE',
+      hasButton: false,
+      friendlyPassOk: true,
+      whiteHandicapBonus: '0',
+    });
+
+    // Simulate cancelling a real in-flight query -> promise MUST reject immediately instead of hanging!
+    const internalSend = (supervisor as unknown as {
+      sendRawQuery: (p: Record<string, unknown> & { id: string }, t: number) => Promise<unknown>;
+    }).sendRawQuery.bind(supervisor);
+
+    const inflight = internalSend({ id: 'inflight_cancel_1', holdOpen: true }, 0);
+    await new Promise((r) => setImmediate(r));
+    await supervisor.terminateQuery('inflight_cancel_1');
+    await expect(inflight).rejects.toBeInstanceOf(KataGoQueryCancelledError);
+    expect(childInstance.received.some((m) => m.action === 'terminate')).toBe(true);
+
+    // Verify incompatible rule warnings fail closed.
+    await expect(internalSend({ id: 'warn_test_1' }, 0)).rejects.toBeInstanceOf(
+      IncompatibleRulesWarningError,
+    );
+
+    // Simulate unexpected daemon crash -> generation bumps on restart.
+    childInstance.emit('close', 1, 'SIGKILL');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(supervisor.isReady()).toBe(false);
+
+    await supervisor.start();
+    expect(spawnCount).toBe(2);
+    expect(supervisor.getDaemonGeneration()).toBe(2);
+    await supervisor.shutdown();
+  });
+
+  it('OfflineDemoEngineAdapter produces legal moves and offline_demo unknown quality', () => {
+    const adapter = new OfflineDemoEngineAdapter();
+    const rules = createRulesConfig({ boardSize: 9, komi: 7.5 });
+    const session = GoGameSession.create(rules);
+    const play = session.playGtp('B', 'D4');
+    expect(play.ok).toBe(true);
+    if (!play.ok) throw new Error('expected ok');
+
+    const selection = adapter.selectCandidateShortlist(session, 'W', 2);
+    expect(selection.candidates.length).toBeGreaterThanOrEqual(2);
+    expect(selection.chosenMove.gameRevision).toBe(2);
+    expect(session.validateVertex('W', selection.chosenMove.vertex)).toBeNull();
+
+    const assessment = adapter.assessMove(session, 'B', 'rank_15k', play.tacticalFacts);
+    expect(assessment.moveQuality).toBeNull();
+    expect(assessment.unknownReason).toBe('offline_demo');
+  });
+});

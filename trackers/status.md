@@ -2,8 +2,8 @@
 
 > **Update Policy:** Update this tracker at the end of every completed task or work session per [AGENTS.md](../AGENTS.md). Keep durable specs in [docs/](../docs/design-overview.md) and living trackers here in `trackers/`. Never write bare task/decision IDs without a short parenthetical disclosure.
 
-**Current Phase:** `M2 (Core engine plumbing)` — **In Progress** (`M1 (Validation & architecture spikes)` **Complete**)  
-**Active Focus:** `M2-1 (TypeScript monorepo scaffold)` **Done** (WSL Node upgraded to `v26.14.0`; `fellow-daoists`, `packages/shared`, `packages/go-core`, `apps/server`, `apps/web` building and passing `vitest` + `verify:roster`); next: **`M2-2 (Deterministic Go core & KataGo)`** (`:8445 -> 127.0.0.1:5179` preview stays live untouched).  
+**Current Phase:** `M2 (Core engine plumbing)` — **In Progress**  
+**Active Focus:** `M2-1 (TypeScript monorepo scaffold)` & `M2-2 (Deterministic Go core & KataGo)` **Done & Checked (`Sol 6.2`)** (`14/14` Vitest tests incl. `online-go/goban` differential fuzzing + `esbuild --platform=browser` verification); next: **`M2-3 (Local JSON GameRepository)`** (`:8445 -> 127.0.0.1:5179` preview stays live untouched).  
 **Last Updated:** 2026-12-06
 
 ---
@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | **M0** | **Foundation & design:** WSL repository, public GitHub remote, `.gitignore`/MIT `LICENSE`, `AGENTS.md`/`CLAUDE.md`, `README.md`, separated `docs/` and `trackers/`. | **Complete** |
 | **M1** | **Validation & architecture spikes:** `M1-1 (Go rules & assessor analysis)` (**Done**); `M1-2 (CLI harnesses & context strategy)` (**Done & Checked** — `spikes/m1-2-cli-harness/`, `Sol 6.2` findings resolved); `M1-3 (3D glass & camera-flip prototype)` (**Done**); `M1-3b (3D glass material & proportion rework)` (**Done & Signed Off**); `M1-4 (Curated Xianxia roster)` (**Done & Signed Off**); `M1-5 (Cross-model design review)` (**Done**). | **Complete** |
-| **M2** | **Core engine plumbing:** Upgrade WSL Node to **`v26.13.1`+**, monorepo scaffold (`apps/web`, `apps/server`, `packages/shared`, `packages/go-core`), `@sabaki/*` + first-class `KataGo + Human-SL` (`includePolicy: true` sampling, `gameRevision` concurrency), atomic `ext4` `GameRepository` + `.sgf` export, isolation-probed CLI AI orchestrator (`Max-Context-First`), and resumable HTTP/SSE API. | **In Progress** (`M2-1 (TypeScript monorepo scaffold)` **Done**) |
+| **M2** | **Core engine plumbing:** Upgrade WSL Node to **`v26.13.1`+**, monorepo scaffold (`apps/web`, `apps/server`, `packages/shared`, `packages/go-core`), `@sabaki/*` + first-class `KataGo + Human-SL` (`includePolicy: true` sampling, `gameRevision` concurrency), atomic `ext4` `GameRepository` + `.sgf` export, isolation-probed CLI AI orchestrator (`Max-Context-First`), and resumable HTTP/SSE API. | **In Progress** (`M2-1 (TypeScript monorepo scaffold)` & `M2-2 (Deterministic Go core & KataGo)` **Done**) |
 | **M3** | **3D glass board & responsive shell:** Chamfered crystal bezel + clearcoat dark insert + realistic crystal stones across `9×9`/`13×13`/`19×19`, selectable backdrops, opponent presence, 3D angle switcher + 1-tap upright Top-Down flip + zoom/loupe/nudge + **Ask vs Place** + 2D Clarity fallback across PC/iPad/iPhone Max. | Planned |
 | **M4** | **Flow 2 (Tutor) & Flow 3 (Duel):** Guided Cultivation interactive tutor (9×9 gentle start, visual liberty/error highlights, prevention tips, `Ask` anytime, takebacks, handicap/reverse komi) + Daoist Duel free play (turn-quality-aware banter, postgame bookmarking, curated roster + procedural generator + Classic & Spoiler toggles). | Planned |
 | **M5** | **Flow 1 (Interactive Codex) & polish:** Visual interactive Go rules (`9×9` 1-liberty capture opener), tactics, and concepts across `9×9`/`13×13`/`19×19` (single shared WebGL canvas `drei View` or SVG mini-boards) with lossless return to live game + Classic/Minimalist UI polish. | Planned |
@@ -64,6 +64,12 @@
 | **KataGo `Human-SL` mis-sampling, pipe deadlock, or sign flips** | Dan-level crushes, hung turns, or wrong grades | Explicitly sample `humanPolicy` (`includePolicy: true`), send full move prefix + `RulesConfig`, lock `reportAnalysisWinratesAs = BLACK`, correlate `{daemonGeneration, queryId, turnNumber}`, drain streams, handle `terminate` ack + late `noResults`. |
 | **3D glass reads as matte/teal plastic or throttles iPad/iPhone Safari** | Poor aesthetics or frame drops | Execute `M1-3b (3D glass material & proportion rework)` per Astra 6.2 blueprint (chamfered clear bezel, composite clearcoat insert, `r=0.43` stones, charcoal table, DPR `1.25->1.0`, `p95 <= 33 ms` real-device test + 2D Clarity). |
 | **Accidental commit of personal logs or novel spoilers** | Privacy leak or reading spoilers | `.gitignore` blocks `data/`, `*.sqlite*`, `*.sgf`, `.env*`; strict `Spoiler Mode = OFF` default (`D8 (Spoiler Mode toggle)`). |
+
+## 2026-12-07 — `M2-2 (Deterministic Go core & KataGo)` Complete & Checked (`Sol 6.2`)
+
+- Implemented `@dao-of-go/go-core` (`coords.ts`, `rules.ts`, `game.ts`, `scoring.ts`, `sgf.ts`, `engine/assessment.ts`, `engine/human-sl-sampler.ts`, `engine/offline-demo.ts`, `engine/katago-supervisor.ts`).
+- **`Sol 6.2` Implementation Check Findings & Fixes:**
+  - *Accepted & Fixed:* Moved `@sabaki/sgf` out of root exports to `@dao-of-go/go-core/sgf` so root `@dao-of-go/go-core` bundles cleanly for browser (`esbuild --platform=browser`); rejected pending queries cleanly with `KataGoQueryCancelledError` on `terminateQuery`, `noResults`, and `shutdown`; serialized `stdin` writes with close/error cleanup and bounded per-line stdout checks; reaped process groups on crash/restart (`activeKataGoPids` exit reaper); defensively cloned `getBoard()`/`getMoves()`; enforced comparable-visit & measured-move gates in `buildTurnAssessment`; verified `turnNumber`, config fingerprint in ponder key, `ignorePreRootHistory: false`, Human-SL warmup `humanPolicy` check, and fail-closed `HumanSLPolicyUnavailableError`; reset pass streak on `disputeScoring()` and guarded post-scoring AI sampling; enforced half-integer `komi`, strict GTP syntax, finite ownership checks, revision-checked `confirmAndScoreDeadProposal`, and root-move/bonus preservation in `sgf.ts`. (Live KataGo dual-model GPU run remains to be verified once binary/weights are installed.)
 
 ## 2026-12-06 — `M1-2 (CLI harnesses & context strategy)` Complete (`M1 (Validation & architecture spikes)` Closed)
 
