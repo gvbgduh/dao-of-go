@@ -1,6 +1,37 @@
 # Roster drift and reconciliation
 
-Living comparison log for `M1-4 (Curated Xianxia roster)`. The final runtime roster and durable specification are **not yet converged**. Drafts remain separately reviewable in [Neon](../fellow-daoists/drafts/neon/README.md) and [Astra](../fellow-daoists/drafts/astra/README.md).
+Comparison and convergence record for `M1-4 (Curated Xianxia roster)`. The parallel Neon and Astra drafts are **now converged** into runtime package artifacts in [fellow-daoists/README.md](../fellow-daoists/README.md) (`types.ts`, `index.ts`, `roster.v1.json`) and durable product documentation in [docs/fellow-daoists-roster.md](../docs/fellow-daoists-roster.md). Historical draft directories and `scripts/verify-astra-roster.cjs` are retired following verification via `scripts/verify-fellow-daoists.cjs`.
+
+## 2026-12-06 — Convergence Resolution (`M1-4 (Curated Xianxia roster)` Complete)
+
+Both parallel drafts (`neon` and `astra`) were compared item-by-item against the user's seven preserved decisions. Every material difference was explicitly adjudicated below:
+
+### Accepted / Rejected Decisions Across Both Drafts
+
+| Topic | Neon Draft | Astra Draft | Converged Resolution & Rationale |
+| --- | --- | --- | --- |
+| **Rank scale & Flow 2 presets** | 15-rank subset; Flow 2 presets (`10k`, `18k`, `12k`, `8k`); no override-on-switch helper | Full 29 `HUMAN_SL_PROFILES` (`20k`..`9d`); `resolveHumanSLProfile(persona, override?)`; adopted Neon's Flow 2 presets | **Accepted Astra's 29-rank scale + Neon's Flow 2 presets; added `resolvePersonaRankOnSwitch`.** Switching persona preserves an explicit player setup override until cleared (`null` restores preset). |
+| **Dialogue generation vs. static lines** | Mixed concrete examples (`self-atari`, `ladder`) inside `turnReactions` prose | `dialogueMode: 'llm_generated'`, `examplesAreNonBinding: true`, separate directives (`turnReactions`) and `styleExamples`, ungrounded claims removed | **Accepted Astra's architecture; upgraded boilerplate.** Adopted `llm_generated`, strict grounding, and separate `styleExamples`. Replaced Astra's identical boilerplate `turnReactions` strings across all 20 personas with role- and persona-tailored behavioural directives (mentors pair humour with repair/next step; opponents banter without unsolicited coaching). |
+| **Quality vs. capture/ko reactions** | `resolveTurnReactionKey` returned `'hugeCaptureOrKo'` instead of `moveQuality` on `capturedCount >= 4` or `isKoFight` | `resolveReactionContext` returns `{ quality, event }` independently | **Accepted Astra (`resolveReactionContext`).** Rejected Neon's replacement because a large capture or ko fight can still be a blunder or `null` (unknown verdict). |
+| **Spoiler gating & history replay** | Initially gated by `spoilerAllowlist` + `spoilerGated === false` bypass (later updated in `3c2d19e`) | Single `SpoilerSettings = { spoilersEnabled: false }`, fail-closed `spoilerGated: true`, `status: 'metadata_only'`, content-only `seriesId`/`bookIds` | **Accepted Astra + added `filterEligibleHistory`.** One toggle (`spoilersEnabled`), default OFF, zero reading-log/completion/per-series locks. `filterEligibleHistory` removes `containsReminiscenceLore` records whenever OFF or Classic theme is active. |
+| **Prompt isolation & Classic mode** | Suggested swapping name/bio in docs; no typed field whitelist | Explicit field-whitelisted `buildNarrationPersona(persona, theme)` stripping `inspirationSource` and `reminiscencePack` | **Accepted Astra + fixed Classic bios.** Preserved explicit whitelist projection (zero object spread) and replaced Astra's repetitive `"A aggressive fight..."` Classic bio template with individualized, grammatically clean Go club bios across all 20 personas. |
+| **Original vs. inspired provenance** | `opp-scheming-sect-master` marked `original` while carrying a `jade-dynasty` pack | Strict discriminated `InspirationSource`: `original` enforces `seriesId: null` and `reminiscencePack: null`; `inspired-by` requires matching `seriesId` | **Accepted Astra (`assertRoster` enforcement).** Kept `opp-scheming-sect-master` as pure `original` (`seriesId: null`, `reminiscencePack: null`). |
+| **Persona breadth & core/reserve split** | 4 mentors + 12 opponents (including `opp-apothecary-scholar`, no *Beyond the Timescape* Captain/Heir, no Big Senior Sister) | 4 mentors + 12 core opponents + 4 reserves + `expansionRequests` (`who-let-him-cultivate-immortal-ensemble`) | **Accepted Astra's 4 + 12 + 4 structure with Neon's refined naming & playstyle balance.** Absorbed `opp-apothecary-scholar` into `mentor-eccentric-alchemy-grandmaster` (`a-will-eternal`), kept `mentor-chaotic-sword-senior` `original` (`aggressive_fight`), retained `opp-audacious-captain` (`rank_2d`, `trickster`), `opp-unhurried-heir` (`rank_7d`, `balanced`), and `opp-big-senior-sister` (`rank_9d`, `balanced`, Yun Zhi provenance outside default prompts) as Core, and tuned Core playstyle spread (`3 territory`, `3 aggressive_fight`, `3 balanced`, `2 moyo`, `1 trickster`). |
+| **Runtime packaging & portability** | Standalone `types.ts` + `roster.v1.json` | Standalone `types.ts` + `roster.v1.json` + `scripts/verify-astra-roster.cjs` | **Added `fellow-daoists/index.ts`.** Exports `parseRosterCatalog`, `getDefaultMentor`, `getCoreOpponents`, `getReserveOpponents`, `listPersonasByRole`, and `getPersonaById` with zero `node:fs` dependency for browser + Node portability. |
+
+### Converged Runtime Roster Summary
+
+- **Flow 2 Mentors (`4` Core):** `mentor-seventh-peak-master` (Default, `rank_10k`, `balanced`), `mentor-gentle-academy-elder` (`rank_18k`, `territory`), `mentor-eccentric-alchemy-grandmaster` (`rank_12k`, `trickster`), `mentor-chaotic-sword-senior` (`rank_8k`, `aggressive_fight`).
+- **Flow 3 Core Opponents (`12` Core):** `opp-outer-sect-junior` (`rank_20k`, `balanced`), `opp-valley-farmer-daoist` (`rank_18k`, `territory`), `opp-melodramatic-young-master` (`rank_16k`, `aggressive_fight`), `opp-spirit-stone-senior` (`rank_10k`, `territory`), `opp-teahouse-storyteller` (`rank_8k`, `moyo`), `opp-scheming-sect-master` (`rank_1k`, `territory`), `opp-apologetic-training-fanatic` (`rank_1d`, `aggressive_fight`), `opp-audacious-captain` (`rank_2d`, `trickster`), `opp-nine-serenities-monster` (`rank_5d`, `moyo`), `opp-unhurried-heir` (`rank_7d`, `balanced`), `opp-big-senior-sister` (`rank_9d`, `balanced`), `opp-benefit-calculator` (`rank_9d`, `aggressive_fight`).
+- **Flow 3 Reserves (`4` Reserve):** `opp-steady-senior` (`rank_5k`, `territory`), `opp-mist-loom-musician` (`rank_3k`, `moyo`), `opp-smiling-advisor` (`rank_2d`, `trickster`), `opp-self-appointed-immortal-tutor` (`rank_3d`, `trickster`).
+- **Tracked Future Expansion (`1` `source_review_required`):** `who-let-him-cultivate-immortal-ensemble`.
+
+### Convergence Verification & Cleanup
+
+- Verified `fellow-daoists/types.ts` and `fellow-daoists/index.ts` under `tsc --strict --erasableSyntaxOnly`, checked `fellow-daoists/roster.v1.json` with `satisfies CuratedRosterCatalog`, and ran `scripts/verify-fellow-daoists.cjs` (structural invariants, all 29 rank overrides + persona-switch override retention/reset, quality/capture coexistence, Classic isolation, single-toggle spoiler gate + `filterEligibleHistory`, pure catalog helpers, and malformed-data regressions).
+- Retired `fellow-daoists/drafts/` and superseded `scripts/verify-astra-roster.cjs` after converged verification passed.
+
+---
 
 ## 2026-12-06 — User correction: one spoiler lock
 
@@ -60,22 +91,19 @@ Both draft helpers and metadata guidance now follow this policy. Checks verify O
 - This validates draft shape and helper behaviour. It does not validate actual engine strength, implement an LLM dialogue service, certify semantic spoiler detection, or constitute Gemini convergence.
 - Independent Sol review found a safe-projection object spread that could forward unexpected keys, and completion IDs that were not bound to the acknowledged book set. Accepted both findings: explicit field/key projection now excludes unexpected properties; completion acknowledgements match series and exact edition-specific books as well as an immutable scope ID. Added regressions for extra-field injection, scope expansion, cross-series scope collision and nonboolean spoiler settings. Clarified that presets need not be globally unique. No changes were requested to Neon files during this parallel review.
 
-## Next convergence pass
+## Remaining Downstream Work (`M4-3 (Curated roster & cultivator generator)` & `M4-4 (Atmosphere & spoiler toggles)`)
 
-1. Have Neon compare both drafts and this log; accept/reject each material difference explicitly.
-2. Complete the requested immortal-ensemble inventory under spoiler-safe source review; do not invent names, power ranks, or late-book facts.
-3. Choose core/reserve promotions, one final set of IDs, and rank presets; retain explicit override behaviour.
-4. Integrate generation directives and eligible-history handling, then calibrate engine styles and board-size difficulty.
-5. Promote agreed runtime artifacts to `fellow-daoists/`, factor durable prose into `docs/`, and only then retire parallel drafts.
+1. Complete the tracked `who-let-him-cultivate-immortal-ensemble` inventory (`status: source_review_required`) under spoiler-safe source review; do not invent canon names, ranks, or late-book facts.
+2. Wire `buildNarrationPersona`, `resolvePersonaRankOnSwitch`, `resolveReactionContext`, `selectReminiscenceDirective`, and `filterEligibleHistory` into the live AI orchestrator (`M2-4 (Pluggable CLI-first AI orchestrator)` / `M4-3 (Curated roster & cultivator generator)` / `M4-4 (Atmosphere & spoiler toggles)`) alongside runtime lore-claim leakage checks.
+3. Calibrate `playstyleBias` candidate sampling and board-size difficulty across `9×9`, `13×13`, and `19×19` during `M2 (Core engine plumbing)`.
 
-## Repeatable helper verification
+## Repeatable Verification
 
 From the repo root, using the spike's already-installed compiler (no installation or dependency change):
 
 ```sh
 check_dir=$(mktemp -d)
-node spikes/m1-3-3d-glass/node_modules/typescript/bin/tsc --strict --erasableSyntaxOnly --target ES2022 --module commonjs --outDir "$check_dir" fellow-daoists/drafts/astra/types.ts
-node scripts/verify-astra-roster.cjs "$check_dir/types.js" fellow-daoists/drafts/astra/roster.v1.json
+node spikes/m1-3-3d-glass/node_modules/typescript/bin/tsc --strict --erasableSyntaxOnly --target ES2022 --module commonjs --outDir "$check_dir" fellow-daoists/types.ts fellow-daoists/index.ts
+node scripts/verify-fellow-daoists.cjs "$check_dir/types.js" "$check_dir/index.js" fellow-daoists/roster.v1.json
+rm -rf "$check_dir"
 ```
-
-The helper output is temporary and is not committed. The three-file draft convention remains intact; the repeatable regression check lives under `scripts/`.

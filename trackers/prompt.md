@@ -16,15 +16,15 @@
 4. **Full Multi-Model Review (`M1-5 (Cross-model design review)` — Complete):**
    - Synthesized isolated critiques from **Carbon**, **Opus 5.5**, **Sonnet 5.5** (`/swarm`), plus **Sol 6.2** (`gpt-6.2-sol`) & **Astra 6.2** (`gpt-6.2-astra`) via authenticated WSL `codex exec`.
    - All `Sol 6.2` engineering hardenings (`gameRevision` CAS, `includePolicy: true` sampling, CLI isolation probe, `selectedCandidateId`-only contract, pointer-capture fixes) and `Astra 6.2` visual/UX fixes (`Ask` vs `Place`, Flow 1 `9×9` capture opener, chamfered crystal bezel blueprint) are integrated into [docs/design-overview.md](../docs/design-overview.md), [trackers/status.md](./status.md), and [trackers/tasks.md](./tasks.md).
-
-### Active Parallel Work
-- **`M1-4 (Curated Xianxia roster)` — In Progress:** Both `fellow-daoists/drafts/neon/` and `fellow-daoists/drafts/astra/` are staged and validated (`scripts/verify-astra-roster.cjs`); see [roster reconciliation](./roster-reconciliation.md) for convergence & immortal-ensemble review before factoring final docs into `docs/`.
+5. **Curated Roster Convergence (`M1-4 (Curated Xianxia roster)` — Complete):**
+   - Converged parallel Neon & Astra drafts into [fellow-daoists/](../fellow-daoists/README.md) (`types.ts`, `index.ts`, `roster.v1.json` — 4 Flow 2 mentors, 12 Flow 3 core opponents, 4 reserves, 1 `source_review_required` expansion request) and factored durable specs into [docs/fellow-daoists-roster.md](../docs/fellow-daoists-roster.md).
+   - Locked single default-OFF `D8 (Spoiler Mode toggle)` (`spoilersEnabled` + `filterEligibleHistory`), overridable 29-rank presets (`resolvePersonaRankOnSwitch`), LLM-generated non-binding example contracts, independent quality/event handling, and Classic-mode isolation, verified via `tsc` + `scripts/verify-fellow-daoists.cjs` (parallel drafts retired; reconciliation recorded in [trackers/roster-reconciliation.md](./roster-reconciliation.md)).
 
 ---
 
 ## Best Next Steps (Start of Next Session)
 
-Open your next session with `/home/gvbgduh/dao-of-go` set as the active workspace, confirm whether parallel `M1-4 (Curated Xianxia roster)` drafts are ready to converge, and run:
+Open your next session with `/home/gvbgduh/dao-of-go` set as the active workspace and run:
 
 1. **`M1-3b (3D glass material & proportion rework)` *(Great First Coding Task — Give Astra 6.2 a Shot + Neon)*:**
    - Implement **Astra 6.2**'s concrete blueprint inside `spikes/m1-3-3d-glass/`:
@@ -51,10 +51,10 @@ Open your next session with `/home/gvbgduh/dao-of-go` set as the active workspac
 - **Docs vs. Trackers & Sync:** Durable specs in `docs/`, living trackers in `trackers/`, `AGENTS.md === CLAUDE.md` (`cmp -s`), `.gitignore`d `data/` on WSL `ext4`.
 - **Tailscale Safety:** Never touch `:8443`, `:8444`, `:8787`, or `:9119`; reserve `:8445` for `dao-of-go` in `M6 (Tailscale & OSS launch)`.
 
-## Latest roster handoff (`M1-4 (Curated Xianxia roster)`)
+## Roster Convergence & Downstream Handoff (`M1-4 (Curated Xianxia roster)` Complete)
 
-Both parallel roster drafts are staged. Read [the reconciliation log](./roster-reconciliation.md), compare `fellow-daoists/drafts/neon/` with `fellow-daoists/drafts/astra/`, resolve core/reserve and schema choices, and source-review the requested immortal ensemble. User confirmed Big Senior Sister Yun Zhi. Do not implement canned speech: examples are non-binding guidance for generated dialogue. Keep explicit rank overrides independent of role choice.
-
-## Spoiler policy correction — single default-off toggle (`D8 (Spoiler Mode toggle)`)
-
-`spoilersEnabled` is the single player permission in Settings (**OFF by default**, **ON directly enables reminiscence guidance**—no reading logs, completion records, or per-series allowlists). Both parallel drafts, shared docs, and gating checks reflect this.
+Converged runtime artifacts live in [fellow-daoists/README.md](../fellow-daoists/README.md) (`types.ts`, `index.ts`, `roster.v1.json`) and durable specs live in [docs/fellow-daoists-roster.md](../docs/fellow-daoists-roster.md) (4 mentors, 12 core opponents, 4 reserves; parallel drafts retired). When wiring `M4-3 (Curated roster & cultivator generator)` and `M4-4 (Atmosphere & spoiler toggles)`:
+- Treat `examplesAreNonBinding: true` examples as cadence demos for fresh LLM generation, not canned speech.
+- Retain explicit `Human-SL` rank overrides across persona switches via `resolvePersonaRankOnSwitch`.
+- Enforce the single default-OFF `D8 (Spoiler Mode toggle)` (`spoilersEnabled`) via `selectReminiscenceDirective` and `filterEligibleHistory`, plus runtime lore-claim leakage checks.
+- Source-review `who-let-him-cultivate-immortal-ensemble` (`status: source_review_required`) before adding further immortal ensemble personas.

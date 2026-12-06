@@ -38,11 +38,12 @@ Learning Go takes serious time and mental investment. **Dao of Go** turns every 
 | [docs/game-overview.md](docs/game-overview.md) | Go sizes (`9×9`/`13×13`/`19×19`), 3 flows walkthrough, turn loop, curated Xianxia roster & generator, themes |
 | [docs/design-overview.md](docs/design-overview.md) | System architecture: R3F/Three.js glass stack, Node.js `v26.13.1+` TS backend, `KataGo + Human-SL`, Max-Context-First CLI AI, persistence, Tailscale |
 | [docs/m1-1-go-stack-analysis.md](docs/m1-1-go-stack-analysis.md) | `M1-1 (Go rules & assessor analysis)` — locked rules core, `KataGo + Human-SL` first-class design, Node vs. Deno, & `M1-5 (Cross-model design review)` log |
+| [docs/fellow-daoists-roster.md](docs/fellow-daoists-roster.md) | `M1-4 (Curated Xianxia roster)` — converged spec for 4 Flow 2 mentors, 12 core + 4 reserve Flow 3 opponents, Classic counterparts, overridable ranks & `D8 (Spoiler Mode toggle)` rules |
 
-### Character Roster Staging (`fellow-daoists/`)
-| Document | Purpose |
+### Curated Character Roster Runtime (`fellow-daoists/`)
+| Artifact | Purpose |
 | --- | --- |
-| [fellow-daoists/README.md](fellow-daoists/README.md) | `M1-4 (Curated Xianxia roster)` staging workspace for Flow 2 mentors & Flow 3 opponents (`drafts/neon/` staged; `drafts/astra/` parallel draft → converged roster code/JSON & factored `docs/`) |
+| [fellow-daoists/README.md](fellow-daoists/README.md) | Converged `M1-4 (Curated Xianxia roster)` runtime package (`types.ts`, `index.ts`, `roster.v1.json`), rank/reaction/spoiler helpers & verification command |
 
 ### Project Trackers & Handoff (`trackers/`)
 | Document | Purpose |

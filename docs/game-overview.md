@@ -81,9 +81,9 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
 - **Spoiler Mode OFF (Default):** All curated novel-inspired characters and prompts capture **surface tone, comedy, and early/timeless archetype only**—zero plot spoilers, secret identities, or late-book events.
 - **Spoiler Mode ON (Opt-In Reminiscence):** You can turn **Spoiler / Reminiscence Mode ON** directly in Settings, with no reading-log, completion, or per-series access requirement to let matching personas weave affectionate deep-lore jokes, shared memories, and late-story callbacks into your post-read Go duels.
 
-### Curated Xianxia Roster (Seed List — To Expand & Refine in `M1-4 (Curated Xianxia roster)`)
+### Curated Xianxia Roster (`M1-4 (Curated Xianxia roster)` — Converged Spec)
 
-> **Drafting Workspace (`M1-4 (Curated Xianxia roster)`):** Parallel roster drafts (character prose specs, `erasableSyntaxOnly` TypeScript schema, and JSON seeds) are staged in [fellow-daoists/README.md](../fellow-daoists/README.md) (both `drafts/neon/` and `drafts/astra/` staged; [reconciliation log](../trackers/roster-reconciliation.md) tracks differences). After convergence review, final runtime artifacts remain in `fellow-daoists/` and the durable roster specification will be factored back into `docs/`.
+> **Canonical Spec & Runtime Package:** See [docs/fellow-daoists-roster.md](./fellow-daoists-roster.md) for the complete durable roster specification (**4 Flow 2 mentors**, **12 Flow 3 core opponents**, and **4 staged reserves** across `rank_20k`–`rank_9d`, with individualized Classic counterparts and single-toggle `D8 (Spoiler Mode toggle)` guarantees) and [fellow-daoists/README.md](../fellow-daoists/README.md) for the converged TypeScript schema, helpers, and `roster.v1.json` catalog.
 
 | Archetype / Character Seed | Vibe & Comedy Style | Go Personality |
 | --- | --- | --- |

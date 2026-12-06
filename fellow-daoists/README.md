@@ -1,63 +1,60 @@
-# Fellow Daoists — Curated Character Roster Workspace
+# Fellow Daoists — Curated Character Roster Runtime Package
 
-> **Workspace Role:** Staging and convergence workspace for `M1-4 (Curated Xianxia roster)` covering Flow 2 (*Guided Cultivation*) mentors and Flow 3 (*Daoist Duel*) opponents—alongside their Classic/Minimalist Go counterparts.
-> Keeping mixed prose specs, TypeScript schemas, and JSON seeds here at the repo root keeps `docs/` clean of runnable code and draft data while parallel drafts are authored and compared.
+> **Package Role:** Converged `M1-4 (Curated Xianxia roster)` runtime schema, pure helpers, and JSON catalog for Flow 2 (*Guided Cultivation*) mentors and Flow 3 (*Daoist Duel*) opponents—paired with Classic/Minimalist Go counterparts.
+> Durable, code-free prose specifications live in [docs/fellow-daoists-roster.md](../docs/fellow-daoists-roster.md), and the Neon/Astra comparison history is preserved in [trackers/roster-reconciliation.md](../trackers/roster-reconciliation.md).
 
 ---
 
-## 1. Directory Pattern & Parallel Draft Convention
-
-Parallel roster proposals live under `drafts/<author>/` using an identical 3-file layout so drafts can be reviewed side-by-side cleanly:
+## 1. Layout & Exports
 
 ```text
 fellow-daoists/
-├── README.md                  # This convention, non-negotiable rules & convergence plan
-└── drafts/
-    ├── neon/                  # Draft 1 — Neon (staged)
-    │   ├── README.md          # Human-readable persona profiles & integration notes
-    │   ├── types.ts           # erasableSyntaxOnly TypeScript schema & runtime helpers
-    │   └── roster.v1.json     # Structured mentor + opponent roster seed
-    └── astra/                 # Draft 2 — Astra (staged; same 3-file pattern)
-        ├── README.md          # Human-readable persona profiles & notes
-        ├── types.ts           # erasableSyntaxOnly TypeScript schema & helpers
-        └── roster.v1.json     # Structured mentor + opponent roster seed
+├── README.md        # Package contracts, helper overview & verification instructions
+├── types.ts         # erasableSyntaxOnly schema, prompt projections, rank/reaction/spoiler helpers
+├── index.ts         # Pure catalog query helpers (portable across web & server, zero node:fs deps)
+└── roster.v1.json   # Converged catalog: 4 mentors + 12 core opponents + 4 reserves + 1 expansion request
 ```
 
-When dropping Draft 2 into `drafts/astra/`, match the exact 3-file layout (`README.md`, `types.ts`, `roster.v1.json`) and validate `roster.v1.json` against `types.ts` (and `TurnAssessment` v1 / `SpoilerSettings` contracts).
+---
+
+## 2. Core Contracts & Pure Helpers
+
+1. **Overridable Preset Ranks (`resolveHumanSLProfile`, `resolvePersonaRankOnSwitch`):**
+   - Every persona—including Flow 2 mentors—carries a role preset (`humanSLProfile` across all 29 `KataGo + Human-SL` profiles from `rank_20k` through `rank_9d`).
+   - Players may freely override rank at game setup. `resolvePersonaRankOnSwitch(nextPersona, explicitOverride)` preserves an active explicit override across persona switches; `null`/`undefined` restores `nextPersona.humanSLProfile`.
+2. **LLM-Generated Dialogue & Non-Binding Examples (`buildNarrationPersona`):**
+   - `dialogueMode: 'llm_generated'` and `examplesAreNonBinding: true` across all personas.
+   - `turnReactions` are role- and persona-tailored behavioural directives; `styleExamples`, `signatureVerbalTics`, `sampleOpenerLine`, and `sampleBlunderRoast` demonstrate voice cadence rather than serving as canned output lines.
+   - `buildNarrationPersona(persona, theme)` performs explicit field-whitelisted projection:
+     - **Xianxia (`theme: 'xianxia'`):** Omits `inspirationSource`, `reminiscencePack`, and unexpected extra keys so canonical sources never bleed into default prompts.
+     - **Classic (`theme: 'classic'`):** Projects `classicCounterpartName`, individualized `classicCounterpartBio`, `role`, and plain-Go generation rules—zero Xianxia examples, verbal tics, or reminiscence packs.
+3. **Independent Move Quality & Tactical Events (`resolveReactionContext`):**
+   - Keeps engine-verified `MoveQuality | null` (`brilliant | good | inaccuracy | mistake | blunder | null`) completely separate from `event: 'hugeCaptureOrKo' | null` (triggered on `isKoFight` or `capturedCount >= largeCaptureThreshold`, default `4`).
+   - A massive capture or ko battle never masks a `blunder` or fabricates a verdict when engine quality is `null`.
+4. **Single Default-OFF Spoiler Toggle (`D8 (Spoiler Mode toggle)`, `selectReminiscenceDirective`, `filterEligibleHistory`):**
+   - Controlled solely by `{ spoilersEnabled: boolean }` (`DEFAULT_SPOILER_SETTINGS = { spoilersEnabled: false }`).
+   - Zero reading-log checks, completion acknowledgements, or per-series access locks (`seriesId` and `bookIds` remain editorial content tags only; current packs are `status: 'metadata_only'`).
+   - `filterEligibleHistory(entries, settings, theme)` excludes `containsReminiscenceLore` turns whenever Spoiler Mode is OFF or Classic theme is selected so toggled-off lore never lingers in replay or subsequent prompts.
+5. **Portable Query & Validation Helpers ([index.ts](./index.ts), [types.ts](./types.ts)):**
+   - `parseRosterCatalog(raw)` runs `assertRoster(raw)` (strict key/count/rank/source/pack validation) and returns typed `CuratedRosterCatalog`.
+   - `getDefaultMentor(catalog)`, `getCoreOpponents(catalog)`, `getReserveOpponents(catalog)`, `listPersonasByRole(catalog, role)`, and `getPersonaById(catalog, id)`.
 
 ---
 
-## 2. Non-Negotiable Draft Rules (For All Contributors & Drafts)
+## 3. Repeatable Verification
 
-1. **Strict `defaultSafe` vs. `reminiscencePack` Separation (`D8 (Spoiler Mode toggle)`):**
-   - `Settings → Spoiler Mode` defaults to **OFF** across the entire platform.
-   - `defaultSafe` content MUST remain **100% spoiler-free** for *Beyond the Timescape* (including Master Seventh) and **every** other novel/series. Draw strictly on surface tone, dry humor, early archetypes, and timeless cultivation tropes—zero plot twists, late-book arcs, or secret identities.
-   - Deep-lore callbacks belong exclusively inside `reminiscencePack`, tagged by `seriesId`, and authored as non-spoiling prompt-directive gating metadata (never spoiling unread books in repository docs or defaults).
-2. **Required Fields Per Persona:**
-   - Identity & metadata: `id`, `role` (`flow2_mentor` | `flow3_opponent`), optional `isDefault`, `name`, `title`, `inspirationSource` (`original` vs. `inspired-by` + `seriesId` + `archetypeNote`), `classicCounterpartName`, `classicCounterpartBio`.
-   - Engine calibration (`KataGo + Human-SL`): `humanSLProfile` (`rank_20k` .. `rank_9d`), `playstyleBias` (`territory` | `moyo` | `aggressive_fight` | `trickster` | `balanced`), `recommendedBackdrop` (valid backdrop ID).
-   - `defaultSafe` block: `bio`, `speechStyle`, `signatureVerbalTics` (at least 2–3 examples), all 6 `turnReactions` hooks, `sampleOpenerLine`, and `sampleBlunderRoast`.
-   - `reminiscencePack`: `null` or `{ seriesId, spoilerGated, promptDirective, callbackThemes }` strictly gated behind `spoilersEnabled === true` (one user toggle; series/book tags are not access gates).
-3. **`TurnAssessment` v1 Alignment:**
-   - Every persona MUST implement all 6 `TurnReactionKey` hooks aligning with `docs/m1-1-go-stack-analysis.md`: `brilliant`, `good`, `inaccuracy`, `mistake`, `blunder`, and `hugeCaptureOrKo` (for multi-stone captures and ko battles).
-4. **TypeScript Policy (`D7 (Backend runtime: Node vs Deno)`):**
-   - All `.ts` files MUST remain `erasableSyntaxOnly`-compatible (strict TypeScript; **no TS `enum`s**—use `as const` arrays + derived union types).
-5. **Public Repository Hygiene ([AGENTS.md](../AGENTS.md)):**
-   - This is a public repository (`gvbgduh/dao-of-go`). Never include personal play logs, local secrets, or private profile references in any draft file.
+From the repository root using the already-installed TypeScript compiler in `spikes/m1-3-3d-glass/`:
+
+```sh
+check_dir=$(mktemp -d)
+node spikes/m1-3-3d-glass/node_modules/typescript/bin/tsc --strict --erasableSyntaxOnly --target ES2022 --module commonjs --outDir "$check_dir" fellow-daoists/types.ts fellow-daoists/index.ts
+node scripts/verify-fellow-daoists.cjs "$check_dir/types.js" "$check_dir/index.js" fellow-daoists/roster.v1.json
+rm -rf "$check_dir"
+```
 
 ---
 
-## 3. Convergence & Factoring Plan
+## 4. Scope Boundaries (`M1-4 (Curated Xianxia roster)`)
 
-Once both `fellow-daoists/drafts/neon/` and `fellow-daoists/drafts/astra/` are ready for `M1-4 (Curated Xianxia roster)` convergence review:
-
-1. **Compare & Converge:** Evaluate both drafts across voice/humor quality, `Human-SL` rank spread, `playstyleBias` coverage, Classic counterpart clarity, and schema ergonomics (`M1-5 (Cross-model design review)` / `Opus 5.5` check where helpful).
-2. **Promote Runtime Artifacts to `fellow-daoists/` Root:** Place the final converged code and JSON directly under `fellow-daoists/` (`types.ts`, `roster.v1.json`, `index.ts`) ready for import by `packages/shared` and `M4-3 (Curated roster & cultivator generator)`.
-3. **Factor Durable Docs Out to `docs/`:** Extract the durable, code-free human-readable roster specification into `docs/` (linking cleanly from [docs/game-overview.md](../docs/game-overview.md)).
-4. **Clean Up Staging:** Remove `fellow-daoists/drafts/` once converged files and factored docs are verified and committed.
-
-## 4. Parallel drafts and reconciliation
-
-Both [Neon](drafts/neon/README.md) and [Astra](drafts/astra/README.md) drafts are staged. Track user feedback, merge candidates, schema drift, and unresolved source work in [the roster reconciliation log](../trackers/roster-reconciliation.md). This is a comparison stage, not a final roster promotion.
-
-User clarification: each role has an overridable rank preset; dialogue is LLM-generated, with examples used only to communicate style. Astra separates reaction directives from illustrative lines and preserves quality alongside capture/ko events. Additional novel-inspired candidates and the requested immortal-ensemble inventory are tracked in the drafts and reconciliation log.
+- **Design & Data Package Only:** Runtime LLM dialogue orchestration, live board-assessment wiring, and prompt leakage checks remain tracked for `M4-3 (Curated roster & cultivator generator)` and `M4-4 (Atmosphere & spoiler toggles)`.
+- **Tracked Expansion (`source_review_required`):** Additional immortal ensemble members from *Who Let Him Cultivate* are recorded in `expansionRequests` (`who-let-him-cultivate-immortal-ensemble`) pending spoiler-safe source review.
