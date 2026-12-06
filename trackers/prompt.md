@@ -26,14 +26,17 @@
 
 Open your next session with `/home/gvbgduh/dao-of-go` set as the active workspace and run:
 
-1. **`M1-3b (3D glass material & proportion rework)` *(Great First Coding Task — Give Astra 6.2 a Shot + Neon)*:**
-   - Implement **Astra 6.2**'s concrete blueprint inside `spikes/m1-3-3d-glass/`:
-     - Replace overlapping rim/slab boxes with a **single indexed hollow square ring** (`10.25` outer, `9.55` field, `0.50` thick, `0.10` top / `0.06` bottom **45° chamfers** + inner lip bevel): clear refractive glass on High (`transmission=0.96, ior=1.5, roughness=0.055`, pale ice tint `#d8f0ef`, zero teal paint/emission) and env-reflection shader on mobile.
-     - Single `#080b10` clearcoat playing insert with silver grid, `hoshi`, and Xianxia corner filigree composited beneath the clearcoat.
-     - Ground the board on an opaque `#10141b` charcoal table with contact shadow.
-     - Shrink stones to **`r=0.43 × cellStep, h=0.30 × cellStep`** with flattened foot, neutral studio lighting, and crystal edge sheen/refraction hint (no cyan rings).
-     - Add **`Ask`** vs **`Place D4`** separation, `65°` comparison camera, frame-time DPR scaling (`p95 <= 33 ms`), and `Sol 6.2`'s single-`pointerId` gesture capture + WebGL retry fixes.
-   - Verify via `tsc --noEmit`, `vite build`, headless Chrome comparison vs `ref_board`, and physical iPhone/iPad Safari check once on tailnet.
+1. **`M1-3b (3D glass material & proportion rework)` *(Great First Coding Task — `Astra 6.2` Implementation + Live Tailscale Preview)*:**
+   - **Visual Reference Image:** [docs/references/m1-3b-board-ref.png](../docs/references/m1-3b-board-ref.png) (canonical crystal-glass board reference).
+   - **Execution & Delegation:**
+     - Let **`Astra 6.2`** (`gpt-6.2-astra`, passing `docs/references/m1-3b-board-ref.png` via `codex exec -i` or a multimodal swarm worker) implement **Astra 6.2**'s concrete blueprint inside `spikes/m1-3-3d-glass/`, using **`Sol 6.2`** (`gpt-6.2-sol`) as needed for pointer-capture, WebGL context recovery, and TypeScript verification:
+       - Replace overlapping rim/slab boxes with a **single indexed hollow square ring** (`10.25` outer, `9.55` field, `0.50` thick, `0.10` top / `0.06` bottom **45° chamfers** + inner lip bevel): clear refractive glass on High (`transmission=0.96, ior=1.5, roughness=0.055`, pale ice tint `#d8f0ef`, zero teal paint/emission) and env-reflection shader on mobile.
+       - Single `#080b10` clearcoat playing insert with silver grid, `hoshi`, and Xianxia corner filigree composited beneath the clearcoat.
+       - Ground the board on an opaque `#10141b` charcoal table with contact shadow.
+       - Shrink stones to **`r=0.43 × cellStep, h=0.30 × cellStep`** with flattened foot, neutral studio lighting, and crystal edge sheen/refraction hint (no cyan rings).
+       - Add **`Ask`** vs **`Place D4`** (board coordinate confirmation) separation, `65°` comparison camera, frame-time DPR scaling (`p95 <= 33 ms`), and `Sol 6.2`'s single-`pointerId` gesture capture + WebGL retry fixes.
+     - **Parallel Live Preview Server & Tailscale Endpoint:** Have the coordinator run the `spikes/m1-3-3d-glass` server on `127.0.0.1:5179` (setting Vite `server.allowedHosts` / `preview.allowedHosts` so Vite 6 accepts the `.ts.net` `Host` header) and stand up the reserved Tailscale HTTPS endpoint `:8445` (`tailscale serve --bg --https=8445 http://127.0.0.1:5179`, strictly never touching `:8443`, `:8444`, `:8787`, or `:9119`) so the user can live-preview the board immediately on desktop, iPhone, and iPad.
+   - Verify via `tsc --noEmit`, `vite build`, headless Chrome comparison vs [docs/references/m1-3b-board-ref.png](../docs/references/m1-3b-board-ref.png), and physical iPhone/iPad Safari check over the live `:8445` Tailscale URL.
 2. **`M1-2 (CLI harnesses & context strategy)`:**
    - Probe `codex` (already logged in), `claude` (log in at PC), `agy`, `kimi`, and optional `pi` with `Sol 6.2`'s uniform isolation probe, test `Max-Context-First` window budgeting, and finalize `D3 (AI session vs context replay)`.
 3. **Transition to `M2 (Core engine plumbing)`:**
