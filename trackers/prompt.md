@@ -28,14 +28,21 @@
    - Built and verified `spikes/m1-2-cli-harness/` (`7/7` tests) and locked `D3 (AI session vs context replay)` in [docs/design-overview.md](../docs/design-overview.md).
    - Validated fail-closed isolation probing (`codex` `0.174.0` passed with `0` `cwd` files and strict schema; `claude` `2.1.201` `auth_required`; `kimi` `0.27.0` fail-closed due to `argv` `-p` + missing tool/FS isolation flags; `agy`/`pi` `not_installed`), separated `empty-cwd` vs `TMPDIR` vs `control` dirs, stdin-closed prompting, `O_NOFOLLOW` bounded file reads, detached process-group reaping, `filterTurnsBySpoilers` full-turn drop, and deterministic `Max-Context-First` overflow compaction after resolving all `Sol 6.2` review findings.
 
+### Completed in Phase `M2 (Core engine plumbing)` (Closed & Verified `2026-12-07`)
+1. **`M2-1 (TypeScript monorepo scaffold)` — Done:** WSL Node upgraded to `v26.14.0` (`npm 11.21.3`); workspaces `fellow-daoists`, `packages/shared`, `packages/go-core`, `apps/server`, and `apps/web` building and typechecking cleanly (`tsc --build`, `erasableSyntaxOnly: true`).
+2. **`M2-2 (Deterministic Go core & KataGo)` — Done (`Sol 6.2` checked):** `packages/go-core` (`@sabaki/go-board` browser root, `./sgf` Node subpath, `./katago` dual-model `KataGoSupervisor` + `OfflineDemoEngineAdapter`) verified with differential fuzzing vs `online-go/goban` across `9×9`, `13×13`, and `19×19`.
+3. **`M2-3 (Local JSON GameRepository)` — Done (`Sol 6.2` checked):** Atomic `O_CREAT|O_EXCL` + `fsync` + `rename` + dir-`fsync` persistence under `.gitignore`d `data/games/` with `gameRevision` CAS, `attemptId` worker fencing, `requestId` idempotency, checkpoint undo, and SGF export.
+4. **`M2-4 (Pluggable CLI-first AI orchestrator)` — Done (`Sol 6.2` & `Astra 6.2` checked; `Opus 5.5` deferred pending `claude /login`):** Isolation-probed CLI runner/registry, strict duplicate-key & `required`-key `selectedCandidateId` validator, `Max-Context-First` compaction, Ollama (`num_ctx`) & HTTPS/no-redirect BYOK REST providers, and `fellow-daoists/` Classic/Spoiler-OFF lore gating.
+5. **`M2-5 (Backend HTTP & resumable SSE API)` — Done (`Sol 6.2` checked):** Loopback HTTP + SSE server (`127.0.0.1:8788`, optional `Tailscale-User-Login` allowlist, reserved-port protection), move-first staged turn execution, separate zero-move `Ask` endpoint, CAS `409` snapshots, scoring (`propose`, connected-group `set_dead`, `dispute`, `finalize`), live persona/rank/provider/Classic/Spoiler switching, and pre-persisted `Last-Event-ID` resumable SSE (`10/10` Vitest files, `23/23` tests passing; `apps/web` Vite build + `verify:roster` + `127.0.0.1:5179` HTTP `200` untouched).
+
 ---
 
-## Best Next Steps (Current Phase: `M2 (Core engine plumbing)`)
+## Best Next Steps (Current Phase: `M3 (3D glass board & responsive shell)`)
 
-Proceed sequentially through `M2 (Core engine plumbing)` while keeping `:8445` (`127.0.0.1:5179`) running untouched:
+Proceed into `M3 (3D glass board & responsive shell)` while keeping `:8445` (`127.0.0.1:5179`) running untouched unless requested otherwise:
 
-1. **`M2-1 (TypeScript monorepo scaffold)`:** Upgrade WSL Node to `v26.14.0` (`>= v26.13.1`, `D7 (Backend runtime: Node vs Deno)`), initialize `packages/shared`, `packages/go-core`, `apps/server`, and `apps/web` (`tsx`, `tsc --build`, `erasableSyntaxOnly`).
-2. **`M2-2 (Deterministic Go core & KataGo)` -> `M2-5 (Backend HTTP & resumable SSE API)`:** Implement `packages/go-core` + `online-go/goban` differential fuzz tests + `KataGo + Human-SL` supervisor, atomic `ext4` JSON `GameRepository`, isolation-probed CLI AI orchestrator wired to `fellow-daoists/`, and loopback HTTP + resumable SSE API (`Sol 6.2` checked throughout).
+1. **`M3-1 (3D glossy glass goban & stones)`:** Port the validated `M1-3b (3D glass material & proportion rework)` crystal bezel, composite clearcoat field, smaller crystal stones, charcoal table, single-`pointerId` gestures, `webglcontextlost` cleanup + 2D→3D retry, and frame-time adaptive quality into `apps/web` (`Astra 6.2` & `Sol 6.2` reviewed).
+2. **`M3-2 (Selectable backdrops & opponent presence)` -> `M3-5 (Responsive polish & mobile frame-time QA)`:** Wire live backdrops, mood-reactive opponent presence (`prefers-reduced-motion`), camera presets + Top-Down flip + 2D Clarity, separate **`Ask`** vs **`Place <coord>`** + timeline drawer + live provider/model/thinking switcher connected to `M2-5 (Backend HTTP & resumable SSE API)`.
 
 ---
 

@@ -1,0 +1,1505 @@
+import crypto from 'node:crypto';
+import {
+  BOARD_SIZES,
+  type AiProviderConfig,
+  type BanterEntry,
+  type BoardVertex,
+  type CandidateMove,
+  type CoachingFrequency,
+  type CuratedRosterCatalog,
+  type DeadGroupProposal,
+  type EngineMode,
+  type FlowId,
+  type GameSnapshot,
+  type GameSettings,
+  type HumanSLProfile,
+  type SpoilerSettings,
+  type StoneColor,
+  type StoredGame,
+  type SseEvent,
+  type ThemeMode,
+  type TurnAssessment,
+  type TurnRecord,
+  HUMAN_SL_PROFILES,
+  getDefaultMentor,
+  getPersonaById,
+  resolvePersonaRankOnSwitch,
+} from '@dao-of-go/shared';
+import {
+  assertVertexInBounds,
+  confirmAndScoreDeadProposal,
+  createRulesConfig,
+  GoGameSession,
+  gtpToVertex,
+  OfflineDemoEngineAdapter,
+  oppositeColor,
+  proposeDeadGroupsFromOwnership,
+  vertexToGtp,
+} from '@dao-of-go/go-core';
+import type { KataGoSupervisor } from '@dao-of-go/go-core/katago';
+import {
+  containsSpoilerOrLoreTerms,
+  filterEligibleHistory,
+  resolvePersonaPromptContext,
+  switchPersonaKeepingRankOverride,
+  textContainsXianxiaTerms,
+} from '../ai/fellow-daoists-bridge.js';
+import type { AiOrchestrator } from '../ai/orchestrator.js';
+import type { AiProviderExecutionResult, AiProviderStatus, HarnessProbeResult } from '../ai/types.js';
+import type { GameListSummary, GameRepository } from '../repository/types.js';
+import {
+  IdempotencyMismatchError,
+  InvalidTurnStateError,
+  RevisionConflictError,
+} from '../repository/types.js';
+import type { SseHub } from './sse-hub.js';
+
+export class HttpValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'HttpValidationError';
+  }
+}
+
+export interface CreateGameRequestBody {
+  readonly gameId?: string;
+  readonly boardSize?: (typeof BOARD_SIZES)[number];
+  readonly komi?: number;
+  readonly handicap?: number;
+  readonly flow?: FlowId;
+  readonly engineMode?: EngineMode;
+  readonly personaId?: string;
+  readonly humanSLProfile?: HumanSLProfile;
+  readonly explicitRankOverride?: HumanSLProfile | null;
+  readonly theme?: ThemeMode;
+  readonly spoilerSettings?: SpoilerSettings;
+  readonly aiConfig?: AiProviderConfig;
+  readonly coachingFrequency?: CoachingFrequency;
+}
+
+export interface PlayTurnRequestBody {
+  readonly expectedGameRevision: number;
+  readonly requestId: string;
+  readonly move: string;
+  readonly playerMessage?: string | null;
+}
+
+export interface AskQuestionRequestBody {
+  readonly expectedGameRevision: number;
+  readonly requestId: string;
+  readonly question: string;
+}
+
+export interface UndoTurnRequestBody {
+  readonly expectedGameRevision: number;
+  readonly targetMoveCount?: number;
+  readonly targetRevision?: number;
+}
+
+export type ScoringRequestBody =
+  | { readonly expectedGameRevision: number; readonly action: 'propose' }
+  | {
+      readonly expectedGameRevision: number;
+      readonly action: 'set_dead';
+      readonly deadVertices?: readonly BoardVertex[];
+      readonly deadCoords?: readonly string[];
+    }
+  | { readonly expectedGameRevision: number; readonly action: 'dispute' }
+  | { readonly expectedGameRevision: number; readonly action: 'finalize' };
+
+export interface UpdateSettingsRequestBody {
+  readonly expectedGameRevision: number;
+  readonly personaId?: string;
+  readonly explicitRankOverride?: HumanSLProfile | null;
+  readonly humanSLProfile?: HumanSLProfile;
+  readonly engineMode?: EngineMode;
+  readonly theme?: ThemeMode;
+  readonly spoilerSettings?: SpoilerSettings;
+  readonly aiConfig?: AiProviderConfig;
+  readonly coachingFrequency?: CoachingFrequency;
+}
+
+export interface GameServiceOptions {
+  readonly repo: GameRepository;
+  readonly orchestrator: AiOrchestrator;
+  readonly catalog: CuratedRosterCatalog;
+  readonly sseHub: SseHub;
+  readonly kataGo?: KataGoSupervisor | null;
+  readonly offlineAdapter?: OfflineDemoEngineAdapter;
+}
+
+const VALID_FLOWS: readonly FlowId[] = ['codex', 'tutor', 'duel'];
+const VALID_THEMES: readonly ThemeMode[] = ['xianxia', 'classic'];
+const VALID_ENGINE_MODES: readonly EngineMode[] = [
+  'katago_human_sl',
+  'katago_standard',
+  'offline_demo',
+];
+const VALID_COACHING_FREQ: readonly CoachingFrequency[] = ['active', 'mistakes_only', 'on_demand'];
+
+export class GameService {
+  readonly repo: GameRepository;
+  readonly orchestrator: AiOrchestrator;
+  readonly catalog: CuratedRosterCatalog;
+  readonly sseHub: SseHub;
+  readonly kataGo: KataGoSupervisor | null;
+  readonly offlineAdapter: OfflineDemoEngineAdapter;
+  private readonly activeEngineGames = new Map<string, number>();
+
+  constructor(options: GameServiceOptions) {
+    this.repo = options.repo;
+    this.orchestrator = options.orchestrator;
+    this.catalog = options.catalog;
+    this.sseHub = options.sseHub;
+    this.kataGo = options.kataGo ?? null;
+    this.offlineAdapter = options.offlineAdapter ?? new OfflineDemoEngineAdapter();
+  }
+
+  private assertNonNegRevision(rev: unknown, label = 'expectedGameRevision'): number {
+    if (typeof rev !== 'number' || !Number.isSafeInteger(rev) || rev < 0) {
+      throw new HttpValidationError(`${label} must be a non-negative integer`);
+    }
+    return rev;
+  }
+
+  private resolveDisplaySpeakerName(
+    personaId: string | undefined,
+    fallbackName: string,
+    theme: ThemeMode,
+  ): string {
+    if (theme !== 'classic') return fallbackName;
+    const p =
+      (personaId ? getPersonaById(this.catalog, personaId) : null) ??
+      getDefaultMentor(this.catalog);
+    return p.classicCounterpartName;
+  }
+
+  private isBanterEntryHiddenBySettings(entry: BanterEntry, settings: GameSettings): boolean {
+    if (settings.theme === 'classic') {
+      if (entry.theme === 'xianxia') return true;
+      if (
+        textContainsXianxiaTerms(entry.message) ||
+        textContainsXianxiaTerms(entry.coaching ?? '') ||
+        containsSpoilerOrLoreTerms(entry.message, this.catalog) ||
+        containsSpoilerOrLoreTerms(entry.coaching ?? '', this.catalog)
+      ) {
+        return true;
+      }
+      if (entry.containsReminiscenceLore) return true;
+      return false;
+    }
+    return settings.spoilerSettings.spoilersEnabled !== true && entry.containsReminiscenceLore;
+  }
+
+  private projectEligibleBanter(game: StoredGame): readonly BanterEntry[] {
+    const baseEligible = filterEligibleHistory(
+      game.banterHistory.map((b) => ({ ...b, id: b.entryId })),
+      game.settings.spoilerSettings,
+      game.settings.theme,
+    );
+
+    const projected: BanterEntry[] = [];
+    for (const raw of baseEligible) {
+      const { id: _id, ...entry } = raw;
+      if (this.isBanterEntryHiddenBySettings(entry, game.settings)) continue;
+      if (game.settings.theme === 'classic' && entry.speakerRole === 'ai') {
+        const entryPersona =
+          (entry.personaId ? getPersonaById(this.catalog, entry.personaId) : null) ??
+          getPersonaById(this.catalog, game.settings.personaId) ??
+          getDefaultMentor(this.catalog);
+        projected.push({
+          ...entry,
+          speakerName: entryPersona.classicCounterpartName,
+        });
+      } else {
+        projected.push(entry);
+      }
+    }
+    return projected;
+  }
+
+  private projectTurnRecord(turn: TurnRecord, game: StoredGame): TurnRecord {
+    const linkedBanter = game.banterHistory.filter((b) => b.turnId === turn.turnId);
+    const playerHidden =
+      linkedBanter.some((b) => b.speakerRole === 'player' && this.isBanterEntryHiddenBySettings(b, game.settings)) ||
+      (turn.playerMessage
+        ? (game.settings.theme === 'classic' &&
+            (textContainsXianxiaTerms(turn.playerMessage) ||
+              containsSpoilerOrLoreTerms(turn.playerMessage, this.catalog))) ||
+          (game.settings.spoilerSettings.spoilersEnabled !== true &&
+            containsSpoilerOrLoreTerms(turn.playerMessage, this.catalog))
+        : false);
+
+    const aiHidden =
+      linkedBanter.some((b) => b.speakerRole === 'ai' && this.isBanterEntryHiddenBySettings(b, game.settings)) ||
+      (game.settings.theme === 'classic' &&
+        (textContainsXianxiaTerms(turn.aiMessage ?? '') ||
+          textContainsXianxiaTerms(turn.aiCoaching ?? '') ||
+          containsSpoilerOrLoreTerms(turn.aiMessage ?? '', this.catalog) ||
+          containsSpoilerOrLoreTerms(turn.aiCoaching ?? '', this.catalog))) ||
+      (game.settings.spoilerSettings.spoilersEnabled !== true &&
+        (containsSpoilerOrLoreTerms(turn.aiMessage ?? '', this.catalog) ||
+          containsSpoilerOrLoreTerms(turn.aiCoaching ?? '', this.catalog)));
+
+    if (!playerHidden && !aiHidden) return turn;
+    return {
+      ...turn,
+      playerMessage: playerHidden ? null : turn.playerMessage,
+      aiMessage: aiHidden ? null : turn.aiMessage,
+      aiCoaching: aiHidden ? null : turn.aiCoaching,
+    };
+  }
+
+  projectBufferedSseEvent(event: SseEvent, currentGame: StoredGame): SseEvent | null {
+    const payload = event.payload;
+    const isLore = payload.containsReminiscenceLore === true;
+    const isPlayerLore = payload.playerContainsReminiscenceLore === true;
+    const eventTheme = payload.theme as ThemeMode | undefined;
+    const inClassicFromXianxia = currentGame.settings.theme === 'classic' && eventTheme === 'xianxia';
+    const spoilersOff = currentGame.settings.spoilerSettings.spoilersEnabled !== true;
+
+    if (event.type === 'narration_delta') {
+      const text = typeof payload.text === 'string' ? payload.text : '';
+      const coaching = typeof payload.coaching === 'string' ? payload.coaching : '';
+      if (
+        inClassicFromXianxia ||
+        (spoilersOff && (isLore || containsSpoilerOrLoreTerms(`${text}\n${coaching}`, this.catalog))) ||
+        (currentGame.settings.theme === 'classic' && textContainsXianxiaTerms(`${text}\n${coaching}`))
+      ) {
+        return {
+          ...event,
+          payload: {
+            ...payload,
+            text: '[Content hidden under current Spoiler/Theme settings]',
+            coaching: null,
+            redacted: true,
+          },
+        };
+      }
+      return event;
+    }
+
+    if (event.type === 'ask_completed') {
+      const question = typeof payload.question === 'string' ? payload.question : '';
+      const answer = payload.answer as
+        | { readonly message?: string; readonly coaching?: string | null; readonly mood?: string; readonly selectedCandidateId?: null }
+        | undefined;
+      const answerText = `${answer?.message ?? ''}\n${answer?.coaching ?? ''}`;
+      if (
+        inClassicFromXianxia ||
+        (spoilersOff &&
+          (isLore ||
+            isPlayerLore ||
+            containsSpoilerOrLoreTerms(question, this.catalog) ||
+            containsSpoilerOrLoreTerms(answerText, this.catalog))) ||
+        (currentGame.settings.theme === 'classic' &&
+          (textContainsXianxiaTerms(question) || textContainsXianxiaTerms(answerText)))
+      ) {
+        return {
+          ...event,
+          payload: {
+            turnId: payload.turnId,
+            redacted: true,
+            containsReminiscenceLore: isLore,
+            answer: {
+              selectedCandidateId: null,
+              mood: answer?.mood ?? 'calm',
+              message: '[Ask entry hidden under current Spoiler/Theme settings]',
+              coaching: null,
+            },
+          },
+        };
+      }
+      return event;
+    }
+
+    return event;
+  }
+
+  buildSnapshot(game: StoredGame): GameSnapshot {
+    const session = GoGameSession.replayFromPrefix(game.rules, game.moves, {
+      targetPhase: game.phase,
+    });
+    const latestEventId = Math.max(
+      game.latestEventId,
+      this.sseHub.syncLatestEventId(game.gameId, game.latestEventId),
+    );
+    return {
+      gameId: game.gameId,
+      gameRevision: game.gameRevision,
+      phase: game.phase,
+      rules: game.rules,
+      currentTurn: session.getCurrentTurn(),
+      moves: game.moves,
+      captures: session.getCaptures(),
+      settings: game.settings,
+      boardAscii: session.renderAsciiBoard(),
+      turns: game.turns.map((t) => this.projectTurnRecord(t, game)),
+      eligibleBanterHistory: this.projectEligibleBanter(game),
+      deadStoneVertices: game.deadStoneVertices,
+      finalScore: game.finalScore,
+      latestEventId,
+      updatedAt: game.updatedAt,
+    };
+  }
+
+  private async reservePersistedEventId(gameId: string, knownMinEventId: number): Promise<number> {
+    const id = this.sseHub.reserveEventId(gameId, knownMinEventId);
+    await this.repo.recordLatestEventId(gameId, id);
+    return id;
+  }
+
+  async loadGameForStream(gameId: string): Promise<StoredGame> {
+    return this.repo.loadGame(gameId);
+  }
+
+  async listGames(): Promise<readonly GameListSummary[]> {
+    return this.repo.listGames();
+  }
+
+  async getSnapshot(gameId: string): Promise<GameSnapshot> {
+    const game = await this.repo.loadGame(gameId);
+    return this.buildSnapshot(game);
+  }
+
+  async getSnapshotOrNull(gameId: string): Promise<GameSnapshot | null> {
+    try {
+      return await this.getSnapshot(gameId);
+    } catch {
+      return null;
+    }
+  }
+
+  async exportSgf(gameId: string): Promise<string> {
+    return this.repo.exportSgf(gameId);
+  }
+
+  listProviders(): {
+    readonly kataGoAvailable: boolean;
+    readonly providers: readonly AiProviderStatus[];
+  } {
+    return {
+      kataGoAvailable: this.kataGo !== null,
+      providers: this.orchestrator.listProviderStatuses(),
+    };
+  }
+
+  async probeProviders(): Promise<readonly HarnessProbeResult[]> {
+    return this.orchestrator.probeHarnesses();
+  }
+
+  async createGame(body: CreateGameRequestBody): Promise<GameSnapshot> {
+    const gameId =
+      typeof body.gameId === 'string' && body.gameId.trim()
+        ? body.gameId.trim()
+        : `game_${crypto.randomUUID()}`;
+
+    const boardSize = body.boardSize ?? 9;
+    if (!BOARD_SIZES.includes(boardSize)) {
+      throw new HttpValidationError(`Unsupported boardSize: ${String(boardSize)}`);
+    }
+
+    const komi = body.komi ?? 7.5;
+    const handicap = body.handicap ?? 0;
+    let rules;
+    try {
+      rules = createRulesConfig({ boardSize, komi, handicap });
+    } catch (err) {
+      throw new HttpValidationError(err instanceof Error ? err.message : 'Invalid rules config');
+    }
+
+    const flow = body.flow ?? 'tutor';
+    if (!VALID_FLOWS.includes(flow)) {
+      throw new HttpValidationError(`Invalid flow "${String(flow)}"`);
+    }
+
+    const theme = body.theme ?? 'xianxia';
+    if (!VALID_THEMES.includes(theme)) {
+      throw new HttpValidationError(`Invalid theme "${String(theme)}"`);
+    }
+
+    const engineMode = body.engineMode ?? (this.kataGo ? 'katago_human_sl' : 'offline_demo');
+    if (!VALID_ENGINE_MODES.includes(engineMode)) {
+      throw new HttpValidationError(`Invalid engineMode "${String(engineMode)}"`);
+    }
+
+    const personaId = body.personaId ?? getDefaultMentor(this.catalog).id;
+    const persona = getPersonaById(this.catalog, personaId);
+    if (!persona) {
+      throw new HttpValidationError(`Unknown personaId "${personaId}"`);
+    }
+
+    let explicitRankOverride: HumanSLProfile | null = null;
+    if (body.explicitRankOverride !== undefined) {
+      if (
+        body.explicitRankOverride !== null &&
+        !HUMAN_SL_PROFILES.includes(body.explicitRankOverride)
+      ) {
+        throw new HttpValidationError(`Invalid explicitRankOverride "${body.explicitRankOverride}"`);
+      }
+      explicitRankOverride = body.explicitRankOverride;
+    } else if (body.humanSLProfile !== undefined) {
+      if (!HUMAN_SL_PROFILES.includes(body.humanSLProfile)) {
+        throw new HttpValidationError(`Invalid humanSLProfile "${body.humanSLProfile}"`);
+      }
+      // Always preserve an explicit caller-selected rank across persona switches.
+      explicitRankOverride = body.humanSLProfile;
+    }
+    const rankRes = resolvePersonaRankOnSwitch(persona, explicitRankOverride);
+
+    const spoilerSettings: SpoilerSettings = {
+      spoilersEnabled: body.spoilerSettings?.spoilersEnabled === true,
+    };
+
+    const coachingFrequency =
+      body.coachingFrequency ?? (flow === 'duel' ? 'mistakes_only' : 'active');
+    if (!VALID_COACHING_FREQ.includes(coachingFrequency)) {
+      throw new HttpValidationError(`Invalid coachingFrequency "${String(coachingFrequency)}"`);
+    }
+
+    const aiConfig: AiProviderConfig = body.aiConfig
+      ? {
+          providerId: body.aiConfig.providerId,
+          model: body.aiConfig.model ?? null,
+          thinkingLevel: body.aiConfig.thinkingLevel ?? null,
+        }
+      : { providerId: 'offline_demo', model: null, thinkingLevel: null };
+    if (typeof aiConfig.providerId !== 'string' || !aiConfig.providerId.trim()) {
+      throw new HttpValidationError('aiConfig.providerId must be a non-empty string');
+    }
+
+    const created = await this.repo.createGame({
+      gameId,
+      rules,
+      settings: {
+        flow,
+        engineMode,
+        personaId: persona.id,
+        humanSLProfile: rankRes.effectiveRank,
+        explicitRankOverride: rankRes.explicitOverride,
+        theme,
+        spoilerSettings,
+        aiConfig,
+        coachingFrequency,
+      },
+    });
+    return this.buildSnapshot(created);
+  }
+
+  private async evaluatePlayerAndSelectAiMove(input: {
+    readonly gameId: string;
+    readonly game: StoredGame;
+    readonly parentSession: GoGameSession;
+    readonly afterPlayerSession: GoGameSession;
+    readonly playerMover: StoneColor;
+    readonly playerMove: StoredGame['moves'][number];
+    readonly tacticalFacts: TurnAssessment['tacticalFacts'];
+  }): Promise<{
+    readonly playerAssessment: TurnAssessment;
+    readonly candidateShortlist: readonly CandidateMove[];
+    readonly chosenMove: CandidateMove | null;
+  }> {
+    const aiMover = oppositeColor(input.playerMover);
+    if (input.game.settings.engineMode !== 'offline_demo' && this.kataGo) {
+      const count = (this.activeEngineGames.get(input.gameId) ?? 0) + 1;
+      this.activeEngineGames.set(input.gameId, count);
+      try {
+        const res = await this.kataGo.analyzeAndSampleTurn({
+          parentSession: input.parentSession,
+          session: input.afterPlayerSession,
+          playerMover: input.playerMover,
+          playerMove: input.playerMove,
+          tacticalFacts: input.tacticalFacts,
+          engineMode: input.game.settings.engineMode,
+          humanSLProfile: input.game.settings.humanSLProfile,
+          gameRevision: input.game.gameRevision,
+        });
+        return {
+          playerAssessment: res.playerAssessment,
+          candidateShortlist: res.aiSelection?.candidates ?? [],
+          chosenMove: res.aiSelection?.chosenMove ?? res.aiSelection?.candidates[0] ?? null,
+        };
+      } catch {
+        // Fall back to zero-binary OfflineDemoEngineAdapter only if caller didn't cancel externally
+      } finally {
+        const remaining = (this.activeEngineGames.get(input.gameId) ?? 1) - 1;
+        if (remaining <= 0) this.activeEngineGames.delete(input.gameId);
+        else this.activeEngineGames.set(input.gameId, remaining);
+      }
+    }
+
+    const playerAssessment = this.offlineAdapter.assessMove(
+      input.afterPlayerSession,
+      input.playerMover,
+      input.game.settings.humanSLProfile,
+      input.tacticalFacts,
+    );
+    if (input.afterPlayerSession.getPhase() !== 'playing') {
+      return {
+        playerAssessment,
+        candidateShortlist: [],
+        chosenMove: null,
+      };
+    }
+    const selection = this.offlineAdapter.selectCandidateShortlist(
+      input.afterPlayerSession,
+      aiMover,
+      input.game.gameRevision,
+    );
+    return {
+      playerAssessment,
+      candidateShortlist: selection.candidates,
+      chosenMove: selection.chosenMove,
+    };
+  }
+
+  async playTurn(
+    gameId: string,
+    body: PlayTurnRequestBody,
+  ): Promise<{
+    readonly snapshot: GameSnapshot;
+    readonly turn: TurnRecord;
+    readonly idempotentHit: boolean;
+  }> {
+    const expectedGameRevision = this.assertNonNegRevision(body.expectedGameRevision);
+    if (typeof body.requestId !== 'string' || !body.requestId.trim()) {
+      throw new HttpValidationError('requestId must be a non-empty string');
+    }
+    const requestId = body.requestId.trim();
+    if (typeof body.move !== 'string' || !body.move.trim()) {
+      throw new HttpValidationError('move must be a non-empty GTP coordinate or PASS');
+    }
+    const playerMessage =
+      body.playerMessage === undefined || body.playerMessage === null
+        ? null
+        : typeof body.playerMessage === 'string'
+          ? body.playerMessage.trim() || null
+          : (() => {
+              throw new HttpValidationError('playerMessage must be a string or null');
+            })();
+    if (playerMessage && playerMessage.length > 500) {
+      throw new HttpValidationError('playerMessage exceeds 500 characters');
+    }
+
+    const preGame = await this.repo.loadGame(gameId);
+    const normalizedVertex = (() => {
+      try {
+        return gtpToVertex(body.move, preGame.rules.boardSize);
+      } catch (err) {
+        throw new HttpValidationError(
+          err instanceof Error ? err.message : `Invalid GTP coordinate "${body.move}"`,
+        );
+      }
+    })();
+    const normalizedGtp = vertexToGtp(normalizedVertex, preGame.rules.boardSize);
+
+    const existingTurn = preGame.turns.find((t) => t.requestId === requestId);
+    if (existingTurn && existingTurn.phase === 'complete') {
+      if (
+        existingTurn.playerMoveGtp !== normalizedGtp ||
+        existingTurn.playerMessage !== playerMessage
+      ) {
+        throw new IdempotencyMismatchError(requestId);
+      }
+      if (
+        expectedGameRevision !== existingTurn.preTurnGameRevision &&
+        expectedGameRevision !== existingTurn.gameRevision &&
+        expectedGameRevision !== preGame.gameRevision
+      ) {
+        throw new RevisionConflictError(expectedGameRevision, preGame.gameRevision);
+      }
+      return {
+        snapshot: this.buildSnapshot(preGame),
+        turn: this.projectTurnRecord(existingTurn, preGame),
+        idempotentHit: true,
+      };
+    }
+
+    let playerColor: StoneColor;
+    let playerMove: StoredGame['moves'][number];
+    let nextPhaseAfterPlayer: StoredGame['phase'];
+    let tacticalFacts: TurnAssessment['tacticalFacts'];
+
+    if (existingTurn) {
+      const savedMove = preGame.moves.find((m) => m.moveNumber === existingTurn.playerMoveNumber);
+      if (
+        !savedMove ||
+        existingTurn.playerMoveGtp !== normalizedGtp ||
+        existingTurn.playerMessage !== playerMessage
+      ) {
+        throw new IdempotencyMismatchError(requestId);
+      }
+      playerColor = existingTurn.playerColor;
+      playerMove = savedMove;
+      // Reconstruct exact pre- and post-player-move position & tactical facts safely.
+      const parentSession = GoGameSession.replayFromPrefix(
+        preGame.rules,
+        preGame.moves.slice(0, existingTurn.playerMoveNumber - 1),
+      );
+      const replayPlay = parentSession.playGtp(savedMove.color, savedMove.gtpCoord);
+      if (!replayPlay.ok) {
+        throw new InvalidTurnStateError(`Cannot resume turn "${existingTurn.turnId}": ${replayPlay.message}`);
+      }
+      tacticalFacts = replayPlay.tacticalFacts;
+      nextPhaseAfterPlayer = parentSession.getPhase();
+      if (
+        existingTurn.phase === 'engine_pending' &&
+        (preGame.moves.length !== existingTurn.playerMoveNumber || preGame.phase !== nextPhaseAfterPlayer)
+      ) {
+        throw new InvalidTurnStateError(
+          `Turn "${existingTurn.turnId}" cannot resume engine stage because game state changed`,
+        );
+      }
+    } else {
+      if (preGame.gameRevision !== expectedGameRevision) {
+        throw new RevisionConflictError(expectedGameRevision, preGame.gameRevision);
+      }
+      if (preGame.phase !== 'playing') {
+        throw new InvalidTurnStateError(`Cannot play move while game phase is "${preGame.phase}"`);
+      }
+      const preSession = GoGameSession.replayFromPrefix(preGame.rules, preGame.moves, {
+        targetPhase: preGame.phase,
+      });
+      playerColor = preSession.getCurrentTurn();
+      const playRes = preSession.playGtp(playerColor, normalizedGtp);
+      if (!playRes.ok) {
+        throw new HttpValidationError(playRes.message);
+      }
+      playerMove = playRes.move;
+      nextPhaseAfterPlayer = preSession.getPhase();
+      tacticalFacts = playRes.tacticalFacts;
+    }
+
+    const attemptId =
+      existingTurn?.phase === 'narration_pending'
+        ? existingTurn.attemptId
+        : `att_${crypto.randomUUID()}`;
+
+    const turnStartEventId = existingTurn
+      ? null
+      : await this.reservePersistedEventId(gameId, preGame.latestEventId);
+    const playerMoveEventId = existingTurn
+      ? null
+      : await this.reservePersistedEventId(gameId, turnStartEventId ?? preGame.latestEventId);
+
+    const begin = await this.repo.createOrResumeTurn({
+      gameId,
+      expectedGameRevision,
+      requestId,
+      attemptId,
+      playerColor,
+      playerMove,
+      nextPhaseAfterPlayer,
+      playerMessage,
+    });
+
+    if (begin.turn.phase === 'complete') {
+      return {
+        snapshot: this.buildSnapshot(begin.game),
+        turn: this.projectTurnRecord(begin.turn, begin.game),
+        idempotentHit: true,
+      };
+    }
+
+    if (!begin.idempotentHit && turnStartEventId !== null && playerMoveEventId !== null) {
+      this.sseHub.dispatchReservedEvent(turnStartEventId, gameId, begin.game.gameRevision, 'turn_started', {
+        turnId: begin.turn.turnId,
+        turnNumber: begin.turn.turnNumber,
+        requestId,
+      });
+      this.sseHub.dispatchReservedEvent(playerMoveEventId, gameId, begin.game.gameRevision, 'move_committed', {
+        turnId: begin.turn.turnId,
+        side: 'player',
+        move: playerMove,
+      });
+    }
+
+    const personaCtx = resolvePersonaPromptContext({
+      catalog: this.catalog,
+      personaId: begin.game.settings.personaId,
+      effectiveRank: begin.game.settings.humanSLProfile,
+      theme: begin.game.settings.theme,
+      spoilerSettings: begin.game.settings.spoilerSettings,
+    });
+    const speakerName = this.resolveDisplaySpeakerName(
+      personaCtx.persona.id,
+      personaCtx.persona.name,
+      begin.game.settings.theme,
+    );
+
+    const runNarrationStage = async (
+      gameInNarrationPending: StoredGame,
+      committedTurn: TurnRecord,
+      effectiveAttemptId: string,
+    ): Promise<{
+      readonly snapshot: GameSnapshot;
+      readonly turn: TurnRecord;
+      readonly idempotentHit: boolean;
+    }> => {
+      if (committedTurn.aiMoveGtp === null) {
+        const completeEvId = await this.reservePersistedEventId(
+          gameId,
+          gameInNarrationPending.latestEventId,
+        );
+        const finalGame = await this.repo.completeTurnNarration({
+          gameId,
+          turnId: committedTurn.turnId,
+          attemptId: effectiveAttemptId,
+          expectedGameRevision: gameInNarrationPending.gameRevision,
+          selectedCandidateId: null,
+          aiMessage: 'Both players passed. Enter scoring to confirm dead stones.',
+          aiMood: 'calm',
+          aiCoaching: null,
+          speakerName,
+          playerSpeakerName: 'Player',
+          containsReminiscenceLore: false,
+          playerContainsReminiscenceLore: playerMessage
+            ? containsSpoilerOrLoreTerms(playerMessage, this.catalog)
+            : false,
+          theme: gameInNarrationPending.settings.theme,
+          personaId: gameInNarrationPending.settings.personaId,
+        });
+        if (finalGame.gameRevision > gameInNarrationPending.gameRevision) {
+          this.sseHub.dispatchReservedEvent(completeEvId, gameId, finalGame.gameRevision, 'game_updated', {
+            action: 'turn_scoring',
+            phase: finalGame.phase,
+            turnId: committedTurn.turnId,
+          });
+        }
+        const reloaded = await this.repo.loadGame(gameId);
+        const doneTurn = reloaded.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+        return {
+          snapshot: this.buildSnapshot(reloaded),
+          turn: this.projectTurnRecord(doneTurn, reloaded),
+          idempotentHit: begin.idempotentHit,
+        };
+      }
+
+      const afterEngineSession = GoGameSession.replayFromPrefix(
+        gameInNarrationPending.rules,
+        gameInNarrationPending.moves,
+        { targetPhase: gameInNarrationPending.phase },
+      );
+
+      const matchedCand =
+        committedTurn.candidateShortlist.find((c) => c.gtpCoord === committedTurn.aiMoveGtp) ??
+        committedTurn.candidateShortlist[0];
+      const lockedShortlist: readonly CandidateMove[] = matchedCand
+        ? [{ ...matchedCand, gameRevision: gameInNarrationPending.gameRevision }]
+        : [
+            {
+              candidateId: 'cand_1',
+              gtpCoord: committedTurn.aiMoveGtp,
+              sgfCoord: committedTurn.aiMoveSgf ?? '',
+              vertex: null,
+              isPass: committedTurn.aiMoveGtp.toLowerCase() === 'pass',
+              gameRevision: gameInNarrationPending.gameRevision,
+              humanPolicy: null,
+              prior: null,
+              winrate: null,
+              scoreLead: null,
+              pv: [],
+              styleTag: 'committed',
+            },
+          ];
+
+      const aiResult = await this.orchestrator.narrateTurn({
+        game: gameInNarrationPending,
+        session: afterEngineSession,
+        candidateShortlist: lockedShortlist,
+        latestPlayerAssessment: committedTurn.playerAssessment,
+        latestCapturedCount: committedTurn.playerCapturedCount,
+        playerMessage,
+      });
+
+      const combined = `${aiResult.output.message}\n${aiResult.output.coaching ?? ''}`;
+      const containsLore =
+        (gameInNarrationPending.settings.theme === 'xianxia' &&
+          gameInNarrationPending.settings.spoilerSettings.spoilersEnabled &&
+          personaCtx.reminiscenceDirective !== null) ||
+        containsSpoilerOrLoreTerms(combined, this.catalog);
+      const playerContainsLore = playerMessage
+        ? containsLore || containsSpoilerOrLoreTerms(playerMessage, this.catalog)
+        : false;
+
+      const deltaEvId = await this.reservePersistedEventId(
+        gameId,
+        gameInNarrationPending.latestEventId,
+      );
+      const completeEvId = await this.reservePersistedEventId(gameId, deltaEvId);
+
+      const finalGame = await this.repo.completeTurnNarration({
+        gameId,
+        turnId: committedTurn.turnId,
+        attemptId: effectiveAttemptId,
+        expectedGameRevision: gameInNarrationPending.gameRevision,
+        selectedCandidateId: aiResult.output.selectedCandidateId,
+        aiMessage: aiResult.output.message,
+        aiMood: aiResult.output.mood,
+        aiCoaching: aiResult.output.coaching,
+        speakerName,
+        playerSpeakerName: 'Player',
+        containsReminiscenceLore: containsLore,
+        playerContainsReminiscenceLore: playerContainsLore,
+        theme: gameInNarrationPending.settings.theme,
+        personaId: gameInNarrationPending.settings.personaId,
+        providerId: aiResult.providerId,
+        model: aiResult.model,
+      });
+
+      // Only broadcast SSE events if THIS call actually completed the transition cleanly.
+      if (finalGame.gameRevision > gameInNarrationPending.gameRevision) {
+        const safeText = containsLore && gameInNarrationPending.settings.spoilerSettings.spoilersEnabled !== true
+          ? '[Hidden under Spoiler Mode]'
+          : aiResult.output.message;
+        this.sseHub.dispatchReservedEvent(deltaEvId, gameId, finalGame.gameRevision, 'narration_delta', {
+          turnId: committedTurn.turnId,
+          text: safeText,
+          mood: aiResult.output.mood,
+          coaching: containsLore ? null : aiResult.output.coaching,
+          containsReminiscenceLore: containsLore,
+          theme: gameInNarrationPending.settings.theme,
+        });
+        const doneTurn = finalGame.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+        this.sseHub.dispatchReservedEvent(completeEvId, gameId, finalGame.gameRevision, 'turn_completed', {
+          turnId: doneTurn.turnId,
+          turnNumber: doneTurn.turnNumber,
+          phase: finalGame.phase,
+          selectedCandidateId: doneTurn.selectedCandidateId,
+          aiMove: doneTurn.aiMoveGtp,
+          fallbackUsed: aiResult.fallbackUsed,
+        });
+      }
+
+      const reloaded = await this.repo.loadGame(gameId);
+      const doneTurn = reloaded.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+      return {
+        snapshot: this.buildSnapshot(reloaded),
+        turn: this.projectTurnRecord(doneTurn, reloaded),
+        idempotentHit:
+          begin.idempotentHit || finalGame.gameRevision === gameInNarrationPending.gameRevision,
+      };
+    };
+
+    if (begin.turn.phase === 'narration_pending') {
+      return runNarrationStage(begin.game, begin.turn, begin.turn.attemptId);
+    }
+
+    // Stage 2 (engine_pending -> narration_pending): choose & commit AI move BEFORE running LLM narration!
+    const afterPlayerSession = GoGameSession.replayFromPrefix(
+      begin.game.rules,
+      begin.game.moves,
+      { targetPhase: begin.game.phase },
+    );
+    const parentSession = GoGameSession.replayFromPrefix(
+      begin.game.rules,
+      begin.game.moves.slice(0, -1),
+      { targetPhase: 'playing' },
+    );
+
+    const { playerAssessment, candidateShortlist, chosenMove } =
+      await this.evaluatePlayerAndSelectAiMove({
+        gameId,
+        game: begin.game,
+        parentSession,
+        afterPlayerSession,
+        playerMover: playerColor,
+        playerMove,
+        tacticalFacts,
+      });
+
+    if (afterPlayerSession.getPhase() !== 'playing' || !chosenMove) {
+      const afterEngine = await this.repo.commitEngineTurnResult({
+        gameId,
+        turnId: begin.turn.turnId,
+        attemptId,
+        expectedGameRevision: begin.game.gameRevision,
+        playerAssessment,
+        aiColor: null,
+        aiMove: null,
+        nextPhaseAfterAi: afterPlayerSession.getPhase(),
+        aiAssessment: null,
+        candidateShortlist: [],
+      });
+      const updatedTurn =
+        afterEngine.turns.find((t) => t.turnId === begin.turn.turnId) ?? begin.turn;
+      return runNarrationStage(afterEngine, updatedTurn, attemptId);
+    }
+
+    const aiColor = afterPlayerSession.getCurrentTurn();
+    const aiPlay = afterPlayerSession.playGtp(aiColor, chosenMove.gtpCoord);
+    if (!aiPlay.ok) {
+      throw new Error(`Engine selected illegal AI candidate ${chosenMove.gtpCoord}: ${aiPlay.message}`);
+    }
+    const aiAssessment = this.offlineAdapter.assessMove(
+      afterPlayerSession,
+      aiColor,
+      begin.game.settings.humanSLProfile,
+      aiPlay.tacticalFacts,
+    );
+
+    const aiMoveEvId = await this.reservePersistedEventId(gameId, begin.game.latestEventId);
+    const afterEngine = await this.repo.commitEngineTurnResult({
+      gameId,
+      turnId: begin.turn.turnId,
+      attemptId,
+      expectedGameRevision: begin.game.gameRevision,
+      playerAssessment,
+      aiColor,
+      aiMove: aiPlay.move,
+      nextPhaseAfterAi: afterPlayerSession.getPhase(),
+      aiAssessment,
+      candidateShortlist,
+    });
+
+    if (afterEngine.gameRevision > begin.game.gameRevision) {
+      this.sseHub.dispatchReservedEvent(aiMoveEvId, gameId, afterEngine.gameRevision, 'move_committed', {
+        turnId: begin.turn.turnId,
+        side: 'ai',
+        move: aiPlay.move,
+      });
+    }
+
+    const committedTurn =
+      afterEngine.turns.find((t) => t.turnId === begin.turn.turnId) ?? begin.turn;
+    const completed = await runNarrationStage(afterEngine, committedTurn, attemptId);
+
+    if (
+      completed.snapshot.phase === 'playing' &&
+      completed.snapshot.settings.engineMode !== 'offline_demo' &&
+      this.kataGo
+    ) {
+      const ponderSession = GoGameSession.replayFromPrefix(
+        completed.snapshot.rules,
+        completed.snapshot.moves,
+        { targetPhase: completed.snapshot.phase },
+      );
+      void this.kataGo.ponderPosition(
+        ponderSession,
+        completed.snapshot.currentTurn,
+        completed.snapshot.settings.engineMode,
+        completed.snapshot.settings.humanSLProfile,
+      );
+    }
+
+    return completed;
+  }
+
+  private buildProjectedAskResult(
+    game: StoredGame,
+    askTurnId: string,
+    storedAiEntry: BanterEntry | undefined,
+  ): AiProviderExecutionResult {
+    const hidden = storedAiEntry
+      ? this.isBanterEntryHiddenBySettings(storedAiEntry, game.settings)
+      : false;
+    return {
+      providerId: storedAiEntry?.providerId ?? game.settings.aiConfig.providerId,
+      model: storedAiEntry?.model ?? null,
+      output: {
+        selectedCandidateId: null,
+        mood: storedAiEntry?.mood ?? 'calm',
+        message: hidden
+          ? '[Ask entry hidden under current Spoiler/Theme settings]'
+          : storedAiEntry?.message ?? '',
+        coaching: hidden ? null : storedAiEntry?.coaching ?? null,
+      },
+      fallbackUsed: false,
+      fallbackReason: null,
+      latencyMs: 0,
+    };
+  }
+
+  async askQuestion(
+    gameId: string,
+    body: AskQuestionRequestBody,
+  ): Promise<{
+    readonly snapshot: GameSnapshot;
+    readonly result: AiProviderExecutionResult;
+    readonly idempotentHit: boolean;
+  }> {
+    const expectedGameRevision = this.assertNonNegRevision(body.expectedGameRevision);
+    if (typeof body.requestId !== 'string' || !body.requestId.trim()) {
+      throw new HttpValidationError('requestId must be a non-empty string');
+    }
+    const requestId = body.requestId.trim();
+    if (typeof body.question !== 'string' || !body.question.trim()) {
+      throw new HttpValidationError('question must be a non-empty string');
+    }
+    const question = body.question.trim();
+    if (question.length > 1000) {
+      throw new HttpValidationError('question exceeds 1000 characters');
+    }
+
+    const game = await this.repo.loadGame(gameId);
+    const askTurnId = `ask_${requestId}`;
+    const existingPlayerEntry = game.banterHistory.find(
+      (b) => b.turnId === askTurnId && b.speakerRole === 'player',
+    );
+    if (existingPlayerEntry) {
+      if (existingPlayerEntry.message !== question) {
+        throw new IdempotencyMismatchError(requestId);
+      }
+      const existingAiEntry = game.banterHistory.find(
+        (b) => b.turnId === askTurnId && b.speakerRole === 'ai',
+      );
+      return {
+        snapshot: this.buildSnapshot(game),
+        result: this.buildProjectedAskResult(game, askTurnId, existingAiEntry),
+        idempotentHit: true,
+      };
+    }
+
+    if (game.gameRevision !== expectedGameRevision) {
+      throw new RevisionConflictError(expectedGameRevision, game.gameRevision);
+    }
+
+    const session = GoGameSession.replayFromPrefix(game.rules, game.moves, {
+      targetPhase: game.phase,
+    });
+    const answer = await this.orchestrator.answerQuestion({
+      game,
+      session,
+      question,
+    });
+
+    const personaCtx = resolvePersonaPromptContext({
+      catalog: this.catalog,
+      personaId: game.settings.personaId,
+      effectiveRank: game.settings.humanSLProfile,
+      theme: game.settings.theme,
+      spoilerSettings: game.settings.spoilerSettings,
+    });
+    const aiSpeakerName = this.resolveDisplaySpeakerName(
+      personaCtx.persona.id,
+      personaCtx.persona.name,
+      game.settings.theme,
+    );
+    const answerCombined = `${answer.output.message}\n${answer.output.coaching ?? ''}`;
+    const aiContainsLore =
+      (game.settings.theme === 'xianxia' &&
+        game.settings.spoilerSettings.spoilersEnabled &&
+        personaCtx.reminiscenceDirective !== null) ||
+      containsSpoilerOrLoreTerms(answerCombined, this.catalog);
+    const playerContainsLore =
+      aiContainsLore || containsSpoilerOrLoreTerms(question, this.catalog);
+
+    const askEvId = await this.reservePersistedEventId(gameId, game.latestEventId);
+    const updated = await this.repo.appendAskBanter({
+      gameId,
+      expectedGameRevision,
+      requestId,
+      playerSpeakerName: 'Player',
+      playerQuestion: question,
+      aiSpeakerName,
+      aiMessage: answer.output.message,
+      aiMood: answer.output.mood,
+      aiCoaching: answer.output.coaching,
+      containsReminiscenceLore: aiContainsLore,
+      playerContainsReminiscenceLore: playerContainsLore,
+      theme: game.settings.theme,
+      personaId: game.settings.personaId,
+      providerId: answer.providerId,
+      model: answer.model,
+    });
+
+    // If a concurrent duplicate Ask already committed first, return canonical winner result without double SSE emission.
+    if (updated.gameRevision === game.gameRevision) {
+      const winnerAi = updated.banterHistory.find(
+        (b) => b.turnId === askTurnId && b.speakerRole === 'ai',
+      );
+      return {
+        snapshot: this.buildSnapshot(updated),
+        result: this.buildProjectedAskResult(updated, askTurnId, winnerAi),
+        idempotentHit: true,
+      };
+    }
+
+    const rawSsePayload: Record<string, unknown> =
+      aiContainsLore || playerContainsLore
+        ? {
+            turnId: askTurnId,
+            containsReminiscenceLore: aiContainsLore,
+            playerContainsReminiscenceLore: playerContainsLore,
+            theme: game.settings.theme,
+            redacted: game.settings.spoilerSettings.spoilersEnabled !== true,
+            answer:
+              game.settings.spoilerSettings.spoilersEnabled === true
+                ? answer.output
+                : {
+                    selectedCandidateId: null,
+                    mood: answer.output.mood,
+                    message: '[Ask entry hidden under current Spoiler/Theme settings]',
+                    coaching: null,
+                  },
+            fallbackUsed: answer.fallbackUsed,
+          }
+        : {
+            turnId: askTurnId,
+            containsReminiscenceLore: false,
+            playerContainsReminiscenceLore: false,
+            theme: game.settings.theme,
+            question,
+            answer: answer.output,
+            fallbackUsed: answer.fallbackUsed,
+          };
+
+    this.sseHub.dispatchReservedEvent(askEvId, gameId, updated.gameRevision, 'ask_completed', rawSsePayload);
+
+    return {
+      snapshot: this.buildSnapshot(await this.repo.loadGame(gameId)),
+      result: answer,
+      idempotentHit: false,
+    };
+  }
+
+  async undoTurn(gameId: string, body: UndoTurnRequestBody): Promise<GameSnapshot> {
+    const expectedGameRevision = this.assertNonNegRevision(body.expectedGameRevision);
+    const current = await this.repo.loadGame(gameId);
+    if (current.gameRevision !== expectedGameRevision) {
+      throw new RevisionConflictError(expectedGameRevision, current.gameRevision);
+    }
+
+    if (body.targetRevision !== undefined) {
+      this.assertNonNegRevision(body.targetRevision, 'targetRevision');
+    } else if (body.targetMoveCount !== undefined) {
+      this.assertNonNegRevision(body.targetMoveCount, 'targetMoveCount');
+    } else {
+      throw new HttpValidationError('undo requires targetMoveCount or targetRevision');
+    }
+
+    if (this.kataGo && (this.activeEngineGames.get(gameId) ?? 0) > 0) {
+      await this.kataGo.invalidateActiveWork();
+    }
+
+    const evId = await this.reservePersistedEventId(gameId, current.latestEventId);
+    let updated: StoredGame;
+    if (body.targetRevision !== undefined) {
+      updated = await this.repo.undoToRevision({
+        gameId,
+        expectedGameRevision,
+        targetRevision: body.targetRevision,
+      });
+    } else {
+      updated = await this.repo.undoToMoveCount({
+        gameId,
+        expectedGameRevision,
+        targetMoveCount: body.targetMoveCount!,
+      });
+    }
+
+    this.sseHub.dispatchReservedEvent(evId, gameId, updated.gameRevision, 'game_updated', {
+      action: 'undo',
+      moveCount: updated.moves.length,
+      phase: updated.phase,
+    });
+    return this.buildSnapshot(await this.repo.loadGame(gameId));
+  }
+
+  async handleScoring(
+    gameId: string,
+    body: ScoringRequestBody,
+  ): Promise<{
+    readonly snapshot: GameSnapshot;
+    readonly proposal?: DeadGroupProposal;
+  }> {
+    const expectedGameRevision = this.assertNonNegRevision(body.expectedGameRevision);
+    const game = await this.repo.loadGame(gameId);
+
+    if (body.action === 'propose') {
+      if (game.gameRevision !== expectedGameRevision) {
+        throw new RevisionConflictError(expectedGameRevision, game.gameRevision);
+      }
+      if (game.phase !== 'scoring') {
+        throw new InvalidTurnStateError(`Cannot propose dead stones in phase "${game.phase}"`);
+      }
+      const session = GoGameSession.replayFromPrefix(game.rules, game.moves, {
+        targetPhase: game.phase,
+      });
+      const size = game.rules.boardSize;
+      let ownership: readonly number[] = new Array<number>(size * size).fill(0);
+      if (game.settings.engineMode !== 'offline_demo' && this.kataGo) {
+        try {
+          const analysis = await this.kataGo.analyzePosition(
+            session,
+            session.getCurrentTurn(),
+            game.settings.engineMode,
+            game.settings.humanSLProfile,
+          );
+          if (analysis.ownership && analysis.ownership.length === size * size) {
+            ownership = analysis.ownership;
+          }
+        } catch {
+          // keep zero ownership
+        }
+      }
+      const proposal = proposeDeadGroupsFromOwnership(
+        session.getBoard(),
+        ownership,
+        game.gameRevision,
+      );
+      return {
+        snapshot: this.buildSnapshot(game),
+        proposal,
+      };
+    }
+
+    if (body.action === 'set_dead') {
+      if (game.gameRevision !== expectedGameRevision) {
+        throw new RevisionConflictError(expectedGameRevision, game.gameRevision);
+      }
+      if (game.phase !== 'scoring') {
+        throw new InvalidTurnStateError(`Cannot set dead stones in phase "${game.phase}"`);
+      }
+      if (body.deadCoords !== undefined && !Array.isArray(body.deadCoords)) {
+        throw new HttpValidationError('deadCoords must be an array of GTP coordinate strings');
+      }
+      if (body.deadVertices !== undefined && !Array.isArray(body.deadVertices)) {
+        throw new HttpValidationError('deadVertices must be an array of [x, y] coordinates');
+      }
+
+      const session = GoGameSession.replayFromPrefix(game.rules, game.moves, {
+        targetPhase: game.phase,
+      });
+      const board = session.getBoard();
+      const vertexMap = new Map<string, BoardVertex>();
+
+      if (body.deadCoords) {
+        for (const coord of body.deadCoords) {
+          if (typeof coord !== 'string') {
+            throw new HttpValidationError('Each deadCoords element must be a string');
+          }
+          let v: BoardVertex | null;
+          try {
+            v = gtpToVertex(coord, game.rules.boardSize);
+          } catch (err) {
+            throw new HttpValidationError(
+              err instanceof Error ? err.message : `Invalid coord "${coord}"`,
+            );
+          }
+          if (v === null) {
+            throw new HttpValidationError('Dead stone coordinate cannot be PASS');
+          }
+          const sign = board.get([v[0], v[1]]);
+          if (sign !== 1 && sign !== -1) {
+            throw new HttpValidationError(`No stone at ${coord} to mark dead`);
+          }
+          vertexMap.set(`${v[0]},${v[1]}`, [v[0], v[1]]);
+        }
+      }
+      if (body.deadVertices) {
+        for (const rawV of body.deadVertices) {
+          if (!Array.isArray(rawV) || rawV.length !== 2) {
+            throw new HttpValidationError('Each deadVertex must be [x, y]');
+          }
+          let v: BoardVertex;
+          try {
+            v = assertVertexInBounds([rawV[0], rawV[1]], game.rules.boardSize);
+          } catch (err) {
+            throw new HttpValidationError(
+              err instanceof Error ? err.message : 'Dead vertex out of bounds',
+            );
+          }
+          const sign = board.get([v[0], v[1]]);
+          if (sign !== 1 && sign !== -1) {
+            throw new HttpValidationError(`Empty vertex [${v[0]}, ${v[1]}] cannot be marked dead`);
+          }
+          vertexMap.set(`${v[0]},${v[1]}`, v);
+        }
+      }
+
+      // Enforce whole connected-chain selection so territory counts never remove half a group.
+      for (const v of vertexMap.values()) {
+        const chain = board.getChain([v[0], v[1]]);
+        for (const [cx, cy] of chain) {
+          if (!vertexMap.has(`${cx},${cy}`)) {
+            throw new HttpValidationError(
+              `Dead stone selection at ${vertexToGtp(v, game.rules.boardSize)} must include its entire connected group`,
+            );
+          }
+        }
+      }
+
+      const vertices = Array.from(vertexMap.values());
+      const evId = await this.reservePersistedEventId(gameId, game.latestEventId);
+      const updated = await this.repo.updateScoring({
+        gameId,
+        expectedGameRevision,
+        action: 'set_dead_stones',
+        deadStoneVertices: vertices,
+      });
+      this.sseHub.dispatchReservedEvent(evId, gameId, updated.gameRevision, 'game_updated', {
+        action: 'set_dead',
+        deadStoneVertices: updated.deadStoneVertices,
+      });
+      return { snapshot: this.buildSnapshot(await this.repo.loadGame(gameId)) };
+    }
+
+    if (body.action === 'dispute') {
+      if (game.gameRevision !== expectedGameRevision) {
+        throw new RevisionConflictError(expectedGameRevision, game.gameRevision);
+      }
+      const evId = await this.reservePersistedEventId(gameId, game.latestEventId);
+      const updated = await this.repo.updateScoring({
+        gameId,
+        expectedGameRevision,
+        action: 'dispute',
+      });
+      this.sseHub.dispatchReservedEvent(evId, gameId, updated.gameRevision, 'game_updated', {
+        action: 'dispute',
+        phase: updated.phase,
+      });
+      return { snapshot: this.buildSnapshot(await this.repo.loadGame(gameId)) };
+    }
+
+    if (body.action === 'finalize') {
+      if (game.gameRevision !== expectedGameRevision) {
+        throw new RevisionConflictError(expectedGameRevision, game.gameRevision);
+      }
+      if (game.phase !== 'scoring') {
+        throw new InvalidTurnStateError(`Cannot finalize scoring in phase "${game.phase}"`);
+      }
+      const session = GoGameSession.replayFromPrefix(game.rules, game.moves, {
+        targetPhase: game.phase,
+      });
+      const proposal: DeadGroupProposal = {
+        gameRevision: game.gameRevision,
+        deadVertices: game.deadStoneVertices,
+        uncertainGroupCount: 0,
+      };
+      const finalScore = confirmAndScoreDeadProposal(
+        session.getBoard(),
+        proposal,
+        game.gameRevision,
+        game.rules,
+      );
+      const evId = await this.reservePersistedEventId(gameId, game.latestEventId);
+      const updated = await this.repo.updateScoring({
+        gameId,
+        expectedGameRevision,
+        action: 'finalize',
+        deadStoneVertices: game.deadStoneVertices,
+        finalScore,
+      });
+      this.sseHub.dispatchReservedEvent(evId, gameId, updated.gameRevision, 'game_updated', {
+        action: 'finalize',
+        phase: updated.phase,
+        finalScore: updated.finalScore,
+      });
+      return { snapshot: this.buildSnapshot(await this.repo.loadGame(gameId)) };
+    }
+
+    throw new HttpValidationError('Invalid scoring action');
+  }
+
+  async updateSettings(gameId: string, body: UpdateSettingsRequestBody): Promise<GameSnapshot> {
+    const expectedGameRevision = this.assertNonNegRevision(body.expectedGameRevision);
+    const current = await this.repo.loadGame(gameId);
+    if (current.gameRevision !== expectedGameRevision) {
+      throw new RevisionConflictError(expectedGameRevision, current.gameRevision);
+    }
+
+    let nextPersonaId = current.settings.personaId;
+    let nextHumanSL = current.settings.humanSLProfile;
+    let nextOverride = current.settings.explicitRankOverride;
+
+    if (body.explicitRankOverride !== undefined) {
+      if (
+        body.explicitRankOverride !== null &&
+        !HUMAN_SL_PROFILES.includes(body.explicitRankOverride)
+      ) {
+        throw new HttpValidationError(`Invalid explicitRankOverride "${body.explicitRankOverride}"`);
+      }
+      nextOverride = body.explicitRankOverride;
+    } else if (body.humanSLProfile !== undefined) {
+      if (!HUMAN_SL_PROFILES.includes(body.humanSLProfile)) {
+        throw new HttpValidationError(`Invalid humanSLProfile "${body.humanSLProfile}"`);
+      }
+      nextOverride = body.humanSLProfile;
+    }
+
+    if (body.personaId !== undefined) {
+      let switched;
+      try {
+        switched = switchPersonaKeepingRankOverride(this.catalog, body.personaId, nextOverride);
+      } catch (err) {
+        throw new HttpValidationError(
+          err instanceof Error ? err.message : `Unknown personaId "${body.personaId}"`,
+        );
+      }
+      nextPersonaId = switched.persona.id;
+      nextHumanSL = switched.effectiveRank;
+      nextOverride = switched.explicitOverride;
+    } else if (body.explicitRankOverride !== undefined || body.humanSLProfile !== undefined) {
+      const curPersona =
+        getPersonaById(this.catalog, current.settings.personaId) ?? getDefaultMentor(this.catalog);
+      const res = resolvePersonaRankOnSwitch(curPersona, nextOverride);
+      nextHumanSL = res.effectiveRank;
+      nextOverride = res.explicitOverride;
+    }
+
+    const patch: Partial<StoredGame['settings']> = {
+      personaId: nextPersonaId,
+      humanSLProfile: nextHumanSL,
+      explicitRankOverride: nextOverride,
+    };
+
+    if (body.engineMode !== undefined) {
+      if (!VALID_ENGINE_MODES.includes(body.engineMode)) {
+        throw new HttpValidationError(`Invalid engineMode "${String(body.engineMode)}"`);
+      }
+      (patch as { engineMode?: EngineMode }).engineMode = body.engineMode;
+    }
+    if (body.theme !== undefined) {
+      if (!VALID_THEMES.includes(body.theme)) {
+        throw new HttpValidationError(`Invalid theme "${String(body.theme)}"`);
+      }
+      (patch as { theme?: ThemeMode }).theme = body.theme;
+    }
+    if (body.spoilerSettings !== undefined) {
+      if (
+        typeof body.spoilerSettings !== 'object' ||
+        body.spoilerSettings === null ||
+        typeof body.spoilerSettings.spoilersEnabled !== 'boolean'
+      ) {
+        throw new HttpValidationError('spoilerSettings.spoilersEnabled must be boolean');
+      }
+      (patch as { spoilerSettings?: SpoilerSettings }).spoilerSettings = {
+        spoilersEnabled: body.spoilerSettings.spoilersEnabled,
+      };
+    }
+    if (body.coachingFrequency !== undefined) {
+      if (!VALID_COACHING_FREQ.includes(body.coachingFrequency)) {
+        throw new HttpValidationError(`Invalid coachingFrequency "${String(body.coachingFrequency)}"`);
+      }
+      (patch as { coachingFrequency?: CoachingFrequency }).coachingFrequency = body.coachingFrequency;
+    }
+    if (body.aiConfig !== undefined) {
+      if (
+        typeof body.aiConfig !== 'object' ||
+        body.aiConfig === null ||
+        typeof body.aiConfig.providerId !== 'string' ||
+        !body.aiConfig.providerId.trim()
+      ) {
+        throw new HttpValidationError('aiConfig.providerId must be a non-empty string');
+      }
+      (patch as { aiConfig?: AiProviderConfig }).aiConfig = {
+        providerId: body.aiConfig.providerId.trim(),
+        model: body.aiConfig.model ?? null,
+        thinkingLevel: body.aiConfig.thinkingLevel ?? null,
+      };
+    }
+
+    const evId = await this.reservePersistedEventId(gameId, current.latestEventId);
+    const updated = await this.repo.updateSettings({
+      gameId,
+      expectedGameRevision,
+      patch,
+    });
+    this.sseHub.dispatchReservedEvent(evId, gameId, updated.gameRevision, 'game_updated', {
+      action: 'settings',
+      settings: updated.settings,
+    });
+    return this.buildSnapshot(await this.repo.loadGame(gameId));
+  }
+}

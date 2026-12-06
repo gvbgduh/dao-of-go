@@ -544,7 +544,7 @@ export class JsonFileGameRepository implements GameRepository {
           message: turn.playerMessage,
           theme: entryTheme,
           personaId: entryPersonaId,
-          containsReminiscenceLore: false,
+          containsReminiscenceLore: input.playerContainsReminiscenceLore ?? false,
           createdAt: now,
         });
       }
@@ -844,6 +844,9 @@ export class JsonFileGameRepository implements GameRepository {
       }
 
       if (input.action === 'dispute') {
+        if (game.phase !== 'scoring') {
+          throw new InvalidTurnStateError(`Cannot dispute scoring in phase "${game.phase}"`);
+        }
         const session = GoGameSession.replayFromPrefix(game.rules, game.moves, {
           targetPhase: game.phase,
         });

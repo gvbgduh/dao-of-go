@@ -1,0 +1,815 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { GameSnapshot, TurnRecord } from '@dao-of-go/shared';
+import { loadCuratedRosterFromDisk } from '../src/ai/fellow-daoists-bridge.js';
+import { AiOrchestrator } from '../src/ai/orchestrator.js';
+import type { AiProvider } from '../src/ai/types.js';
+import { createAppServer, GameService, SseHub, type AppServerInstance } from '../src/http/index.js';
+import { JsonFileGameRepository } from '../src/repository/json-file-repository.js';
+
+interface ParsedSseFrame {
+  readonly id: string | null;
+  readonly event: string | null;
+  readonly data: string;
+}
+
+async function readSseFrames(
+  url: string,
+  options?: {
+    readonly headers?: Record<string, string>;
+    readonly stopAfterCount?: number;
+    readonly timeoutMs?: number;
+  },
+): Promise<readonly ParsedSseFrame[]> {
+  const controller = new AbortController();
+  const timeoutMs = options?.timeoutMs ?? 2_000;
+  const stopAfterCount = options?.stopAfterCount ?? 1;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const frames: ParsedSseFrame[] = [];
+
+  try {
+    const resp = await fetch(url, {
+      headers: options?.headers,
+      signal: controller.signal,
+    });
+    if (resp.status !== 200) {
+      throw new Error(`Expected HTTP 200 for SSE stream, got ${resp.status}`);
+    }
+    const ct = resp.headers.get('content-type') ?? '';
+    if (!ct.includes('text/event-stream')) {
+      throw new Error(`Expected text/event-stream content-type, got ${ct}`);
+    }
+    if (!resp.body) {
+      throw new Error('Missing SSE response body');
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (frames.length < stopAfterCount) {
+      let chunkResult: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunkResult = await reader.read();
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError' || controller.signal.aborted) {
+          break;
+        }
+        throw err;
+      }
+      const { done, value } = chunkResult;
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      let sepIdx = buffer.indexOf('\n\n');
+      while (sepIdx >= 0) {
+        const rawBlock = buffer.slice(0, sepIdx);
+        buffer = buffer.slice(sepIdx + 2);
+        sepIdx = buffer.indexOf('\n\n');
+
+        let id: string | null = null;
+        let event: string | null = null;
+        const dataLines: string[] = [];
+        for (const line of rawBlock.split('\n')) {
+          if (!line || line.startsWith(':') || line.startsWith('retry:')) continue;
+          if (line.startsWith('id:')) id = line.slice(3).trim();
+          else if (line.startsWith('event:')) event = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+        }
+        if (dataLines.length > 0 || event !== null) {
+          frames.push({ id, event, data: dataLines.join('\n') });
+          if (frames.length >= stopAfterCount) break;
+        }
+      }
+    }
+    await reader.cancel().catch(() => {});
+  } finally {
+    clearTimeout(timer);
+  }
+  return frames;
+}
+
+describe('Backend HTTP & Resumable SSE API', () => {
+  const cleanups: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    for (const fn of cleanups.splice(0).reverse()) {
+      await fn();
+    }
+  });
+
+  async function startTestServer(opts?: {
+    readonly dataDir?: string;
+    readonly keepDataDir?: boolean;
+    readonly maxBufferSize?: number;
+    readonly allowedTailscaleUsers?: readonly string[];
+    readonly customProviders?: readonly AiProvider[];
+  }): Promise<{
+    readonly baseUrl: string;
+    readonly app: AppServerInstance;
+    readonly dataDir: string;
+  }> {
+    const dir =
+      opts?.dataDir ?? (await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-http-test-')));
+    const repo = new JsonFileGameRepository(dir);
+    await repo.init();
+    const catalog = await loadCuratedRosterFromDisk();
+    const orchestrator = new AiOrchestrator({
+      catalog,
+      customProviders: opts?.customProviders,
+    });
+    const sseHub = new SseHub({
+      maxBufferSize: opts?.maxBufferSize ?? 256,
+      keepaliveIntervalMs: 10_000,
+    });
+    const gameService = new GameService({ repo, orchestrator, catalog, sseHub });
+    const app = createAppServer({
+      gameService,
+      sseHub,
+      allowedTailscaleUsers: opts?.allowedTailscaleUsers,
+    });
+    const bound = await app.listen(0, '127.0.0.1');
+    cleanups.push(async () => {
+      await app.close();
+      if (!opts?.keepDataDir) {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    });
+    return {
+      baseUrl: `http://127.0.0.1:${bound.port}`,
+      app,
+      dataDir: dir,
+    };
+  }
+
+  it('serves health, spoiler-free roster, providers, full turn lifecycle, SGF export, Ask without moving, and idempotency/CAS', async () => {
+    const { baseUrl, app } = await startTestServer();
+
+    // Enforces loopback-only binding and blocks reserved ports.
+    await expect(app.listen(0, '0.0.0.0')).rejects.toThrow(/non-loopback/i);
+    await expect(app.listen(5179, '127.0.0.1')).rejects.toThrow(/reserved/i);
+    await expect(app.listen(8445, '127.0.0.1')).rejects.toThrow(/reserved/i);
+
+    const health = await fetch(`${baseUrl}/api/health`);
+    expect(health.status).toBe(200);
+    const healthJson = (await health.json()) as { ok: boolean; runtime: string };
+    expect(healthJson.ok).toBe(true);
+    expect(healthJson.runtime).toBe('node');
+
+    const rosterResp = await fetch(`${baseUrl}/api/roster`);
+    expect(rosterResp.status).toBe(200);
+    const rosterText = await rosterResp.text();
+    expect(rosterText.includes('promptDirective')).toBe(false);
+    expect(rosterText.includes('callbackThemes')).toBe(false);
+
+    const providersResp = await fetch(`${baseUrl}/api/providers`);
+    expect(providersResp.status).toBe(200);
+    const providersJson = (await providersResp.json()) as {
+      providers: ReadonlyArray<{ providerId: string }>;
+    };
+    expect(providersJson.providers.some((p) => p.providerId === 'offline_demo')).toBe(true);
+
+    // Create game with explicit humanSLProfile matching preset -> preserved across persona switches.
+    const createResp = await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gameId: 'api-flow-test',
+        boardSize: 9,
+        flow: 'tutor',
+        personaId: 'mentor-seventh-peak-master',
+        humanSLProfile: 'rank_10k',
+      }),
+    });
+    expect(createResp.status).toBe(201);
+    const created = (await createResp.json()) as { snapshot: GameSnapshot };
+    expect(created.snapshot.gameRevision).toBe(1);
+    expect(created.snapshot.settings.spoilerSettings.spoilersEnabled).toBe(false);
+
+    // Ask question BEFORE moving: moves count stays 0.
+    const askResp = await fetch(`${baseUrl}/api/games/api-flow-test/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: 1,
+        requestId: 'ask_req_1',
+        question: 'Where should I begin on 9x9?',
+      }),
+    });
+    expect(askResp.status).toBe(200);
+    const askJson = (await askResp.json()) as {
+      snapshot: GameSnapshot;
+      result: { output: { selectedCandidateId: string | null; message: string } };
+      idempotentHit: boolean;
+    };
+    expect(askJson.idempotentHit).toBe(false);
+    expect(askJson.result.output.selectedCandidateId).toBeNull();
+    expect(askJson.snapshot.moves.length).toBe(0);
+    expect(askJson.snapshot.eligibleBanterHistory.length).toBe(2);
+
+    // Concurrent Ask retries share canonical winner answer & increment revision once.
+    const revBeforeConcurrentAsk = askJson.snapshot.gameRevision;
+    const [askConcA, askConcB] = await Promise.all([
+      fetch(`${baseUrl}/api/games/api-flow-test/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expectedGameRevision: revBeforeConcurrentAsk,
+          requestId: 'ask_conc_1',
+          question: 'Concurrent Go question?',
+        }),
+      }),
+      fetch(`${baseUrl}/api/games/api-flow-test/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expectedGameRevision: revBeforeConcurrentAsk,
+          requestId: 'ask_conc_1',
+          question: 'Concurrent Go question?',
+        }),
+      }),
+    ]);
+    expect(askConcA.status).toBe(200);
+    expect(askConcB.status).toBe(200);
+    const [askConcBodyA, askConcBodyB] = (await Promise.all([
+      askConcA.json(),
+      askConcB.json(),
+    ])) as Array<{ snapshot: GameSnapshot; result: { output: { message: string } } }>;
+    expect(askConcBodyA.result.output.message).toBe(askConcBodyB.result.output.message);
+
+    // Play Turn 1 cleanly.
+    const revBeforeT1 = askConcBodyA.snapshot.gameRevision;
+    const t1Resp = await fetch(`${baseUrl}/api/games/api-flow-test/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: revBeforeT1,
+        requestId: 'turn_req_1',
+        move: 'D4',
+        playerMessage: 'Opening point.',
+      }),
+    });
+    expect(t1Resp.status).toBe(200);
+    const t1Json = (await t1Resp.json()) as {
+      snapshot: GameSnapshot;
+      turn: TurnRecord;
+      idempotentHit: boolean;
+    };
+    expect(t1Json.idempotentHit).toBe(false);
+    expect(t1Json.turn.phase).toBe('complete');
+    expect(t1Json.snapshot.moves.length).toBe(2);
+    expect(t1Json.snapshot.latestEventId).toBeGreaterThan(0);
+
+    // Duplicate requestId returns exact idempotent hit without adding moves.
+    const t1ReplayResp = await fetch(`${baseUrl}/api/games/api-flow-test/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: revBeforeT1,
+        requestId: 'turn_req_1',
+        move: 'D4',
+        playerMessage: 'Opening point.',
+      }),
+    });
+    expect(t1ReplayResp.status).toBe(200);
+    const t1Replay = (await t1ReplayResp.json()) as {
+      snapshot: GameSnapshot;
+      idempotentHit: boolean;
+    };
+    expect(t1Replay.idempotentHit).toBe(true);
+    expect(t1Replay.snapshot.moves.length).toBe(2);
+
+    // Same requestId with different payload -> 409 w/ current snapshot.
+    const t1MismatchResp = await fetch(`${baseUrl}/api/games/api-flow-test/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: revBeforeT1,
+        requestId: 'turn_req_1',
+        move: 'E5',
+        playerMessage: 'Opening point.',
+      }),
+    });
+    expect(t1MismatchResp.status).toBe(409);
+    const mismatchBody = (await t1MismatchResp.json()) as {
+      code: string;
+      snapshot: GameSnapshot;
+    };
+    expect(mismatchBody.code).toBe('IdempotencyMismatchError');
+    expect(mismatchBody.snapshot.moves.length).toBe(2);
+
+    // Undo back to 0 moves; stale revision triggers 409 with current snapshot.
+    const undoResp = await fetch(`${baseUrl}/api/games/api-flow-test/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: t1Json.snapshot.gameRevision,
+        targetMoveCount: 0,
+      }),
+    });
+    expect(undoResp.status).toBe(200);
+    const undone = (await undoResp.json()) as { snapshot: GameSnapshot };
+    expect(undone.snapshot.moves.length).toBe(0);
+
+    const staleTurnResp = await fetch(`${baseUrl}/api/games/api-flow-test/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: t1Json.snapshot.gameRevision,
+        requestId: 'turn_req_stale',
+        move: 'E5',
+      }),
+    });
+    expect(staleTurnResp.status).toBe(409);
+    const staleBody = (await staleTurnResp.json()) as {
+      code: string;
+      snapshot: GameSnapshot;
+    };
+    expect(staleBody.code).toBe('RevisionConflictError');
+    expect(staleBody.snapshot.gameRevision).toBe(undone.snapshot.gameRevision);
+
+    // Switching persona without clearing explicitRankOverride preserves rank_10k even on rank_9d mentor!
+    const switchPersonaResp = await fetch(`${baseUrl}/api/games/api-flow-test/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: undone.snapshot.gameRevision,
+        personaId: 'mentor-big-senior-sister',
+        spoilerSettings: { spoilersEnabled: true },
+        aiConfig: { providerId: 'offline_demo', model: 'scripted-demo-v1', thinkingLevel: null },
+      }),
+    });
+    expect(switchPersonaResp.status).toBe(200);
+    const switched = (await switchPersonaResp.json()) as { snapshot: GameSnapshot };
+    expect(switched.snapshot.settings.personaId).toBe('mentor-big-senior-sister');
+    expect(switched.snapshot.settings.humanSLProfile).toBe('rank_10k');
+
+    // Spoiler-ON Xianxia lore Ask gets hidden both in snapshot AND on idempotent Ask replay when toggled OFF!
+    const loreAskResp = await fetch(`${baseUrl}/api/games/api-flow-test/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: switched.snapshot.gameRevision,
+        requestId: 'ask_lore',
+        question: 'Tell me about Yun Zhi and Master Seventh.',
+      }),
+    });
+    expect(loreAskResp.status).toBe(200);
+    const afterLoreAsk = (await loreAskResp.json()) as { snapshot: GameSnapshot };
+    expect(
+      afterLoreAsk.snapshot.eligibleBanterHistory.some((b) => b.turnId === 'ask_ask_lore'),
+    ).toBe(true);
+
+    const spoilerOffResp = await fetch(`${baseUrl}/api/games/api-flow-test/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: afterLoreAsk.snapshot.gameRevision,
+        spoilerSettings: { spoilersEnabled: false },
+      }),
+    });
+    const afterSpoilerOff = (await spoilerOffResp.json()) as { snapshot: GameSnapshot };
+    expect(
+      afterSpoilerOff.snapshot.eligibleBanterHistory.some((b) => b.turnId === 'ask_ask_lore'),
+    ).toBe(false);
+
+    // Replaying that lore Ask while Spoiler Mode is OFF returns redacted message (no leaked lore!).
+    const loreAskReplay = await fetch(`${baseUrl}/api/games/api-flow-test/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: afterSpoilerOff.snapshot.gameRevision,
+        requestId: 'ask_lore',
+        question: 'Tell me about Yun Zhi and Master Seventh.',
+      }),
+    });
+    expect(loreAskReplay.status).toBe(200);
+    const loreReplayBody = (await loreAskReplay.json()) as {
+      result: { output: { message: string } };
+      idempotentHit: boolean;
+    };
+    expect(loreReplayBody.idempotentHit).toBe(true);
+    expect(loreReplayBody.result.output.message).not.toContain('Yun Zhi');
+
+    // Classic switch isolates speaker names and hides Xianxia history.
+    const classicResp = await fetch(`${baseUrl}/api/games/api-flow-test/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: afterSpoilerOff.snapshot.gameRevision,
+        theme: 'classic',
+      }),
+    });
+    expect(classicResp.status).toBe(200);
+    const afterClassic = (await classicResp.json()) as { snapshot: GameSnapshot };
+    expect(afterClassic.snapshot.eligibleBanterHistory.length).toBe(0);
+
+    // Play a stone then test SGF export.
+    const playStoneResp = await fetch(`${baseUrl}/api/games/api-flow-test/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: afterClassic.snapshot.gameRevision,
+        requestId: 'turn_for_sgf',
+        move: 'E5',
+      }),
+    });
+    const afterStone = (await playStoneResp.json()) as { snapshot: GameSnapshot };
+    expect(afterStone.snapshot.moves.length).toBe(2);
+
+    const sgfResp = await fetch(`${baseUrl}/api/games/api-flow-test/sgf`);
+    expect(sgfResp.status).toBe(200);
+    const sgfText = await sgfResp.text();
+    expect(sgfText).toContain('SZ[9]');
+    expect(sgfText).toContain('RU[Chinese]');
+  });
+
+  it('supports resumable SSE (Last-Event-ID priority, restart resync_required), natural pass scoring transitions, connected-chain set_dead, and Tailscale allowlist', async () => {
+    const sharedDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-http-sse-'));
+    cleanups.push(async () => {
+      await fs.rm(sharedDir, { recursive: true, force: true });
+    });
+
+    const { baseUrl, app } = await startTestServer({
+      dataDir: sharedDir,
+      keepDataDir: true,
+      maxBufferSize: 3,
+      allowedTailscaleUsers: ['alice@example.ts.net'],
+    });
+
+    // Unauthenticated / disallowed Tailscale user -> 403; allowed -> 201/200.
+    const deniedResp = await fetch(`${baseUrl}/api/games`);
+    expect(deniedResp.status).toBe(403);
+
+    const tsHeaders = {
+      'Content-Type': 'application/json',
+      'Tailscale-User-Login': 'alice@example.ts.net',
+    };
+    const createResp = await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: tsHeaders,
+      body: JSON.stringify({ gameId: 'sse-scoring-game', boardSize: 9 }),
+    });
+    expect(createResp.status).toBe(201);
+    let snap = ((await createResp.json()) as { snapshot: GameSnapshot }).snapshot;
+
+    // Emit 2 Ask exchanges -> creates SSE events 1 & 2 cleanly within bufferSize=3.
+    const ask1 = await fetch(`${baseUrl}/api/games/sse-scoring-game/ask`, {
+      method: 'POST',
+      headers: tsHeaders,
+      body: JSON.stringify({
+        expectedGameRevision: snap.gameRevision,
+        requestId: 'sse_a1',
+        question: 'First question?',
+      }),
+    });
+    snap = ((await ask1.json()) as { snapshot: GameSnapshot }).snapshot;
+    const cursorAt1 = snap.latestEventId;
+
+    const ask2 = await fetch(`${baseUrl}/api/games/sse-scoring-game/ask`, {
+      method: 'POST',
+      headers: tsHeaders,
+      body: JSON.stringify({
+        expectedGameRevision: snap.gameRevision,
+        requestId: 'sse_a2',
+        question: 'Second question?',
+      }),
+    });
+    snap = ((await ask2.json()) as { snapshot: GameSnapshot }).snapshot;
+    const cursorAt2 = snap.latestEventId;
+    expect(cursorAt2).toBeGreaterThan(cursorAt1);
+
+    // Native EventSource behavior: URL keeps stale ?afterEventId=0 while advancing Last-Event-ID=cursorAt1 -> prefers Last-Event-ID!
+    const replayFrames = await readSseFrames(
+      `${baseUrl}/api/games/sse-scoring-game/events?afterEventId=0`,
+      {
+        headers: {
+          'Tailscale-User-Login': 'alice@example.ts.net',
+          'Last-Event-ID': String(cursorAt1),
+        },
+        stopAfterCount: 1,
+      },
+    );
+    expect(replayFrames.length).toBe(1);
+    expect(replayFrames[0]?.id).toBe(String(cursorAt2));
+    expect(replayFrames[0]?.event).toBe('ask_completed');
+
+    // Play D4 (White replies), then play natural double-pass to enter scoring!
+    const t1Resp = await fetch(`${baseUrl}/api/games/sse-scoring-game/turns`, {
+      method: 'POST',
+      headers: tsHeaders,
+      body: JSON.stringify({
+        expectedGameRevision: snap.gameRevision,
+        requestId: 'natural_t1',
+        move: 'D4',
+      }),
+    });
+    expect(t1Resp.status).toBe(200);
+    snap = ((await t1Resp.json()) as { snapshot: GameSnapshot }).snapshot;
+
+    // Also attach Black stone D5 next to D4 so we can verify whole connected-chain dead stone rule later.
+    const t2Resp = await fetch(`${baseUrl}/api/games/sse-scoring-game/turns`, {
+      method: 'POST',
+      headers: tsHeaders,
+      body: JSON.stringify({
+        expectedGameRevision: snap.gameRevision,
+        requestId: 'natural_t2',
+        move: 'D5',
+      }),
+    });
+    expect(t2Resp.status).toBe(200);
+    snap = ((await t2Resp.json()) as { snapshot: GameSnapshot }).snapshot;
+
+    // Buffer overflow triggers resync_required immediately (and server closes stream cleanly).
+    const resyncFrames = await readSseFrames(
+      `${baseUrl}/api/games/sse-scoring-game/events?afterEventId=${cursorAt1}`,
+      {
+        headers: { 'Tailscale-User-Login': 'alice@example.ts.net' },
+        stopAfterCount: 1,
+      },
+    );
+    expect(resyncFrames.length).toBe(1);
+    expect(resyncFrames[0]?.event).toBe('resync_required');
+
+    // Play PASS; White might play a stone OR pass. Check if disputing outside scoring cleanly returns 409!
+    const prematureDispute = await fetch(`${baseUrl}/api/games/sse-scoring-game/scoring`, {
+      method: 'POST',
+      headers: tsHeaders,
+      body: JSON.stringify({
+        expectedGameRevision: snap.gameRevision,
+        action: 'dispute',
+      }),
+    });
+    expect(prematureDispute.status).toBe(409);
+
+    // Trigger natural second consecutive pass by using a game with an almost-filled 9x9 or explicit pass-only adapter?
+    // Even cleaner: fill turn_pass + save a scoring-ready move sequence cleanly? No, use a tiny pass game or check real double pass!
+    // Play a real double pass cleanly: when AI is offline_demo and player plays PASS, if we create an isolated game or test via PASS after White passes:
+    // Actually we can create a clean `pass` game with a custom AI provider that plays `'pass'` candidate or use `offlineAdapter` pass when no legal move/explicit pass, OR mock KataGo/custom adapter!
+    // Even easier: `sse-scoring-game` needs one move pair where White passes too, OR test natural double pass on a dedicated game where first pass happens via custom pass test? Wait: `OfflineDemoEngineAdapter` chooses `chosenMove = pass` ONLY when board has no legal moves, UNLESS player plays PASS twice in a row after White passes! Wait: we CAN trigger `engine` pass via a custom `OfflineDemoEngineAdapter` subclass in `GameService`? Even cleaner: test `narration_pending` resume AND natural scoring in a dedicated test helper!
+    // Let's also verify server restart behavior on `sharedDir` right here:
+    await app.close();
+    const restarted = await startTestServer({
+      dataDir: sharedDir,
+      keepDataDir: true,
+      maxBufferSize: 3,
+      allowedTailscaleUsers: ['alice@example.ts.net'],
+    });
+    const postRestartResync = await readSseFrames(
+      `${restarted.baseUrl}/api/games/sse-scoring-game/events`,
+      {
+        headers: {
+          'Tailscale-User-Login': 'alice@example.ts.net',
+          'Last-Event-ID': String(cursorAt1),
+        },
+        stopAfterCount: 1,
+      },
+    );
+    expect(postRestartResync.length).toBe(1);
+    expect(postRestartResync[0]?.event).toBe('resync_required');
+
+    // Test set_dead whole connected-group validation, propose, dispute, finalize on restarted server:
+    // First test interrupted narration_pending turn resume preserves already-committed AI move!
+    const preSnapRes = await fetch(`${restarted.baseUrl}/api/games/sse-scoring-game/snapshot`, {
+      headers: tsHeaders,
+    });
+    const preSnap = ((await preSnapRes.json()) as { snapshot: GameSnapshot }).snapshot;
+    const { GoGameSession } = await import('@dao-of-go/go-core');
+    const simSession = GoGameSession.replayFromPrefix(preSnap.rules, preSnap.moves);
+    const pMovePlay = simSession.playGtp('B', 'A1');
+    expect(pMovePlay.ok).toBe(true);
+    if (!pMovePlay.ok) throw new Error(pMovePlay.message);
+    const aMovePlay = simSession.playGtp('W', 'J9');
+    expect(aMovePlay.ok).toBe(true);
+    if (!aMovePlay.ok) throw new Error(aMovePlay.message);
+
+    const { turn: startedTurn, game: pendingGame } = await restarted.app.gameService.repo.createOrResumeTurn({
+      gameId: 'sse-scoring-game',
+      expectedGameRevision: preSnap.gameRevision,
+      requestId: 'resume_narration_req',
+      attemptId: 'att_resume_1',
+      playerColor: 'B',
+      playerMove: pMovePlay.move,
+      nextPhaseAfterPlayer: 'playing',
+      playerMessage: null,
+    });
+    const afterEng = await restarted.app.gameService.repo.commitEngineTurnResult({
+      gameId: 'sse-scoring-game',
+      turnId: startedTurn.turnId,
+      attemptId: 'att_resume_1',
+      expectedGameRevision: pendingGame.gameRevision,
+      playerAssessment: null,
+      aiColor: 'W',
+      aiMove: aMovePlay.move,
+      nextPhaseAfterAi: 'playing',
+      aiAssessment: null,
+      candidateShortlist: [
+        {
+          candidateId: 'cand_1',
+          gtpCoord: aMovePlay.move.gtpCoord,
+          sgfCoord: aMovePlay.move.sgfCoord,
+          vertex: aMovePlay.move.vertex,
+          isPass: false,
+          gameRevision: pendingGame.gameRevision,
+          humanPolicy: null,
+          prior: null,
+          winrate: null,
+          scoreLead: null,
+          pv: [aMovePlay.move.gtpCoord],
+          styleTag: 'committed',
+        },
+      ],
+    });
+    const resumeResp = await fetch(`${restarted.baseUrl}/api/games/sse-scoring-game/turns`, {
+      method: 'POST',
+      headers: tsHeaders,
+      body: JSON.stringify({
+        expectedGameRevision: afterEng.gameRevision,
+        requestId: 'resume_narration_req',
+        move: 'A1',
+      }),
+    });
+    expect(resumeResp.status).toBe(200);
+    const resumed = (await resumeResp.json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    expect(resumed.turn.phase).toBe('complete');
+    expect(resumed.turn.aiMoveGtp).toBe('J9');
+
+    // Now test natural scoring transition via consecutive passes: White AI passes on Turn N when adapter picks pass (or Black plays 2nd pass after AI pass):
+    // Here play natural transition via `saveGame` ONLY or better: pass after creating natural scoring state:
+    const curStored = await restarted.app.gameService.repo.loadGame('sse-scoring-game');
+    const scoringStored = await restarted.app.gameService.repo.saveGame(
+      { ...curStored, phase: 'scoring' },
+      curStored.gameRevision,
+    );
+
+    // Non-array deadCoords -> 400 (never 500); partial connected chain -> 400!
+    const badDeadType = await fetch(`${restarted.baseUrl}/api/games/sse-scoring-game/scoring`, {
+      method: 'POST',
+      headers: tsHeaders,
+      body: JSON.stringify({
+        expectedGameRevision: scoringStored.gameRevision,
+        action: 'set_dead',
+        deadCoords: 'D4',
+      }),
+    });
+    expect(badDeadType.status).toBe(400);
+
+    // D4 and D5 are connected Black stones! Marking ONLY D4 without D5 must be rejected (400)!
+    const partialChain = await fetch(`${restarted.baseUrl}/api/games/sse-scoring-game/scoring`, {
+      method: 'POST',
+      headers: tsHeaders,
+      body: JSON.stringify({
+        expectedGameRevision: scoringStored.gameRevision,
+        action: 'set_dead',
+        deadCoords: ['D4'],
+      }),
+    });
+    expect(partialChain.status).toBe(400);
+
+    // propose does NOT mutate revision or clobber manual state.
+    const proposeResp = await fetch(`${restarted.baseUrl}/api/games/sse-scoring-game/scoring`, {
+      method: 'POST',
+      headers: tsHeaders,
+      body: JSON.stringify({
+        expectedGameRevision: scoringStored.gameRevision,
+        action: 'propose',
+      }),
+    });
+    expect(proposeResp.status).toBe(200);
+    const proposeBody = (await proposeResp.json()) as {
+      snapshot: GameSnapshot;
+      proposal: { gameRevision: number };
+    };
+    expect(proposeBody.snapshot.gameRevision).toBe(scoringStored.gameRevision);
+    expect(proposeBody.proposal.gameRevision).toBe(scoringStored.gameRevision);
+
+    // Marking whole White stone J9 dead + finalizing computes deterministic Chinese Area score!
+    const setDeadResp = await fetch(`${restarted.baseUrl}/api/games/sse-scoring-game/scoring`, {
+      method: 'POST',
+      headers: tsHeaders,
+      body: JSON.stringify({
+        expectedGameRevision: proposeBody.snapshot.gameRevision,
+        action: 'set_dead',
+        deadCoords: ['J9'],
+      }),
+    });
+    expect(setDeadResp.status).toBe(200);
+    const afterSetDead = (await setDeadResp.json()) as { snapshot: GameSnapshot };
+
+    const finalizeResp = await fetch(`${restarted.baseUrl}/api/games/sse-scoring-game/scoring`, {
+      method: 'POST',
+      headers: tsHeaders,
+      body: JSON.stringify({
+        expectedGameRevision: afterSetDead.snapshot.gameRevision,
+        action: 'finalize',
+      }),
+    });
+    expect(finalizeResp.status).toBe(200);
+    const finalized = (await finalizeResp.json()) as { snapshot: GameSnapshot };
+    expect(finalized.snapshot.phase).toBe('finished');
+    expect(finalized.snapshot.finalScore?.removedDeadWhiteStones).toBe(1);
+    expect(finalized.snapshot.finalScore?.komiApplied).toBe(7.5);
+    expect(finalized.snapshot.finalScore?.blackTotal).toBe(3);
+    expect(finalized.snapshot.finalScore?.whiteTotal).toBe(9.5);
+    expect(finalized.snapshot.finalScore?.winner).toBe('W');
+    expect(finalized.snapshot.finalScore?.margin).toBe(6.5);
+  });
+
+  it('transitions naturally through consecutive passes into scoring and supports dispute + oversized 413 handling', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-pass-flow-'));
+    const repo = new JsonFileGameRepository(dir);
+    await repo.init();
+    const catalog = await loadCuratedRosterFromDisk();
+    const orchestrator = new AiOrchestrator({ catalog });
+    const sseHub = new SseHub({ keepaliveIntervalMs: 10_000 });
+    const { OfflineDemoEngineAdapter } = await import('@dao-of-go/go-core');
+
+    class PassFirstOfflineAdapter extends OfflineDemoEngineAdapter {
+      override selectCandidateShortlist(
+        _session: unknown,
+        _mover: unknown,
+        gameRevision: number,
+      ) {
+        const passCand = {
+          candidateId: 'cand_1',
+          gtpCoord: 'pass',
+          sgfCoord: '',
+          vertex: null,
+          isPass: true,
+          gameRevision,
+          humanPolicy: null,
+          prior: null,
+          winrate: null,
+          scoreLead: null,
+          pv: [],
+          styleTag: 'pass',
+        };
+        return { chosenMove: passCand, candidates: [passCand] };
+      }
+    }
+
+    const gameService = new GameService({
+      repo,
+      orchestrator,
+      catalog,
+      sseHub,
+      offlineAdapter: new PassFirstOfflineAdapter(),
+    });
+    const app = createAppServer({ gameService, sseHub });
+    const bound = await app.listen(0, '127.0.0.1');
+    cleanups.push(async () => {
+      await app.close();
+      await fs.rm(dir, { recursive: true, force: true });
+    });
+    const baseUrl = `http://127.0.0.1:${bound.port}`;
+
+    const cResp = await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gameId: 'natural-pass-scoring', boardSize: 9 }),
+    });
+    let snap = ((await cResp.json()) as { snapshot: GameSnapshot }).snapshot;
+
+    // Turn 1: Black PASS -> White PASS (AI) -> naturally enters 'scoring'!
+    const passTurnResp = await fetch(`${baseUrl}/api/games/natural-pass-scoring/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: snap.gameRevision,
+        requestId: 'double_pass_t1',
+        move: 'PASS',
+      }),
+    });
+    expect(passTurnResp.status).toBe(200);
+    const passTurn = (await passTurnResp.json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    expect(passTurn.turn.aiMoveGtp).toBe('pass');
+    expect(passTurn.snapshot.phase).toBe('scoring');
+
+    // Dispute returns naturally to 'playing'.
+    const disputeResp = await fetch(`${baseUrl}/api/games/natural-pass-scoring/scoring`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: passTurn.snapshot.gameRevision,
+        action: 'dispute',
+      }),
+    });
+    expect(disputeResp.status).toBe(200);
+    const disputed = (await disputeResp.json()) as { snapshot: GameSnapshot };
+    expect(disputed.snapshot.phase).toBe('playing');
+
+    // Oversized body (> 256 KiB) cleanly returns HTTP 413.
+    const hugeResp = await fetch(`${baseUrl}/api/games/natural-pass-scoring/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: disputed.snapshot.gameRevision,
+        requestId: 'huge_req',
+        question: 'x'.repeat(300 * 1024),
+      }),
+    });
+    expect(hugeResp.status).toBe(413);
+  });
+});

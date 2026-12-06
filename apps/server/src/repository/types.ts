@@ -124,6 +124,7 @@ export interface CompleteTurnNarrationInput {
   readonly speakerName: string;
   readonly playerSpeakerName: string;
   readonly containsReminiscenceLore: boolean;
+  readonly playerContainsReminiscenceLore?: boolean;
   readonly theme?: BanterEntry['theme'];
   readonly personaId?: string;
   readonly providerId?: BanterEntry['providerId'];
