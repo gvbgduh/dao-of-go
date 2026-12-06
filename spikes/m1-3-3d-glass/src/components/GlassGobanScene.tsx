@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as THREE from 'three';
-import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Environment, Lightformer, OrbitControls, Stars } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import {
-
+  isBoardCoord,
+  isBoardSize,
   type BackdropId,
   type BoardSize,
   type CameraPreset,
@@ -19,6 +20,8 @@ import { crystalFrame, fieldTexture, tableGrain, contactShadow, reflection,
   FIELD as BOARD_INNER, SPAN as BOARD_SPAN, TOP } from './crystalSurfaces.ts';
 
 interface GlassGobanSceneProps {
+  canvasRetryKey: number;
+  boardRevision: number;
   size: BoardSize;
   board: CellValue[];
   lastMove: Coord | null;
@@ -96,47 +99,228 @@ function createGoishiGeometry(): THREE.LatheGeometry {
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const angle = t * Math.PI;
-    const x = Math.sin(angle) * r;
+    const x = i === steps ? 0 : Math.sin(angle) * r;
     const y = Math.max(0, ((1 - Math.cos(angle)) / 2 - .04) * h / .96);
     pts.push(new THREE.Vector2(x, y));
   }
-  const geo = new THREE.LatheGeometry(pts, 32);
-  geo.computeVertexNormals();
-  return geo;
+  return new THREE.LatheGeometry(pts, 32);
 }
 
 type Metrics = { fps: number; p95: number };
 
-function FpsMonitor({ onFps, quality }: { onFps: (metrics: Metrics) => void; quality: QualityTier }) {
+function FpsMonitor({ onFps, onSlowFrameRate }: {
+  onFps: (metrics: Metrics) => void;
+  onSlowFrameRate?: () => void;
+}) {
   const samples = useRef<number[]>([]);
   const elapsed = useRef(0);
-  const { setDpr, viewport } = useThree();
   useFrame((_, delta) => {
     const ms = delta * 1000;
-    if (ms <= 0) return;
+    if (!Number.isFinite(ms) || ms <= 0 || ms > 250) {
+      samples.current = [];
+      elapsed.current = 0;
+      return;
+    }
     samples.current.push(ms);
     if (samples.current.length > 90) samples.current.shift();
     elapsed.current += ms;
     if (elapsed.current < 750 || samples.current.length < 8) return;
     elapsed.current = 0;
-    const window = [...samples.current].sort((a,b) => a-b);
-    const p95 = window[Math.ceil(window.length * .95) - 1]!;
-    onFps({ fps: Math.round(1000 * window.length / window.reduce((a,b) => a+b)), p95 });
-    if (quality === 'mobile' && p95 > 33 && viewport.dpr > 1) setDpr(1);
+    const sorted = [...samples.current].sort((a, b) => a - b);
+    const p95 = sorted[Math.ceil(sorted.length * .95) - 1]!;
+    onFps({ fps: Math.round(1000 * sorted.length / sorted.reduce((a, b) => a + b)), p95 });
+    if (p95 > 33) onSlowFrameRate?.();
   });
   return null;
 }
 
 function ContextLossListener({ onError }: { onError: () => void }) {
-  const canvas = useThree(state => state.gl.domElement);
-  useEffect(() => {
+  const renderer = useThree(state => state.gl);
+  useLayoutEffect(() => {
+    const canvas = renderer.domElement;
+    let contextLost = renderer.getContext().isContextLost();
     function lost(event: Event) {
       event.preventDefault();
+      if (contextLost) return;
+      contextLost = true;
       onError();
     }
+    function restored() {
+      // Recovery in the UI requires an explicit retry with a fresh canvas.
+      contextLost = false;
+    }
     canvas.addEventListener('webglcontextlost', lost);
-    return () => canvas.removeEventListener('webglcontextlost', lost);
-  }, [canvas, onError]);
+    canvas.addEventListener('webglcontextrestored', restored);
+    if (contextLost) onError();
+    return () => {
+      canvas.removeEventListener('webglcontextlost', lost);
+      canvas.removeEventListener('webglcontextrestored', restored);
+    };
+  }, [renderer, onError]);
+  return null;
+}
+
+class CanvasErrorBoundary extends Component<{ children: ReactNode; onError: () => void }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch() {
+    this.props.onError();
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+const BOARD_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BOARD_TOP_Y);
+
+function BoardPointerInput({
+  size, board, boardRevision, cameraPreset, topdownZoom, onSelectCoord, onHoverCoord,
+}: Pick<GlassGobanSceneProps, 'size' | 'board' | 'boardRevision' | 'cameraPreset' | 'topdownZoom'
+  | 'onSelectCoord' | 'onHoverCoord'>) {
+  const canvas = useThree(state => state.gl.domElement);
+  const get = useThree(state => state.get);
+  const activePointerId = useRef<number | null>(null);
+  const activePointers = useRef(new Set<number>());
+  const handlers = useRef({ size, cameraPreset, onSelectCoord, onHoverCoord });
+
+  useLayoutEffect(() => {
+    handlers.current = { size, cameraPreset, onSelectCoord, onHoverCoord };
+  }, [size, cameraPreset, onSelectCoord, onHoverCoord]);
+
+  useLayoutEffect(() => {
+    activePointerId.current = null;
+    onHoverCoord(null);
+  }, [board, boardRevision, cameraPreset, topdownZoom, onHoverCoord]);
+
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    const capture = { capture: true, signal: controller.signal };
+    const local = { signal: controller.signal };
+    const pointer = new THREE.Vector2();
+    const hit = new THREE.Vector3();
+    const raycaster = new THREE.Raycaster();
+    const pointers = activePointers.current;
+    let startX = 0;
+    let startY = 0;
+    let capturedId: number | null = null;
+
+    function pick(event: PointerEvent): Coord | null {
+      const { size } = handlers.current;
+      if (!isBoardSize(size)) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      pointer.set(
+        (event.clientX - rect.left) / rect.width * 2 - 1,
+        1 - (event.clientY - rect.top) / rect.height * 2,
+      );
+      if (Math.abs(pointer.x) > 1 || Math.abs(pointer.y) > 1) return null;
+      const { camera } = get();
+      camera.updateMatrixWorld();
+      raycaster.setFromCamera(pointer, camera);
+      if (!raycaster.ray.intersectPlane(BOARD_PLANE, hit)) return null;
+      const half = BOARD_SPAN / 2;
+      const step = BOARD_SPAN / (size - 1);
+      const limit = Math.min(BOARD_INNER / 2, half + step * .425);
+      if (Math.abs(hit.x) > limit || Math.abs(hit.z) > limit) return null;
+      const coord = { col: Math.round((hit.x + half) / step), row: Math.round((hit.z + half) / step) };
+      return isBoardCoord(coord, size) ? coord : null;
+    }
+
+    function abortTap() {
+      activePointerId.current = null;
+      handlers.current.onHoverCoord(null);
+    }
+
+    function releaseCapture() {
+      const id = capturedId;
+      capturedId = null;
+      if (id !== null && canvas.hasPointerCapture?.(id)) canvas.releasePointerCapture?.(id);
+    }
+
+    function handlePointerDown(event: PointerEvent) {
+      pointers.add(event.pointerId);
+      if (pointers.size > 1) {
+        abortTap();
+        return;
+      }
+      if (event.target !== canvas || !event.isPrimary || event.button !== 0 || !pick(event)) return;
+      activePointerId.current = event.pointerId;
+      startX = event.clientX;
+      startY = event.clientY;
+      try {
+        if (canvas.setPointerCapture) {
+          canvas.setPointerCapture(event.pointerId);
+          capturedId = event.pointerId;
+        }
+      } catch {
+        // Window listeners still see the end of a gesture if capture is unavailable.
+      }
+    }
+
+    function movedPastThreshold(event: PointerEvent) {
+      const distance = Math.hypot(event.clientX - startX, event.clientY - startY);
+      // OrbitControls rotates on any movement, even before the normal tap threshold.
+      return distance > (handlers.current.cameraPreset === 'orbit' ? 0 : 8);
+    }
+
+    function handlePointerMove(event: PointerEvent) {
+      if (pointers.size) {
+        if (activePointerId.current !== event.pointerId) return;
+        if (movedPastThreshold(event) || event.getCoalescedEvents?.().some(movedPastThreshold)) {
+          abortTap();
+          return;
+        }
+      } else if (event.target !== canvas || event.pointerType === 'touch') {
+        return;
+      }
+      handlers.current.onHoverCoord(pick(event));
+    }
+
+    function handlePointerUp(event: PointerEvent) {
+      const coord = activePointerId.current === event.pointerId && !movedPastThreshold(event)
+        && canvas.ownerDocument.elementFromPoint(event.clientX, event.clientY) === canvas
+        ? pick(event) : null;
+      if (activePointerId.current === event.pointerId) abortTap();
+      pointers.delete(event.pointerId);
+      if (capturedId === event.pointerId) releaseCapture();
+      if (coord) handlers.current.onSelectCoord(coord);
+    }
+
+    function handlePointerCancel(event: PointerEvent) {
+      if (activePointerId.current === event.pointerId) abortTap();
+      pointers.delete(event.pointerId);
+      if (capturedId === event.pointerId) releaseCapture();
+    }
+
+    function handleLostPointerCapture(event: PointerEvent) {
+      if (capturedId === event.pointerId) capturedId = null;
+      if (activePointerId.current === event.pointerId) abortTap();
+    }
+
+    function handleBlur() {
+      abortTap();
+      pointers.clear();
+      releaseCapture();
+    }
+
+    window.addEventListener('pointerdown', handlePointerDown, capture);
+    window.addEventListener('pointermove', handlePointerMove, capture);
+    window.addEventListener('pointerup', handlePointerUp, capture);
+    window.addEventListener('pointercancel', handlePointerCancel, capture);
+    window.addEventListener('blur', handleBlur, local);
+    canvas.addEventListener('lostpointercapture', handleLostPointerCapture, local);
+    canvas.addEventListener('pointerleave', () => handlers.current.onHoverCoord(null), local);
+    canvas.addEventListener('wheel', abortTap, { ...capture, passive: true });
+    return () => {
+      controller.abort();
+      handleBlur();
+    };
+  }, [canvas, get]);
   return null;
 }
 
@@ -166,26 +350,31 @@ function CameraRig({
   size: BoardSize;
   reducedMotion: boolean;
 }) {
-  const { camera, size: viewport } = useThree();
+  const { camera, gl, size: viewport } = useThree();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const desiredPos = useMemo(() => new THREE.Vector3(), []);
   const desiredTarget = useMemo(() => new THREE.Vector3(), []);
   const currentTarget = useMemo(() => new THREE.Vector3(0, -0.15, -0.35), []);
+  const attachControls = useCallback((controls: OrbitControlsImpl | null) => {
+    controlsRef.current = controls;
+    controls?.target.copy(currentTarget);
+  }, [currentTarget]);
 
   useFrame((_, delta) => {
     if (cameraPreset === 'orbit') {
-      controlsRef.current?.update();
+      if (controlsRef.current) currentTarget.copy(controlsRef.current.target);
       return;
     }
 
-    const aspect = viewport.width / Math.max(1, viewport.height);
+    const aspect = Math.max(1, viewport.width) / Math.max(1, viewport.height);
     const portraitScale = aspect < 1 ? Math.min(1.88, 1.05 / aspect) : 1;
 
     let panX = 0;
     let panZ = 0;
-    if (cameraPreset === 'topdown' && topdownZoom > 1.05 && ghostCoord) {
+    const zoom = Number.isFinite(topdownZoom) ? THREE.MathUtils.clamp(topdownZoom, 1, 2.6) : 1;
+    if (cameraPreset === 'topdown' && zoom > 1.05 && ghostCoord && isBoardCoord(ghostCoord, size)) {
       const [wx, wz] = coordToWorld(ghostCoord, size);
-      const maxPan = (BOARD_SPAN / 2) * (1 - 1 / topdownZoom);
+      const maxPan = (BOARD_SPAN / 2) * (1 - 1 / zoom);
       panX = THREE.MathUtils.clamp(wx, -maxPan, maxPan);
       panZ = THREE.MathUtils.clamp(wz, -maxPan, maxPan);
     }
@@ -198,7 +387,7 @@ function CameraRig({
       desiredTarget.set(0, 0.05, -0.35);
     } else if (cameraPreset === 'compare65') {
       const elevation = THREE.MathUtils.degToRad(65);
-      const distance = 15.9 * Math.max(1, 1 / aspect);
+      const distance = 15.9 * THREE.MathUtils.clamp(1 / aspect, 1, 2.5);
       desiredTarget.set(0, TOP, .36);
       desiredPos.set(Math.sin(-.085) * Math.cos(elevation), Math.sin(elevation),
         Math.cos(-.085) * Math.cos(elevation)).multiplyScalar(distance).add(desiredTarget);
@@ -207,45 +396,32 @@ function CameraRig({
       desiredTarget.set(0, -0.1, -0.5);
     } else {
       // Keep tiny +Z offset so camera.lookAt preserves world-up (+Y) -> board stays perfectly square upright!
-      const height = (14.2 * portraitScale) / topdownZoom;
+      const height = (14.2 * portraitScale) / zoom;
       desiredPos.set(panX, height, panZ + 0.06);
       desiredTarget.set(panX, 0, panZ);
     }
 
-    if (reducedMotion) {
-      camera.position.copy(desiredPos);
-      currentTarget.copy(desiredTarget);
-      camera.up.set(0, 1, 0);
-      camera.lookAt(currentTarget);
-      controlsRef.current?.target.copy(currentTarget);
-      return;
-    }
-
-    const dt = Math.min(delta, 0.25);
-    const alpha = 1 - Math.exp(-11.0 * dt);
+    const dt = Number.isFinite(delta) ? THREE.MathUtils.clamp(delta, 0, .25) : 0;
+    const alpha = reducedMotion ? 1 : 1 - Math.exp(-11 * dt);
     camera.position.lerp(desiredPos, alpha);
     currentTarget.lerp(desiredTarget, alpha);
-    if (cameraPreset === 'topdown' && Math.abs(camera.position.x - desiredPos.x) < 0.08) {
-      camera.position.x = desiredPos.x;
-    }
     camera.up.set(0, 1, 0);
     camera.lookAt(currentTarget);
-    controlsRef.current?.target.copy(currentTarget);
   });
 
-  return (
+  return cameraPreset === 'orbit' ? (
     <OrbitControls
-      ref={controlsRef}
+      domElement={gl.domElement}
+      ref={attachControls}
       makeDefault
-      enabled={cameraPreset === 'orbit'}
-      enableDamping
+      enableDamping={!reducedMotion}
       dampingFactor={0.08}
       minDistance={5}
       maxDistance={24}
       minPolarAngle={0.12}
       maxPolarAngle={Math.PI / 2.08}
     />
-  );
+  ) : null;
 }
 
 function OpponentPresence({
@@ -318,8 +494,6 @@ function GobanBoardAndStones({
   backdrop,
   quality,
   xianxiaTheme,
-  onSelectCoord,
-  onHoverCoord,
 }: {
   size: BoardSize;
   board: CellValue[];
@@ -329,8 +503,6 @@ function GobanBoardAndStones({
   backdrop: BackdropId;
   quality: QualityTier;
   xianxiaTheme: boolean;
-  onSelectCoord: (coord: Coord) => void;
-  onHoverCoord: (coord: Coord | null) => void;
 }) {
   const cellStep = BOARD_SPAN / (size - 1);
   const stoneScale = cellStep;
@@ -343,7 +515,10 @@ function GobanBoardAndStones({
   const rim = useMemo(crystalFrame, []);
   const grain = useMemo(tableGrain, []);
   const shadow = useMemo(contactShadow, []);
-  const field = useMemo(() => fieldTexture(size, xianxiaTheme, renderer.capabilities.getMaxAnisotropy()), [size, xianxiaTheme, renderer]);
+  const field = useMemo(() => {
+    const anisotropy = renderer.getContext().isContextLost() ? 1 : renderer.capabilities.getMaxAnisotropy();
+    return fieldTexture(size, xianxiaTheme, Number.isFinite(anisotropy) ? Math.max(1, anisotropy) : 1);
+  }, [size, xianxiaTheme, renderer]);
   const whiteReflTex = useMemo(() => reflection(true), []);
   const blackReflTex = useMemo(() => reflection(false), []);
   useEffect(() => () => field.dispose(), [field]);
@@ -413,38 +588,8 @@ function GobanBoardAndStones({
     }
   }, [blackCoords, whiteCoords, size, stoneScale]);
 
-  const pointerDownScreen = useRef<{ x: number; y: number } | null>(null);
-
-  const eventPointToCoord = (point: THREE.Vector3): Coord | null => {
-    const half = BOARD_SPAN / 2;
-    const col = Math.round((point.x + half) / cellStep);
-    const row = Math.round((point.z + half) / cellStep);
-    if (col < 0 || col >= size || row < 0 || row >= size) return null;
-    return { col, row };
-  };
-
-  const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
-    pointerDownScreen.current = { x: e.nativeEvent.clientX, y: e.nativeEvent.clientY };
-  };
-
-  const handlePointerUp = (e: ThreeEvent<PointerEvent>) => {
-    e.stopPropagation();
-    if (!pointerDownScreen.current) return;
-    const dx = e.nativeEvent.clientX - pointerDownScreen.current.x;
-    const dy = e.nativeEvent.clientY - pointerDownScreen.current.y;
-    pointerDownScreen.current = null;
-    if (Math.hypot(dx, dy) > 8) return;
-    const coord = eventPointToCoord(e.point);
-    if (coord) onSelectCoord(coord);
-  };
-
-  const handlePointerMove = (e: ThreeEvent<PointerEvent>) => {
-    const coord = eventPointToCoord(e.point);
-    onHoverCoord(coord);
-  };
-
-  const lastMovePos = lastMove ? coordToWorld(lastMove, size) : null;
-  const ghostPos = ghostCoord ? coordToWorld(ghostCoord, size) : null;
+  const lastMovePos = lastMove && isBoardCoord(lastMove, size) ? coordToWorld(lastMove, size) : null;
+  const ghostPos = ghostCoord && isBoardCoord(ghostCoord, size) ? coordToWorld(ghostCoord, size) : null;
 
   useFrame(({ camera }) => {
     // Project the virtual image below the lacquer toward the viewer.
@@ -479,19 +624,6 @@ function GobanBoardAndStones({
             map={face === 2 ? field : null} color={face === 2 ? 'white' : '#080b10'}
             roughness={.23} clearcoat={1} clearcoatRoughness={.055} envMapIntensity={.62} />
         ))}
-      </mesh>
-
-      {/* Analytic Board-Plane Raycast Catcher */}
-      <mesh
-        position={[0, BOARD_TOP_Y + 0.007, 0]}
-        rotation={[-Math.PI / 2, 0, 0]}
-        onPointerDown={handlePointerDown}
-        onPointerUp={handlePointerUp}
-        onPointerMove={handlePointerMove}
-        onPointerOut={() => onHoverCoord(null)}
-      >
-        <planeGeometry args={[BOARD_SPAN + cellStep * 0.85, BOARD_SPAN + cellStep * 0.85]} />
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
 
       {/* Soft Under-Stone Mirror Reflections on Piano-Black Glass */}
@@ -554,16 +686,28 @@ function GobanBoardAndStones({
 }
 
 export function GlassGobanScene(props: GlassGobanSceneProps) {
+  if (!isBoardSize(props.size)) return null;
+  return (
+    <CanvasErrorBoundary key={props.canvasRetryKey} onError={props.onWebglError}>
+      <GobanCanvas {...props} />
+    </CanvasErrorBoundary>
+  );
+}
+
+function GobanCanvas(props: GlassGobanSceneProps) {
+  const [lowerMobileDpr, setLowerMobileDpr] = useState(false);
   const theme = BACKDROP_CONFIG[props.backdrop];
 
   return (
     <Canvas
-      dpr={props.quality === 'high' ? [1, 2] : 1.25}
+      key={props.canvasRetryKey}
+      dpr={props.quality === 'high' ? [1, 2] : lowerMobileDpr ? 1 : 1.25}
       camera={{ position: [-4.8, 5.4, 8.9], fov: 44, near: 0.1, far: 100 }}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
       style={{ touchAction: 'none', width: '100%', height: '100%' }}
     >
       <ContextLossListener onError={props.onWebglError} />
+      <BoardPointerInput {...props} />
       <color attach="background" args={[theme.bg]} />
       <fog attach="fog" args={[theme.fog, 17, 45]} />
 
@@ -596,8 +740,6 @@ export function GlassGobanScene(props: GlassGobanSceneProps) {
         backdrop={props.backdrop}
         quality={props.quality}
         xianxiaTheme={props.xianxiaTheme}
-        onSelectCoord={props.onSelectCoord}
-        onHoverCoord={props.onHoverCoord}
       />
 
       <OpponentPresence
@@ -615,7 +757,11 @@ export function GlassGobanScene(props: GlassGobanSceneProps) {
         reducedMotion={props.reducedMotion}
       />
 
-      <FpsMonitor key={props.quality} quality={props.quality} onFps={props.onFps} />
+      <FpsMonitor
+        key={props.quality}
+        onFps={props.onFps}
+        onSlowFrameRate={props.quality === 'mobile' && !lowerMobileDpr ? () => setLowerMobileDpr(true) : undefined}
+      />
     </Canvas>
   );
 }

@@ -24,7 +24,8 @@ export function crystalFrame() {
       for (const [corner, level] of [[a,lower], [a,upper], [b,upper], [b,lower]] as const) {
         positions.push(corner[0]! * level[0]!, level[1]!, corner[1]! * level[0]!);
       }
-      indices.push(start,start+1,start+2,start,start+2,start+3);
+      // On the -Z outer wall, up crossed with +X points outward (-Z).
+      indices.push(start, start + 1, start + 2, start, start + 2, start + 3);
     }
   }
   const geometry = new THREE.BufferGeometry();
@@ -37,7 +38,9 @@ export function crystalFrame() {
 function surface(resolution: number) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = resolution;
-  return canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not allocate a canvas for the board textures.');
+  return ctx;
 }
 
 function texture(ctx: CanvasRenderingContext2D) {

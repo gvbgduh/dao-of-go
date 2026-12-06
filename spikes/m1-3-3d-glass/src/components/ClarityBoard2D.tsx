@@ -1,4 +1,4 @@
-import { getGtpColumns, getHoshiPoints, type BoardSize, type CellValue, type Coord, type StoneColor } from '../goPreview.ts';
+import { getGtpColumns, getHoshiPoints, isBoardCoord, isBoardSize, type BoardSize, type CellValue, type Coord, type StoneColor } from '../goPreview.ts';
 
 interface ClarityBoard2DProps {
   size: BoardSize;
@@ -17,6 +17,7 @@ export function ClarityBoard2D({
   playerTurnColor,
   onSelectCoord,
 }: ClarityBoard2DProps) {
+  if (!isBoardSize(size)) return null;
   const pad = 34;
   const viewSize = 520;
   const inner = viewSize - pad * 2;
@@ -72,9 +73,10 @@ export function ClarityBoard2D({
 
           {/* Stones */}
           {board.map((val, idx) => {
-            if (val === 0) return null;
+            if (val !== 1 && val !== -1) return null;
             const col = idx % size;
             const row = Math.floor(idx / size);
+            if (!isBoardCoord({ col, row }, size)) return null;
             const cx = pad + col * step;
             const cy = pad + row * step;
             return (
@@ -96,7 +98,7 @@ export function ClarityBoard2D({
           })}
 
           {/* Ghost Preview */}
-          {ghostCoord && (
+          {ghostCoord && isBoardCoord(ghostCoord, size) && (
             <g>
               <circle
                 cx={pad + ghostCoord.col * step}

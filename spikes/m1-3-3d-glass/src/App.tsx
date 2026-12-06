@@ -19,6 +19,7 @@ import {
   THREE_D_ANGLES,
   buildPreset,
   coordToGtp,
+  isBoardCoord,
   tryPlaceStone,
   type BackdropId,
   type BoardSize,
@@ -62,6 +63,8 @@ export default function App() {
   const initial = useMemo(() => buildPreset('midgame-13'), []);
   const [size, setSize] = useState<BoardSize>(initial.size);
   const [board, setBoard] = useState<CellValue[]>(initial.board);
+  const [seenPositions, setSeenPositions] = useState<CellValue[][]>([]);
+  const [boardRevision, setBoardRevision] = useState(0);
   const [lastMove, setLastMove] = useState<Coord | null>(initial.lastMove);
   const [turnColor, setTurnColor] = useState<StoneColor>(initial.nextTurn);
   const [ghostCoord, setGhostCoord] = useState<Coord | null>(null);
@@ -80,6 +83,24 @@ export default function App() {
   );
   const [metrics, setMetrics] = useState<{ fps: number; p95: number } | null>(null);
   const [webglLost, setWebglLost] = useState(false);
+  const [canvasRetryKey, setCanvasRetryKey] = useState(0);
+
+  const showClarity = useCallback(() => {
+    setMetrics(null);
+    setHoverCoord(null);
+    setRenderMode('2d');
+  }, []);
+
+  const handleWebglError = useCallback(() => {
+    setWebglLost(true);
+    showClarity();
+  }, [showClarity]);
+
+  const retry3D = useCallback(() => {
+    setWebglLost(false);
+    setCanvasRetryKey(key => key + 1);
+    setRenderMode('3d');
+  }, []);
 
   const [messageInput, setMessageInput] = useState('');
   const [showChat, setShowChat] = useState(false);
@@ -106,9 +127,12 @@ export default function App() {
     const next = buildPreset(preset);
     setSize(next.size);
     setBoard(next.board);
+    setSeenPositions([]);
+    setBoardRevision(revision => revision + 1);
     setLastMove(next.lastMove);
     setTurnColor(next.nextTurn);
     setGhostCoord(null);
+    setHoverCoord(null);
     setTopdownZoom(1);
     setStatusNotice(`Loaded ${preset} (${next.size}×${next.size})`);
   }, []);
@@ -153,7 +177,12 @@ export default function App() {
 
   const handleSelectCoord = useCallback(
     (coord: Coord) => {
+      if (!isBoardCoord(coord, size)) {
+        setGhostCoord(null);
+        return;
+      }
       if (board[coord.row * size + coord.col] !== 0) {
+        setGhostCoord(null);
         setStatusNotice(`${coordToGtp(coord, size)} is occupied.`);
         return;
       }
@@ -175,8 +204,16 @@ export default function App() {
 
   const confirmMove = useCallback(() => {
     if (!ghostCoord) return;
-    const res = tryPlaceStone(board, size, ghostCoord, turnColor);
+    if (!isBoardCoord(ghostCoord, size)) {
+      setGhostCoord(null);
+      setHoverCoord(null);
+      setStatusNotice('That intersection is outside the current board.');
+      return;
+    }
+    const res = tryPlaceStone(board, size, ghostCoord, turnColor, seenPositions);
     if (!res.ok) {
+      setGhostCoord(null);
+      setHoverCoord(null);
       setStatusNotice(`Illegal move (${res.reason}) at ${coordToGtp(ghostCoord, size)}.`);
       return;
     }
@@ -185,6 +222,8 @@ export default function App() {
     const nextMood: MoodId = res.capturedCount > 0 ? 'startled' : 'calm';
 
     setBoard(res.nextBoard);
+    setSeenPositions(previous => [...previous, board]);
+    setHoverCoord(null);
     setLastMove(ghostCoord);
     setGhostCoord(null);
     setTurnColor((c) => (c === 1 ? -1 : 1));
@@ -202,7 +241,7 @@ export default function App() {
       setTopdownZoom(1);
       setCameraPreset(last3dAngle);
     }
-  }, [autoFlipBack, board, cameraPreset, ghostCoord, last3dAngle, size, turnColor, xianxiaTheme]);
+  }, [autoFlipBack, board, cameraPreset, ghostCoord, last3dAngle, seenPositions, size, turnColor, xianxiaTheme]);
 
   const activeCoordLabel = ghostCoord
     ? coordToGtp(ghostCoord, size)
@@ -265,11 +304,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => {
-              setWebglLost(false);
-              setMetrics(null);
-              setRenderMode(m => m === '3d' ? '2d' : '3d');
-            }}
+            onClick={renderMode === '3d' ? showClarity : retry3D}
             className={`flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg border cursor-pointer ${
               renderMode === '2d'
                 ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
@@ -290,10 +325,21 @@ export default function App() {
         </div>
       </header>
 
+      {webglLost && (
+        <div className="shrink-0 flex items-center justify-between gap-3 border-b border-amber-400/25 bg-amber-950/70 px-3 text-xs text-amber-100">
+          <span role="status">3D rendering is unavailable. The board is in 2D Clarity.</span>
+          <button type="button" onClick={retry3D} className="shrink-0 px-2 py-2 font-semibold underline cursor-pointer">
+            Retry 3D
+          </button>
+        </div>
+      )}
+
       {/* Main Canvas Stage */}
       <main className="relative flex-1 min-h-0">
         {renderMode === '3d' && !webglLost ? (
           <GlassGobanScene
+            canvasRetryKey={canvasRetryKey}
+            boardRevision={boardRevision}
             size={size}
             board={board}
             lastMove={lastMove}
@@ -309,10 +355,7 @@ export default function App() {
             onSelectCoord={handleSelectCoord}
             onHoverCoord={setHoverCoord}
             onFps={setMetrics}
-            onWebglError={() => {
-              setWebglLost(true);
-              setRenderMode('2d');
-            }}
+            onWebglError={handleWebglError}
           />
         ) : (
           <ClarityBoard2D

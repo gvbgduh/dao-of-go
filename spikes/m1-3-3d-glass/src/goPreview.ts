@@ -27,8 +27,19 @@ export interface Coord {
 
 const GTP_COLS = 'ABCDEFGHJKLMNOPQRST'; // Skips 'I'
 
+export function isBoardSize(size: number): size is BoardSize {
+  return size === 9 || size === 13 || size === 19;
+}
+
+export function isBoardCoord(coord: Coord, size: number): boolean {
+  return isBoardSize(size)
+    && Number.isInteger(coord.col) && coord.col >= 0 && coord.col < size
+    && Number.isInteger(coord.row) && coord.row >= 0 && coord.row < size;
+}
+
 export function coordToGtp(coord: Coord, size: BoardSize): string {
-  const letter = GTP_COLS[coord.col] ?? '?';
+  if (!isBoardCoord(coord, size)) return '?';
+  const letter = GTP_COLS[coord.col];
   const rowNum = size - coord.row;
   return `${letter}${rowNum}`;
 }
@@ -70,7 +81,11 @@ function collectGroup(
   startCol: number,
   startRow: number,
 ): { stones: number[]; liberties: number } {
+  if (!isBoardCoord({ col: startCol, row: startRow }, size)) {
+    return { stones: [], liberties: 0 };
+  }
   const color = board[startRow * size + startCol];
+  if (color !== 1 && color !== -1) return { stones: [], liberties: 0 };
   const visited = new Set<number>();
   const libertySet = new Set<number>();
   const stack: Coord[] = [{ col: startCol, row: startRow }];
@@ -100,7 +115,16 @@ export function tryPlaceStone(
   size: BoardSize,
   coord: Coord,
   color: StoneColor,
+  seenPositions: readonly CellValue[][] = [],
 ): { ok: true; nextBoard: CellValue[]; capturedCount: number } | { ok: false; reason: string } {
+  if (!isBoardCoord(coord, size)) return { ok: false, reason: 'out of bounds' };
+  if (board.length !== size * size || (color !== 1 && color !== -1)) {
+    return { ok: false, reason: 'invalid position' };
+  }
+  for (const cell of board) {
+    if (cell !== 0 && cell !== 1 && cell !== -1) return { ok: false, reason: 'invalid position' };
+  }
+
   const idx = coord.row * size + coord.col;
   if (board[idx] !== 0) {
     return { ok: false, reason: 'occupied' };
@@ -129,6 +153,9 @@ export function tryPlaceStone(
     return { ok: false, reason: 'suicide' };
   }
 
+  if (seenPositions.some(position => next.every((cell, index) => position[index] === cell))) {
+    return { ok: false, reason: 'position repeats' };
+  }
   return { ok: true, nextBoard: next, capturedCount };
 }
 
