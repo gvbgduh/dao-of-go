@@ -1,6 +1,6 @@
 # Dao of Go — Game & Experience Overview
 
-> **Document Role:** Describes the player journey, Go basics supported across sizes, the three interactive flows, the turn-by-turn loop, character archetypes, and visual atmosphere.
+> **Document Role:** Describes the player journey, Go basics supported across sizes, the three interactive flows, the turn-by-turn loop, character archetypes, Settings toggles, and visual atmosphere.
 
 ---
 
@@ -36,7 +36,7 @@ Live practice matches where your AI opponent is simultaneously your sparring par
   - **Pre-Move Hint / "Consult Elder":** Ask for a nudge before committing a stone without spoiling the whole move immediately.
   - **Conversational Q&A:** Attach any question in the turn message bubble (*"Why couldn't I cut at D5?"*, *"Is this group alive?"*) and receive an answer grounded in the exact board state.
 - **Mentor Roles (Selectable, Default = Sect Master):**
-  - *Default — Dry Sect Master:* Deadpan, understated, surprisingly patient beneath gruff sarcasm (channeled in the dry, grounded spirit of a weary seventh-peak master—**zero spoilers**).
+  - *Default — Dry Sect Master:* Deadpan, understated, surprisingly patient beneath gruff sarcasm (channeled in the dry, grounded spirit of a weary seventh-peak master—**100% spoiler-free** unless you explicitly enable Spoiler Mode after finishing the novel).
   - *Gentle Academy Elder:* Encouraging, step-by-step explanations ideal for first-day beginners.
   - *Eccentric Daoist Grandmaster:* Teaches via absurd metaphors and sudden sharp tactical quizzes.
   - *Classic Go Sensei (Generic Mode):* Clear, warm, zero-lore Go instruction.
@@ -59,7 +59,7 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
 
 ## 3. Turn-by-Turn Gameplay Loop
 
-1. **Setup / Resume:** Choose Flow (`Codex` / `Guided Cultivation` / `Daoist Duel`), Board Size (`9×9` / `13×13` / `19×19`), Theme (`Xianxia` or `Classic`), Backdrop, Persona, and AI (`Provider`, `Model`, `Thinking Level`).
+1. **Setup / Resume:** Choose Flow (`Codex` / `Guided Cultivation` / `Daoist Duel`), Board Size (`9×9` / `13×13` / `19×19`), Theme (`Xianxia` or `Classic`), Backdrop, Persona, Settings (**Spoiler Mode OFF by default**), and AI (`Provider`, `Model`, `Thinking Level`).
 2. **3D Duel View:** Observe the glossy black & white glass board angled across a starry void or pavilion, with the opponent's presence seated across from you and the dialogue scroll beside/below.
 3. **Optional Top-Down Flip for Placement:** Tap the **Top-Down Surface** button (especially helpful on iPhone Max, iPad, or `19×19` boards). The camera smoothly glides directly overhead into a crisp top-down view.
 4. **Aim & Preview:** Tap or hover an intersection to preview a translucent **ghost glass stone** with coordinate readout (`D4`, `Q16`). Adjust freely before confirming.
@@ -74,11 +74,13 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
 
 ---
 
-## 4. Curated Opponent Roster & Procedural Generator
+## 4. Curated Opponent Roster, Procedural Generator & Spoiler Toggle
 
-> **Strict Spoiler Rule:** Every novel-inspired character captures **surface tone, comedy, and archetype only**. No plot spoilers, secret identities, or late-series events ever appear.
+### Settings → Spoiler / Novel Lore Toggle *(OFF by Default)*
+- **Spoiler Mode OFF (Default):** All curated novel-inspired characters and prompts capture **surface tone, comedy, and early/timeless archetype only**—zero plot spoilers, secret identities, or late-book events.
+- **Spoiler Mode ON (Opt-In Reminiscence):** Once you finish reading a novel (such as *Beyond the Timescape*), you can flip **Spoiler / Reminiscence Mode ON** in Settings (globally or per finished series) to let matching personas weave affectionate deep-lore jokes, shared memories, and late-story callbacks into your post-read Go duels.
 
-### Curated Xianxia Roster (Seed List — To Expand & Refine in M1-4)
+### Curated Xianxia Roster (Seed List — To Expand & Refine in `M1-4 (Curated Xianxia roster)`)
 | Archetype / Character Seed | Vibe & Comedy Style | Go Personality |
 | --- | --- | --- |
 | **Seventh-Peak Dry Master** *(Default Flow 2 Mentor)* | Deadpan, pragmatic, terrifyingly observant, secretly protective, perpetually unimpressed by flashy bluffs. | Punishes overextension cleanly; teaches fundamentals with dry one-liners. |
@@ -89,7 +91,7 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
 | **Diligent Outer-Sect Junior** | Eager, nervous, takes notes on *your* blunders thinking they must be profound secrets. | Straightforward solid shapes; ideal friendly sparring partner. |
 | **Tea-House Daoist Storyteller** | Spins tall tales between moves; turns every ko fight into a cliffhanger chapter. | Balanced, poetic, narrative-driven play. |
 | **Spirit-Stone-Obsessed Senior Brother** | Evaluates every intersection strictly by profit and territory; groans at inefficient empty triangles. | Hyper-greedy territorial endgame specialist. |
-| **Curated Novel-Inspired Guests** *(M1-4 Curation)* | Handpicked iconic archetypes inspired by beloved Xianxia/xuanhuan novels (e.g., cautious steady-hand senior, shameless bargain-hunter rogue cultivator, aloof sword prodigy), **strictly spoiler-free**. | Distinct quirks, signature catchphrases, and opening preferences. |
+| **Curated Novel-Inspired Guests** *(`M1-4 (Curated Xianxia roster)`)* | Handpicked iconic archetypes inspired by beloved Xianxia/xuanhuan novels (e.g., cautious steady-hand senior, shameless bargain-hunter rogue cultivator, aloof sword prodigy), **spoiler-free by default** with optional post-read reminiscence packs. | Distinct quirks, signature catchphrases, and opening preferences. |
 
 ### Procedural Cultivator Generator
 Generate fresh opponents on demand by combining:

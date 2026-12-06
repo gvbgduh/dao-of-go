@@ -1,6 +1,6 @@
 # Dao of Go — Technical Design & Architecture Overview
 
-> **Document Role:** System architecture, technology baseline, Go rules/assessor integration strategy, CLI-first AI orchestration, persistence schema, and Tailscale deployment blueprint. Refined iteratively as Milestone 1 validation spikes complete.
+> **Document Role:** System architecture, Node.js TypeScript backend baseline, 3D glass frontend, deterministic Go rules/assessor integration, CLI-first AI orchestration, persistence schema, and Tailscale deployment blueprint. See [m1-1-go-stack-analysis.md](./m1-1-go-stack-analysis.md) for the full `M1-1 (Go rules & assessor analysis)` pros/cons trade-off report.
 
 ---
 
@@ -18,14 +18,14 @@
 +---------------------------------+---------------------------------+
                                   | HTTP / SSE (JSON over Tailscale HTTPS)
 +---------------------------------v---------------------------------+
-|  Local Backend Server (WSL Ubuntu-24.04, Node.js + TypeScript)    |
+|  Local Backend Server (WSL Ubuntu-24.04, Node.js 22+ TypeScript)  |
 |                                                                   |
 |  +-----------------------+   +---------------------------------+  |
 |  | Deterministic Go Core |   | Pluggable AI Orchestrator       |  |
-|  | - Rules & Legal Moves |   | - CLI-First: codex/gemini/kimi/ |  |
-|  | - Captures/Ko/Scoring |   |   claude (subscription-friendly)|  |
+|  | - @sabaki/go-board    |   | - CLI-First: claude, codex,     |  |
+|  | - @sabaki/sgf         |   |   agy, kimi, optional pi (+OSS) |  |
 |  | - Position Assessor   |   | - Local Ollama / BYOK API / Demo|  |
-|  |   (Winrate/Delta/Top) |   | - Structured Output + Legal     |  |
+|  |   (KataGo / Fallback) |   | - Structured Output + Legal     |  |
 |  +-----------+-----------+   |   Coordinate Retry Guard        |  |
 |              |               +----------------+----------------+  |
 |              +----------------+---------------+                   |
@@ -38,20 +38,22 @@
 +-------------------------------------------------------------------+
 ```
 
-### Proposed Monorepo Structure (TypeScript Full-Stack Baseline)
+### Confirmed Backend Stack: Node.js (`v22.23.1`) + TypeScript
+- **WSL Verified Baseline:** Node.js `v22.23.1` is already installed on the host, matching sibling projects (`letters-with-adrian`), Vite/React/Three.js frontend tooling, and npm Go libraries (`@sabaki/go-board`, `@sabaki/sgf`).
+- **Why Node.js over Deno:** Zero dual-runtime friction, clean child-process piping for KataGo and CLI harnesses (`claude`, `codex`, `agy`, `kimi`, `pi`), built-in TypeScript stripping / `node:test` / `node:sqlite`, and effortless clone-and-run contributor onboarding. Full pros/cons in [m1-1-go-stack-analysis.md](./m1-1-go-stack-analysis.md).
+
+### Proposed Monorepo Structure
 - `apps/web/` — Responsive React + Three.js (`@react-three/fiber`) frontend.
 - `apps/server/` — Fastify/Hono/Node TypeScript backend hosting the Go rules + assessor orchestration, AI adapters, and local persistence.
-- `packages/shared/` — Shared TypeScript types (board coordinates, `TurnAssessment`, `AiTurnResponse`, persona definitions, game record schema).
-- `data/` *(gitignored)* — Local game logs (`data/games/*.json`), optional SQLite DB later, and cached assessor state.
-
-> [!NOTE]
-> Keeping the Go rules/assessor wrapper behind a clean TypeScript service interface makes it straightforward to integrate Node packages or spawn a local native binary (e.g., KataGo / GNU Go) inside WSL without coupling the UI to backend details.
+- `packages/shared/` — Shared TypeScript types (board coordinates, `TurnAssessment`, `AiTurnResponse`, persona & spoiler settings schemas, game record schema).
+- `packages/go-core/` — Thin, strictly tested wrapper over `@sabaki/go-board` + `@sabaki/sgf` handling positional superko, liberties/atari facts, Chinese/Japanese scoring, and KataGo/fallback assessor orchestration.
+- `data/` *(gitignored)* — Local game logs (`data/games/*.json`), optional SQLite DB later, and local assessor state.
 
 ---
 
 ## 2. 3D Glossy Glass Frontend & Responsive Ergonomics
 
-### Rendering Stack (Validated in Spike M1-3)
+### Rendering Stack (Validated in `M1-3 (3D glass & camera-flip prototype)`)
 - **Core:** React + TypeScript + Vite + Tailwind CSS.
 - **3D Scene:** `three` + `@react-three/fiber` + `@react-three/drei` (with selective lightweight bloom/environment reflections tuned via adaptive GPU quality tiers).
 - **Glossy Glass Material Design:**
@@ -81,19 +83,12 @@
 
 ## 3. Deterministic Go Rules & Position Assessor (Day 1)
 
-### Why Both Rules + Position Assessor?
-1. **Rules Engine** guarantees zero illegal moves, exact capture/ko/suicide handling, liberty & atari tracking, and accurate scoring across `9×9`, `13×13`, and `19×19`.
-2. **Position Assessor** turns raw coordinates into rich chess-engine-like situational awareness—essential for Flow 2's error explanation and Flow 3's turn-quality-aware humor.
-
-### Milestone 1 Investigation Candidates (`M1-1`)
-- **JS/TS Deterministic Rules & SGF:**
-  - `@sabaki/go-board` + `@sabaki/sgf` + `@sabaki/deadstones` (widely proven in Sabaki, MIT licensed, supports arbitrary board sizes cleanly).
-  - Alternative candidates to evaluate: `tenuki`, `wgo`.
-- **Open-Source Position Assessor (Local Sidecar in WSL):**
-  - **KataGo (`katago analysis`):** Gold standard—supports `9×9`, `13×13`, `19×19` natively via JSON stdin/stdout analysis mode, outputs winrate, score lead, top candidate moves with PV lines, and intersection ownership. (Check CPU / GPU / OpenCL / Eigen performance in WSL during M1-1!)
-  - **GNU Go (`gnugo --mode gtp`):** Ultra-lightweight CPU fallback; zero GPU setup, solid beginner/intermediate tactical reading on `9×9`–`19×19`.
-  - **Pachi:** Fast MCTS fallback option if needed.
-- **Fallback Strategy:** If KataGo runs cleanly on this WSL host (CPU Eigen or GPU), use KataGo as primary assessor with graceful fallback to GNU Go (or deterministic heuristics-only mode for offline open-source contributors who skip installing a binary).
+### Recommended Stack (Pending `M1-1 (Go rules & assessor analysis)` Cross-Model Review)
+- **Deterministic Rules & SGF (`packages/go-core`):** `@sabaki/go-board` + `@sabaki/sgf` wrapped with positional superko validation, liberty/atari extraction, and beginner-friendly Chinese area scoring (plus optional Japanese territory scoring).
+- **Position Assessor (Tiered Pluggable Sidecar):**
+  - **Primary — KataGo JSON Analysis Engine (`katago analysis`):** Single neural net natively handles `9×9`, `13×13`, and `19×19`; runs on **NVIDIA RTX 4070 (`-cuda`)** on this WSL host and **`-eigen` CPU preset** for GPU-less open-source setups. Provides winrate, score lead, top-K candidate moves + PVs, and ownership maps (powering dead-stone detection & coaching overlays).
+  - **Zero-Binary Fallback — Rules-Only Tactical Heuristics:** Computes legal moves, captures, groups in atari, and liberty warnings purely from `@sabaki/go-board` when no external engine binary is installed.
+  - **Optional Lightweight Alternative — GNU Go (`gnugo --mode gtp`) / Pachi:** Easy `apt` CPU installs if a user prefers lightweight GTP play without neural-net weights.
 
 ### Enriched `TurnAssessment` Context Object
 After every player move, the backend computes a compact, human-and-LLM-readable summary:
@@ -121,7 +116,6 @@ After every player move, the backend computes a compact, human-and-LLM-readable 
   }
 }
 ```
-Notice how clean this is: even a small/fast LLM immediately *knows* `E5` dropped winrate by 23% and left `D5–D6` in atari, while `C5` was the saving continuation—eliminating tactical hallucination!
 
 ---
 
@@ -129,7 +123,7 @@ Notice how clean this is: even a small/fast LLM immediately *knows* `E5` dropped
 
 ### Uniform `AiProvider` Contract
 Every adapter implements a single interface:
-- **Inputs:** `providerId`, `model`, `thinkingLevel` (`minimal | low | medium | high`), `flow` (`tutor | duel`), `themeMode` (`xianxia | classic`), `persona`, `boardState` (ASCII/coord snapshot + SGF), `turnAssessment`, `legalMoves`, `conversationHistory`.
+- **Inputs:** `providerId`, `model`, `thinkingLevel` (`minimal | low | medium | high`), `flow` (`tutor | duel`), `themeMode` (`xianxia | classic`), `spoilerSettings` (`{ spoilersEnabled: boolean, spoilerAllowlist: string[] }`, defaulting to `false` / `[]`), `persona`, `boardState` (ASCII/coord snapshot + SGF), `turnAssessment`, `legalMoves`, `conversationHistory`.
 - **Outputs (Validated JSON):**
   ```json
   {
@@ -148,27 +142,28 @@ Every adapter implements a single interface:
 - **Legality Guardrail:** Before committing the AI's move, the server verifies `move` against the deterministic rules engine. If an LLM proposes an occupied/illegal/ko coordinate, the server immediately issues up to 2 concise correction retries listing nearby legal moves (or falls back to the assessor's top move in an emergency while still preserving the banter).
 
 ### Adapter Tiers (Priority Order)
-1. **Tier 1 — Local CLI Adapters (Primary Target):**
-   - `codex` CLI (ChatGPT Plus subscription)
-   - `gemini` CLI (Gemini Pro subscription)
-   - `kimi` CLI (Kimi Moderato subscription)
-   - `claude` CLI (Claude subscription, optional)
-   - *Advantage:* Zero raw API key copy-pasting; uses local authenticated developer/subscription CLIs.
+1. **Tier 1 — Local CLI Harnesses (Primary Target):**
+   - **`claude`** CLI (verified installed at `/home/gvbgduh/.local/bin/claude`)
+   - **`codex`** CLI (verified installed at `/home/gvbgduh/.local/bin/codex`)
+   - **`agy`** CLI (Antigravity CLI harness)
+   - **`kimi`** CLI (verified installed at `/home/gvbgduh/.kimi-code/bin/kimi`)
+   - **`pi`** CLI (optional target harness)
+   - *Extensible Open-Harness Interface:* Declarative/pluggable CLI driver registry so open-source users can hook up other open CLI harnesses with minimal boilerplate and zero raw API-key copy-pasting.
 2. **Tier 2 — Zero-Key Open-Source UX:**
    - **Ollama / Local Open-Weights Adapter** (for offline contributors).
    - **Demo / Assessor-Only Mode** (built-in scripted Xianxia + Classic quips paired with KataGo/GNU Go/heuristic play so anyone can preview the entire 3D platform out of the box with zero AI credentials).
 3. **Tier 3 — Optional BYOK HTTP API Adapters:**
-   - Direct REST adapters (Gemini, OpenAI, Moonshot/Kimi, Anthropic, OpenRouter) configured optionally via `.env.local` for cloud/API-key users.
+   - Direct REST adapters (Gemini, OpenAI, Anthropic, Moonshot/Kimi, OpenRouter) configured optionally via `.env.local` for cloud/API-key users.
 
-### Open Architectural Decision for Spike `M1-2`: Session Persistence vs. Stateless Canonical Replay
-When wrapping CLI tools (`codex`, `gemini`, `kimi`, `claude`), there are two ways to manage multi-turn context:
+### Open Architectural Decision for `M1-2 (CLI harnesses & context strategy)`: Session Persistence vs. Stateless Canonical Replay
+When wrapping CLI harnesses (`claude`, `codex`, `agy`, `kimi`, `pi`), there are two ways to manage multi-turn context:
 
 | Strategy | How It Works | Pros | Cons / Risks |
 | --- | --- | --- | --- |
-| **A. Stateless Canonical Replay *(Recommended Baseline)*** | Every turn sends a structured prompt containing: system persona + rules, authoritative board state + `TurnAssessment`, rolling summary of earlier turns, and the last *N* full turn+message pairs. | Works identically across ALL CLIs and APIs; lets the user **switch Provider, Model, or Thinking Level mid-game** with zero amnesia; zero drift between CLI memory and deterministic board state. | Slightly larger per-turn prompt on long `19×19` games (mitigated cleanly with sliding window + summary). |
-| **B. Native Stateful CLI Sessions** | Maintains a provider-specific session ID (`--resume` / session store) and sends only the delta (new move + assessor snapshot + player message). | Smaller delta prompts on long games; leverages provider prompt caching. | Breaks or fragments if user changes model/provider/thinking mid-game; each CLI has different session flags and compaction quirks; risk of stale hallucinated board state lingering in session memory. |
+| **A. Stateless Canonical Replay *(Recommended Baseline)*** | Every turn sends a structured prompt containing: system persona + spoiler gating + rules, authoritative board state + `TurnAssessment`, rolling summary of earlier turns, and the last *N* full turn+message pairs. | Works identically across ALL CLI harnesses and APIs; lets the user **switch Provider, Model, or Thinking Level mid-game** with zero amnesia; zero drift between CLI memory and deterministic board state. | Slightly larger per-turn prompt on long `19×19` games (mitigated cleanly with sliding window + summary). |
+| **B. Native Stateful CLI Sessions** | Maintains a harness-specific session ID (`--resume` / session store) and sends only the delta (new move + assessor snapshot + player message). | Smaller delta prompts on long games; leverages provider prompt caching. | Breaks or fragments if user changes model/provider/thinking mid-game; each harness has different session flags and compaction quirks; risk of stale hallucinated board state lingering in session memory. |
 
-**Baseline Design Choice:** Build **Stateless Canonical Replay** as the universal rock-solid foundation so mid-game model/thinking swaps and cross-provider parity work seamlessly on Day 1, and benchmark **Native Stateful Sessions** in Spike `M1-2` (recording the final decision in [trackers/status.md](../trackers/status.md)) as an optional per-adapter optimization where a CLI cleanly supports it.
+**Baseline Design Choice:** Build **Stateless Canonical Replay** as the universal rock-solid foundation so mid-game model/thinking swaps and cross-harness parity work seamlessly on Day 1, and benchmark **Native Stateful Sessions** in `M1-2 (CLI harnesses & context strategy)` (recording the final decision in [trackers/status.md](../trackers/status.md)) as an optional per-adapter optimization where a harness cleanly supports it.
 
 ---
 
@@ -176,17 +171,17 @@ When wrapping CLI tools (`codex`, `gemini`, `kimi`, `claude`), there are two way
 
 - **`GameRepository` Interface** (`saveGame`, `loadGame`, `listGames`, `appendTurn`, `exportSgf`):
   - **v0 Backend:** Atomic local JSON files stored in `data/games/<gameId>.json` (easy to inspect, zero setup, gitignored).
-  - **Future Backend:** Drop-in SQLite adapter (`data/dao-of-go.sqlite`) when game counts or analytics queries warrant indexing.
+  - **Future Backend:** Drop-in SQLite adapter (`data/dao-of-go.sqlite` via `node:sqlite` or `better-sqlite3`) when game counts or analytics queries warrant indexing.
 - **Captured Per Game:**
-  - `id`, `createdAt`, `updatedAt`, `flow`, `boardSize` (`9 | 13 | 19`), `themeMode` (`xianxia | classic`), `backdrop`, `playerColor`, `personaId`, `status`, `result`
+  - `id`, `createdAt`, `updatedAt`, `flow`, `boardSize` (`9 | 13 | 19`), `themeMode` (`xianxia | classic`), `spoilersEnabled`, `backdrop`, `playerColor`, `personaId`, `status`, `result`
   - `turns[]`: ordered array of `{ turnNumber, actor, move, capturedStones, timestamp, playerMessage, aiMessage, mood, provider, model, thinkingLevel, turnAssessment, coaching }`
 
 ---
 
-## 6. Deployment & Tailscale Plan (Milestone 6)
+## 6. Deployment & Tailscale Plan (`M6 (Tailscale & OSS launch)`)
 
 - Canonical clone stays in WSL at `/home/gvbgduh/dao-of-go`.
 - Follow the proven pattern documented in `~/letters-with-adrian/DEPLOYMENT.md`:
-  - Local backend serves app + API inside WSL/Windows bridge (e.g., loopback port `8768` / `18768`).
+  - Local Node backend serves app + API inside WSL/Windows bridge (e.g., loopback port `8768` / `18768`).
   - **Tailscale Serve** exposes HTTPS on dedicated port **`:8445`** (`https://darksteel.tailee1762.ts.net:8445/`) for PC, laptop, iPad, and iPhone Max on the private tailnet.
   - Existing ports (`:8443`, `:8444`, `:8787`, `:9119`) remain completely untouched.

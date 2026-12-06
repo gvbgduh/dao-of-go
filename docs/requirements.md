@@ -15,7 +15,7 @@
 ## 2. Target Devices & Network Surface
 
 - **Supported Form Factors:** Desktop PC, laptop, iPad (portrait & landscape), and iPhone Max (portrait & landscape).
-- **Serving Model:** Hosted inside WSL (`/home/gvbgduh/dao-of-go`) and exposed privately over **Tailscale Serve HTTPS** (reserved port `:8445` on `darksteel.tailee1762.ts.net` once deployed) so any personal device on the tailnet can connect immediately.
+- **Serving Model:** Hosted inside WSL (`/home/gvbgduh/dao-of-go`) and exposed privately over **Tailscale Serve HTTPS** (reserved port `:8445` on `darksteel.tailee1762.ts.net` once deployed in `M6 (Tailscale & OSS launch)`) so any personal device on the tailnet can connect immediately.
 - **No Unintended Public Exposure:** Private tailnet serving for personal play; public GitHub repository contains source code and documentation only (zero personal game logs, credentials, or host secrets).
 
 ---
@@ -45,11 +45,14 @@
      - The player can attach a message bubble alongside their move (commentary, game question, philosophical musing, or cracking a joke).
      - The AI opponent responds in character with a move + story, dry remark, trash talk, or cultivation wisdom.
    - **Turn-Quality Awareness:** Deterministic move evaluation (blunder, mistake, inaccuracy, solid, brilliant, decisive capture, ko fight) visibly influences the opponent's mood, emotional tone, and dialogue style.
-   - **Curated Roster & Generator:** Includes a curated roster of notable Xianxia personas (original archetypes plus carefully curated, strictly **spoiler-free** novel-inspired characters) **and** a procedural cultivator generator (*Old Monster of the Nine Serenities*, *Apothecary Scholar*, *Scheming Sect Master*, *Outer-Sect Junior*, etc.).
+   - **Curated Roster & Generator:** Includes a curated roster of notable Xianxia personas (original archetypes plus carefully curated, strictly spoiler-free-by-default novel-inspired characters) **and** a procedural cultivator generator (*Old Monster of the Nine Serenities*, *Apothecary Scholar*, *Scheming Sect Master*, *Outer-Sect Junior*, etc.).
 
-### FR-3: Cultivation Theme Priority + Generic Mode Toggle
+### FR-3: Cultivation Theme Priority, Classic Toggle & Settings Spoiler Toggle
 - **Xianxia / Cultivation Mode (Default):** Prioritized across UI copy, opponent bios, mood states, backdrop names, and AI prompt templates.
 - **Classic / Generic Mode Toggle:** One-click toggle that switches terminology, persona archetypes (e.g., *Patient Club Teacher*, *Stoic Pro*), and backdrop labels cleanly to traditional/minimalist Go without losing any gameplay, tutoring, or chat features.
+- **Settings → Spoiler / Novel Lore Toggle (OFF by Default):**
+  - By default (**OFF**), every persona, prompt, and UI string stays **100% spoiler-free** for *Beyond the Timescape* and all other cultivation novels.
+  - An explicit Settings option lets the player turn **Spoiler / Reminiscence Mode ON** (globally or per completed book/series) once they finish reading, unlocking nostalgic lore callbacks, late-series banter, and reminiscent humor without endangering unspoiled defaults.
 
 ### FR-4: Glossy 3D Glass Visuals, Backdrops & Precision Camera Controls
 - **3D Glass Board & Stones:** Glossy black and white glass board slab with recessed glowing grid lines and star points (hoshi), paired with glossy black and white biconvex glass stones rendered in 3D perspective.
@@ -71,12 +74,12 @@
 
 ### FR-6: Pluggable AI Layer (CLI-First + Zero-Key Accessibility)
 - Support swapping AI **Provider**, **Model**, and **Thinking / Reasoning Level** (per game and mid-game where supported).
-- **Target Local CLI Adapters First:** Wrap locally authenticated CLI tools (`codex` for ChatGPT Plus, `gemini` CLI for Gemini Pro, `kimi` CLI for Kimi Moderato, `claude` CLI) so users can leverage existing subscriptions without manually pasting raw API keys.
+- **Target Local CLI Harnesses First:** Wrap locally authenticated CLI harnesses starting with **`claude`**, **`codex`**, **`agy`**, **`kimi` CLI**, and optionally **`pi`**, designed behind an extensible open-harness adapter interface so users can add other CLI harnesses cleanly without pasting raw API keys.
 - **Open-Source Accessibility:** Also support zero-key local open-weights models (e.g., `Ollama`), optional BYOK HTTP APIs (Gemini, OpenAI, Anthropic, Moonshot/Kimi, OpenRouter), and a built-in **Demo / Offline Evaluator Mode** so anyone cloning the repo can test the UI and Go flows immediately without credentials.
-- **Session vs. Full Context Strategy:** Explicitly benchmark and settle (in Milestone 1) whether CLI adapters run via **Stateless Canonical Replay** (sending canonical board + assessor state + sliding message history each turn) or **Stateful Native CLI Sessions**, ensuring full move, message, and assessor continuity even when switching models mid-game.
+- **Session vs. Full Context Strategy:** Explicitly benchmark and settle during `M1-2 (CLI harnesses & context strategy)` whether CLI adapters run via **Stateless Canonical Replay** (sending canonical board + assessor state + sliding message history each turn) or **Stateful Native CLI Sessions**, ensuring full move, message, and assessor continuity even when switching models mid-game.
 
 ### FR-7: Game, Move & Message Persistence
-- Record every played game locally: board size, flow, opponent persona, theme mode, model/provider choices, ordered moves/passes, timestamps, assessor snapshots, player messages, and AI responses.
+- Record every played game locally: board size, flow, opponent persona, theme/spoiler settings, model/provider choices, ordered moves/passes, timestamps, assessor snapshots, player messages, and AI responses.
 - **Storage Progression:** Start with clean local JSON files under `.gitignore`d `data/games/` behind a repository interface designed for an effortless later migration to local SQLite (plus standard `.sgf` export).
 - **Strict Public-Repo Hygiene:** Personal game logs and databases MUST never be committed or pushed to GitHub.
 
@@ -85,9 +88,9 @@
 ## 4. Non-Functional Requirements
 
 - **Responsiveness & Performance:** Smooth rendering and legible controls across Desktop (`>=1280px`), iPad (`768px–1024px`), and iPhone Max (`~430px` portrait/landscape), with adaptive 3D quality tiers so mobile Safari stays responsive and cool.
-- **Strict Spoiler-Free Guarantee:** Zero spoilers for *Beyond the Timescape* or any other cultivation novels in prompts, character presets, docs, or sample dialogues.
+- **Spoiler-Free Guarantee & Opt-In Safety:** Zero spoilers for *Beyond the Timescape* or any other cultivation novels in default flows, prompts, character presets, and docs; opt-in spoiler reminiscence stays strictly gated behind Settings.
 - **Reliability of AI Turns:** Structured output validation + deterministic legality check with automatic retry/fallback so an LLM never leaves the board in an illegal state.
-- **Documentation & Tracker Currency:** Keep `docs/` specifications (`requirements.md`, `game-overview.md`, `design-overview.md`) and `trackers/` (`status.md`, `tasks.md`, `prompt.md`) cleanly separated and continuously updated per [AGENTS.md](../AGENTS.md).
+- **Documentation & Governance Currency:** Keep `docs/` specifications and `trackers/` (`status.md`, `tasks.md`, `prompt.md`) cleanly separated and continuously updated, and enforce the Task & Decision ID Disclosure Rule per [AGENTS.md](../AGENTS.md).
 
 ---
 
