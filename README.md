@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icons/icon-192.png" alt="Dao of Go 3D Crystal-Glass App Icon" width="108" />
+</p>
+
 # Dao of Go
 
 > **A glossy 3D glass Go (Weiqi) learning & sparring platform powered by pluggable AI models, first-class KataGo + Human-SL play & assessment, and humorous Xianxia cultivation storytelling.**
@@ -5,7 +9,38 @@
 Learning Go takes serious time and mental investment. **Dao of Go** turns every move into an atmospheric, interactive, and genuinely funny duel—whether you are placing your very first stone on a `9×9` board or trading philosophical banter with an eccentric Nine Serenities elder across a `19×19` starry void.
 
 > [!NOTE]
-> **Project Status:** `M0 (Foundation & design)` is **Complete**, `M1-1 (Go rules & assessor analysis)` is **Locked**, and `M1 (Validation & architecture spikes)` continues with `M1-2 (CLI harnesses & context strategy)` and `M1-3 (3D glass & camera-flip prototype)`.
+> **Project Status:** `M0 (Foundation & design)` and `M1-1 (Go rules & assessor analysis)` are **Complete / Locked**; `M1-3 (3D glass & camera-flip prototype)`, `M1-3b (3D glass material & proportion rework)`, and `M1-4 (Curated Xianxia roster)` are **Complete & Signed Off** (verified across Desktop, iPad, and iPhone on `GPU: High`, with an installable 3D crystal-glass PWA / Add-to-Home-Screen icon). Next up in `M1 (Validation & architecture spikes)`: `M1-2 (CLI harnesses & context strategy)` → `M2 (Core engine plumbing)`.
+
+---
+
+## Real Screenshots (`GPU: High`)
+
+<p align="center">
+  <img src="docs/screenshots/desktop-19x19-gpu-high.png" alt="Dao of Go Desktop 19x19 Starry Void GPU High" width="880" />
+  <br />
+  <sub><b>Desktop <code>19×19</code> · Starry Void · <code>GPU: High</code></b> (chamfered crystal bezel, single-pass Fresnel stones, floating opponent presence)</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/desktop-13x13-pavilion-gpu-high.png" alt="Dao of Go Desktop 13x13 Moonlit Jade Pavilion with Conversation Drawer" width="880" />
+  <br />
+  <sub><b>Desktop <code>13×13</code> · Moonlit Jade Pavilion · <code>GPU: High</code></b> with expandable two-party Xianxia <b>Conversation</b> drawer</sub>
+</p>
+
+<table align="center">
+  <tr>
+    <td align="center" valign="top">
+      <img src="docs/screenshots/iphone-13x13-gpu-high.png" alt="Dao of Go Real iPhone 13x13 GPU High" width="280" />
+      <br />
+      <sub><b>Real iPhone <code>13×13</code> · <code>GPU: High</code></b><br />(<code>46 FPS · p95 27.0 ms</code>, one-hand stone arrows &amp; unified <code>Place</code>)</sub>
+    </td>
+    <td align="center" valign="middle">
+      <img src="assets/icons/icon-512.png" alt="Dao of Go 3D Crystal-Glass App Icon" width="240" />
+      <br />
+      <sub><b>3D Crystal-Glass App Icon</b><br />(<code>assets/icons/</code> · PWA &amp; iOS/iPadOS <i>Add to Home Screen</i>)</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -21,9 +56,9 @@ Learning Go takes serious time and mental investment. **Dao of Go** turns every 
   - Moves come from the Go engine so opponent strength is consistent and moves land instantly while banter streams.
 - **Max-Context-First Conversational Richness:** Built for thoughtful daily play (~1 game/day)—every AI turn receives **full verbatim banter history**, **turn-by-turn engine annotations**, and **board transitions** so your opponent remembers jokes and blunders from dozens of turns ago.
 - **Cultivation Atmosphere + Classic & Spoiler Toggles:** Prioritizes Xianxia humor, curated novel-inspired character archetypes, and procedural cultivators—while offering a first-class **Classic / Minimalist** toggle and a **Settings Spoiler / Novel Lore Toggle** (**OFF by default**; switch ON once you finish a series to unlock nostalgic reminiscence).
-- **Glossy 3D Glass Board & Responsive Precision:**
-  - Black & white glossy glass board and stones rendered in 3D perspective against selectable backdrops (Dark Void, Starry Sky, Moonlit Jade Pavilion, Obsidian Zen), with an opponent presence across the board.
-  - **1-Tap Top-Down Flip + Zoom/Loupe + 2D Clarity Fallback:** Smooth overhead placement on **iPhone Max**, **iPad**, **laptop**, or **desktop** (even on dense `19×19` grids), with optional auto-flip back after confirming your turn.
+- **Glossy 3D Crystal-Glass Board & Responsive Precision:**
+  - Chamfered translucent crystal-glass bezel (`GPU: High` default across desktop, iPad, and iPhone), `#080b10` clearcoat playing field with silver grid and optional Xianxia corner filigree, and single-pass Fresnel biconvex crystal stones across selectable 360° backdrops (`Starry Void`, `Dark Void`, `Nine Serenities`, `Moonlit Jade Pavilion`, `Obsidian Zen`), with a floating opponent presence across the board.
+  - **Orbit Default + 1-Tap Top-Down + Zoom/Pan `2D Clarity` + Installable App Icon:** Movable 3D camera presets, 1-tap upright Top-Down flip & pinch/dropdown zoom, pan/zoomable **2D Clarity** mode, always-accessible `← ↑ ↓ →` stone arrows, auto-collapsing chat toast + two-party conversation drawer, unified **Send / Place `<coord>`** controls, and a full 3D crystal-glass PWA / **Add to Home Screen** icon set (`assets/icons/`).
 - **Pluggable, CLI-First AI Layer (Latest Node.js `v26.13.1`+ TypeScript):** Select your **Provider**, **Model**, and **Thinking Level** per game or mid-game. Targets **local CLI harnesses first** (`claude`, `codex`, `agy`, `kimi`, and optionally `pi`, sandboxed safely without tools) alongside Ollama, BYOK HTTP APIs, and Demo mode.
 - **Local-First Persistence & Privacy:** Every game's moves, engine annotations, and turn-by-turn messages are stored locally (atomic JSON first, SQLite-ready) inside `.gitignore`d `data/`.
 
@@ -44,6 +79,13 @@ Learning Go takes serious time and mental investment. **Dao of Go** turns every 
 | Artifact | Purpose |
 | --- | --- |
 | [fellow-daoists/README.md](fellow-daoists/README.md) | Converged `M1-4 (Curated Xianxia roster)` runtime package (`types.ts`, `index.ts`, `roster.v1.json`), rank/reaction/spoiler helpers & verification command |
+
+### Prototype, Icons & Visual References (`spikes/`, `assets/`, `docs/screenshots/`)
+| Artifact | Purpose |
+| --- | --- |
+| [spikes/m1-3-3d-glass/README.md](spikes/m1-3-3d-glass/README.md) | Validated `M1-3 (3D glass & camera-flip prototype)` + `M1-3b (3D glass material & proportion rework)` 3D crystal-glass & PWA spike |
+| [assets/icons/apple-touch-icon.png](assets/icons/apple-touch-icon.png) | Canonical `1024×1024` 3D crystal-glass app icon + `180×180` iOS/iPadOS *Add to Home Screen*, PWA `192`/`512`/maskable PNGs, and `.ico` favicons under `assets/icons/` |
+| [docs/screenshots/desktop-19x19-gpu-high.png](docs/screenshots/desktop-19x19-gpu-high.png) | Real `GPU: High` screenshots for Desktop (`19×19` Starry Void, `13×13` Moonlit Jade Pavilion + Conversation) and real iPhone under `docs/screenshots/` |
 
 ### Project Trackers & Handoff (`trackers/`)
 | Document | Purpose |
