@@ -331,7 +331,7 @@ export default function App() {
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar">
           {/* Board Sizes */}
           <div className="flex rounded-lg bg-slate-900 border border-white/10 p-0.5 shrink-0">
             {([9, 13, 19] as BoardSize[]).map((s) => (
@@ -339,7 +339,7 @@ export default function App() {
                 key={s}
                 type="button"
                 onClick={() => handleSizeSwitch(s)}
-                className={`h-7 px-2 text-xs rounded-md font-medium cursor-pointer whitespace-nowrap ${
+                className={`h-7 px-1.5 sm:px-2 text-xs rounded-md font-medium cursor-pointer whitespace-nowrap ${
                   size === s ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -352,7 +352,7 @@ export default function App() {
             aria-label="Backdrop"
             value={backdrop}
             onChange={(e) => setBackdrop(e.target.value as BackdropId)}
-            className="h-8 text-xs rounded-lg bg-slate-900 border border-white/10 px-2 text-slate-200 shrink-0"
+            className="h-8 max-w-[6.75rem] sm:max-w-none text-xs rounded-lg bg-slate-900 border border-white/10 px-1.5 sm:px-2 text-slate-200 shrink-0"
           >
             <option value="starry-void">Starry Void</option>
             <option value="dark-void">Dark Void</option>
@@ -364,7 +364,7 @@ export default function App() {
           <button
             type="button"
             onClick={renderMode === '3d' ? showClarity : retry3D}
-            className={`h-8 flex items-center gap-1 px-2 text-xs rounded-lg border cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`h-8 flex items-center gap-1 px-1.5 sm:px-2 text-xs rounded-lg border cursor-pointer whitespace-nowrap shrink-0 ${
               renderMode === '2d'
                 ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
                 : 'border-white/10 bg-slate-900 text-slate-200'
@@ -377,7 +377,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setQuality((q) => (q === 'high' ? 'mobile' : 'high'))}
-            className="h-8 inline-flex items-center px-2 text-xs rounded-lg border border-white/10 bg-slate-900 text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
+            className="h-8 inline-flex items-center px-1.5 sm:px-2 text-xs rounded-lg border border-white/10 bg-slate-900 text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
           >
             GPU: {quality === 'high' ? 'High' : 'Low'}
           </button>

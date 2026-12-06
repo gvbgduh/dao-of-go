@@ -857,7 +857,7 @@ function GobanCanvas(props: GlassGobanSceneProps) {
   return (
     <Canvas
       key={props.canvasRetryKey}
-      dpr={props.quality === 'high' ? HIGH_DPR_TIERS[dprTier]! : [1, 1.25]}
+      dpr={props.quality === 'high' ? HIGH_DPR_TIERS[dprTier]! : [1, 1.5]}
       camera={{ position: [-4.8, 5.4, 8.9], fov: 44, near: 0.1, far: 100 }}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
       style={{ touchAction: 'none', width: '100%', height: '100%' }}
