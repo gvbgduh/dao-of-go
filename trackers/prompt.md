@@ -2,23 +2,22 @@
 
 ## Status
 
-**`M0 (Foundation & design)` is complete**, **`M1-1 (Go rules & assessor analysis)` is locked**, and high-level **`M1-5 (Cross-model design review)`** critiques from `Carbon`, `Opus 5.5`, and `Sonnet 5.5` are integrated and pushed on `main`:
-- **Rules Core (`packages/go-core`):** `@sabaki/go-board` + `@sabaki/sgf` with forced `makeMove()` safety flags, positional superko excluding `PASS`, canonical `RulesConfig` serialized as explicit JSON `rules` to KataGo, branded 4-way coordinate mapper, **Chinese area scoring v0** (1-tap dead-stone confirmation + "play it out" fallback; Japanese scoring deferred), and dev-only differential fuzz testing against `online-go/goban`.
-- **First-Class `KataGo + Human-SL` Engine:** Dual-model `katago analysis` worker (`-cuda` on WSL RTX 4070 / `-eigenavx2` `b10c128` on CPU) + `KataGo Standard` + `Offline / Rules-Only Demo` (**GNU Go dropped from production**). Move selection is decoupled from LLM narration (stone lands immediately while banter streams), `reportAnalysisWinratesAs = BLACK` prevents sign-flips, and speculative pondering on $S_{t-1}$ eliminates baseline latency.
-- **Latest Runtime & Rich Prompt Policy:** Locked **latest Node.js (`v26.13.1`+) + TypeScript** (`D7 (Backend runtime: Node vs Deno)`), upgrading WSL at `M2-1 (TypeScript monorepo scaffold)`. Adopted **Max-Context-First** (full verbatim banter + full ordered per-turn engine annotations + labeled ASCII board + recent grid transitions).
+**`M0 (Foundation & design)` is complete**, **`M1-1 (Go rules & assessor analysis)` is locked**, and **`M1-3 (3D glass & camera-flip prototype)` is built & visually validated**:
+- **3D Glass Spike (`spikes/m1-3-3d-glass/`):** React 19 + Vite 6 + Three.js / R3F v9 (`InstancedMesh` biconvex `LatheGeometry` glass stones, angled rim `<Lightformer>`s preventing overhead glare, `9×9`/`13×13`/`19×19` preset switching, 1-tap Top-Down Surface flip, `1×`/`1.8×`/`2.6×` zoom, directional nudge arrows, Auto-Flip-Back, mood-reactive Spirit Monolith, and **2D Clarity** SVG fallback). Verified via `tsc --noEmit`, `vite build`, and headless Chrome at `1440×900` and `430×932` with zero console errors and zero horizontal overflow (`D4 (3D rendering stack)` validated).
+- **Locked Engine & Rules (`M1-1 (Go rules & assessor analysis)`):** `@sabaki/go-board` + `@sabaki/sgf` (`packages/go-core`, Chinese area scoring v0) + first-class **`KataGo + Human-SL`** (`KataGo Standard`, `Offline Demo`; zero production GNU Go) + latest **Node.js `v26.13.1`+** (`D7 (Backend runtime: Node vs Deno)`) + **Max-Context-First** prompt packets.
 
 ## Best Next Step
 
-1. **Choose the Next `M1 (Validation & architecture spikes)` Track:**
-   - **`M1-2 (CLI harnesses & context strategy)`:** Probe sandboxed (`empty /tmp cwd`, tools/MCP/settings disabled) non-interactive JSON execution across `claude`, `codex`, `agy`, `kimi`, and optional `pi`, verify `Max-Context-First` prompt continuity, and finalize `D3 (AI session vs context replay)` (note: `codex`/`claude` require local PC login when back home, while `kimi` credentials and sandbox design can be prepped now).
-   - **`M1-3 (3D glass & camera-flip prototype)`:** Prototype the Three.js R3F glossy glass slab + `InstancedMesh` opaque clearcoat stones + 1-tap Top-Down Surface flip + zoom/loupe/nudge (`19×19` iPhone Max) + optional 2D Clarity toggle.
-   - **`M1-4 (Curated Xianxia roster)`:** Expand curated Flow 2 mentors & Flow 3 novel-inspired opponents with strict default-OFF Spoiler Mode separation.
-2. **Deferred Checkpoint Once Back at PC:** Run targeted mid/low-level **`Sol 6.2`** and **`Astra 6.2`** reviews as prototype/core implementation starts (`M1-5 (Cross-model design review)`).
+1. **`M1-4 (Curated Xianxia roster)`:** User has a research prompt to expand curated Flow 2 mentors and Flow 3 novel-inspired/original characters (strictly default-OFF Spoiler Mode + separate opt-in reminiscence packs, mapped to `KataGo Human-SL` ranks).
+2. **`M1-2 (CLI harnesses & context strategy)`:** Design & test sandboxed (`empty /tmp cwd`, tools/MCP/settings disabled) non-interactive JSON invocation across `claude`, `codex`, `agy`, `kimi`, and optional `pi`, verify `Max-Context-First` continuity, and finalize `D3 (AI session vs context replay)`.
+3. **At PC (`M1-5 (Cross-model design review)` & `M2 (Core engine plumbing)`):**
+   - Run targeted **`Sol 6.2`** and **`Astra 6.2`** mid/low-level reviews on the spike & engine/orchestrator design.
+   - Upgrade WSL Node to `v26.13.1`+ and start `M2-1 (TypeScript monorepo scaffold)`.
 
 ## Non-Negotiable Watch-Outs
 
-- **Commit Often:** Make small, focused, verified commits at each logical checkpoint and push cleanly (`AGENTS.md`).
-- **Latest Versions Policy:** Use latest stable dependencies (`Node v26.13.1+`, React, Vite, Three.js, TypeScript) and keep local WSL tooling updated.
+- **Commit Often:** Make small, focused, verified commits at each logical checkpoint and push cleanly ([AGENTS.md](../AGENTS.md)).
+- **Latest Versions Policy:** Use latest stable dependencies (`Node v26.13.1+`, React 19, Vite 6, R3F v9, Drei v10, Three.js, TypeScript) and keep local WSL tooling updated.
 - **Max-Context-First:** Keep full verbatim banter history + per-turn engine annotations + board transitions in LLM turns (no premature banter summarization).
 - **Task & Decision ID Disclosure Rule:** NEVER emit bare IDs like `M1-1` or `D2` in prose, headings, commit messages, or replies—always include a short parenthetical disclosure like `M1-1 (Go rules & assessor analysis)`.
 - **Model Governance:** **Sol 6.2** (implementation checker), **Astra 6.2** (design/architecture/visuals), **Carbon** (selective oracle), **Opus 5.5** (critical cross-family reviewer on both design & code—never blindly agree), **Neon** (orchestrator/implementer), **Hydrogen** (bulk work), **never use Fable**.
