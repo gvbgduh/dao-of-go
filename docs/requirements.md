@@ -68,7 +68,7 @@
 ### FR-5: Deterministic Go Rules & Pre-Game Selectable Engine (`KataGo + Human-SL` First-Class)
 - Do **NOT** build a custom Go AI engine from scratch.
 - Do **NOT** rely on LLMs to enforce Go rules, invent coordinates unchecked, or judge turn quality.
-- Integrate `@sabaki/go-board` + `@sabaki/sgf` (`packages/go-core`) with **Chinese area scoring** for v0 (with 1-tap dead-stone confirmation and "play it out" dispute fallback; Japanese territory scoring deferred past v0).
+- Integrate `@sabaki/go-board` + `@sabaki/sgf` (`packages/go-core`) starting with **Chinese Area + Positional Superko + Suicide Disallowed + `7.5` komi** for v0 (with 1-tap dead-stone confirmation and "play it out" dispute fallback; additional rulesets such as AGA and Japanese territory tracked under `M6-4 (Additional Go rulesets: AGA & Japanese)`).
 - Provide a **Pre-Game Engine & Challenge Selector** behind a generic `GoEngineAdapter` interface that preserves KataGo's **full native telemetry** without lowest-common-denominator truncation:
   1. **`KataGo + Human-SL` (Default Primary):** Dual-model KataGo providing rank-calibrated human-like opponent moves (`20k` → `9d`), `humanPolicy` plausibility, `winrate`, `scoreLead`, top-K candidate PVs, and `ownership` territory maps.
   2. **`KataGo Standard`:** Full-strength or candidate-shortlisted sparring & objective evaluation (`-cuda` on GPU or `-eigenavx2` CPU preset).
@@ -103,6 +103,6 @@ To keep delivery focused and avoid premature complexity, v0 explicitly excludes:
 - Personal user accounts, authentication profiles, or cloud multi-user sync.
 - Real-time human-vs-human online matchmaking.
 - Training or authoring a custom Go neural network or Monte Carlo engine from scratch.
-- Full Japanese territory scoring (deferred past v0; Chinese area scoring is locked for v0).
+- Additional regional rulesets such as AGA and full Japanese territory scoring (deferred past v0 to `M6-4 (Additional Go rulesets: AGA & Japanese)`; Chinese Area starter ruleset is locked for v0).
 - Production GNU Go runtime integration (superseded by `KataGo + Human-SL` + `Offline Demo`).
 - Native iOS/Android App Store packaging (responsive web + Tailscale HTTPS covers iPhone Max and iPad cleanly).
