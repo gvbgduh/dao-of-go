@@ -1,4 +1,4 @@
-import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Environment, Lightformer, OrbitControls } from '@react-three/drei';
@@ -19,6 +19,11 @@ import {
 import { crystalFrame, fieldTexture, tableGrain, plinthMask, contactShadow, reflection, skyTexture, type Surroundings,
   FIELD as BOARD_INNER, SPAN as BOARD_SPAN, TOP } from './crystalSurfaces.ts';
 
+export interface CameraPose {
+  position: THREE.Vector3;
+  target: THREE.Vector3;
+}
+
 interface GlassGobanSceneProps {
   canvasRetryKey: number;
   boardRevision: number;
@@ -29,7 +34,10 @@ interface GlassGobanSceneProps {
   playerTurnColor: StoneColor;
   cameraPreset: CameraPreset;
   cameraRevision: number;
-  onTopdownZoomFree: () => void;
+  restore3DPose: boolean;
+  saved3DPose: RefObject<CameraPose | null>;
+  zoomRevision: number;
+  onTopdownZoomChange: (zoom: number | null) => void;
   topdownZoom: number;
   backdrop: BackdropId;
   mood: MoodId;
@@ -69,15 +77,24 @@ const BACKDROP_CONFIG: Record<BackdropId, Surroundings> = {
 
 function Atmosphere({ theme, drift }: { theme: Surroundings; drift: boolean }) {
   const scene = useThree(state => state.scene);
+  const sky = useMemo(() => skyTexture(theme), [theme]);
   useLayoutEffect(() => {
-    scene.backgroundRotation.y = 0;
-  }, [scene, theme]);
+    const previousBackground = scene.background;
+    const previousRotation = scene.backgroundRotation.clone();
+    scene.background = sky;
+    scene.backgroundRotation.set(0, 0, 0);
+    return () => {
+      if (scene.background === sky) {
+        scene.background = previousBackground;
+        scene.backgroundRotation.copy(previousRotation);
+      }
+      sky.dispose();
+    };
+  }, [scene, sky]);
   useFrame((_, delta) => {
     if (drift) scene.backgroundRotation.y += Math.min(delta, .1) * .008;
   });
-  const sky = useMemo(() => skyTexture(theme), [theme]);
-  useEffect(() => () => sky.dispose(), [sky]);
-  return <primitive attach="background" object={sky} />;
+  return null;
 }
 
 // Keep the cube capture stable while frame metrics and game state update.
@@ -208,13 +225,12 @@ class CanvasErrorBoundary extends Component<{ children: ReactNode; onError: () =
 const BOARD_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BOARD_TOP_Y);
 
 function BoardPointerInput({
-  size, board, boardRevision, cameraPreset, topdownZoom, onSelectCoord, onHoverCoord,
-}: Pick<GlassGobanSceneProps, 'size' | 'board' | 'boardRevision' | 'cameraPreset' | 'topdownZoom'
+  size, board, boardRevision, cameraPreset, cameraRevision, zoomRevision, onSelectCoord, onHoverCoord,
+}: Pick<GlassGobanSceneProps, 'size' | 'board' | 'boardRevision' | 'cameraPreset' | 'cameraRevision' | 'zoomRevision'
   | 'onSelectCoord' | 'onHoverCoord'>) {
   const canvas = useThree(state => state.gl.domElement);
   const get = useThree(state => state.get);
   const activePointerId = useRef<number | null>(null);
-  const activePointers = useRef(new Set<number>());
   const handlers = useRef({ size, onSelectCoord, onHoverCoord });
 
   useLayoutEffect(() => {
@@ -224,7 +240,7 @@ function BoardPointerInput({
   useLayoutEffect(() => {
     activePointerId.current = null;
     onHoverCoord(null);
-  }, [board, boardRevision, cameraPreset, topdownZoom, onHoverCoord]);
+  }, [board, boardRevision, cameraPreset, cameraRevision, zoomRevision, onHoverCoord]);
 
   useLayoutEffect(() => {
     const controller = new AbortController();
@@ -233,10 +249,9 @@ function BoardPointerInput({
     const pointer = new THREE.Vector2();
     const hit = new THREE.Vector3();
     const raycaster = new THREE.Raycaster();
-    const pointers = activePointers.current;
+    const pointers = new Set<number>();
     let startX = 0;
     let startY = 0;
-    let capturedId: number | null = null;
 
     function pick(event: PointerEvent): Coord | null {
       const { size } = handlers.current;
@@ -265,12 +280,7 @@ function BoardPointerInput({
       handlers.current.onHoverCoord(null);
     }
 
-    function releaseCapture() {
-      const id = capturedId;
-      capturedId = null;
-      if (id !== null && canvas.hasPointerCapture?.(id)) canvas.releasePointerCapture?.(id);
-    }
-
+    // Observe the gesture without changing capture or intercepting OrbitControls events.
     function handlePointerDown(event: PointerEvent) {
       pointers.add(event.pointerId);
       if (pointers.size > 1) {
@@ -281,14 +291,6 @@ function BoardPointerInput({
       activePointerId.current = event.pointerId;
       startX = event.clientX;
       startY = event.clientY;
-      try {
-        if (canvas.setPointerCapture) {
-          canvas.setPointerCapture(event.pointerId);
-          capturedId = event.pointerId;
-        }
-      } catch {
-        // Window listeners still see the end of a gesture if capture is unavailable.
-      }
     }
 
     function movedPastThreshold(event: PointerEvent) {
@@ -315,25 +317,21 @@ function BoardPointerInput({
         ? pick(event) : null;
       if (activePointerId.current === event.pointerId) abortTap();
       pointers.delete(event.pointerId);
-      if (capturedId === event.pointerId) releaseCapture();
       if (coord) handlers.current.onSelectCoord(coord);
     }
 
     function handlePointerCancel(event: PointerEvent) {
       if (activePointerId.current === event.pointerId) abortTap();
       pointers.delete(event.pointerId);
-      if (capturedId === event.pointerId) releaseCapture();
     }
 
     function handleLostPointerCapture(event: PointerEvent) {
-      if (capturedId === event.pointerId) capturedId = null;
       if (activePointerId.current === event.pointerId) abortTap();
     }
 
     function handleBlur() {
       abortTap();
       pointers.clear();
-      releaseCapture();
     }
 
     window.addEventListener('pointerdown', handlePointerDown, capture);
@@ -341,7 +339,7 @@ function BoardPointerInput({
     window.addEventListener('pointerup', handlePointerUp, capture);
     window.addEventListener('pointercancel', handlePointerCancel, capture);
     window.addEventListener('blur', handleBlur, local);
-    canvas.addEventListener('lostpointercapture', handleLostPointerCapture, local);
+    window.addEventListener('lostpointercapture', handleLostPointerCapture, capture);
     canvas.addEventListener('pointerleave', () => handlers.current.onHoverCoord(null), local);
     canvas.addEventListener('wheel', abortTap, { ...capture, passive: true });
     return () => {
@@ -367,22 +365,24 @@ const mobileCrystal: THREE.MeshStandardMaterial['onBeforeCompile'] = shader => {
   `);
 };
 
+const ZOOM_PRESETS = [1, 1.8, 2.6];
 const TOPDOWN_MOUSE = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
 const ORBIT_MOUSE = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
 const TOPDOWN_TOUCH = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
 const ORBIT_TOUCH = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 
 function CameraRig({
-  cameraPreset, cameraRevision, topdownZoom, onTopdownZoomFree, ghostCoord, size, reducedMotion,
-}: Pick<GlassGobanSceneProps, 'cameraPreset' | 'cameraRevision' | 'topdownZoom' | 'onTopdownZoomFree'
+  cameraPreset, cameraRevision, restore3DPose, saved3DPose, zoomRevision, topdownZoom,
+  onTopdownZoomChange, ghostCoord, size, reducedMotion,
+}: Pick<GlassGobanSceneProps, 'cameraPreset' | 'cameraRevision' | 'restore3DPose' | 'saved3DPose'
+  | 'zoomRevision' | 'topdownZoom' | 'onTopdownZoomChange'
   | 'ghostCoord' | 'size' | 'reducedMotion'>) {
   const { camera, gl, size: viewport } = useThree();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const pose = useMemo(() => ({ position: new THREE.Vector3(), target: new THREE.Vector3() }), []);
-  const saved = useRef<typeof pose | null>(null);
-  const previous = useRef<{ preset: CameraPreset; revision: number; scale: number; height: number } | null>(null);
+  const previous = useRef<{ preset: CameraPreset; revision: number; zoomRevision: number; scale: number; height: number } | null>(null);
   const gliding = useRef(false);
-  const customZoom = useRef(false);
+  const reportedZoom = useRef<number | null>(topdownZoom);
   const focus = useRef<[number, number] | null>(null);
   const aspect = Math.max(1, viewport.width) / Math.max(1, viewport.height);
   // At 44° FOV the near bezel corner limits height and the far-right corner limits width.
@@ -399,22 +399,26 @@ function CameraRig({
     const controls = controlsRef.current;
     if (!controls) return;
     const prev = previous.current;
-    previous.current = { preset: cameraPreset, revision: cameraRevision, scale: portraitScale, height: fullHeight };
+    previous.current = { preset: cameraPreset, revision: cameraRevision, zoomRevision, scale: portraitScale, height: fullHeight };
+    const resizing = prev?.preset === cameraPreset && prev.revision === cameraRevision
+      && (!topdown || prev.zoomRevision === zoomRevision);
+    if (resizing && prev.height === fullHeight && prev.scale === portraitScale) return;
     const { position, target } = pose;
     // Relax the constraints during travel so clipping the old pose cannot interrupt the glide.
     controls.minDistance = 0;
     controls.maxDistance = Infinity;
     controls.minPolarAngle = 0;
     controls.maxPolarAngle = Math.PI;
-    if (prev?.preset === cameraPreset && prev.revision === cameraRevision && prev.height !== fullHeight && topdown) {
-      target.copy(controls.target);
-      position.copy(camera.position).sub(target).multiplyScalar(fullHeight / prev.height).add(target);
-    } else if (prev?.preset === cameraPreset && prev.revision === cameraRevision && !topdown) {
-      target.copy(controls.target);
-      position.copy(camera.position).sub(target).multiplyScalar(portraitScale / prev.scale).add(target);
+    if (resizing) {
+      const ratio = topdown ? fullHeight / prev.height : portraitScale / prev.scale;
+      if (!gliding.current) {
+        target.copy(controls.target);
+        position.copy(camera.position);
+      }
+      position.sub(target).multiplyScalar(ratio).add(target);
     } else if (topdown) {
       if (prev && prev.preset !== 'topdown') {
-        saved.current = { position: camera.position.clone(), target: controls.target.clone() };
+        saved3DPose.current = { position: camera.position.clone(), target: controls.target.clone() };
       }
       target.set(0, 0, 0);
       if (topdownZoom > 1) {
@@ -422,9 +426,12 @@ function CameraRig({
         target.set(x, 0, z);
       }
       position.set(0, fullHeight / topdownZoom, 0.00001).add(target);
-    } else if (prev?.preset === 'topdown' && prev.revision === cameraRevision && saved.current) {
-      position.copy(saved.current.position);
-      target.copy(saved.current.target);
+    } else if (prev?.preset === 'topdown' && restore3DPose && saved3DPose.current) {
+      position.copy(saved3DPose.current.position);
+      target.copy(saved3DPose.current.target);
+    } else if (cameraPreset === 'side34') {
+      position.set(-5.6, 5.0, 8.8).multiplyScalar(portraitScale);
+      target.set(0, -0.15, -0.35);
     } else if (cameraPreset === 'horizon') {
       position.set(-6, 3.25, 9.1).multiplyScalar(portraitScale);
       target.set(0, 0.05, -0.35);
@@ -441,17 +448,32 @@ function CameraRig({
       position.set(-4.8, 5.4, 8.9).multiplyScalar(portraitScale);
       target.set(0, -0.15, -0.35);
     }
-    if (!prev) {
+    const immediate = !prev || (resizing && !gliding.current);
+    if (immediate) {
       controls.target.copy(target);
       camera.position.copy(position);
-      camera.lookAt(target);
     }
     camera.up.set(0, 1, 0);
+    if (topdown && !resizing) reportedZoom.current = topdownZoom;
     gliding.current = true;
-    customZoom.current = false;
-  }, [camera, cameraPreset, cameraRevision, pose, aspect, portraitScale, fullHeight, topdown, topdownZoom]);
+    if (immediate) releaseCamera();
+  }, [camera, cameraPreset, cameraRevision, restore3DPose, saved3DPose, zoomRevision, pose, aspect, portraitScale, fullHeight, topdown, topdownZoom]);
 
-  function releaseCamera(interrupted = false) {
+  function clampTopdown(controls: OrbitControlsImpl) {
+    const { target } = controls;
+    const distance = THREE.MathUtils.clamp(camera.position.distanceTo(target), fullHeight / 2.6, fullHeight);
+    target.set(
+      THREE.MathUtils.clamp(target.x, -BOARD_SPAN / 2, BOARD_SPAN / 2),
+      0,
+      THREE.MathUtils.clamp(target.z, -BOARD_SPAN / 2, BOARD_SPAN / 2),
+    );
+    // The tiny positive Z component keeps the overhead orientation upright.
+    camera.position.set(0, distance, .00001).setLength(distance).add(target);
+    camera.lookAt(target);
+    return distance;
+  }
+
+  function releaseCamera() {
     const controls = controlsRef.current;
     if (!controls || !gliding.current) return;
     gliding.current = false;
@@ -459,18 +481,8 @@ function CameraRig({
     controls.maxDistance = topdown ? fullHeight : Math.max(24, 24 * portraitScale);
     controls.minPolarAngle = topdown ? 0 : 0.000001;
     controls.maxPolarAngle = topdown ? 0 : Math.PI / 2.08;
-    if (topdown) {
-      const distance = THREE.MathUtils.clamp(camera.position.distanceTo(controls.target),
-        controls.minDistance, controls.maxDistance);
-      camera.position.copy(controls.target);
-      camera.position.y += distance;
-      camera.position.z += 0.00001;
-      controls.update();
-      if (interrupted && Math.abs(distance - fullHeight / topdownZoom) > 0.0001) {
-        customZoom.current = true;
-        onTopdownZoomFree();
-      }
-    }
+    if (topdown) clampTopdown(controls);
+    controls.update();
   }
 
   useFrame((_, delta) => {
@@ -487,18 +499,11 @@ function CameraRig({
       }
       controls.update();
     } else if (topdown) {
-      const target = controls.target;
-      const x = THREE.MathUtils.clamp(target.x, -BOARD_SPAN / 2, BOARD_SPAN / 2);
-      const z = THREE.MathUtils.clamp(target.z, -BOARD_SPAN / 2, BOARD_SPAN / 2);
-      camera.position.x += x - target.x;
-      camera.position.y -= target.y;
-      camera.position.z += z - target.z;
-      target.set(x, 0, z);
-      const distance = camera.position.distanceTo(target);
-      const movedFromCenter = topdownZoom === 1 && target.lengthSq() > 0.0001;
-      if (!customZoom.current && (Math.abs(fullHeight / topdownZoom - distance) > 0.0001 || movedFromCenter)) {
-        customZoom.current = true;
-        onTopdownZoomFree();
+      const zoom = fullHeight / clampTopdown(controls);
+      const selection = ZOOM_PRESETS.find(preset => Math.abs(zoom - preset) <= .001) ?? null;
+      if (reportedZoom.current !== selection) {
+        reportedZoom.current = selection;
+        onTopdownZoomChange(selection);
       }
     }
   });
@@ -508,7 +513,7 @@ function CameraRig({
       enableDamping={false} enableRotate={!topdown} enablePan enableZoom screenSpacePanning
       mouseButtons={topdown ? TOPDOWN_MOUSE : ORBIT_MOUSE}
       touches={topdown ? TOPDOWN_TOUCH : ORBIT_TOUCH}
-      onStart={() => releaseCamera(true)}
+      onStart={releaseCamera}
     />
   );
 }
@@ -801,12 +806,12 @@ function GobanCanvas(props: GlassGobanSceneProps) {
     >
       <ContextLossListener onError={props.onWebglError} />
       <BoardPointerInput {...props} />
-      <Atmosphere theme={theme} drift={props.backdrop === 'starry-void' && !props.reducedMotion} />
       <fog attach="fog" args={[theme.bg, 30, 70]} />
 
       <ambientLight intensity={0.4} />
       <directionalLight position={[6, 12, 6]} intensity={0.75} color="#cbd5e1" />
       <StudioEnvironment key={props.backdrop} accent={theme.accent} />
+      <Atmosphere theme={theme} drift={props.backdrop === 'starry-void' && !props.reducedMotion} />
 
       <GobanBoardAndStones
         size={props.size}
@@ -829,7 +834,10 @@ function GobanCanvas(props: GlassGobanSceneProps) {
       <CameraRig
         cameraPreset={props.cameraPreset}
         cameraRevision={props.cameraRevision}
-        onTopdownZoomFree={props.onTopdownZoomFree}
+        restore3DPose={props.restore3DPose}
+        saved3DPose={props.saved3DPose}
+        zoomRevision={props.zoomRevision}
+        onTopdownZoomChange={props.onTopdownZoomChange}
         topdownZoom={props.topdownZoom}
         ghostCoord={props.ghostCoord}
         size={props.size}

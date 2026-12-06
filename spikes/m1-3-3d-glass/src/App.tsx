@@ -12,7 +12,7 @@ import {
   Send,
   Sparkles,
 } from 'lucide-react';
-import { GlassGobanScene } from './components/GlassGobanScene.tsx';
+import { GlassGobanScene, type CameraPose } from './components/GlassGobanScene.tsx';
 import { ClarityBoard2D } from './components/ClarityBoard2D.tsx';
 import {
   THREE_D_ANGLES,
@@ -72,11 +72,31 @@ export default function App() {
   const [last3dAngle, setLast3dAngle] = useState<ThreeDAnglePreset>('orbit');
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('orbit');
   const [cameraRevision, setCameraRevision] = useState(0);
+  const [restore3DPose, setRestore3DPose] = useState(false);
+  const saved3DPose = useRef<CameraPose | null>(null);
   const [viewOpen, setViewOpen] = useState(false);
+  const viewMenu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!viewOpen) return;
+    const controller = new AbortController();
+    const options = { capture: true, signal: controller.signal };
+    document.addEventListener('pointerdown', event => {
+      if (event.target instanceof Node && !viewMenu.current?.contains(event.target)) {
+        setViewOpen(false);
+      }
+    }, options);
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        viewMenu.current?.querySelector('button')?.focus();
+        setViewOpen(false);
+      }
+    }, options);
+    return () => controller.abort();
+  }, [viewOpen]);
   const [autoFlipBack, setAutoFlipBack] = useState(true);
   const [topdownZoom, setTopdownZoom] = useState(1);
-  const [customZoom, setCustomZoom] = useState(false);
-  const onTopdownZoomFree = useCallback(() => setCustomZoom(true), []);
+  const [zoomRevision, setZoomRevision] = useState(0);
+  const [displayedZoom, setDisplayedZoom] = useState<number | null>(1);
   const [renderMode, setRenderMode] = useState<'3d' | '2d'>('3d');
   const [backdrop, setBackdrop] = useState<BackdropId>('starry-void');
   const [mood, setMood] = useState<MoodId>('calm');
@@ -101,8 +121,9 @@ export default function App() {
   const retry3D = useCallback(() => {
     setWebglLost(false);
     setCanvasRetryKey(key => key + 1);
+    setDisplayedZoom(topdownZoom);
     setRenderMode('3d');
-  }, []);
+  }, [topdownZoom]);
 
   const [messageInput, setMessageInput] = useState('');
   const [showChat, setShowChat] = useState(false);
@@ -111,7 +132,7 @@ export default function App() {
     {
       id: 1,
       sender: 'opponent',
-      moveLabel: 'H7',
+      moveLabel: initial.lastMove ? coordToGtp(initial.lastMove, initial.size) : undefined,
       text: MOOD_QUIPS.calm.xianxia,
     },
   ]);
@@ -130,7 +151,7 @@ export default function App() {
       if (list) list.scrollTop = list.scrollHeight;
     }
     if (!toastVisible) return;
-    const timeout = window.setTimeout(() => setHiddenToast(latest.id), 4500);
+    const timeout = window.setTimeout(() => setHiddenToast(hidden => Math.max(hidden, latest.id)), 4500);
     return () => window.clearTimeout(timeout);
   }, [latest.id, showChat, toastVisible]);
 
@@ -154,7 +175,9 @@ export default function App() {
     setGhostCoord(null);
     setHoverCoord(null);
     setTopdownZoom(1);
-    setCustomZoom(false);
+    setDisplayedZoom(1);
+    setZoomRevision(revision => revision + 1);
+    setViewOpen(false);
     setStatusNotice(`Loaded ${preset} (${next.size}×${next.size})`);
   }, []);
 
@@ -169,15 +192,29 @@ export default function App() {
 
   function selectCameraPreset(preset: ThreeDAnglePreset) {
     setViewOpen(false);
+    setHoverCoord(null);
+    setRestore3DPose(false);
     setLast3dAngle(preset);
     setCameraPreset(preset);
     setCameraRevision(revision => revision + 1);
   }
 
-  function toggleTopDownFlip() {
-    setCustomZoom(false);
+  const returnTo3D = useCallback(() => {
     setViewOpen(false);
-    setCameraPreset(cameraPreset === 'topdown' ? last3dAngle : 'topdown');
+    setHoverCoord(null);
+    setRestore3DPose(true);
+    setCameraPreset(last3dAngle);
+  }, [last3dAngle]);
+
+  function toggleTopDownFlip() {
+    if (cameraPreset === 'topdown') {
+      returnTo3D();
+      return;
+    }
+    setDisplayedZoom(topdownZoom);
+    setHoverCoord(null);
+    setViewOpen(false);
+    setCameraPreset('topdown');
   }
 
   const handleSelectCoord = useCallback(
@@ -186,34 +223,31 @@ export default function App() {
         setGhostCoord(null);
         return;
       }
-      if (board[coord.row * size + coord.col] !== 0) {
-        setGhostCoord(null);
-        setStatusNotice(`${coordToGtp(coord, size)} is occupied.`);
-        return;
-      }
       setGhostCoord(coord);
       setStatusNotice(null);
     },
-    [board, size],
+    [size],
   );
 
   const nudgeGhost = useCallback(
     (dc: number, dr: number) => {
-      const base = ghostCoord ?? { col: Math.floor(size / 2), row: Math.floor(size / 2) };
-      const col = Math.max(0, Math.min(size - 1, base.col + dc));
-      const row = Math.max(0, Math.min(size - 1, base.row + dr));
-      setGhostCoord({ col, row });
+      setGhostCoord(current => {
+        const base = current ?? { col: Math.floor(size / 2), row: Math.floor(size / 2) };
+        const col = Math.max(0, Math.min(size - 1, base.col + dc));
+        const row = Math.max(0, Math.min(size - 1, base.row + dr));
+        return { col, row };
+      });
       setStatusNotice(null);
     },
-    [ghostCoord, size],
+    [size],
   );
 
-  const ghostOccupied = ghostCoord !== null
-    && isBoardCoord(ghostCoord, size)
+  const ghostValid = ghostCoord !== null && isBoardCoord(ghostCoord, size);
+  const ghostOccupied = ghostValid
     && board[ghostCoord.row * size + ghostCoord.col] !== 0;
 
   const trimmedMessage = messageInput.trim();
-  const canPlace = ghostCoord !== null && !ghostOccupied;
+  const canPlace = ghostValid && !ghostOccupied;
   const canSendOnly = ghostCoord === null && trimmedMessage.length > 0;
   const canSubmit = canPlace || canSendOnly;
 
@@ -227,8 +261,6 @@ export default function App() {
       }
       const res = tryPlaceStone(board, size, ghostCoord, turnColor, seenPositions);
       if (!res.ok) {
-        setGhostCoord(null);
-        setHoverCoord(null);
         setStatusNotice(`Illegal move (${res.reason}) at ${coordToGtp(ghostCoord, size)}.`);
         return;
       }
@@ -262,8 +294,8 @@ export default function App() {
 
       if (autoFlipBack && cameraPreset === 'topdown') {
         setTopdownZoom(1);
-        setViewOpen(false);
-        setCameraPreset(last3dAngle);
+        setDisplayedZoom(1);
+        returnTo3D();
       }
       return;
     }
@@ -276,7 +308,7 @@ export default function App() {
         : '“Let’s start with the nearest group. How many liberties can you count?”' },
     ]);
     setMessageInput('');
-  }, [autoFlipBack, board, cameraPreset, ghostCoord, last3dAngle, seenPositions, size, trimmedMessage, turnColor, xianxiaTheme]);
+  }, [autoFlipBack, board, cameraPreset, ghostCoord, returnTo3D, seenPositions, size, trimmedMessage, turnColor, xianxiaTheme]);
 
   const activeCoordLabel = ghostCoord
     ? `${coordToGtp(ghostCoord, size)}${ghostOccupied ? ' · occupied' : ''}`
@@ -381,8 +413,11 @@ export default function App() {
             playerTurnColor={turnColor}
             cameraPreset={cameraPreset}
             cameraRevision={cameraRevision}
+            restore3DPose={restore3DPose}
+            saved3DPose={saved3DPose}
             topdownZoom={topdownZoom}
-            onTopdownZoomFree={onTopdownZoomFree}
+            zoomRevision={zoomRevision}
+            onTopdownZoomChange={setDisplayedZoom}
             backdrop={backdrop}
             mood={mood}
             quality={quality}
@@ -450,17 +485,19 @@ export default function App() {
         {renderMode === '3d' && (
           <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5">
             {cameraPreset === 'topdown' && (
-              <select aria-label="Top-down zoom" value={customZoom ? 'custom' : topdownZoom} className={overlayButton}
+              <select aria-label="Top-down zoom" value={displayedZoom ?? 'custom'} className={overlayButton}
                 onChange={event => {
-                  setCustomZoom(false);
-                  setTopdownZoom(Number(event.target.value));
-                  setCameraRevision(revision => revision + 1);
+                  const zoom = Number(event.target.value);
+                  if (zoom !== 1 && zoom !== 1.8 && zoom !== 2.6) return;
+                  setDisplayedZoom(zoom);
+                  setTopdownZoom(zoom);
+                  setZoomRevision(revision => revision + 1);
                 }}>
-                {customZoom && <option value="custom" disabled>Custom</option>}
+                {displayedZoom === null && <option value="custom" disabled>Custom</option>}
                 {[1, 1.8, 2.6].map(zoom => <option key={zoom} value={zoom}>{zoom}×</option>)}
               </select>
             )}
-            <div className="relative">
+            <div ref={viewMenu} className="relative">
               <button type="button" aria-expanded={viewOpen} aria-controls="view-options"
                 className={`${overlayButton} flex items-center gap-1.5`} onClick={() => setViewOpen(open => !open)}>
                 <Orbit className="size-4 text-cyan-200" />View
@@ -498,7 +535,11 @@ export default function App() {
             {ghostCoord && (
               <button
                 type="button"
-                onClick={() => setGhostCoord(null)}
+                onClick={() => {
+                  setGhostCoord(null);
+                  setHoverCoord(null);
+                  setStatusNotice(null);
+                }}
                 aria-label="Clear selected stone"
                 className="rounded px-1.5 py-0.5 text-[11px] border border-white/10 bg-slate-900 text-slate-300 hover:text-white cursor-pointer"
               >
@@ -551,11 +592,13 @@ export default function App() {
             value={messageInput}
             onChange={(e) => setMessageInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing && canSubmit) submitAction();
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && canSubmit) {
+                submitAction();
+              }
             }}
             aria-label="Message for opponent"
             placeholder={canPlace ? 'Add a message with your move…' : 'Message opponent, or aim a stone to place…'}
-            className="flex-1 min-w-0 rounded-xl border border-white/15 bg-slate-900/90 px-3 py-2 text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+            className="flex-1 min-w-0 rounded-xl border border-white/15 bg-slate-900/90 px-3 py-2 text-base [@media(pointer:fine)]:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
           />
 
           <button

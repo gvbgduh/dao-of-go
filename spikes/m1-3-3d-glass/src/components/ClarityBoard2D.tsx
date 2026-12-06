@@ -24,10 +24,12 @@ export function ClarityBoard2D({
   const step = inner / (size - 1);
   const cols = getGtpColumns(size);
   const hoshi = getHoshiPoints(size);
+  const ghostValid = ghostCoord !== null && isBoardCoord(ghostCoord, size);
+  const ghostOccupied = ghostValid && board[ghostCoord.row * size + ghostCoord.col] !== 0;
 
   return (
     <div className="w-full h-full flex items-center justify-center p-2 sm:p-4 bg-slate-950/90">
-      <div className="relative w-full max-w-[min(88vw,64dvh)] aspect-square rounded-2xl border border-cyan-400/25 bg-slate-900/80 shadow-[0_0_50px_rgba(34,211,238,0.14)] p-2">
+      <div className="relative w-full max-w-[min(88vw,64dvh,calc(100cqh-2rem))] aspect-square rounded-2xl border border-cyan-400/25 bg-slate-900/80 shadow-[0_0_50px_rgba(34,211,238,0.14)] p-2">
         <svg viewBox={`0 0 ${viewSize} ${viewSize}`} className="w-full h-full touch-none select-none">
           <defs>
             <radialGradient id="stoneB" cx="35%" cy="30%" r="70%">
@@ -98,15 +100,15 @@ export function ClarityBoard2D({
           })}
 
           {/* Ghost Preview */}
-          {ghostCoord && isBoardCoord(ghostCoord, size) && (
+          {ghostValid && (
             <g>
               <circle
                 cx={pad + ghostCoord.col * step}
                 cy={pad + ghostCoord.row * step}
                 r={step * 0.45}
-                fill={playerTurnColor === 1 ? '#1e293b' : '#f8fafc'}
+                fill={ghostOccupied ? 'none' : playerTurnColor === 1 ? '#1e293b' : '#f8fafc'}
                 fillOpacity={0.62}
-                stroke="#22d3ee"
+                stroke={ghostOccupied ? '#fb7185' : '#22d3ee'}
                 strokeWidth={2}
               />
             </g>
