@@ -1,0 +1,275 @@
+export const HUMAN_SL_PROFILES = [
+  'rank_20k', 'rank_19k', 'rank_18k', 'rank_17k', 'rank_16k', 'rank_15k', 'rank_14k',
+  'rank_13k', 'rank_12k', 'rank_11k', 'rank_10k', 'rank_9k', 'rank_8k', 'rank_7k',
+  'rank_6k', 'rank_5k', 'rank_4k', 'rank_3k', 'rank_2k', 'rank_1k',
+  'rank_1d', 'rank_2d', 'rank_3d', 'rank_4d', 'rank_5d', 'rank_6d', 'rank_7d', 'rank_8d', 'rank_9d',
+] as const;
+export type HumanSLProfile = (typeof HUMAN_SL_PROFILES)[number];
+
+export const BOARD_SIZES = [9, 13, 19] as const;
+export type BoardSize = (typeof BOARD_SIZES)[number];
+
+export type StoneColor = 'B' | 'W';
+export type FlowId = 'codex' | 'tutor' | 'duel';
+export type EngineMode = 'katago_human_sl' | 'katago_standard' | 'offline_demo';
+export type AssessorTier = 'katago_dual' | 'katago_standard' | 'offline_demo';
+export type ThemeMode = 'xianxia' | 'classic';
+export type CoachingFrequency = 'active' | 'mistakes_only' | 'on_demand';
+export type MoveQuality = 'brilliant' | 'good' | 'inaccuracy' | 'mistake' | 'blunder';
+export type UnknownAssessmentReason = 'low_visits' | 'offline_demo' | 'no_katago' | 'query_failed';
+export type GamePhase = 'playing' | 'scoring' | 'finished';
+export type TurnPhase = 'engine_pending' | 'narration_pending' | 'complete' | 'failed';
+export type AiMood = 'calm' | 'amused' | 'impressed' | 'stern' | 'teasing' | 'focused';
+export type MoveRejectionReason =
+  | 'out_of_bounds'
+  | 'occupied'
+  | 'suicide'
+  | 'ko'
+  | 'superko'
+  | 'wrong_phase'
+  | 'wrong_turn'
+  | 'invalid_coord';
+
+export type BoardVertex = readonly [number, number];
+export type SgfCoord = string & { readonly __brand: 'SgfCoord' };
+export type GtpCoord = string & { readonly __brand: 'GtpCoord' };
+export type PolicyIndex = number & { readonly __brand: 'PolicyIndex' };
+export type OwnershipIndex = number & { readonly __brand: 'OwnershipIndex' };
+
+export interface SpoilerSettings {
+  readonly spoilersEnabled: boolean;
+}
+
+export interface SetupStone {
+  readonly color: StoneColor;
+  readonly vertex: BoardVertex;
+}
+
+export interface RulesConfig {
+  readonly schemaVersion: 1;
+  readonly boardSize: BoardSize;
+  readonly initialStones: readonly SetupStone[];
+  readonly initialPlayer: StoneColor;
+  readonly koRule: 'POSITIONAL';
+  readonly scoring: 'AREA';
+  readonly suicideAllowed: false;
+  readonly tax: 'NONE';
+  readonly hasButton: false;
+  readonly friendlyPassOk: true;
+  readonly komi: number;
+  readonly handicap: number;
+  readonly whiteHandicapBonus: 'N' | '0';
+}
+
+export interface PlayedMove {
+  readonly moveNumber: number;
+  readonly color: StoneColor;
+  readonly vertex: BoardVertex | null;
+  readonly sgfCoord: string;
+  readonly gtpCoord: string;
+  readonly isPass: boolean;
+  readonly capturedCount: number;
+}
+
+export interface TacticalFacts {
+  readonly capturedStones: number;
+  readonly placedGroupLiberties: number;
+  readonly isSelfAtari: boolean;
+  readonly adjacentAtariCount: number;
+  readonly isKoCapture: boolean;
+  readonly summary: string;
+}
+
+export interface AlternativeMove {
+  readonly gtpCoord: string;
+  readonly winrate: number;
+  readonly scoreLead: number;
+  readonly visits: number;
+  readonly pv: readonly string[];
+}
+
+export interface CandidateMove {
+  readonly candidateId: string;
+  readonly gtpCoord: string;
+  readonly sgfCoord: string;
+  readonly vertex: BoardVertex | null;
+  readonly isPass: boolean;
+  readonly gameRevision: number;
+  readonly humanPolicy: number | null;
+  readonly prior: number | null;
+  readonly winrate: number | null;
+  readonly scoreLead: number | null;
+  readonly pv: readonly string[];
+  readonly styleTag: string;
+}
+
+export interface TurnAssessment {
+  readonly schemaVersion: 1;
+  readonly assessorTier: AssessorTier;
+  readonly engineMode: EngineMode;
+  readonly humanSLProfile: HumanSLProfile;
+  readonly rules: RulesConfig;
+  readonly komi: number;
+  readonly perspective: StoneColor;
+  readonly visits: number;
+  readonly playedMoveVisits: number;
+  readonly winrateBefore: number | null;
+  readonly winrateAfter: number | null;
+  readonly scoreLeadBefore: number | null;
+  readonly scoreLeadAfter: number | null;
+  readonly scoreLoss: number | null;
+  readonly rootScoreSwing: number | null;
+  readonly humanPolicy: number | null;
+  readonly moveQuality: MoveQuality | null;
+  readonly unknownReason: UnknownAssessmentReason | null;
+  readonly topPlayerAlternatives: readonly AlternativeMove[];
+  readonly tacticalFacts: TacticalFacts;
+}
+
+export interface DeadGroupProposal {
+  readonly gameRevision: number;
+  readonly deadVertices: readonly BoardVertex[];
+  readonly uncertainGroupCount: number;
+}
+
+export interface ChineseAreaScoreBreakdown {
+  readonly rules: RulesConfig;
+  readonly blackStonesOnBoard: number;
+  readonly whiteStonesOnBoard: number;
+  readonly blackTerritoryPoints: number;
+  readonly whiteTerritoryPoints: number;
+  readonly neutralDamePoints: number;
+  readonly removedDeadBlackStones: number;
+  readonly removedDeadWhiteStones: number;
+  readonly komiApplied: number;
+  readonly whiteHandicapBonusPoints: number;
+  readonly blackTotal: number;
+  readonly whiteTotal: number;
+  readonly winner: StoneColor | 'Draw';
+  readonly margin: number;
+}
+
+export type AiProviderId =
+  | 'codex'
+  | 'claude'
+  | 'kimi'
+  | 'agy'
+  | 'pi'
+  | 'ollama'
+  | 'openai_api'
+  | 'anthropic_api'
+  | 'offline_demo';
+
+export interface AiProviderConfig {
+  readonly providerId: AiProviderId;
+  readonly model: string | null;
+  readonly thinkingLevel: string | null;
+}
+
+export interface BanterEntry {
+  readonly entryId: string;
+  readonly turnNumber: number;
+  readonly turnId: string;
+  readonly gameRevision: number;
+  readonly speakerRole: 'player' | 'ai' | 'system';
+  readonly speakerName: string;
+  readonly message: string;
+  readonly mood?: AiMood;
+  readonly coaching?: string | null;
+  readonly containsReminiscenceLore: boolean;
+  readonly providerId?: AiProviderId;
+  readonly model?: string | null;
+  readonly createdAt: string;
+}
+
+export interface TurnRecord {
+  readonly turnId: string;
+  readonly turnNumber: number;
+  readonly requestId: string;
+  readonly attemptId: string;
+  readonly gameRevision: number;
+  readonly phase: TurnPhase;
+  readonly playerColor: StoneColor;
+  readonly playerMoveGtp: string;
+  readonly playerMoveSgf: string;
+  readonly playerCapturedCount: number;
+  readonly playerMessage: string | null;
+  readonly playerAssessment: TurnAssessment | null;
+  readonly aiColor: StoneColor | null;
+  readonly aiMoveGtp: string | null;
+  readonly aiMoveSgf: string | null;
+  readonly aiCapturedCount: number;
+  readonly aiAssessment: TurnAssessment | null;
+  readonly candidateShortlist: readonly CandidateMove[];
+  readonly selectedCandidateId: string | null;
+  readonly aiMessage: string | null;
+  readonly aiMood: AiMood | null;
+  readonly aiCoaching: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface GameSettings {
+  readonly flow: FlowId;
+  readonly engineMode: EngineMode;
+  readonly personaId: string;
+  readonly humanSLProfile: HumanSLProfile;
+  readonly explicitRankOverride: HumanSLProfile | null;
+  readonly theme: ThemeMode;
+  readonly spoilerSettings: SpoilerSettings;
+  readonly aiConfig: AiProviderConfig;
+  readonly coachingFrequency: CoachingFrequency;
+}
+
+export interface StoredGame {
+  readonly schemaVersion: 1;
+  readonly gameId: string;
+  readonly gameRevision: number;
+  readonly phase: GamePhase;
+  readonly rules: RulesConfig;
+  readonly moves: readonly PlayedMove[];
+  readonly settings: GameSettings;
+  readonly turns: readonly TurnRecord[];
+  readonly banterHistory: readonly BanterEntry[];
+  readonly deadStoneVertices: readonly BoardVertex[];
+  readonly finalScore: ChineseAreaScoreBreakdown | null;
+  readonly latestEventId: number;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface GameSnapshot {
+  readonly gameId: string;
+  readonly gameRevision: number;
+  readonly phase: GamePhase;
+  readonly rules: RulesConfig;
+  readonly currentTurn: StoneColor;
+  readonly moves: readonly PlayedMove[];
+  readonly captures: { readonly B: number; readonly W: number };
+  readonly settings: GameSettings;
+  readonly boardAscii: string;
+  readonly turns: readonly TurnRecord[];
+  readonly eligibleBanterHistory: readonly BanterEntry[];
+  readonly deadStoneVertices: readonly BoardVertex[];
+  readonly finalScore: ChineseAreaScoreBreakdown | null;
+  readonly latestEventId: number;
+  readonly updatedAt: string;
+}
+
+export type SseEventType =
+  | 'turn_started'
+  | 'move_committed'
+  | 'narration_delta'
+  | 'turn_completed'
+  | 'ask_completed'
+  | 'game_updated'
+  | 'resync_required';
+
+export interface SseEvent {
+  readonly id: number;
+  readonly gameId: string;
+  readonly gameRevision: number;
+  readonly type: SseEventType;
+  readonly payload: Record<string, unknown>;
+  readonly timestamp: string;
+}

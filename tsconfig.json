@@ -1,0 +1,10 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./fellow-daoists" },
+    { "path": "./packages/shared" },
+    { "path": "./packages/go-core" },
+    { "path": "./apps/server" },
+    { "path": "./apps/web" }
+  ]
+}

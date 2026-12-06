@@ -3,9 +3,9 @@ import {
   type CuratedPersona,
   type CuratedRosterCatalog,
   type PersonaRole,
-} from './types';
+} from './types.js';
 
-export * from './types';
+export * from './types.js';
 
 /**
  * Validates and returns a typed CuratedRosterCatalog from parsed JSON or untrusted input.

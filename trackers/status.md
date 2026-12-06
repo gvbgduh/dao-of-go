@@ -2,8 +2,8 @@
 
 > **Update Policy:** Update this tracker at the end of every completed task or work session per [AGENTS.md](../AGENTS.md). Keep durable specs in [docs/](../docs/design-overview.md) and living trackers here in `trackers/`. Never write bare task/decision IDs without a short parenthetical disclosure.
 
-**Current Phase:** `M2 (Core engine plumbing)` — **Ready to Start** (`M1 (Validation & architecture spikes)` **Complete**)  
-**Active Focus:** `M1-2 (CLI harnesses & context strategy)` **Done & Checked (`Sol 6.2`)** — uniform isolation probe & deterministic `Max-Context-First` window budgeter verified in `spikes/m1-2-cli-harness/` (`7/7` tests; `codex` `0.174.0` passed; `claude`/`kimi`/`agy`/`pi` fail-closed); starting **`M2-1 (TypeScript monorepo scaffold)`** (`:8445 -> 127.0.0.1:5179` preview stays live untouched).  
+**Current Phase:** `M2 (Core engine plumbing)` — **In Progress** (`M1 (Validation & architecture spikes)` **Complete**)  
+**Active Focus:** `M2-1 (TypeScript monorepo scaffold)` **Done** (WSL Node upgraded to `v26.14.0`; `fellow-daoists`, `packages/shared`, `packages/go-core`, `apps/server`, `apps/web` building and passing `vitest` + `verify:roster`); next: **`M2-2 (Deterministic Go core & KataGo)`** (`:8445 -> 127.0.0.1:5179` preview stays live untouched).  
 **Last Updated:** 2026-12-06
 
 ---
@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | **M0** | **Foundation & design:** WSL repository, public GitHub remote, `.gitignore`/MIT `LICENSE`, `AGENTS.md`/`CLAUDE.md`, `README.md`, separated `docs/` and `trackers/`. | **Complete** |
 | **M1** | **Validation & architecture spikes:** `M1-1 (Go rules & assessor analysis)` (**Done**); `M1-2 (CLI harnesses & context strategy)` (**Done & Checked** — `spikes/m1-2-cli-harness/`, `Sol 6.2` findings resolved); `M1-3 (3D glass & camera-flip prototype)` (**Done**); `M1-3b (3D glass material & proportion rework)` (**Done & Signed Off**); `M1-4 (Curated Xianxia roster)` (**Done & Signed Off**); `M1-5 (Cross-model design review)` (**Done**). | **Complete** |
-| **M2** | **Core engine plumbing:** Upgrade WSL Node to **`v26.13.1`+**, monorepo scaffold (`apps/web`, `apps/server`, `packages/shared`, `packages/go-core`), `@sabaki/*` + first-class `KataGo + Human-SL` (`includePolicy: true` sampling, `gameRevision` concurrency), atomic `ext4` `GameRepository` + `.sgf` export, isolation-probed CLI AI orchestrator (`Max-Context-First`), and resumable HTTP/SSE API. | Planned |
+| **M2** | **Core engine plumbing:** Upgrade WSL Node to **`v26.13.1`+**, monorepo scaffold (`apps/web`, `apps/server`, `packages/shared`, `packages/go-core`), `@sabaki/*` + first-class `KataGo + Human-SL` (`includePolicy: true` sampling, `gameRevision` concurrency), atomic `ext4` `GameRepository` + `.sgf` export, isolation-probed CLI AI orchestrator (`Max-Context-First`), and resumable HTTP/SSE API. | **In Progress** (`M2-1 (TypeScript monorepo scaffold)` **Done**) |
 | **M3** | **3D glass board & responsive shell:** Chamfered crystal bezel + clearcoat dark insert + realistic crystal stones across `9×9`/`13×13`/`19×19`, selectable backdrops, opponent presence, 3D angle switcher + 1-tap upright Top-Down flip + zoom/loupe/nudge + **Ask vs Place** + 2D Clarity fallback across PC/iPad/iPhone Max. | Planned |
 | **M4** | **Flow 2 (Tutor) & Flow 3 (Duel):** Guided Cultivation interactive tutor (9×9 gentle start, visual liberty/error highlights, prevention tips, `Ask` anytime, takebacks, handicap/reverse komi) + Daoist Duel free play (turn-quality-aware banter, postgame bookmarking, curated roster + procedural generator + Classic & Spoiler toggles). | Planned |
 | **M5** | **Flow 1 (Interactive Codex) & polish:** Visual interactive Go rules (`9×9` 1-liberty capture opener), tactics, and concepts across `9×9`/`13×13`/`19×19` (single shared WebGL canvas `drei View` or SVG mini-boards) with lossless return to live game + Classic/Minimalist UI polish. | Planned |

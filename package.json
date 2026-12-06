@@ -1,0 +1,28 @@
+{
+  "name": "dao-of-go",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=26.13.1"
+  },
+  "workspaces": [
+    "fellow-daoists",
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "typecheck": "tsc --build --noEmit",
+    "test": "vitest run",
+    "verify:roster": "node scripts/run-verify-roster.mjs",
+    "dev:server": "npm --workspace=@dao-of-go/server run dev",
+    "dev:web": "npm --workspace=@dao-of-go/web run dev"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
