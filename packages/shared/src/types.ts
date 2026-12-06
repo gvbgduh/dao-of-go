@@ -187,15 +187,18 @@ export interface TurnRecord {
   readonly turnNumber: number;
   readonly requestId: string;
   readonly attemptId: string;
+  readonly preTurnGameRevision: number;
   readonly gameRevision: number;
   readonly phase: TurnPhase;
   readonly playerColor: StoneColor;
+  readonly playerMoveNumber: number;
   readonly playerMoveGtp: string;
   readonly playerMoveSgf: string;
   readonly playerCapturedCount: number;
   readonly playerMessage: string | null;
   readonly playerAssessment: TurnAssessment | null;
   readonly aiColor: StoneColor | null;
+  readonly aiMoveNumber: number | null;
   readonly aiMoveGtp: string | null;
   readonly aiMoveSgf: string | null;
   readonly aiCapturedCount: number;
@@ -221,6 +224,12 @@ export interface GameSettings {
   readonly coachingFrequency: CoachingFrequency;
 }
 
+export interface RevisionCheckpoint {
+  readonly gameRevision: number;
+  readonly moveCount: number;
+  readonly phase: GamePhase;
+}
+
 export interface StoredGame {
   readonly schemaVersion: 1;
   readonly gameId: string;
@@ -233,6 +242,7 @@ export interface StoredGame {
   readonly banterHistory: readonly BanterEntry[];
   readonly deadStoneVertices: readonly BoardVertex[];
   readonly finalScore: ChineseAreaScoreBreakdown | null;
+  readonly revisionCheckpoints: readonly RevisionCheckpoint[];
   readonly latestEventId: number;
   readonly createdAt: string;
   readonly updatedAt: string;

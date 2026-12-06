@@ -3,7 +3,7 @@
 > **Update Policy:** Update this tracker at the end of every completed task or work session per [AGENTS.md](../AGENTS.md). Keep durable specs in [docs/](../docs/design-overview.md) and living trackers here in `trackers/`. Never write bare task/decision IDs without a short parenthetical disclosure.
 
 **Current Phase:** `M2 (Core engine plumbing)` — **In Progress**  
-**Active Focus:** `M2-1 (TypeScript monorepo scaffold)` & `M2-2 (Deterministic Go core & KataGo)` **Done & Checked (`Sol 6.2`)** (`14/14` Vitest tests incl. `online-go/goban` differential fuzzing + `esbuild --platform=browser` verification); next: **`M2-3 (Local JSON GameRepository)`** (`:8445 -> 127.0.0.1:5179` preview stays live untouched).  
+**Active Focus:** `M2-1 (TypeScript monorepo scaffold)`, `M2-2 (Deterministic Go core & KataGo)`, & `M2-3 (Local JSON GameRepository)` **Done & Checked (`Sol 6.2`)**; next: **`M2-4 (Pluggable CLI-first AI orchestrator)`** (`:8445 -> 127.0.0.1:5179` preview stays live untouched).  
 **Last Updated:** 2026-12-06
 
 ---
@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | **M0** | **Foundation & design:** WSL repository, public GitHub remote, `.gitignore`/MIT `LICENSE`, `AGENTS.md`/`CLAUDE.md`, `README.md`, separated `docs/` and `trackers/`. | **Complete** |
 | **M1** | **Validation & architecture spikes:** `M1-1 (Go rules & assessor analysis)` (**Done**); `M1-2 (CLI harnesses & context strategy)` (**Done & Checked** — `spikes/m1-2-cli-harness/`, `Sol 6.2` findings resolved); `M1-3 (3D glass & camera-flip prototype)` (**Done**); `M1-3b (3D glass material & proportion rework)` (**Done & Signed Off**); `M1-4 (Curated Xianxia roster)` (**Done & Signed Off**); `M1-5 (Cross-model design review)` (**Done**). | **Complete** |
-| **M2** | **Core engine plumbing:** Upgrade WSL Node to **`v26.13.1`+**, monorepo scaffold (`apps/web`, `apps/server`, `packages/shared`, `packages/go-core`), `@sabaki/*` + first-class `KataGo + Human-SL` (`includePolicy: true` sampling, `gameRevision` concurrency), atomic `ext4` `GameRepository` + `.sgf` export, isolation-probed CLI AI orchestrator (`Max-Context-First`), and resumable HTTP/SSE API. | **In Progress** (`M2-1 (TypeScript monorepo scaffold)` & `M2-2 (Deterministic Go core & KataGo)` **Done**) |
+| **M2** | **Core engine plumbing:** Upgrade WSL Node to **`v26.13.1`+**, monorepo scaffold (`apps/web`, `apps/server`, `packages/shared`, `packages/go-core`), `@sabaki/*` + first-class `KataGo + Human-SL` (`includePolicy: true` sampling, `gameRevision` concurrency), atomic `ext4` `GameRepository` + `.sgf` export, isolation-probed CLI AI orchestrator (`Max-Context-First`), and resumable HTTP/SSE API. | **In Progress** (`M2-1 (TypeScript monorepo scaffold)`, `M2-2 (Deterministic Go core & KataGo)`, & `M2-3 (Local JSON GameRepository)` **Done**) |
 | **M3** | **3D glass board & responsive shell:** Chamfered crystal bezel + clearcoat dark insert + realistic crystal stones across `9×9`/`13×13`/`19×19`, selectable backdrops, opponent presence, 3D angle switcher + 1-tap upright Top-Down flip + zoom/loupe/nudge + **Ask vs Place** + 2D Clarity fallback across PC/iPad/iPhone Max. | Planned |
 | **M4** | **Flow 2 (Tutor) & Flow 3 (Duel):** Guided Cultivation interactive tutor (9×9 gentle start, visual liberty/error highlights, prevention tips, `Ask` anytime, takebacks, handicap/reverse komi) + Daoist Duel free play (turn-quality-aware banter, postgame bookmarking, curated roster + procedural generator + Classic & Spoiler toggles). | Planned |
 | **M5** | **Flow 1 (Interactive Codex) & polish:** Visual interactive Go rules (`9×9` 1-liberty capture opener), tactics, and concepts across `9×9`/`13×13`/`19×19` (single shared WebGL canvas `drei View` or SVG mini-boards) with lossless return to live game + Classic/Minimalist UI polish. | Planned |
@@ -64,6 +64,12 @@
 | **KataGo `Human-SL` mis-sampling, pipe deadlock, or sign flips** | Dan-level crushes, hung turns, or wrong grades | Explicitly sample `humanPolicy` (`includePolicy: true`), send full move prefix + `RulesConfig`, lock `reportAnalysisWinratesAs = BLACK`, correlate `{daemonGeneration, queryId, turnNumber}`, drain streams, handle `terminate` ack + late `noResults`. |
 | **3D glass reads as matte/teal plastic or throttles iPad/iPhone Safari** | Poor aesthetics or frame drops | Execute `M1-3b (3D glass material & proportion rework)` per Astra 6.2 blueprint (chamfered clear bezel, composite clearcoat insert, `r=0.43` stones, charcoal table, DPR `1.25->1.0`, `p95 <= 33 ms` real-device test + 2D Clarity). |
 | **Accidental commit of personal logs or novel spoilers** | Privacy leak or reading spoilers | `.gitignore` blocks `data/`, `*.sqlite*`, `*.sgf`, `.env*`; strict `Spoiler Mode = OFF` default (`D8 (Spoiler Mode toggle)`). |
+
+## 2026-12-07 — `M2-3 (Local JSON GameRepository)` Complete & Checked (`Sol 6.2`)
+
+- Implemented `JsonFileGameRepository` (`apps/server/src/repository/`) under `.gitignore`d `data/games/`.
+- **`Sol 6.2` Implementation Check Findings & Fixes:**
+  - *Accepted & Fixed:* Added `attemptId` worker fencing on `commitEngineTurnResult` and `completeTurnNarration` (`SupersededAttemptError`) plus `attemptId` handoff on `engine_pending` retries; fixed partial undo move-to-turn ownership (`playerMoveNumber` / `aiMoveNumber`) and implemented `undoToRevision` using `revisionCheckpoints` (preserving exact phase & pruning subsequent Ask entries); removed silent `fsyncDirectory` error swallowing and synced parent dir during single-flight `init()`; switched temp opens to exclusive `O_CREAT | O_EXCL` with full cleanup on `close`/`rename` failures; checked full payload fields & Ask question equality on duplicate `requestId`; preserved monotonic `latestEventId` in `saveGame`; added `lstat` + `O_NOFOLLOW` + embedded `gameId` checks and verified repo-reopen restart recovery + rename fault-injection tests.
 
 ## 2026-12-07 — `M2-2 (Deterministic Go core & KataGo)` Complete & Checked (`Sol 6.2`)
 
