@@ -9,7 +9,7 @@
 
 ## Best Next Step
 
-1. **`M1-4 (Curated Xianxia roster)`:** Drop Astra's parallel Draft 2 into `fellow-daoists/drafts/astra/` following the 3-file convention (`README.md`, `types.ts`, `roster.v1.json`) in `fellow-daoists/README.md`, then converge both drafts into final runtime files in `fellow-daoists/` and factor durable roster docs out into `docs/`.
+1. **`M1-4 (Curated Xianxia roster)`:** Both parallel drafts are staged. Read [the reconciliation log](./roster-reconciliation.md), compare `fellow-daoists/drafts/neon/` with `fellow-daoists/drafts/astra/`, resolve core/reserve and schema choices, and source-review the requested immortal ensemble. Then converge final runtime files into `fellow-daoists/` and factor durable roster docs into `docs/`.
 2. **`M1-2 (CLI harnesses & context strategy)`:** Design & test sandboxed (`empty /tmp cwd`, tools/MCP/settings disabled) non-interactive JSON invocation across `claude`, `codex`, `agy`, `kimi`, and optional `pi`, verify `Max-Context-First` continuity, and finalize `D3 (AI session vs context replay)`.
 3. **At PC (`M1-5 (Cross-model design review)` & `M2 (Core engine plumbing)`):**
    - Run targeted **`Sol 6.2`** and **`Astra 6.2`** mid/low-level reviews on the spike & engine/orchestrator design.
@@ -25,3 +25,7 @@
 - **Spoiler Mode OFF by Default:** Keep default docs, personas, and prompts 100% spoiler-free; gate reminiscence lore strictly behind Settings (`D8 (Spoiler Mode toggle)`).
 - **Docs vs. Trackers Separation & Sync:** Keep durable specs in `docs/` and living trackers in `trackers/`, keep `AGENTS.md` byte-for-byte identical to `CLAUDE.md`, and keep `data/` strictly `.gitignore`d on WSL `ext4`.
 - **Tailscale Safety:** Never modify `:8443`, `:8444`, `:8787`, or `:9119`; reserve `:8445` for `dao-of-go` in `M6 (Tailscale & OSS launch)`.
+
+## Latest roster handoff
+
+Astra draft is staged and checked (strict TypeScript, JSON, rank overrides, spoiler gates, Classic/safe projections, and quality/event coexistence). User confirmed Big Senior Sister Yun Zhi. Do not implement canned speech: examples are non-binding guidance for generated dialogue. Keep explicit rank overrides independent of role choice. Preserve both drafts until convergence; use [the reconciliation log](./roster-reconciliation.md) rather than losing unique candidates or re-opening accepted feedback.

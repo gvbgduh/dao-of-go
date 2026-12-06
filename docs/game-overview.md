@@ -83,7 +83,7 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
 
 ### Curated Xianxia Roster (Seed List — To Expand & Refine in `M1-4 (Curated Xianxia roster)`)
 
-> **Drafting Workspace (`M1-4 (Curated Xianxia roster)`):** Parallel roster drafts (character prose specs, `erasableSyntaxOnly` TypeScript schema, and JSON seeds) are staged in [fellow-daoists/README.md](../fellow-daoists/README.md) (`drafts/neon/` ready; `drafts/astra/` next). After convergence review, final runtime artifacts remain in `fellow-daoists/` and the durable roster specification will be factored back into `docs/`.
+> **Drafting Workspace (`M1-4 (Curated Xianxia roster)`):** Parallel roster drafts (character prose specs, `erasableSyntaxOnly` TypeScript schema, and JSON seeds) are staged in [fellow-daoists/README.md](../fellow-daoists/README.md) (both `drafts/neon/` and `drafts/astra/` staged; [reconciliation log](../trackers/roster-reconciliation.md) tracks differences). After convergence review, final runtime artifacts remain in `fellow-daoists/` and the durable roster specification will be factored back into `docs/`.
 
 | Archetype / Character Seed | Vibe & Comedy Style | Go Personality |
 | --- | --- | --- |

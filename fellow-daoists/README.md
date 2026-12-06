@@ -17,7 +17,7 @@ fellow-daoists/
     │   ├── README.md          # Human-readable persona profiles & integration notes
     │   ├── types.ts           # erasableSyntaxOnly TypeScript schema & runtime helpers
     │   └── roster.v1.json     # Structured mentor + opponent roster seed
-    └── astra/                 # Draft 2 — Reserved for Astra (follow identical 3-file pattern)
+    └── astra/                 # Draft 2 — Astra (staged; same 3-file pattern)
         ├── README.md          # Human-readable persona profiles & notes
         ├── types.ts           # erasableSyntaxOnly TypeScript schema & helpers
         └── roster.v1.json     # Structured mentor + opponent roster seed
@@ -55,3 +55,9 @@ Once both `fellow-daoists/drafts/neon/` and `fellow-daoists/drafts/astra/` are r
 2. **Promote Runtime Artifacts to `fellow-daoists/` Root:** Place the final converged code and JSON directly under `fellow-daoists/` (`types.ts`, `roster.v1.json`, `index.ts`) ready for import by `packages/shared` and `M4-3 (Curated roster & cultivator generator)`.
 3. **Factor Durable Docs Out to `docs/`:** Extract the durable, code-free human-readable roster specification into `docs/` (linking cleanly from [docs/game-overview.md](../docs/game-overview.md)).
 4. **Clean Up Staging:** Remove `fellow-daoists/drafts/` once converged files and factored docs are verified and committed.
+
+## 4. Parallel drafts and reconciliation
+
+Both [Neon](drafts/neon/README.md) and [Astra](drafts/astra/README.md) drafts are staged. Track user feedback, merge candidates, schema drift, and unresolved source work in [the roster reconciliation log](../trackers/roster-reconciliation.md). This is a comparison stage, not a final roster promotion.
+
+User clarification: each role has an overridable rank preset; dialogue is LLM-generated, with examples used only to communicate style. Astra separates reaction directives from illustrative lines and preserves quality alongside capture/ko events. Additional novel-inspired candidates and the requested immortal-ensemble inventory are tracked in the drafts and reconciliation log.
