@@ -19,6 +19,10 @@
 5. **Curated Roster Convergence (`M1-4 (Curated Xianxia roster)` — Complete):**
    - Converged parallel Neon & Astra drafts into [fellow-daoists/](../fellow-daoists/README.md) (`types.ts`, `index.ts`, `roster.v1.json` — 5 Flow 2 mentors incl. `rank_9d` Big Senior Sister, 12 Flow 3 core opponents, 4 reserves, 1 `source_review_required` expansion request) and factored durable specs into [docs/fellow-daoists-roster.md](../docs/fellow-daoists-roster.md).
    - Locked single default-OFF `D8 (Spoiler Mode toggle)` (`spoilersEnabled` + `filterEligibleHistory`), overridable 29-rank presets (`resolvePersonaRankOnSwitch`), LLM-generated non-binding example contracts, independent quality/event handling, and Classic-mode isolation, verified via `tsc` + `scripts/verify-fellow-daoists.cjs` (parallel drafts retired; reconciliation recorded in [trackers/roster-reconciliation.md](./roster-reconciliation.md)).
+6. **3D Crystal-Glass Rework & Live Preview (`M1-3b (3D glass material & proportion rework)` — In Progress, awaiting physical iOS sign-off):**
+   - `Astra 6.2` (`f3ae981`, `f3a9882`) implemented the chamfered hollow crystal bezel (`10.25` outer / `9.55` opening / `0.50` thick / 45° chamfers), `#080b10` clearcoat field with embedded silver grid/`hoshi`/Xianxia corner scrolls, `r=0.43, h=0.30 × cellStep` crystal stones over a `#10141b` charcoal table, `65° Compare` camera, `Ask` vs `Place <coord>`, reduced-motion freeze, and rolling `p95` DPR scaling.
+   - `Sol 6.2` (`8c32a0c`) hardened single-`pointerId` capture + multitouch/Orbit abort, analytic `BOARD_PLANE` re-picking, bounds/superko validation + preset resets, `webglcontextlost`/`webglcontextrestored` cleanup + **Retry 3D**, and outward bezel normals.
+   - Configured Vite `allowedHosts` (`cb09191`), launched Vite on `127.0.0.1:5179`, and exposed Tailscale Serve `:8445` (`:8443`, `:8444`, `:8787`, `:9119` untouched). Verified `tsc --noEmit`, `vite build`, and headless SwiftShader Chromium (`1440×900` & `430×932`) with `0` console errors and `0` horizontal overflow.
 
 ---
 
@@ -26,17 +30,8 @@
 
 Open your next session with `/home/gvbgduh/dao-of-go` set as the active workspace and run:
 
-1. **`M1-3b (3D glass material & proportion rework)` *(Great First Coding Task — `Astra 6.2` Implementation + Live Tailscale Preview)*:**
-   - **Visual Reference Image:** [docs/references/m1-3b-board-ref.png](../docs/references/m1-3b-board-ref.png) (canonical crystal-glass board reference).
-   - **Execution & Delegation:**
-     - Let **`Astra 6.2`** (`gpt-6.2-astra`, passing `docs/references/m1-3b-board-ref.png` via `codex exec -i` or a multimodal swarm worker) implement **Astra 6.2**'s concrete blueprint inside `spikes/m1-3-3d-glass/`, using **`Sol 6.2`** (`gpt-6.2-sol`) as needed for pointer-capture, WebGL context recovery, and TypeScript verification:
-       - Replace overlapping rim/slab boxes with a **single indexed hollow square ring** (`10.25` outer, `9.55` field, `0.50` thick, `0.10` top / `0.06` bottom **45° chamfers** + inner lip bevel): clear refractive glass on High (`transmission=0.96, ior=1.5, roughness=0.055`, pale ice tint `#d8f0ef`, zero teal paint/emission) and env-reflection shader on mobile.
-       - Single `#080b10` clearcoat playing insert with silver grid, `hoshi`, and Xianxia corner filigree composited beneath the clearcoat.
-       - Ground the board on an opaque `#10141b` charcoal table with contact shadow.
-       - Shrink stones to **`r=0.43 × cellStep, h=0.30 × cellStep`** with flattened foot, neutral studio lighting, and crystal edge sheen/refraction hint (no cyan rings).
-       - Add **`Ask`** vs **`Place D4`** (board coordinate confirmation) separation, `65°` comparison camera, frame-time DPR scaling (`p95 <= 33 ms`), and `Sol 6.2`'s single-`pointerId` gesture capture + WebGL retry fixes.
-     - **Parallel Live Preview Server & Tailscale Endpoint:** Have the coordinator run the `spikes/m1-3-3d-glass` server on `127.0.0.1:5179` (setting Vite `server.allowedHosts` / `preview.allowedHosts` so Vite 6 accepts the `.ts.net` `Host` header) and stand up the reserved Tailscale HTTPS endpoint `:8445` (`tailscale serve --bg --https=8445 http://127.0.0.1:5179`, strictly never touching `:8443`, `:8444`, `:8787`, or `:9119`) so the user can live-preview the board immediately on desktop, iPhone, and iPad.
-   - Verify via `tsc --noEmit`, `vite build`, headless Chrome comparison vs [docs/references/m1-3b-board-ref.png](../docs/references/m1-3b-board-ref.png), and physical iPhone/iPad Safari check over the live `:8445` Tailscale URL.
+1. **Finish `M1-3b (3D glass material & proportion rework)` Sign-Off:**
+   - Incorporate any visual/touch feedback from the physical iPhone/iPad Safari inspection over `https://darksteel.tailee1762.ts.net:8445` (check hardware `19×19` `p95 <= 33 ms`, touch gestures, and whether `GPU: Mobile`'s non-transmissive bezel shader should be darkened toward `GPU: High`'s clear crystal tone). Once satisfied, mark `M1-3b (3D glass material & proportion rework)` `Done` in [trackers/tasks.md](./tasks.md) and turn off the temporary spike preview (`tailscale serve --https=8445 off`) if desired until `M6-1 (Tailscale Serve deployment)`.
 2. **`M1-2 (CLI harnesses & context strategy)`:**
    - Probe `codex` (already logged in), `claude` (log in at PC), `agy`, `kimi`, and optional `pi` with `Sol 6.2`'s uniform isolation probe, test `Max-Context-First` window budgeting, and finalize `D3 (AI session vs context replay)`.
 3. **Transition to `M2 (Core engine plumbing)`:**
