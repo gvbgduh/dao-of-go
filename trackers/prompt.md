@@ -19,10 +19,10 @@
 5. **Curated Roster Convergence (`M1-4 (Curated Xianxia roster)` — Complete):**
    - Converged parallel Neon & Astra drafts into [fellow-daoists/](../fellow-daoists/README.md) (`types.ts`, `index.ts`, `roster.v1.json` — 5 Flow 2 mentors incl. `rank_9d` Big Senior Sister, 12 Flow 3 core opponents, 4 reserves, 1 `source_review_required` expansion request) and factored durable specs into [docs/fellow-daoists-roster.md](../docs/fellow-daoists-roster.md).
    - Locked single default-OFF `D8 (Spoiler Mode toggle)` (`spoilersEnabled` + `filterEligibleHistory`), overridable 29-rank presets (`resolvePersonaRankOnSwitch`), LLM-generated non-binding example contracts, independent quality/event handling, and Classic-mode isolation, verified via `tsc` + `scripts/verify-fellow-daoists.cjs` (parallel drafts retired; reconciliation recorded in [trackers/roster-reconciliation.md](./roster-reconciliation.md)).
-6. **3D Crystal-Glass Rework & Live Preview (`M1-3b (3D glass material & proportion rework)` — In Progress, awaiting physical iOS sign-off):**
-   - `Astra 6.2` (`f3ae981`, `f3a9882`) implemented the chamfered hollow crystal bezel (`10.25` outer / `9.55` opening / `0.50` thick / 45° chamfers), `#080b10` clearcoat field with embedded silver grid/`hoshi`/Xianxia corner scrolls, `r=0.43, h=0.30 × cellStep` crystal stones over a `#10141b` charcoal table, `65° Compare` camera, `Ask` vs `Place <coord>`, reduced-motion freeze, and rolling `p95` DPR scaling.
-   - `Sol 6.2` (`8c32a0c`) hardened single-`pointerId` capture + multitouch/Orbit abort, analytic `BOARD_PLANE` re-picking, bounds/superko validation + preset resets, `webglcontextlost`/`webglcontextrestored` cleanup + **Retry 3D**, and outward bezel normals.
-   - Configured Vite `allowedHosts` (`cb09191`), launched Vite on `127.0.0.1:5179`, and exposed Tailscale Serve `:8445` (`:8443`, `:8444`, `:8787`, `:9119` untouched). Verified `tsc --noEmit`, `vite build`, and headless SwiftShader Chromium (`1440×900` & `430×932`) with `0` console errors and `0` horizontal overflow.
+6. **3D Crystal-Glass Rework & iPad/iPhone Polish (`M1-3b (3D glass material & proportion rework)` — Complete):**
+   - `Astra 6.2` & `Sol 6.2` (`f3ae981`, `8c32a0c`, `f3a9882`) delivered the indexed chamfered crystal bezel, `#080b10` clearcoat insert with silver grid/`hoshi`/Xianxia corner scrolls, `r=0.43, h=0.30 × cellStep` crystal stones, single-`pointerId` passive observation, analytic picking, bounds/superko validation, and `Retry 3D` recovery.
+   - Iterated through live iPad & iPhone testing (`9c311a5`, `59b63e8`, `bbc4ff0`, `1cc41ea`, `802f456`): `Orbit` default + always-movable views + collapsed `View` popover (`Orbit` icon), pan/pinch-zoom `Top-Down` & `2D Clarity`, auto-collapsing 4.5s toast + two-party history drawer, always-on `← ↑ ↓ →` arrows + inline `Reset` (demo board reset), unified **`Send` / `Place <coord>`**, `GPU: High` default, bezel-only `transmission=0.96` + single-pass Fresnel crystal stones (fixing iPhone `19×19` 3D), Retina `dpr={[1, 2]}` hysteresis, crisp 3D `<Stars />`, and 360° visible backdrops.
+   - Real-device verified on iPhone (`46 FPS · p95 27.0 ms`) and iPad `19×19` (`39 FPS · p95 31.0 ms`), plus `tsc --noEmit`, `vite build`, and headless Chromium (`0` errors, `0` overflow). Live `:8445` preview remains active (`tailscale serve --https=8445 off` turns it off anytime).
 
 ---
 
@@ -30,11 +30,9 @@
 
 Open your next session with `/home/gvbgduh/dao-of-go` set as the active workspace and run:
 
-1. **Finish `M1-3b (3D glass material & proportion rework)` Sign-Off:**
-   - Incorporate any visual/touch feedback from the physical iPhone/iPad Safari inspection over `https://darksteel.tailee1762.ts.net:8445` (check hardware `19×19` `p95 <= 33 ms`, touch gestures, and whether `GPU: Mobile`'s non-transmissive bezel shader should be darkened toward `GPU: High`'s clear crystal tone). Once satisfied, mark `M1-3b (3D glass material & proportion rework)` `Done` in [trackers/tasks.md](./tasks.md) and turn off the temporary spike preview (`tailscale serve --https=8445 off`) if desired until `M6-1 (Tailscale Serve deployment)`.
-2. **`M1-2 (CLI harnesses & context strategy)`:**
-   - Probe `codex` (already logged in), `claude` (log in at PC), `agy`, `kimi`, and optional `pi` with `Sol 6.2`'s uniform isolation probe, test `Max-Context-First` window budgeting, and finalize `D3 (AI session vs context replay)`.
-3. **Transition to `M2 (Core engine plumbing)`:**
+1. **`M1-2 (CLI harnesses & context strategy)`:**
+   - Probe `codex`, `claude`, `agy`, `kimi`, and optional `pi` with `Sol 6.2`'s uniform isolation probe, test `Max-Context-First` window budgeting, and finalize `D3 (AI session vs context replay)`.
+2. **Transition to `M2 (Core engine plumbing)`:**
    - Upgrade WSL Node to **`v26.13.1`+** (`M2-1 (TypeScript monorepo scaffold)`), build `packages/go-core` + `KataGo + Human-SL` supervisor (`M2-2 (Deterministic Go core & KataGo)`), `gameRevision`-safe JSON `GameRepository` (`M2-3 (Local JSON GameRepository)`), sandboxed AI orchestrator (`M2-4 (Pluggable CLI-first AI orchestrator)`), and resumable SSE API (`M2-5 (Backend HTTP & resumable SSE API)`), checked by **`Sol 6.2`**.
 
 ---
