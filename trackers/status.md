@@ -3,7 +3,7 @@
 > **Update Policy:** Update this tracker at the end of every completed task or work session per [AGENTS.md](../AGENTS.md). Keep durable specs in [docs/](../docs/design-overview.md) and living trackers here in `trackers/`. Never write bare task/decision IDs without a short parenthetical disclosure.
 
 **Current Phase:** `M1 (Validation & architecture spikes)` — **In Progress**  
-**Active Focus:** `M1-1 (Go rules & assessor analysis)` draft completed; ready for **Carbon**, **Opus 5.5**, **Sol 6.2**, and **Astra 6.2** review  
+**Active Focus:** `M1-1 (Go rules & assessor analysis)` **Locked**; high-level `M1-5 (Cross-model design review)` synthesized & applied; ready for `M1-2 (CLI harnesses & context strategy)` or `M1-3 (3D glass & camera-flip prototype)` (with mid/low-level `Sol 6.2` & `Astra 6.2` review deferred until PC).  
 **Last Updated:** 2026-12-06
 
 ---
@@ -13,12 +13,12 @@
 | Milestone | Scope & Goal | Status |
 | --- | --- | --- |
 | **M0** | **Foundation & design:** WSL repository, public GitHub remote, `.gitignore`/MIT `LICENSE`, `AGENTS.md`/`CLAUDE.md`, `README.md`, separated `docs/` and `trackers/`. | **Complete** |
-| **M1** | **Validation & architecture spikes:** Complete `M1-1 (Go rules & assessor analysis)` pros/cons + review; run `M1-2 (CLI harnesses & context strategy)` (`claude`/`codex`/`agy`/`kimi`/optional `pi`); build `M1-3 (3D glass & camera-flip prototype)`; finish `M1-4 (Curated Xianxia roster)`; complete `M1-5 (Cross-model design review)`. | **In Progress** |
-| **M2** | **Core engine plumbing:** Monorepo scaffold (`apps/web`, `apps/server`, `packages/shared`, `packages/go-core`), deterministic Go rules + assessor integration, JSON `GameRepository` + `.sgf` export, CLI-first AI orchestrator + Demo mode, and Node HTTP/SSE API. | Planned |
-| **M3** | **3D glass board & responsive shell:** Glossy black/white glass goban & stones across `9×9`/`13×13`/`19×19`, selectable backdrops, opponent presence, camera presets + 1-tap Top-Down Surface flip + touch ghost-stone confirm, chat & turn bubble across PC/iPad/iPhone Max. | Planned |
-| **M4** | **Flow 2 (Tutor) & Flow 3 (Duel):** Guided Cultivation interactive tutor (visual error highlights, prevention explanations, Q&A) + Daoist Duel free play (turn-quality-aware mood/tone banter, stories, curated roster + procedural cultivator generator + Classic & Spoiler toggles). | Planned |
-| **M5** | **Flow 1 (Interactive Codex) & polish:** Visual interactive Go rules, tactics, and advanced concepts across `9×9`/`13×13`/`19×19` + Classic/Minimalist UI polish pass. | Planned |
-| **M6** | **Tailscale & OSS launch:** Private Tailscale HTTPS serving on `:8445`, optional SQLite `GameRepository` swap, contributor `.env.example` & quickstart verification. | Planned |
+| **M1** | **Validation & architecture spikes:** `M1-1 (Go rules & assessor analysis)` (**Done**); `M1-2 (CLI harnesses & context strategy)` (`claude`/`codex`/`agy`/`kimi`/optional `pi`); `M1-3 (3D glass & camera-flip prototype)`; `M1-4 (Curated Xianxia roster)`; `M1-5 (Cross-model design review)` (**High-Level Done; Mid/Low-Level Sol 6.2 & Astra 6.2 Deferred Until PC**). | **In Progress** |
+| **M2** | **Core engine plumbing:** Upgrade WSL Node to **`v26.13.1`+**, monorepo scaffold (`apps/web`, `apps/server`, `packages/shared`, `packages/go-core`), `@sabaki/*` + first-class `KataGo + Human-SL` (`KataGo Standard`, `Offline Demo`), JSON `GameRepository` + `.sgf` export, sandboxed CLI AI orchestrator with Max-Context-First prompts, and resumable HTTP/SSE API. | Planned |
+| **M3** | **3D glass board & responsive shell:** Glossy glass slab + `InstancedMesh` clearcoat stones across `9×9`/`13×13`/`19×19`, selectable backdrops, opponent presence, camera presets + 1-tap Top-Down Surface flip + zoom/loupe/nudge + 2D Clarity fallback, chat & turn bubble across PC/iPad/iPhone Max. | Planned |
+| **M4** | **Flow 2 (Tutor) & Flow 3 (Duel):** Guided Cultivation interactive tutor (visual error highlights, prevention explanations, Q&A, takebacks, handicap/reverse komi) + Daoist Duel free play (turn-quality-aware mood/tone banter, stories, curated roster + procedural cultivator generator + Classic & Spoiler toggles). | Planned |
+| **M5** | **Flow 1 (Interactive Codex) & polish:** Visual interactive Go rules, tactics, and advanced concepts across `9×9`/`13×13`/`19×19` (using single shared WebGL canvas or SVG mini-boards) + Classic/Minimalist UI polish pass. | Planned |
+| **M6** | **Tailscale & OSS launch:** Private Tailscale HTTPS serving on `:8445` with identity header verification, optional `better-sqlite3` `GameRepository` swap, contributor `.env.example` & quickstart verification. | Planned |
 
 ---
 
@@ -26,14 +26,23 @@
 
 | ID | Topic | Current Baseline | Status / Open Question |
 | --- | --- | --- | --- |
-| **D1** | **Project name** | **Dao of Go** (`dao-of-go`) | **Resolved:** Locked with Neon & Astra. |
-| **D2** | **Go rules & assessor choice** | `@sabaki/go-board` + `@sabaki/sgf` in `packages/go-core`; **KataGo JSON Analysis Engine** (`-cuda` on RTX 4070 / `-eigen` CPU) primary + **Rules-Only Heuristic** fallback | **Draft Ready (`M1-1 (Go rules & assessor analysis)`):** See [docs/m1-1-go-stack-analysis.md](../docs/m1-1-go-stack-analysis.md); pending Carbon, Opus 5.5, Sol 6.2 & Astra 6.2 review. |
-| **D3** | **AI session vs context replay** | **Stateless Canonical Replay** baseline (authoritative board + assessor + sliding turn/message history) so mid-game model/thinking swaps work across all harnesses. | **Open (`M1-2 (CLI harnesses & context strategy)`):** Benchmark CLI flags, JSON reliability, and `--resume` behavior across `claude`, `codex`, `agy`, `kimi`, and optional `pi`. |
-| **D4** | **3D rendering stack** | React + Vite + Tailwind + Three.js (`@react-three/fiber`, `@react-three/drei`) | **Open (`M1-3 (3D glass & camera-flip prototype)`):** Validate glossy glass aesthetics, 1-tap Top-Down flip, and 60fps iPhone Max/iPad Safari performance. |
-| **D5** | **Persistence backend** | Atomic local JSON files under `.gitignore`d `data/games/` behind `GameRepository` interface | **Baseline Locked for v0:** Revisit SQLite (`node:sqlite` / `better-sqlite3`) in `M6 (Tailscale & OSS launch)`. |
-| **D6** | **Tailscale endpoint** | Reserve `https://darksteel.tailee1762.ts.net:8445/` | **Reserved:** Configure only in `M6 (Tailscale & OSS launch)`; never modify `:8443`, `:8444`, `:8787`, or `:9119`. |
-| **D7** | **Backend runtime: Node vs Deno** | **Node.js `v22.23.1` + TypeScript** (already installed in WSL; unified npm/Vite/`@sabaki/*` workspace; zero dual-runtime friction) | **Proposed Lock:** Documented in [docs/m1-1-go-stack-analysis.md](../docs/m1-1-go-stack-analysis.md); pending final sign-off in `M1-1 (Go rules & assessor analysis)` review. |
-| **D8** | **Spoiler Mode toggle** | **Settings → Spoiler / Novel Lore Toggle** (**OFF by default**; opt-in ON globally or per completed book/series for post-read reminiscence) | **Confirmed:** Default stays 100% spoiler-free; opt-in lore gated behind Settings in `M4-4 (Atmosphere & spoiler toggles)`. |
+| **D1** | **Project name** | **Dao of Go** (`dao-of-go`) | **Locked:** Confirmed with Neon & Astra. |
+| **D2** | **Go rules & assessor choice** | `@sabaki/go-board` + `@sabaki/sgf` in `packages/go-core` (PSK skipping `PASS`, explicit `RulesConfig`, branded 4-way coordinates, **Chinese area scoring v0**); **First-class `KataGo + Human-SL`** (`-cuda` RTX 4070 / `-eigenavx2` `b10c128` CPU) + `KataGo Standard` + `Offline Demo`; **GNU Go dropped from runtime** | **Locked (`M1-1 (Go rules & assessor analysis)`):** See [docs/m1-1-go-stack-analysis.md](../docs/m1-1-go-stack-analysis.md); calibrate size-scaled thresholds on beginner SGFs during `M2 (Core engine plumbing)`. |
+| **D3** | **AI session vs context replay** | **Stateless Canonical Replay + Max-Context-First** (full verbatim banter history + full ordered per-turn engine annotations + labeled ASCII board + recent grid transitions; zero raw SGF noise) | **Baseline Locked; CLI Harness Probe Open (`M1-2 (CLI harnesses & context strategy)`):** Benchmark empty-`/tmp` sandboxed CLI flags & optional disposable session cache across `claude`, `codex`, `agy`, `kimi`, and optional `pi`. |
+| **D4** | **3D rendering stack** | React + Vite + Tailwind + Three.js (`@react-three/fiber`, `@react-three/drei`) + `InstancedMesh` opaque clearcoat stones + baked PMREM + optional 2D Clarity mode | **Open (`M1-3 (3D glass & camera-flip prototype)`):** Validate glossy aesthetics, Top-Down flip + zoom/loupe/nudge on `19×19` iPhone Max, and 60fps Safari thermal behavior. |
+| **D5** | **Persistence backend** | Atomic temp-rename local JSON files under `.gitignore`d `data/games/` on **WSL `ext4`** with per-`gameId` write mutex | **Locked for v0:** Drop-in upgrade to **`better-sqlite3`** when indexed queries are needed (`M6 (Tailscale & OSS launch)`). |
+| **D6** | **Tailscale endpoint** | Reserve `https://darksteel.tailee1762.ts.net:8445/` with loopback bind + Tailscale identity allowlist | **Reserved:** Configure only in `M6 (Tailscale & OSS launch)`; never modify `:8443`, `:8444`, `:8787`, or `:9119`. |
+| **D7** | **Backend runtime: Node vs Deno** | **Latest Node.js (`v26.13.1`+) + TypeScript** (`tsx` / `tsc --build` with `erasableSyntaxOnly`) + latest stable packages | **Locked:** Upgrade WSL Node from `v22.23.1` to `v26.13.1`+ at `M2-1 (TypeScript monorepo scaffold)`. |
+| **D8** | **Spoiler Mode toggle** | **Settings → Spoiler / Novel Lore Toggle** (**OFF by default**; opt-in ON globally or per completed book/series) | **Confirmed:** Default stays 100% spoiler-free; opt-in lore gated behind Settings in `M4-4 (Atmosphere & spoiler toggles)`. |
+
+---
+
+## `M1-5 (Cross-model design review)` Swarm Log (`2026-12-06`)
+
+Isolated read-only reviews run via `/swarm` (`carbon-oracle` on `Gemini 4 Carbon (High)`, `opus-critic` on `Claude Opus 5.5 (High)`, `sonnet-rigor` on `Claude Sonnet 5.5 (High)`):
+- **Accepted Revisions:** Decoupled engine move choice (`KataGo + Human-SL` / `KataGo Standard` / `Offline Demo`) from LLM narration; unified `RulesConfig` serialized as JSON `rules` to KataGo; PSK excluding `PASS`; branded 4-way coordinate mapper; Chinese area scoring only for v0 (dropping `@sabaki/deadstones`, deferring Japanese scoring); `reportAnalysisWinratesAs = BLACK` + size-scaled `scoreLoss` primary thresholds + speculative pondering on $S_{t-1}$ + KataGo supervisor checklist; empty-`/tmp` zero-tool CLI sandboxing + resumable SSE + optimistic concurrency; `InstancedMesh` opaque clearcoat stones + `19×19` mobile zoom/loupe/nudge + 2D Clarity option; Flow 2 takebacks + beginner handicap/reverse komi.
+- **Critically Rejected / Adjusted:** Rejected keeping GNU Go as a production GTP engine (`KataGo + Human-SL` covers rank `20k`→`9d` cleanly via one JSON adapter); superseded Opus's Node 24 suggestion upward to **latest Node `v26.13.1`+**; inverted token-trimming into **Max-Context-First** (full verbatim banter + per-turn engine annotations + grid transitions for ~1 game/day richness); scoped Opus's 2–3 critique cap to Flow 3 auto-interrupts while preserving full interactive coaching in Flow 2.
+- **Next Review Checkpoint:** Mid/low-level implementation & visual passes with **`Sol 6.2`** and **`Astra 6.2`** once user is back at PC.
 
 ---
 
@@ -41,8 +50,8 @@
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
-| **LLM hallucinates board state or illegal moves** | Broken gameplay / confusing tutoring | Deterministic Day-1 rules engine + `TurnAssessment` context + strict move validation & auto-retry loop. |
-| **Mobile 3D parallax mis-taps or Safari GPU lag** | Frustrating phone/tablet experience | Dedicated 1-tap Top-Down Surface flip, ghost-stone preview/confirm, and adaptive Three.js quality tiers verified in `M1-3 (3D glass & camera-flip prototype)`. |
-| **CLI wrappers stall or break across harnesses** | Failed AI turns | Standardized timeout/JSON parser, Stateless Canonical Replay fallback, Demo/Assessor-only fallback, verified across `claude`/`codex`/`agy`/`kimi`/`pi` in `M1-2 (CLI harnesses & context strategy)`. |
+| **Prompt injection via tailnet player chat into agentic CLIs** | Shell/file execution under host user | Spawn CLIs in empty `/tmp` `cwd` with tools, MCPs & repo settings disabled; pass player chat strictly as untrusted quoted data; check Tailscale identity header. |
+| **KataGo pipe deadlock, VRAM contention, or sign flips** | Hung turns or backwards coaching | Lock `reportAnalysisWinratesAs = BLACK`; drain `stderr`; send `terminate` on timeout/undo; cap VRAM batch/cache; kill process group on exit. |
+| **iPhone Max `19×19` mis-taps & Safari WebGL thermal throttle** | Frustrating mobile play or tab crash | Top-Down flip + zoom/loupe/nudge + optional 2D Clarity board; `InstancedMesh` opaque clearcoat stones + baked PMREM + shared canvas/SVG for Flow 1. |
 | **Accidental commit of personal logs or credentials** | Privacy leak in public repo | `.gitignore` blocks `data/`, `*.sqlite*`, `*.sgf`, `.env*`; [AGENTS.md](../AGENTS.md) mandates `git status` check before every commit. |
-| **Accidental novel spoilers in default play** | Ruins ongoing reading | Strict `Spoiler Mode = OFF` default (`D8 (Spoiler Mode toggle)`); any deep-lore reminiscence packs must stay isolated behind explicit opt-in Settings toggle. |
+| **Accidental novel spoilers in default play** | Ruins ongoing reading | Strict `Spoiler Mode = OFF` default (`D8 (Spoiler Mode toggle)`); deep-lore packs strictly gated behind Settings. |
