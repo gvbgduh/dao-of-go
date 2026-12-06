@@ -131,8 +131,8 @@ export interface Surroundings {
 
 export function skyTexture(theme: Surroundings) {
   const canvas = document.createElement('canvas');
-  canvas.width = 2048;
-  canvas.height = 1024;
+  canvas.width = 1024;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Could not allocate the sky texture.');
   const { width, height } = canvas;
@@ -155,24 +155,6 @@ export function skyTexture(theme: Surroundings) {
     }
   }
 
-  // Sample uniformly on the sphere. Widen polar stars in UV space to compensate
-  // for longitudinal compression in the equirectangular projection.
-  let seed = 1987;
-  function random() {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  }
-  ctx.fillStyle = theme.starTint;
-  for (let i = 0; i < theme.starCount; i++) {
-    const x = random() * width;
-    const latitude = Math.asin(2 * random() - 1);
-    const y = (.5 - latitude / Math.PI) * height;
-    const r = .4 + random() ** 3 * 1.4;
-    ctx.globalAlpha = .3 + random() * .62;
-    ctx.beginPath();
-    ctx.ellipse(x, y, r / Math.max(.04, Math.cos(latitude)), r, 0, 0, 2 * Math.PI);
-    ctx.fill();
-  }
   const map = texture(ctx);
   map.mapping = THREE.EquirectangularReflectionMapping;
   map.wrapS = THREE.RepeatWrapping;

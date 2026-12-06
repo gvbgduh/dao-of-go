@@ -1,7 +1,7 @@
 import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Environment, Lightformer, OrbitControls } from '@react-three/drei';
+import { Environment, Lightformer, OrbitControls, Stars } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import {
   isBoardCoord,
@@ -141,7 +141,7 @@ function createGoishiGeometry(): THREE.LatheGeometry {
   const pts: THREE.Vector2[] = [];
   const r = 0.43;
   const h = 0.30;
-  const steps = 16;
+  const steps = 12;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const angle = t * Math.PI;
@@ -149,17 +149,18 @@ function createGoishiGeometry(): THREE.LatheGeometry {
     const y = Math.max(0, ((1 - Math.cos(angle)) / 2 - .04) * h / .96);
     pts.push(new THREE.Vector2(x, y));
   }
-  return new THREE.LatheGeometry(pts, 32);
+  return new THREE.LatheGeometry(pts, 24);
 }
 
 type Metrics = { fps: number; p95: number };
 
-function FpsMonitor({ onFps, onSlowFrameRate }: {
+function FpsMonitor({ onFps, onPerfWindow }: {
   onFps: (metrics: Metrics) => void;
-  onSlowFrameRate?: () => void;
+  onPerfWindow?: (p95: number) => void;
 }) {
   const samples = useRef<number[]>([]);
   const elapsed = useRef(0);
+  const warmupUntil = useRef(performance.now() + 2000);
   useFrame((_, delta) => {
     const ms = delta * 1000;
     if (!Number.isFinite(ms) || ms <= 0 || (ms > 2000 && document.hidden)) {
@@ -175,7 +176,9 @@ function FpsMonitor({ onFps, onSlowFrameRate }: {
     const sorted = [...samples.current].sort((a, b) => a - b);
     const p95 = sorted[Math.ceil(sorted.length * .95) - 1]!;
     onFps({ fps: Math.round(1000 * sorted.length / sorted.reduce((a, b) => a + b)), p95 });
-    if (p95 > 33) onSlowFrameRate?.();
+    if (performance.now() >= warmupUntil.current) {
+      onPerfWindow?.(p95);
+    }
   });
   return null;
 }
@@ -365,6 +368,34 @@ const mobileCrystal: THREE.MeshStandardMaterial['onBeforeCompile'] = shader => {
   `);
 };
 
+const blackCrystalStone: THREE.MeshPhysicalMaterial['onBeforeCompile'] = shader => {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+    float viewDot = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
+    float edgeFresnel = pow(1.0 - viewDot, 2.8);
+    outgoingLight += edgeFresnel * vec3(0.08, 0.36, 0.45);
+    #ifdef ENVMAP_TYPE_CUBE_UV
+      vec3 refr = refract(-normalize(vViewPosition), normal, 1.0 / 1.52);
+      vec3 refrWorld = inverseTransformDirection(refr, viewMatrix);
+      outgoingLight += 0.14 * textureCubeUV(envMap, envMapRotation * refrWorld, 0.08).rgb * vec3(0.35, 0.72, 0.80);
+    #endif
+    #include <opaque_fragment>
+  `);
+};
+
+const whiteCrystalStone: THREE.MeshPhysicalMaterial['onBeforeCompile'] = shader => {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+    float viewDot = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
+    float edgeFresnel = pow(1.0 - viewDot, 2.4);
+    outgoingLight += edgeFresnel * vec3(0.42, 0.48, 0.56);
+    #ifdef ENVMAP_TYPE_CUBE_UV
+      vec3 refr = refract(-normalize(vViewPosition), normal, 1.0 / 1.53);
+      vec3 refrWorld = inverseTransformDirection(refr, viewMatrix);
+      outgoingLight += 0.32 * textureCubeUV(envMap, envMapRotation * refrWorld, 0.05).rgb * vec3(0.88, 0.94, 1.0);
+    #endif
+    #include <opaque_fragment>
+  `);
+};
+
 const ZOOM_PRESETS = [1, 1.8, 2.6];
 const TOPDOWN_MOUSE = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
 const ORBIT_MOUSE = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
@@ -386,7 +417,7 @@ function CameraRig({
   const focus = useRef<[number, number] | null>(null);
   const aspect = Math.max(1, viewport.width) / Math.max(1, viewport.height);
   // At 44° FOV the near bezel corner limits height and the far-right corner limits width.
-  const portraitScale = Math.max(1.42, 1.92 / aspect);
+  const portraitScale = aspect < 1 ? Math.min(2.85, 1.58 / aspect) : Math.max(1.18, 1.58 / aspect);
   const fullHeight = 14.2 * Math.max(1, 1 / aspect);
   const topdown = cameraPreset === 'topdown';
 
@@ -711,7 +742,7 @@ function GobanBoardAndStones({
           <meshPhysicalMaterial color="#e0faff" transmission={.96} ior={1.5} thickness={.50}
             attenuationColor="#6ad9e8" attenuationDistance={1.25} envMapIntensity={2.15} clearcoat={1} clearcoatRoughness={.045} roughness={.055} emissiveIntensity={0} />
         ) : (
-          <meshStandardMaterial onBeforeCompile={mobileCrystal} color="#356873" metalness={.64} roughness={.065} envMapIntensity={1.05} />
+          <meshStandardMaterial onBeforeCompile={mobileCrystal} customProgramCacheKey={() => 'mobile-crystal-bezel-v1'} color="#356873" metalness={.64} roughness={.065} envMapIntensity={1.05} />
         )}
       </mesh>
       <mesh position={[0,(BOARD_TOP_Y - TOP)/2,0]}>
@@ -733,23 +764,20 @@ function GobanBoardAndStones({
         <meshBasicMaterial map={whiteReflTex} opacity={.34} transparent depthWrite={false} />
       </instancedMesh>
 
-      {/* Instanced Smoked Teal-Obsidian Black Crystal Glass Stones */}
-      <instancedMesh ref={blackMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false} castShadow>
+      {/* Instanced Smoked Teal-Obsidian Black Crystal Glass Stones (single-pass Fresnel for 19x19 mobile safety) */}
+      <instancedMesh ref={blackMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false}>
         <meshPhysicalMaterial
-          color="#05151f" roughness={.045} ior={1.52} clearcoat={1} clearcoatRoughness={.035}
-          transmission={quality === 'high' ? .62 : 0} thickness={stoneScale * .30}
-          attenuationColor="#43888e" attenuationDistance={stoneScale * .23} envMapIntensity={1.45}
+          color="#051620" roughness={.04} metalness={.08} ior={1.52} clearcoat={1} clearcoatRoughness={.025}
+          envMapIntensity={1.65} onBeforeCompile={blackCrystalStone} customProgramCacheKey={() => 'black-crystal-stone-v1'}
         />
       </instancedMesh>
 
-      {/* Instanced Luminous Diamond-Crystal White Glass Stones */}
-      <instancedMesh ref={whiteMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false} castShadow>
+      {/* Instanced Luminous Diamond-Crystal White Glass Stones (single-pass translucent crystal) */}
+      <instancedMesh ref={whiteMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false}>
         <meshPhysicalMaterial
-          color={quality === 'high' ? '#f6faff' : '#eef5fc'} roughness={.05} ior={1.53} clearcoat={1} clearcoatRoughness={.035}
-          transmission={quality === 'high' ? .58 : 0} thickness={stoneScale * .34}
-          attenuationColor="#e6f1fa" attenuationDistance={stoneScale * .45}
-          transparent={quality === 'mobile'} opacity={quality === 'mobile' ? .86 : 1}
-          metalness={quality === 'mobile' ? .12 : 0} envMapIntensity={1.9}
+          color="#eaf2fa" roughness={.045} metalness={.04} ior={1.53} clearcoat={1} clearcoatRoughness={.025}
+          transparent opacity={.89} envMapIntensity={1.85}
+          onBeforeCompile={whiteCrystalStone} customProgramCacheKey={() => 'white-crystal-stone-v1'}
         />
       </instancedMesh>
 
@@ -792,14 +820,44 @@ export function GlassGobanScene(props: GlassGobanSceneProps) {
   );
 }
 
+const HIGH_DPR_TIERS: ReadonlyArray<[number, number]> = [[1, 2], [1, 1.5], [1, 1.25]];
+
 function GobanCanvas(props: GlassGobanSceneProps) {
-  const [lowerDpr, setLowerDpr] = useState(false);
+  const [dprTier, setDprTier] = useState(0);
+  const streakRef = useRef({ slow: 0, fast: 0 });
   const theme = BACKDROP_CONFIG[props.backdrop];
+
+  useEffect(() => {
+    setDprTier(0);
+    streakRef.current = { slow: 0, fast: 0 };
+  }, [props.quality, props.size]);
+
+  function handlePerfWindow(p95: number) {
+    if (props.quality !== 'high') return;
+    if (p95 > 36) {
+      streakRef.current.slow += 1;
+      streakRef.current.fast = 0;
+      if (streakRef.current.slow >= 3) {
+        streakRef.current.slow = 0;
+        setDprTier(t => Math.min(HIGH_DPR_TIERS.length - 1, t + 1));
+      }
+    } else if (p95 < 24) {
+      streakRef.current.fast += 1;
+      streakRef.current.slow = 0;
+      if (streakRef.current.fast >= 3) {
+        streakRef.current.fast = 0;
+        setDprTier(t => Math.max(0, t - 1));
+      }
+    } else {
+      streakRef.current.slow = 0;
+      streakRef.current.fast = 0;
+    }
+  }
 
   return (
     <Canvas
       key={props.canvasRetryKey}
-      dpr={lowerDpr ? 1 : props.quality === 'high' ? [1, 1.5] : [1, 1.25]}
+      dpr={props.quality === 'high' ? HIGH_DPR_TIERS[dprTier]! : [1, 1.25]}
       camera={{ position: [-4.8, 5.4, 8.9], fov: 44, near: 0.1, far: 100 }}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
       style={{ touchAction: 'none', width: '100%', height: '100%' }}
@@ -812,6 +870,18 @@ function GobanCanvas(props: GlassGobanSceneProps) {
       <directionalLight position={[6, 12, 6]} intensity={0.75} color="#cbd5e1" />
       <StudioEnvironment key={props.backdrop} accent={theme.accent} />
       <Atmosphere theme={theme} drift={props.backdrop === 'starry-void' && !props.reducedMotion} />
+
+      {theme.starCount > 0 && (
+        <Stars
+          radius={34}
+          depth={22}
+          count={props.quality === 'high' ? Math.min(theme.starCount, 1200) : Math.min(theme.starCount, 500)}
+          factor={2.2}
+          saturation={0.25}
+          fade
+          speed={props.reducedMotion ? 0 : 0.25}
+        />
+      )}
 
       <GobanBoardAndStones
         size={props.size}
@@ -845,9 +915,9 @@ function GobanCanvas(props: GlassGobanSceneProps) {
       />
 
       <FpsMonitor
-        key={props.quality}
+        key={`${props.quality}-${props.size}`}
         onFps={props.onFps}
-        onSlowFrameRate={lowerDpr ? undefined : () => setLowerDpr(true)}
+        onPerfWindow={handlePerfWindow}
       />
     </Canvas>
   );

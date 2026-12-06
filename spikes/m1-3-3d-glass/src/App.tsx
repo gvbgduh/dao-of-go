@@ -315,31 +315,31 @@ export default function App() {
   return (
     <div className="relative flex flex-col h-[100dvh] w-screen bg-slate-950 text-slate-100 overflow-hidden">
       {/* Top Controls Bar */}
-      <header className="z-20 shrink-0 border-b border-white/10 bg-slate-950/75 backdrop-blur-md px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      <header className="z-20 shrink-0 border-b border-white/10 bg-slate-950/75 backdrop-blur-md px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex items-center gap-1.5">
           <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
-          <span className="font-semibold tracking-tight text-sm sm:text-base">Dao of Go</span>
+          <span className="font-semibold tracking-tight text-sm sm:text-base whitespace-nowrap">Dao of Go</span>
           <button
             type="button"
             onClick={() => setXianxiaTheme((v) => !v)}
-            className="text-[11px] px-2 py-0.5 rounded-full border border-cyan-400/30 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 cursor-pointer"
+            className="h-7 text-[11px] px-2 rounded-full border border-cyan-400/30 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 cursor-pointer whitespace-nowrap"
           >
             {xianxiaTheme ? 'Xianxia' : 'Classic'}
           </button>
-          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">
+          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300 whitespace-nowrap">
             {renderMode === '3d' && metrics ? `${metrics.fps} FPS · p95 ${metrics.p95.toFixed(1)} ms` : '—'}
           </span>
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           {/* Board Sizes */}
-          <div className="flex rounded-lg bg-slate-900 border border-white/10 p-0.5">
+          <div className="flex rounded-lg bg-slate-900 border border-white/10 p-0.5 shrink-0">
             {([9, 13, 19] as BoardSize[]).map((s) => (
               <button
                 key={s}
                 type="button"
                 onClick={() => handleSizeSwitch(s)}
-                className={`px-2 py-1 text-xs rounded-md font-medium cursor-pointer ${
+                className={`h-7 px-2 text-xs rounded-md font-medium cursor-pointer whitespace-nowrap ${
                   size === s ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -352,7 +352,7 @@ export default function App() {
             aria-label="Backdrop"
             value={backdrop}
             onChange={(e) => setBackdrop(e.target.value as BackdropId)}
-            className="text-xs rounded-lg bg-slate-900 border border-white/10 px-2 py-1 text-slate-200"
+            className="h-8 text-xs rounded-lg bg-slate-900 border border-white/10 px-2 text-slate-200 shrink-0"
           >
             <option value="starry-void">Starry Void</option>
             <option value="dark-void">Dark Void</option>
@@ -364,20 +364,20 @@ export default function App() {
           <button
             type="button"
             onClick={renderMode === '3d' ? showClarity : retry3D}
-            className={`flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg border cursor-pointer ${
+            className={`h-8 flex items-center gap-1 px-2 text-xs rounded-lg border cursor-pointer whitespace-nowrap shrink-0 ${
               renderMode === '2d'
                 ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
                 : 'border-white/10 bg-slate-900 text-slate-200'
             }`}
           >
-            <Eye className="w-3.5 h-3.5" />
-            {renderMode === '3d' ? '2D Clarity' : '3D Glass'}
+            <Eye className="w-3.5 h-3.5 shrink-0" />
+            <span>{renderMode === '3d' ? '2D Clarity' : '3D Glass'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setQuality((q) => (q === 'high' ? 'mobile' : 'high'))}
-            className="inline-flex px-2 py-1 text-xs rounded-lg border border-white/10 bg-slate-900 text-slate-300 cursor-pointer"
+            className="h-8 inline-flex items-center px-2 text-xs rounded-lg border border-white/10 bg-slate-900 text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
           >
             GPU: {quality === 'high' ? 'High' : 'Low'}
           </button>
@@ -517,60 +517,58 @@ export default function App() {
       </main>
 
       {/* Bottom Turn & Message Bar */}
-      <footer className="z-20 shrink-0 border-t border-white/10 bg-slate-950/85 backdrop-blur-md px-3 py-2.5 space-y-2">
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              className={`w-3 h-3 rounded-full border shrink-0 ${
-                turnColor === 1 ? 'bg-slate-900 border-cyan-400' : 'bg-slate-100 border-slate-400'
-              }`}
-            />
-            <span className="font-mono font-semibold text-cyan-300">{activeCoordLabel}</span>
-            {ghostCoord && (
-              <button
-                type="button"
-                onClick={() => {
-                  setGhostCoord(null);
-                  setHoverCoord(null);
-                  setStatusNotice(null);
-                }}
-                aria-label="Clear selected stone"
-                className="rounded px-1.5 py-0.5 text-[11px] border border-white/10 bg-slate-900 text-slate-300 hover:text-white cursor-pointer"
-              >
-                Clear
-              </button>
-            )}
-            {statusNotice && <span className="text-slate-400 truncate">{statusNotice}</span>}
-          </div>
+      <footer className="z-20 shrink-0 border-t border-white/10 bg-slate-950/85 backdrop-blur-md px-2.5 py-1.5 space-y-1.5">
+        <div className="flex items-center gap-2 min-w-0 h-5 text-[11px] leading-none">
+          <span
+            className={`w-2.5 h-2.5 rounded-full border shrink-0 ${
+              turnColor === 1 ? 'bg-slate-900 border-cyan-400' : 'bg-slate-100 border-slate-400'
+            }`}
+          />
+          <span className="font-mono font-semibold text-cyan-300 shrink-0">{activeCoordLabel}</span>
+          {ghostCoord && (
+            <button
+              type="button"
+              onClick={() => {
+                setGhostCoord(null);
+                setHoverCoord(null);
+                setStatusNotice(null);
+              }}
+              aria-label="Clear selected stone"
+              className="h-4 rounded px-1.5 text-[10px] leading-none border border-white/10 bg-slate-900 text-slate-300 hover:text-white cursor-pointer shrink-0"
+            >
+              Clear
+            </button>
+          )}
+          {statusNotice && <span className="text-slate-400 truncate">{statusNotice}</span>}
+        </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+        {/* Fine Nudge Controls + Reset + Message Input + Confirm */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="max-sm:basis-full flex items-center gap-1.5 shrink-0">
+            <div className="flex-1 sm:flex-initial flex items-center justify-between sm:justify-start gap-0.5 rounded-lg bg-slate-900 border border-white/10 p-0.5">
+              <button type="button" onClick={() => nudgeGhost(-1, 0)} aria-label="Nudge left" className="grid place-items-center h-8 sm:h-9 max-sm:flex-1 sm:w-9 text-slate-300 hover:text-white cursor-pointer">
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+              <button type="button" onClick={() => nudgeGhost(0, -1)} aria-label="Nudge up" className="grid place-items-center h-8 sm:h-9 max-sm:flex-1 sm:w-9 text-slate-300 hover:text-white cursor-pointer">
+                <ArrowUp className="w-4 h-4" />
+              </button>
+              <button type="button" onClick={() => nudgeGhost(0, 1)} aria-label="Nudge down" className="grid place-items-center h-8 sm:h-9 max-sm:flex-1 sm:w-9 text-slate-300 hover:text-white cursor-pointer">
+                <ArrowDown className="w-4 h-4" />
+              </button>
+              <button type="button" onClick={() => nudgeGhost(1, 0)} aria-label="Nudge right" className="grid place-items-center h-8 sm:h-9 max-sm:flex-1 sm:w-9 text-slate-300 hover:text-white cursor-pointer">
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => handleSizeSwitch(size)}
               aria-label="Reset demo board"
               title="Reset demo board"
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-white/10 bg-slate-900 text-slate-300 hover:text-white cursor-pointer"
+              className="h-9 flex items-center gap-1 px-2.5 rounded-lg border border-white/10 bg-slate-900 text-xs text-slate-300 hover:text-white cursor-pointer shrink-0"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Fine Nudge Controls + Message Input + Confirm */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="max-sm:basis-full flex items-center justify-between sm:justify-start gap-0.5 rounded-lg bg-slate-900 border border-white/10 p-0.5 shrink-0">
-            <button type="button" onClick={() => nudgeGhost(-1, 0)} aria-label="Nudge left" className="grid place-items-center min-h-11 min-w-11 max-sm:flex-1 text-slate-300 hover:text-white cursor-pointer">
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <button type="button" onClick={() => nudgeGhost(0, -1)} aria-label="Nudge up" className="grid place-items-center min-h-11 min-w-11 max-sm:flex-1 text-slate-300 hover:text-white cursor-pointer">
-              <ArrowUp className="w-4 h-4" />
-            </button>
-            <button type="button" onClick={() => nudgeGhost(0, 1)} aria-label="Nudge down" className="grid place-items-center min-h-11 min-w-11 max-sm:flex-1 text-slate-300 hover:text-white cursor-pointer">
-              <ArrowDown className="w-4 h-4" />
-            </button>
-            <button type="button" onClick={() => nudgeGhost(1, 0)} aria-label="Nudge right" className="grid place-items-center min-h-11 min-w-11 max-sm:flex-1 text-slate-300 hover:text-white cursor-pointer">
-              <ArrowRight className="w-4 h-4" />
             </button>
           </div>
 
@@ -585,14 +583,14 @@ export default function App() {
             }}
             aria-label="Message for opponent"
             placeholder={canPlace ? 'Add a message with your move…' : 'Message opponent, or aim a stone to place…'}
-            className="flex-1 min-w-0 rounded-xl border border-white/15 bg-slate-900/90 px-3 py-2 text-base [@media(pointer:fine)]:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+            className="flex-1 min-w-0 h-10 rounded-xl border border-white/15 bg-slate-900/90 px-3 text-base [@media(pointer:fine)]:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
           />
 
           <button
             type="button"
             disabled={!canSubmit}
             onClick={submitAction}
-            className="flex items-center min-h-11 gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-400 text-slate-950 font-semibold text-xs sm:text-sm disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0"
+            className="flex items-center h-10 gap-1.5 px-3.5 rounded-xl bg-cyan-400 text-slate-950 font-semibold text-xs sm:text-sm disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0"
           >
             <Send className="w-3.5 h-3.5" />
             <span>{ghostCoord ? `Place ${coordToGtp(ghostCoord, size)}` : canSendOnly ? 'Send' : 'Place'}</span>
