@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["selectedCandidateId", "mood", "message", "coaching"],
+  "properties": {
+    "selectedCandidateId": {
+      "type": ["string", "null"],
+      "enum": ["cand_1", "cand_2", null]
+    },
+    "mood": {
+      "type": "string",
+      "enum": ["calm", "amused", "impressed", "stern", "teasing", "focused"]
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 400
+    },
+    "coaching": {
+      "type": ["string", "null"],
+      "maxLength": 600
+    }
+  }
+}
