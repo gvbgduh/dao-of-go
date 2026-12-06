@@ -16,6 +16,7 @@ import {
 import { GlassGobanScene } from './components/GlassGobanScene.tsx';
 import { ClarityBoard2D } from './components/ClarityBoard2D.tsx';
 import {
+  THREE_D_ANGLES,
   buildPreset,
   coordToGtp,
   tryPlaceStone,
@@ -28,6 +29,7 @@ import {
   type PresetId,
   type QualityTier,
   type StoneColor,
+  type ThreeDAnglePreset,
 } from './goPreview.ts';
 
 interface ChatMessage {
@@ -57,7 +59,7 @@ const MOOD_QUIPS: Record<MoodId, { xianxia: string; classic: string }> = {
 };
 
 export default function App() {
-  const initial = useMemo(() => buildPreset('opening-9'), []);
+  const initial = useMemo(() => buildPreset('midgame-13'), []);
   const [size, setSize] = useState<BoardSize>(initial.size);
   const [board, setBoard] = useState<CellValue[]>(initial.board);
   const [lastMove, setLastMove] = useState<Coord | null>(initial.lastMove);
@@ -65,7 +67,8 @@ export default function App() {
   const [ghostCoord, setGhostCoord] = useState<Coord | null>(null);
   const [hoverCoord, setHoverCoord] = useState<Coord | null>(null);
 
-  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('duel');
+  const [last3dAngle, setLast3dAngle] = useState<ThreeDAnglePreset>('side34');
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('side34');
   const [autoFlipBack, setAutoFlipBack] = useState(true);
   const [topdownZoom, setTopdownZoom] = useState(1);
   const [renderMode, setRenderMode] = useState<'3d' | '2d'>('3d');
@@ -85,7 +88,7 @@ export default function App() {
     {
       id: 1,
       sender: 'opponent',
-      moveLabel: 'D5',
+      moveLabel: 'H7',
       text: MOOD_QUIPS.calm.xianxia,
     },
   ]);
@@ -110,11 +113,40 @@ export default function App() {
     setStatusNotice(`Loaded ${preset} (${next.size}×${next.size})`);
   }, []);
 
-  const handleSizeSwitch = useCallback((nextSize: BoardSize) => {
-    const preset: PresetId =
-      nextSize === 9 ? 'opening-9' : nextSize === 13 ? 'midgame-13' : 'stress-19';
-    loadPreset(preset);
-  }, [loadPreset]);
+  const handleSizeSwitch = useCallback(
+    (nextSize: BoardSize) => {
+      const preset: PresetId =
+        nextSize === 9 ? 'opening-9' : nextSize === 13 ? 'midgame-13' : 'stress-19';
+      loadPreset(preset);
+    },
+    [loadPreset],
+  );
+
+  const selectCameraPreset = useCallback((preset: CameraPreset) => {
+    if (preset === 'side34' || preset === 'horizon' || preset === 'front') {
+      setLast3dAngle(preset);
+      setTopdownZoom(1);
+    } else if (preset === 'orbit') {
+      setTopdownZoom(1);
+    }
+    setCameraPreset(preset);
+  }, []);
+
+  const cycle3dAngle = useCallback(() => {
+    const idx = THREE_D_ANGLES.findIndex((a) => a.id === last3dAngle);
+    const next = THREE_D_ANGLES[(idx + 1) % THREE_D_ANGLES.length]!.id;
+    selectCameraPreset(next);
+  }, [last3dAngle, selectCameraPreset]);
+
+  const toggleTopDownFlip = useCallback(() => {
+    setCameraPreset((prev) => {
+      if (prev === 'topdown') {
+        setTopdownZoom(1);
+        return last3dAngle;
+      }
+      return 'topdown';
+    });
+  }, [last3dAngle]);
 
   const handleSelectCoord = useCallback(
     (coord: Coord) => {
@@ -137,16 +169,6 @@ export default function App() {
     },
     [ghostCoord, size],
   );
-
-  const toggleTopDownFlip = useCallback(() => {
-    setCameraPreset((prev) => {
-      if (prev === 'topdown') {
-        setTopdownZoom(1);
-        return 'duel';
-      }
-      return 'topdown';
-    });
-  }, []);
 
   const confirmMove = useCallback(() => {
     if (!ghostCoord) return;
@@ -190,9 +212,9 @@ export default function App() {
 
     if (autoFlipBack && cameraPreset === 'topdown') {
       setTopdownZoom(1);
-      setCameraPreset('duel');
+      setCameraPreset(last3dAngle);
     }
-  }, [autoFlipBack, board, cameraPreset, ghostCoord, messageInput, size, turnColor, xianxiaTheme]);
+  }, [autoFlipBack, board, cameraPreset, ghostCoord, last3dAngle, messageInput, size, turnColor, xianxiaTheme]);
 
   const activeCoordLabel = ghostCoord
     ? coordToGtp(ghostCoord, size)
@@ -202,6 +224,7 @@ export default function App() {
 
   const opponentName = xianxiaTheme ? 'Seventh-Peak Dry Master' : 'Classic Go Sensei';
   const latestOpponentMsg = [...messages].reverse().find((m) => m.sender === 'opponent')?.text ?? '';
+  const active3dLabel = THREE_D_ANGLES.find((a) => a.id === last3dAngle)?.label ?? 'Side 3/4';
 
   return (
     <div className="relative flex flex-col h-[100dvh] w-screen bg-slate-950 text-slate-100 overflow-hidden">
@@ -239,7 +262,6 @@ export default function App() {
             ))}
           </div>
 
-          {/* Backdrop selector */}
           <select
             aria-label="Backdrop"
             value={backdrop}
@@ -253,7 +275,6 @@ export default function App() {
             <option value="obsidian-zen">Obsidian Zen</option>
           </select>
 
-          {/* 3D / 2D Clarity Toggle */}
           <button
             type="button"
             onClick={() => setRenderMode((m) => (m === '3d' ? '2d' : '3d'))}
@@ -267,7 +288,6 @@ export default function App() {
             {renderMode === '3d' ? '2D Clarity' : '3D Glass'}
           </button>
 
-          {/* Quality Tier */}
           <button
             type="button"
             onClick={() => setQuality((q) => (q === 'high' ? 'mobile' : 'high'))}
@@ -365,7 +385,7 @@ export default function App() {
           </aside>
         )}
 
-        {/* Camera & Top-Down Flip Controls */}
+        {/* Camera Angle Switcher & Top-Down Flip Controls */}
         <div className="absolute bottom-3 right-3 z-10 flex flex-col items-end gap-2">
           {renderMode === '3d' && cameraPreset === 'topdown' && (
             <div className="flex items-center gap-1 rounded-xl border border-cyan-400/25 bg-slate-950/80 backdrop-blur-md p-1">
@@ -387,23 +407,44 @@ export default function App() {
 
           {renderMode === '3d' && (
             <div className="flex flex-wrap justify-end items-center gap-1.5">
+              {/* Desktop 3D Perspective Switcher */}
               <div className="hidden md:flex rounded-xl border border-white/10 bg-slate-950/80 backdrop-blur-md p-1 gap-1">
-                {(['duel', 'tactical', 'topdown', 'orbit'] as CameraPreset[]).map((cam) => (
+                {THREE_D_ANGLES.map((ang) => (
                   <button
-                    key={cam}
+                    key={ang.id}
                     type="button"
-                    onClick={() => {
-                      if (cam !== 'topdown') setTopdownZoom(1);
-                      setCameraPreset(cam);
-                    }}
-                    className={`px-2.5 py-1 text-xs rounded-lg capitalize cursor-pointer ${
-                      cameraPreset === cam ? 'bg-white/15 text-white font-medium' : 'text-slate-400 hover:text-white'
+                    onClick={() => selectCameraPreset(ang.id)}
+                    className={`px-2.5 py-1 text-xs rounded-lg cursor-pointer ${
+                      cameraPreset === ang.id
+                        ? 'bg-white/15 text-white font-medium'
+                        : 'text-slate-400 hover:text-white'
                     }`}
                   >
-                    {cam}
+                    {ang.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => selectCameraPreset('orbit')}
+                  className={`px-2.5 py-1 text-xs rounded-lg cursor-pointer ${
+                    cameraPreset === 'orbit'
+                      ? 'bg-white/15 text-white font-medium'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Orbit
+                </button>
               </div>
+
+              {/* Mobile 1-Tap 3D Angle Cycle Pill */}
+              <button
+                type="button"
+                onClick={cycle3dAngle}
+                className="md:hidden flex items-center gap-1 px-2.5 py-2.5 rounded-xl text-xs font-medium bg-slate-900/90 text-slate-200 border border-white/15 cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5 text-cyan-300" />
+                <span>{active3dLabel}</span>
+              </button>
 
               <button
                 type="button"
@@ -415,7 +456,7 @@ export default function App() {
                 }`}
               >
                 <FlipVertical2 className="w-4 h-4" />
-                {cameraPreset === 'topdown' ? 'Flip to 3D Duel' : 'Top-Down Surface'}
+                {cameraPreset === 'topdown' ? `Flip to ${active3dLabel}` : 'Top-Down Surface'}
               </button>
             </div>
           )}
@@ -456,7 +497,7 @@ export default function App() {
             {renderMode === '3d' && (
               <button
                 type="button"
-                onClick={() => setCameraPreset('orbit')}
+                onClick={() => selectCameraPreset('orbit')}
                 title="Free Orbit"
                 className="md:hidden p-1.5 rounded-lg border border-white/10 bg-slate-900 text-slate-300 cursor-pointer"
               >

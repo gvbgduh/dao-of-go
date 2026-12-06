@@ -2,7 +2,8 @@ export type BoardSize = 9 | 13 | 19;
 export type StoneColor = 1 | -1; // 1 = Black, -1 = White
 export type CellValue = 0 | StoneColor;
 export type PresetId = 'opening-9' | 'midgame-13' | 'stress-19';
-export type CameraPreset = 'duel' | 'tactical' | 'topdown' | 'orbit';
+export type ThreeDAnglePreset = 'side34' | 'horizon' | 'front';
+export type CameraPreset = ThreeDAnglePreset | 'topdown' | 'orbit';
 export type BackdropId =
   | 'starry-void'
   | 'dark-void'
@@ -11,6 +12,12 @@ export type BackdropId =
   | 'obsidian-zen';
 export type MoodId = 'calm' | 'amused' | 'startled' | 'deadpan';
 export type QualityTier = 'high' | 'mobile';
+
+export const THREE_D_ANGLES: Array<{ id: ThreeDAnglePreset; label: string }> = [
+  { id: 'side34', label: 'Side 3/4' },
+  { id: 'horizon', label: 'Low Horizon' },
+  { id: 'front', label: 'Front' },
+];
 
 export interface Coord {
   col: number;
@@ -185,7 +192,6 @@ export function buildPreset(preset: PresetId): {
   let board = createEmptyBoard(size);
   let lastMove: Coord | null = null;
   let turn: StoneColor = 1;
-  // Deterministic pattern covering corners, sides, and center skirmishes
   for (let pass = 0; pass < 3; pass++) {
     for (let r = 1; r < 18; r += 2) {
       for (let c = 1; c < 18; c += 2) {

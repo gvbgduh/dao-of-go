@@ -1,9 +1,9 @@
 # `M1-3 (3D glass & camera-flip prototype)` Spike
 
 Interactive validation prototype for **Dao of Go** testing:
-- Glossy smoked glass board slab (`transmission` on high tier, specular clearcoat on mobile tier) + luminous grid & `hoshi` star points across `9×9`, `13×13`, and `19×19`.
-- `InstancedMesh` biconvex `LatheGeometry` black & white clearcoat stones + baked procedural `<Environment>` studio reflections (zero per-stone `transmission`).
-- Analytic board-plane raycasting, 4 camera presets (`Duel`, `Tactical`, `Topdown`, `Orbit`), **1-tap Top-Down Surface flip + Auto-Flip-Back**, portrait zoom (`1×` / `1.8×` / `2.6×`), directional nudge arrows (`← ↑ ↓ →`), and optional **2D Clarity** SVG fallback.
+- Thick crystal-teal beveled glass outer frame, deep piano-black mirror playing core, procedural Xianxia cloud-scroll corner filigree (hidden in Classic mode), and crisp silver-white grid across `9×9`, `13×13`, and `19×19`.
+- `InstancedMesh` smoked teal-obsidian & diamond-crystal clearcoat stones with soft under-stone mirror reflections and angled perimeter `<Lightformer>` highlights (zero per-stone `transmission`).
+- Multi-angle **3D Perspective Switcher** (`Side 3/4` default rotated to the side and lower, `Low Horizon`, `Front`, `Orbit`) + **1-tap Top-Down Surface flip** remembering your last 3D angle (`Auto-Flip-Back`), upright framing across aspect ratios, `1×`/`1.8×`/`2.6×` zoom, directional nudge arrows (`← ↑ ↓ →`), and optional **2D Clarity** SVG fallback.
 
 ## Run Locally
 
