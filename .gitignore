@@ -1,0 +1,22 @@
+# Local personal game history, chat logs, and database state (never push)
+data/
+*.sqlite
+*.sqlite3
+*.db
+*.sgf
+
+# Environment secrets and local overrides
+.env
+.env.*
+!.env.example
+
+# Dependencies and build artifacts
+node_modules/
+dist/
+build/
+.vite/
+coverage/
+*.log
+.DS_Store
+.turbo/
+.cache/
