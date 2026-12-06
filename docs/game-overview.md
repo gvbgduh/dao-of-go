@@ -83,7 +83,7 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
 
 ### Curated Xianxia Roster (`M1-4 (Curated Xianxia roster)` — Converged Spec)
 
-> **Canonical Spec & Runtime Package:** See [docs/fellow-daoists-roster.md](./fellow-daoists-roster.md) for the complete durable roster specification (**4 Flow 2 mentors**, **12 Flow 3 core opponents**, and **4 staged reserves** across `rank_20k`–`rank_9d`, with individualized Classic counterparts and single-toggle `D8 (Spoiler Mode toggle)` guarantees) and [fellow-daoists/README.md](../fellow-daoists/README.md) for the converged TypeScript schema, helpers, and `roster.v1.json` catalog.
+> **Canonical Spec & Runtime Package:** See [docs/fellow-daoists-roster.md](./fellow-daoists-roster.md) for the complete durable roster specification (**5 Flow 2 mentors** including `rank_9d` Big Senior Sister with playful `"Please go easy on <name>"` rank-override framing, **12 Flow 3 core opponents**, and **4 staged reserves** across `rank_20k`–`rank_9d`, with individualized Classic counterparts and single-toggle `D8 (Spoiler Mode toggle)` guarantees) and [fellow-daoists/README.md](../fellow-daoists/README.md) for the converged TypeScript schema, helpers, and `roster.v1.json` catalog.
 
 | Archetype / Character Seed | Vibe & Comedy Style | Go Personality |
 | --- | --- | --- |

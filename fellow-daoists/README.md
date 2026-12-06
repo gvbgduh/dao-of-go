@@ -12,16 +12,17 @@ fellow-daoists/
 ├── README.md        # Package contracts, helper overview & verification instructions
 ├── types.ts         # erasableSyntaxOnly schema, prompt projections, rank/reaction/spoiler helpers
 ├── index.ts         # Pure catalog query helpers (portable across web & server, zero node:fs deps)
-└── roster.v1.json   # Converged catalog: 4 mentors + 12 core opponents + 4 reserves + 1 expansion request
+└── roster.v1.json   # Converged catalog: 5 mentors + 12 core opponents + 4 reserves + 1 expansion request
 ```
 
 ---
 
 ## 2. Core Contracts & Pure Helpers
 
-1. **Overridable Preset Ranks (`resolveHumanSLProfile`, `resolvePersonaRankOnSwitch`):**
-   - Every persona—including Flow 2 mentors—carries a role preset (`humanSLProfile` across all 29 `KataGo + Human-SL` profiles from `rank_20k` through `rank_9d`).
+1. **Overridable Preset Ranks & Go-Easy Framing (`resolveHumanSLProfile`, `resolvePersonaRankOnSwitch`, `compareHumanSLRanks`, `buildRankOverrideFraming`):**
+   - Every persona—including all 5 Flow 2 mentors—carries a role preset (`humanSLProfile` across all 29 `KataGo + Human-SL` profiles from `rank_20k` through `rank_9d`).
    - Players may freely override rank at game setup. `resolvePersonaRankOnSwitch(nextPersona, explicitOverride)` preserves an active explicit override across persona switches; `null`/`undefined` restores `nextPersona.humanSLProfile`.
+   - `buildRankOverrideFraming(persona, effectiveRank, { playerName, theme })` supplies playful UI framing (`"Please go easy on <name>"` when dialing a stronger persona down, or `"No holding back"` when dialing up) plus a grounded narration cue.
 2. **LLM-Generated Dialogue & Non-Binding Examples (`buildNarrationPersona`):**
    - `dialogueMode: 'llm_generated'` and `examplesAreNonBinding: true` across all personas.
    - `turnReactions` are role- and persona-tailored behavioural directives; `styleExamples`, `signatureVerbalTics`, `sampleOpenerLine`, and `sampleBlunderRoast` demonstrate voice cadence rather than serving as canned output lines.

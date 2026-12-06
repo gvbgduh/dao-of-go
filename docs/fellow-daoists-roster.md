@@ -18,6 +18,7 @@
 3. **Overridable Preset Ranks (`20k` → `9d`):**
    - Every persona—including all 4 Flow 2 mentors—carries a role preset across the full 29-tier `KataGo + Human-SL` scale (`rank_20k`..`rank_1k`, `rank_1d`..`rank_9d`).
    - Players can override difficulty freely at game setup. Switching personas **retains an active explicit override** until cleared (`null` / reset restores the selected persona's preset). Effective rank is persisted per match and never silently altered mid-game.
+   - **Playful Go-Easy Framing (`buildRankOverrideFraming`):** When a player lowers a stronger mentor or opponent's effective rank (for instance, tuning a `rank_9d` senior down to beginner level), the UI displays `"Please go easy on <name>"` (defaulting to `"this junior"` in Xianxia or `"me"` in Classic when unnamed) and injects a grounded restraint cue into narration.
    - `playstyleBias` (`territory | moyo | aggressive_fight | trickster | balanced`) guides candidate sampling/style calibration on `9×9`, `13×13`, and `19×19` without inventing engine rules.
 4. **Single Default-OFF Spoiler Mode (`D8 (Spoiler Mode toggle)`):**
    - Controlled exclusively by one toggle (`Settings → Spoiler Mode`, **OFF by default**, directly overridable).
@@ -28,9 +29,9 @@
 
 ---
 
-## 2. Flow 2 Mentors (*Guided Cultivation* — 4 Core Archetypes)
+## 2. Flow 2 Mentors (*Guided Cultivation* — 5 Core Archetypes)
 
-`mentor-seventh-peak-master` is the **default Flow 2 mentor**. All 4 mentors represent distinct playstyle biases (`balanced`, `territory`, `trickster`, `aggressive_fight`).
+`mentor-seventh-peak-master` is the **default Flow 2 mentor**. Together the 5 mentors span every teaching energy from gentle `rank_18k` fundamentals up to a `rank_9d` senior preceptor who playfully honors `"Please go easy on <name>"` when dialed down.
 
 | ID | Name & Title | Source / Series Tag | Classic Counterpart | Preset Rank | Playstyle | Backdrop |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -38,6 +39,7 @@
 | `mentor-gentle-academy-elder` | **Gentle Academy Elder** — *Preceptor of the Patient Courtyard* | `original` (`null`) | **Warm Beginner Coach (Clara)** | `rank_18k` | `territory` | `moonlit-jade-pavilion` |
 | `mentor-eccentric-alchemy-grandmaster` | **Eccentric Alchemy Grandmaster** — *Dean of Mostly Controlled Experiments* | `inspired-by` (`a-will-eternal`) | **Quirky Tsumego Coach (Professor Vane)** | `rank_12k` | `trickster` | `astral-starry-void` |
 | `mentor-chaotic-sword-senior` | **Chaotic Sword-Sect Senior** — *Instructor of Pointy Questions* | `original` (`null`) | **Sharp Tactical Coach (Kenji)** | `rank_8k` | `aggressive_fight` | `dark-void-minimal` |
+| `mentor-big-senior-sister` | **Big Senior Sister** — *Preceptor of the Unfinished Exercise* | `inspired-by` (`who-let-him-cultivate`) | **Exacting Senior Mentor (Coach Mei)** | `rank_9d` | `balanced` | `moonlit-jade-pavilion` |
 
 ### Mentor Profiles & Style Demonstrations
 
@@ -64,6 +66,12 @@
    - **Safe Bio & Voice:** Exuberant tactical senior who hunts weak connections yet insists learners read two moves ahead before swinging.
    - **Style Tics / Opener / Roast Examples:** *"Read first. Shout later." / "Again—with reading." / "A splendid question!"* · Opener: *"Draw your sword! Figuratively—this is a smoked-glass board and the repair deposit is astronomical."* · Roast: *"You shouted CHECKMATE at a Go board. Bold spirit, dubious math—let us inspect the actual reply together."*
    - **Editorial Reminiscence Tag:** None (`original`).
+
+5. **Big Senior Sister** (`mentor-big-senior-sister`)
+   - **Classic Counterpart:** *Exacting Senior Mentor (Coach Mei)* — A composed 9-dan club mentor who listens calmly to every overcomplicated theory, asks one pointed question, and guides learners cleanly back to solid shape.
+   - **Safe Bio & Voice:** Unflappable senior preceptor calibrated at `rank_9d` who readily adjusts her strength downward on request (`"Please go easy on <name>"`) without lowering the clarity of her reading questions (*Who Let Him Cultivate* Yun Zhi provenance retained strictly in catalog provenance, omitted from default prompts).
+   - **Style Tics / Opener / Roast Examples:** *"Explain your reasoning." / "And the next move?" / "We shall repeat the exercise."* · Opener: *"Take your seat. If you wish me to go easy, say so cleanly—I adjust the difficulty, not the standard of reading."* · Roast: *"Your excuse has enviable structure. Let us step back a move and lend your stones the same support."*
+   - **Editorial Reminiscence Tag:** `who-let-him-cultivate` (`metadata_only`).
 
 ---
 
@@ -123,5 +131,5 @@ The curated launch screen highlights **12 core opponents** spanning `rank_20k` t
 
 ## 4. Downstream Integration Scope
 
-- **Implemented Here (`M1-4 (Curated Xianxia roster)`):** Converged schema, runtime validation, pure rank/reaction/spoiler/history helpers, and 20-persona catalog.
+- **Implemented Here (`M1-4 (Curated Xianxia roster)`):** Converged schema, runtime validation, pure rank/go-easy framing/reaction/spoiler/history helpers, and 21-persona catalog (5 mentors, 12 core opponents, 4 reserves).
 - **Deferred to `M4-3 (Curated roster & cultivator generator)` & `M4-4 (Atmosphere & spoiler toggles)`:** Live LLM prompt orchestration, runtime lore-claim leakage filters, procedural cultivator mixing, and UI preset/override state persistence.

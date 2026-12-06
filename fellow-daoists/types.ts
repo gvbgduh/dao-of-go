@@ -117,9 +117,20 @@ export interface CuratedRosterCatalog {
   readonly expansionRequests: readonly ExpansionRequest[];
 }
 
+export type RankOverrideMode = 'preset' | 'go_easy' | 'push_harder';
+
 export interface PersonaRankResolution {
   readonly effectiveRank: HumanSLProfile;
   readonly explicitOverride: HumanSLProfile | null;
+}
+
+export interface RankOverrideFraming {
+  readonly presetRank: HumanSLProfile;
+  readonly effectiveRank: HumanSLProfile;
+  readonly mode: RankOverrideMode;
+  readonly rankDelta: number;
+  readonly uiLabel: string | null;
+  readonly narrationCue: string | null;
 }
 
 export interface ReactionContext {
@@ -153,6 +164,21 @@ export type NarrationPersona =
       readonly sampleBlunderRoast: string;
     };
 
+function getRankIndex(rank: HumanSLProfile): number {
+  const index = HUMAN_SL_PROFILES.indexOf(rank);
+  if (index < 0) {
+    throw new Error('Invalid Human-SL rank');
+  }
+  return index;
+}
+
+/**
+ * Compares two KataGo Human-SL profiles along the 29-tier ladder (rank_20k = 0 .. rank_9d = 28).
+ */
+export function compareHumanSLRanks(a: HumanSLProfile, b: HumanSLProfile): number {
+  return getRankIndex(a) - getRankIndex(b);
+}
+
 /**
  * Resolves the effective Human-SL rank from a persona preset and an optional player override.
  */
@@ -161,9 +187,7 @@ export function resolveHumanSLProfile(
   override?: HumanSLProfile | null,
 ): HumanSLProfile {
   const effective = override ?? persona.humanSLProfile;
-  if (!(HUMAN_SL_PROFILES as readonly string[]).includes(effective)) {
-    throw new Error('Invalid Human-SL rank');
-  }
+  getRankIndex(effective);
   return effective;
 }
 
@@ -178,6 +202,58 @@ export function resolvePersonaRankOnSwitch(
   return {
     effectiveRank: resolveHumanSLProfile(nextPersona, normalizedOverride),
     explicitOverride: normalizedOverride,
+  };
+}
+
+/**
+ * Produces playful UI framing and a grounded narration cue when a player overrides
+ * a persona's preset Human-SL rank (e.g., asking a high-dan senior to go easy).
+ */
+export function buildRankOverrideFraming(
+  persona: CuratedPersona,
+  effectiveRank: HumanSLProfile,
+  options?: { readonly playerName?: string; readonly theme?: ThemeMode },
+): RankOverrideFraming {
+  const presetRank = persona.humanSLProfile;
+  const rankDelta = compareHumanSLRanks(effectiveRank, presetRank);
+  const theme = options?.theme ?? 'xianxia';
+
+  if (rankDelta === 0) {
+    return {
+      presetRank,
+      effectiveRank,
+      mode: 'preset',
+      rankDelta: 0,
+      uiLabel: null,
+      narrationCue: null,
+    };
+  }
+
+  if (rankDelta < 0) {
+    const target = options?.playerName?.trim() || (theme === 'classic' ? 'me' : 'this junior');
+    return {
+      presetRank,
+      effectiveRank,
+      mode: 'go_easy',
+      rankDelta,
+      uiLabel: `Please go easy on ${target}`,
+      narrationCue:
+        theme === 'classic'
+          ? `The player asked you to dial down your playing strength to ${effectiveRank} ("Please go easy on ${target}"). Acknowledge the gentler pace warmly without losing coaching focus or inventing board facts.`
+          : `The player formally requested restraint ("Please go easy on ${target}"), dialing strength from ${presetRank} to ${effectiveRank}. Play along in-character with dry restraint and unhurried patience; invent no canon lore or unverified tactics.`,
+    };
+  }
+
+  return {
+    presetRank,
+    effectiveRank,
+    mode: 'push_harder',
+    rankDelta,
+    uiLabel: 'No holding back',
+    narrationCue:
+      theme === 'classic'
+        ? `The player raised your playing strength from ${presetRank} to ${effectiveRank} ("No holding back"). Meet the sharper challenge cleanly with plain Go clarity.`
+        : `The player asked you to stop holding back ("No holding back"), raising strength from ${presetRank} to ${effectiveRank}. Rise to the sharper challenge in-character without inventing canon lore or unverified tactics.`,
   };
 }
 
@@ -361,7 +437,7 @@ export function assertRoster(value: unknown): asserts value is CuratedRosterCata
   );
   assertOneOf(root.rankPolicy, ['persona_preset_with_player_override'], 'rankPolicy');
 
-  if (!Array.isArray(root.mentors) || root.mentors.length !== 4 || !Array.isArray(root.opponents)) {
+  if (!Array.isArray(root.mentors) || root.mentors.length < 4 || !Array.isArray(root.opponents)) {
     fail('role arrays');
   }
 

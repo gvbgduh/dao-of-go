@@ -9,7 +9,7 @@ const data = JSON.parse(fs.readFileSync(process.argv[4], 'utf8'));
 typesApi.assertRoster(data);
 const catalog = indexApi.parseRosterCatalog(data);
 
-assert.equal(catalog.mentors.length, 4, 'Expected 4 Flow 2 mentors');
+assert.equal(catalog.mentors.length, 5, 'Expected 5 Flow 2 mentors');
 assert.equal(catalog.opponents.length, 16, 'Expected 16 total Flow 3 opponents');
 
 const coreOpponents = indexApi.getCoreOpponents(catalog);
@@ -21,8 +21,14 @@ assert.equal(catalog.expansionRequests[0].status, 'source_review_required');
 
 const defaultMentor = indexApi.getDefaultMentor(catalog);
 assert.equal(defaultMentor.id, 'mentor-seventh-peak-master');
-assert.equal(indexApi.listPersonasByRole(catalog, 'flow2_mentor').length, 4);
+assert.equal(indexApi.listPersonasByRole(catalog, 'flow2_mentor').length, 5);
 assert.equal(indexApi.listPersonasByRole(catalog, 'flow3_opponent').length, 16);
+
+const bigSisterMentor = indexApi.getPersonaById(catalog, 'mentor-big-senior-sister');
+assert.ok(bigSisterMentor);
+assert.equal(bigSisterMentor.role, 'flow2_mentor');
+assert.equal(bigSisterMentor.humanSLProfile, 'rank_9d');
+assert.equal(bigSisterMentor.name, 'Big Senior Sister');
 
 assert.equal(indexApi.getPersonaById(catalog, 'opp-audacious-captain')?.name, 'Audacious Captain');
 assert.equal(indexApi.getPersonaById(catalog, 'opp-unhurried-heir')?.name, 'Unhurried Heir Apparent');
@@ -30,7 +36,7 @@ assert.equal(indexApi.getPersonaById(catalog, 'opp-big-senior-sister')?.name, 'B
 assert.equal(indexApi.getPersonaById(catalog, 'opp-nonexistent'), null);
 
 const mentorBiases = new Set(catalog.mentors.map((m) => m.playstyleBias));
-assert.equal(mentorBiases.size, 4, 'Expected 4 distinct mentor playstyle biases');
+assert.equal(mentorBiases.size, 4, 'Expected 4 distinct mentor playstyle biases across 5 mentors');
 
 const coreStyleCounts = {};
 for (const opp of coreOpponents) {
@@ -44,7 +50,7 @@ assert.deepEqual(coreStyleCounts, {
   trickster: 1,
 });
 
-// 2. Rank presets & persona-switch override retention across all 29 ranks
+// 2. Rank presets, persona-switch override retention & go-easy framing across all 29 ranks
 assert.equal(typesApi.HUMAN_SL_PROFILES.length, 29);
 assert.equal(typesApi.resolveHumanSLProfile(defaultMentor), 'rank_10k');
 for (const rank of typesApi.HUMAN_SL_PROFILES) {
@@ -68,6 +74,52 @@ assert.deepEqual(
   { effectiveRank: 'rank_18k', explicitOverride: null },
 );
 assert.throws(() => typesApi.resolvePersonaRankOnSwitch(gentleElder, 'rank_99k'));
+
+assert.equal(typesApi.compareHumanSLRanks('rank_20k', 'rank_9d'), -28);
+assert.equal(typesApi.compareHumanSLRanks('rank_9d', 'rank_9d'), 0);
+assert.equal(typesApi.compareHumanSLRanks('rank_5k', 'rank_18k') > 0, true);
+
+assert.deepEqual(
+  typesApi.buildRankOverrideFraming(bigSisterMentor, 'rank_9d'),
+  {
+    presetRank: 'rank_9d',
+    effectiveRank: 'rank_9d',
+    mode: 'preset',
+    rankDelta: 0,
+    uiLabel: null,
+    narrationCue: null,
+  },
+);
+
+const goEasyNamed = typesApi.buildRankOverrideFraming(bigSisterMentor, 'rank_15k', {
+  playerName: 'Alex',
+  theme: 'xianxia',
+});
+assert.equal(goEasyNamed.mode, 'go_easy');
+assert.equal(goEasyNamed.rankDelta < 0, true);
+assert.equal(goEasyNamed.uiLabel, 'Please go easy on Alex');
+assert.equal(typeof goEasyNamed.narrationCue === 'string' && goEasyNamed.narrationCue.includes('Please go easy on Alex'), true);
+
+const goEasyXianxiaDefault = typesApi.buildRankOverrideFraming(bigSisterMentor, 'rank_15k', {
+  playerName: '   ',
+  theme: 'xianxia',
+});
+assert.equal(goEasyXianxiaDefault.uiLabel, 'Please go easy on this junior');
+assert.equal(typeof goEasyXianxiaDefault.narrationCue === 'string' && goEasyXianxiaDefault.narrationCue.length > 10, true);
+
+const goEasyClassicDefault = typesApi.buildRankOverrideFraming(bigSisterMentor, 'rank_15k', {
+  theme: 'classic',
+});
+assert.equal(goEasyClassicDefault.uiLabel, 'Please go easy on me');
+assert.equal(typeof goEasyClassicDefault.narrationCue === 'string' && goEasyClassicDefault.narrationCue.includes('Please go easy on me'), true);
+
+const pushHarder = typesApi.buildRankOverrideFraming(gentleElder, 'rank_5k', { theme: 'xianxia' });
+assert.equal(pushHarder.mode, 'push_harder');
+assert.equal(pushHarder.rankDelta > 0, true);
+assert.equal(pushHarder.uiLabel, 'No holding back');
+assert.equal(typeof pushHarder.narrationCue === 'string' && pushHarder.narrationCue.length > 10, true);
+
+assert.throws(() => typesApi.buildRankOverrideFraming(bigSisterMentor, 'rank_0k'));
 
 // 3. Independent move quality + hugeCaptureOrKo event semantics
 assert.deepEqual(
@@ -99,6 +151,7 @@ for (const p of [...catalog.mentors, ...catalog.opponents]) {
   assert.equal(xianxiaProjection.inspirationSource, undefined);
   assert.equal(xianxiaProjection.reminiscencePack, undefined);
   assert.equal(xianxiaProjection.name, p.name);
+  assert.equal(JSON.stringify(xianxiaProjection).includes('Yun Zhi'), false);
 
   const classicProjection = typesApi.buildNarrationPersona(p, 'classic');
   assert.equal(classicProjection.name, p.classicCounterpartName);
@@ -106,6 +159,7 @@ for (const p of [...catalog.mentors, ...catalog.opponents]) {
   assert.equal(classicProjection.styleExamples, undefined);
   assert.equal(classicProjection.signatureVerbalTics, undefined);
   assert.equal(classicProjection.reminiscencePack, undefined);
+  assert.equal(JSON.stringify(classicProjection).includes('Yun Zhi'), false);
 
   // 5. Single default-OFF Spoiler toggle & legacy lock immunity
   assert.equal(typesApi.selectReminiscenceDirective(p), null);
@@ -122,7 +176,7 @@ for (const p of [...catalog.mentors, ...catalog.opponents]) {
     p.reminiscencePack,
   );
 }
-assert.equal(classicBios.size, 20, 'Expected individualized Classic counterpart bios across all 20 personas');
+assert.equal(classicBios.size, 21, 'Expected individualized Classic counterpart bios across all 21 personas');
 
 // Toggle ON then back OFF removes previously enabled directives
 assert.ok(typesApi.selectReminiscenceDirective(defaultMentor, { spoilersEnabled: true }) !== null);
@@ -182,6 +236,7 @@ const mutations = [
   (x) => { x.mentors[0].reminiscencePack.status = 'invalid'; },
   (x) => { x.mentors[1].reminiscencePack = structuredClone(x.mentors[0].reminiscencePack); },
   (x) => { x.opponents.slice(0, 4).forEach((o) => { o.selectionTier = 'reserve'; }); },
+  (x) => { x.mentors.splice(3, 2); },
 ];
 for (const mutate of mutations) {
   const invalid = structuredClone(data);
@@ -190,5 +245,5 @@ for (const mutate of mutations) {
 }
 
 console.log(
-  'PASS: converged roster schema, 4+12+4 split, all 29 ranks + switch-override retention, quality/event independence, individualized Classic projections, single-toggle spoiler gating + history replay filtering, and 10 malformed-data regressions.',
+  'PASS: 5 mentors (incl. rank_9d Big Senior Sister) + 12 core + 4 reserve opponents, all 29 ranks + switch-override retention + go-easy framing, quality/event independence, 21 unique Classic projections, single-toggle spoiler gating + history replay filtering, and 11 malformed-data regressions.',
 );
