@@ -4,7 +4,7 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Environment, Lightformer, OrbitControls, Stars } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import {
-  getHoshiPoints,
+
   type BackdropId,
   type BoardSize,
   type CameraPreset,
@@ -14,6 +14,9 @@ import {
   type QualityTier,
   type StoneColor,
 } from '../goPreview.ts';
+
+import { crystalFrame, fieldTexture, tableGrain, contactShadow, reflection,
+  FIELD as BOARD_INNER, SPAN as BOARD_SPAN, TOP } from './crystalSurfaces.ts';
 
 interface GlassGobanSceneProps {
   size: BoardSize;
@@ -30,59 +33,45 @@ interface GlassGobanSceneProps {
   reducedMotion: boolean;
   onSelectCoord: (coord: Coord) => void;
   onHoverCoord: (coord: Coord | null) => void;
-  onFps: (fps: number) => void;
+  onFps: (metrics: Metrics) => void;
   onWebglError: () => void;
 }
 
-const BOARD_SPAN = 8.9;
-const BOARD_INNER = 9.55;
-const BOARD_OUTER = 10.75;
-const SLAB_HEIGHT = 0.56;
-const BOARD_TOP_Y = SLAB_HEIGHT / 2;
+const BOARD_TOP_Y = TOP - .035;
 
 const BACKDROP_CONFIG: Record<
   BackdropId,
-  { bg: string; fog: string; lineColor: string; starFactor: number; accent: string; rimColor: string }
+  { bg: string; fog: string; starFactor: number; accent: string }
 > = {
   'starry-void': {
     bg: '#02050d',
     fog: '#02050d',
-    lineColor: '#e2e8f0',
     starFactor: 4.2,
     accent: '#22d3ee',
-    rimColor: '#0e7490',
   },
   'dark-void': {
     bg: '#020307',
     fog: '#020307',
-    lineColor: '#e2e8f0',
     starFactor: 0,
     accent: '#38bdf8',
-    rimColor: '#164e63',
   },
   'nine-serenities': {
     bg: '#021012',
     fog: '#021012',
-    lineColor: '#d1fae5',
     starFactor: 2.5,
     accent: '#10b981',
-    rimColor: '#065f46',
   },
   'jade-pavilion': {
     bg: '#060812',
     fog: '#060812',
-    lineColor: '#fef3c7',
     starFactor: 2.8,
     accent: '#f59e0b',
-    rimColor: '#92400e',
   },
   'obsidian-zen': {
     bg: '#0a0e16',
     fog: '#0a0e16',
-    lineColor: '#e2e8f0',
     starFactor: 0,
     accent: '#94a3b8',
-    rimColor: '#334155',
   },
 };
 
@@ -101,122 +90,68 @@ function coordToWorld(coord: Coord, size: BoardSize): [number, number] {
 
 function createGoishiGeometry(): THREE.LatheGeometry {
   const pts: THREE.Vector2[] = [];
-  const r = 0.475;
-  const h = 0.215;
+  const r = 0.43;
+  const h = 0.30;
   const steps = 16;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const angle = t * Math.PI;
     const x = Math.sin(angle) * r;
-    const y = h - Math.cos(angle) * h;
-    pts.push(new THREE.Vector2(Math.max(0.0001, x), y));
+    const y = Math.max(0, ((1 - Math.cos(angle)) / 2 - .04) * h / .96);
+    pts.push(new THREE.Vector2(x, y));
   }
   const geo = new THREE.LatheGeometry(pts, 32);
   geo.computeVertexNormals();
   return geo;
 }
 
-/** Procedural luminous Daoist cloud-scroll filigree texture for a single corner */
-function createCornerFiligreeTexture(color: string): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, 512, 512);
+type Metrics = { fps: number; p95: number };
 
-  ctx.strokeStyle = color;
-  ctx.shadowColor = color;
-  ctx.shadowBlur = 16;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  // Outer corner framing brackets
-  ctx.lineWidth = 7;
-  ctx.beginPath();
-  ctx.moveTo(42, 370);
-  ctx.lineTo(42, 42);
-  ctx.lineTo(370, 42);
-  ctx.stroke();
-
-  // Inner corner cloud swirls (symmetrical along diagonal)
-  ctx.lineWidth = 6;
-  const drawScroll = (flip: boolean) => {
-    ctx.save();
-    if (flip) {
-      ctx.translate(0, 0);
-      ctx.scale(-1, 1);
-      ctx.rotate(-Math.PI / 2);
-    }
-    ctx.beginPath();
-    ctx.moveTo(64, 155);
-    ctx.bezierCurveTo(64, 92, 128, 72, 165, 110);
-    ctx.bezierCurveTo(190, 136, 160, 178, 126, 162);
-    ctx.bezierCurveTo(104, 150, 114, 118, 138, 124);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(74, 240);
-    ctx.bezierCurveTo(72, 195, 112, 184, 132, 210);
-    ctx.bezierCurveTo(148, 232, 124, 258, 102, 244);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(62, 315);
-    ctx.quadraticCurveTo(62, 278, 92, 286);
-    ctx.stroke();
-    ctx.restore();
-  };
-
-  drawScroll(false);
-  drawScroll(true);
-
-  // Diagonal lotus jewel accent
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(72, 72);
-  ctx.quadraticCurveTo(108, 74, 118, 118);
-  ctx.quadraticCurveTo(74, 108, 72, 72);
-  ctx.stroke();
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-/** Soft radial glow texture for under-stone mirror reflection & table under-glow */
-function createRadialGlowTexture(innerRgba: string, midRgba: string): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(128, 128, 8, 128, 128, 126);
-  grad.addColorStop(0, innerRgba);
-  grad.addColorStop(0.55, midRgba);
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function FpsMonitor({ onFps }: { onFps: (fps: number) => void }) {
-  const frames = useRef(0);
-  const lastSample = useRef(performance.now());
-
-  useFrame(() => {
-    frames.current += 1;
-    const now = performance.now();
-    const dt = now - lastSample.current;
-    if (dt >= 600) {
-      onFps(Math.round((frames.current * 1000) / dt));
-      frames.current = 0;
-      lastSample.current = now;
-    }
+function FpsMonitor({ onFps, quality }: { onFps: (metrics: Metrics) => void; quality: QualityTier }) {
+  const samples = useRef<number[]>([]);
+  const elapsed = useRef(0);
+  const { setDpr, viewport } = useThree();
+  useFrame((_, delta) => {
+    const ms = delta * 1000;
+    if (ms <= 0) return;
+    samples.current.push(ms);
+    if (samples.current.length > 90) samples.current.shift();
+    elapsed.current += ms;
+    if (elapsed.current < 750 || samples.current.length < 8) return;
+    elapsed.current = 0;
+    const window = [...samples.current].sort((a,b) => a-b);
+    const p95 = window[Math.ceil(window.length * .95) - 1]!;
+    onFps({ fps: Math.round(1000 * window.length / window.reduce((a,b) => a+b)), p95 });
+    if (quality === 'mobile' && p95 > 33 && viewport.dpr > 1) setDpr(1);
   });
   return null;
 }
+
+function ContextLossListener({ onError }: { onError: () => void }) {
+  const canvas = useThree(state => state.gl.domElement);
+  useEffect(() => {
+    function lost(event: Event) {
+      event.preventDefault();
+      onError();
+    }
+    canvas.addEventListener('webglcontextlost', lost);
+    return () => canvas.removeEventListener('webglcontextlost', lost);
+  }, [canvas, onError]);
+  return null;
+}
+
+const mobileCrystal: THREE.MeshStandardMaterial['onBeforeCompile'] = shader => {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+    #ifdef ENVMAP_TYPE_CUBE_UV
+      vec3 through = refract(-normalize(vViewPosition), normal, 1.0 / 1.5);
+      vec3 direction = inverseTransformDirection(through, viewMatrix);
+      vec3 transmitted = textureCubeUV(envMap, envMapRotation * direction, .065).rgb;
+      float incidence = clamp(dot(normalize(vViewPosition), normal), 0., 1.);
+      outgoingLight += transmitted * mix(vec3(.36,.74,.78), vec3(.84,.93,.94), incidence);
+    #endif
+    #include <opaque_fragment>
+  `);
+};
 
 function CameraRig({
   cameraPreset,
@@ -261,6 +196,12 @@ function CameraRig({
     } else if (cameraPreset === 'horizon') {
       desiredPos.set(-6.0 * portraitScale, 3.25 * portraitScale, 9.1 * portraitScale);
       desiredTarget.set(0, 0.05, -0.35);
+    } else if (cameraPreset === 'compare65') {
+      const elevation = THREE.MathUtils.degToRad(65);
+      const distance = 15.9 * Math.max(1, 1 / aspect);
+      desiredTarget.set(0, TOP, .36);
+      desiredPos.set(Math.sin(-.085) * Math.cos(elevation), Math.sin(elevation),
+        Math.cos(-.085) * Math.cos(elevation)).multiplyScalar(distance).add(desiredTarget);
     } else if (cameraPreset === 'front') {
       desiredPos.set(0, 7.2 * portraitScale, 9.6 * portraitScale);
       desiredTarget.set(0, -0.1, -0.5);
@@ -310,17 +251,18 @@ function CameraRig({
 function OpponentPresence({
   mood,
   xianxiaTheme,
-  visible,
+  visible, reducedMotion,
 }: {
   mood: MoodId;
   xianxiaTheme: boolean;
-  visible: boolean;
+  visible: boolean; reducedMotion: boolean;
 }) {
   const ringRef = useRef<THREE.Mesh>(null);
   const coreRef = useRef<THREE.Mesh>(null);
   const color = MOOD_COLORS[mood];
 
   useFrame((state) => {
+    if (reducedMotion) return;
     const t = state.clock.elapsedTime;
     if (ringRef.current) {
       ringRef.current.rotation.z = t * 0.4;
@@ -397,63 +339,17 @@ function GobanBoardAndStones({
   const goishiGeo = useMemo(() => createGoishiGeometry(), []);
   useEffect(() => () => goishiGeo.dispose(), [goishiGeo]);
 
-  const outerRimGeo = useMemo(() => {
-    const box = new THREE.BoxGeometry(BOARD_OUTER, SLAB_HEIGHT, BOARD_OUTER);
-    const edges = new THREE.EdgesGeometry(box);
-    box.dispose();
-    return edges;
-  }, []);
-  useEffect(() => () => outerRimGeo.dispose(), [outerRimGeo]);
-
-  const innerRimGeo = useMemo(() => {
-    const box = new THREE.BoxGeometry(BOARD_INNER, SLAB_HEIGHT + 0.004, BOARD_INNER);
-    const edges = new THREE.EdgesGeometry(box);
-    box.dispose();
-    return edges;
-  }, []);
-  useEffect(() => () => innerRimGeo.dispose(), [innerRimGeo]);
-
-  const filigreeTex = useMemo(() => createCornerFiligreeTexture(theme.accent), [theme.accent]);
-  useEffect(() => () => filigreeTex.dispose(), [filigreeTex]);
-
-  const tableGlowTex = useMemo(
-    () => createRadialGlowTexture('rgba(34, 211, 238, 0.22)', 'rgba(8, 145, 178, 0.08)'),
-    [],
-  );
-  useEffect(() => () => tableGlowTex.dispose(), [tableGlowTex]);
-
-  const whiteReflTex = useMemo(
-    () => createRadialGlowTexture('rgba(226, 232, 240, 0.34)', 'rgba(148, 163, 184, 0.12)'),
-    [],
-  );
-  const blackReflTex = useMemo(
-    () => createRadialGlowTexture('rgba(34, 211, 238, 0.28)', 'rgba(14, 116, 144, 0.09)'),
-    [],
-  );
-  useEffect(
-    () => () => {
-      whiteReflTex.dispose();
-      blackReflTex.dispose();
-    },
-    [whiteReflTex, blackReflTex],
-  );
-
-  // Silver-white etched grid lines
-  const gridGeo = useMemo(() => {
-    const half = BOARD_SPAN / 2;
-    const positions: number[] = [];
-    for (let i = 0; i < size; i++) {
-      const offset = -half + i * cellStep;
-      positions.push(-half, BOARD_TOP_Y + 0.003, offset, half, BOARD_TOP_Y + 0.003, offset);
-      positions.push(offset, BOARD_TOP_Y + 0.003, -half, offset, BOARD_TOP_Y + 0.003, half);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    return geo;
-  }, [size, cellStep]);
-  useEffect(() => () => gridGeo.dispose(), [gridGeo]);
-
-  const hoshiPoints = useMemo(() => getHoshiPoints(size), [size]);
+  const renderer = useThree(state => state.gl);
+  const rim = useMemo(crystalFrame, []);
+  const grain = useMemo(tableGrain, []);
+  const shadow = useMemo(contactShadow, []);
+  const field = useMemo(() => fieldTexture(size, xianxiaTheme, renderer.capabilities.getMaxAnisotropy()), [size, xianxiaTheme, renderer]);
+  const whiteReflTex = useMemo(() => reflection(true), []);
+  const blackReflTex = useMemo(() => reflection(false), []);
+  useEffect(() => () => field.dispose(), [field]);
+  useEffect(() => () => {
+    rim.dispose(); grain.dispose(); shadow.dispose(); whiteReflTex.dispose(); blackReflTex.dispose();
+  }, [rim, grain, shadow, whiteReflTex, blackReflTex]);
 
   const { blackCoords, whiteCoords } = useMemo(() => {
     const black: Coord[] = [];
@@ -481,14 +377,14 @@ function GobanBoardAndStones({
       blackCoords.forEach((c, idx) => {
         const [wx, wz] = coordToWorld(c, size);
         dummy.rotation.set(0, 0, 0);
-        dummy.position.set(wx, BOARD_TOP_Y + 0.003, wz);
+        dummy.position.set(wx, BOARD_TOP_Y, wz);
         dummy.scale.set(stoneScale, stoneScale, stoneScale);
         dummy.updateMatrix();
         blackMeshRef.current!.setMatrixAt(idx, dummy.matrix);
 
-        dummy.position.set(wx, BOARD_TOP_Y + 0.002, wz + stoneScale * 0.06);
+        dummy.position.set(wx, BOARD_TOP_Y + 0.002, wz);
         dummy.rotation.set(-Math.PI / 2, 0, 0);
-        dummy.scale.set(stoneScale * 1.15, stoneScale * 1.15, 1);
+        dummy.scale.set(stoneScale, stoneScale, 1);
         dummy.updateMatrix();
         blackReflRef.current!.setMatrixAt(idx, dummy.matrix);
       });
@@ -501,14 +397,14 @@ function GobanBoardAndStones({
       whiteCoords.forEach((c, idx) => {
         const [wx, wz] = coordToWorld(c, size);
         dummy.rotation.set(0, 0, 0);
-        dummy.position.set(wx, BOARD_TOP_Y + 0.003, wz);
+        dummy.position.set(wx, BOARD_TOP_Y, wz);
         dummy.scale.set(stoneScale, stoneScale, stoneScale);
         dummy.updateMatrix();
         whiteMeshRef.current!.setMatrixAt(idx, dummy.matrix);
 
-        dummy.position.set(wx, BOARD_TOP_Y + 0.002, wz + stoneScale * 0.06);
+        dummy.position.set(wx, BOARD_TOP_Y + 0.002, wz);
         dummy.rotation.set(-Math.PI / 2, 0, 0);
-        dummy.scale.set(stoneScale * 1.15, stoneScale * 1.15, 1);
+        dummy.scale.set(stoneScale, stoneScale, 1);
         dummy.updateMatrix();
         whiteReflRef.current!.setMatrixAt(idx, dummy.matrix);
       });
@@ -550,111 +446,40 @@ function GobanBoardAndStones({
   const lastMovePos = lastMove ? coordToWorld(lastMove, size) : null;
   const ghostPos = ghostCoord ? coordToWorld(ghostCoord, size) : null;
 
-  // Corner coordinates for Xianxia filigree overlays centered on the teal rim
-  const cornerOffset = 4.82;
-  const cornerConfigs: Array<{ pos: [number, number, number]; rotZ: number }> = [
-    { pos: [-cornerOffset, BOARD_TOP_Y + 0.005, -cornerOffset], rotZ: 0 },
-    { pos: [cornerOffset, BOARD_TOP_Y + 0.005, -cornerOffset], rotZ: -Math.PI / 2 },
-    { pos: [cornerOffset, BOARD_TOP_Y + 0.005, cornerOffset], rotZ: Math.PI },
-    { pos: [-cornerOffset, BOARD_TOP_Y + 0.005, cornerOffset], rotZ: Math.PI / 2 },
-  ];
+  useFrame(({ camera }) => {
+    // Project the virtual image below the lacquer toward the viewer.
+    const shift = Math.min(.65, .15 / Math.max(.1, camera.position.y - BOARD_TOP_Y)) * stoneScale;
+    for (const mesh of [blackReflRef.current, whiteReflRef.current]) {
+      if (mesh) mesh.position.set(camera.position.x * shift, 0, camera.position.z * shift);
+    }
+  });
 
   return (
     <group>
-      {/* Subtle dark midnight silk table plane & crystal-teal under-glow beneath the slab */}
-      <mesh position={[0, -SLAB_HEIGHT / 2 - 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[18, 18]} />
-        <meshBasicMaterial map={tableGlowTex} transparent opacity={0.85} depthWrite={false} />
+      <mesh position={[0, -TOP - .003, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[80,80]} />
+        <meshStandardMaterial color="#10141b" map={grain} bumpMap={grain} bumpScale={.012} roughness={.68} />
       </mesh>
-
-      {/* Thick Crystal-Teal Beveled Glass Outer Rim */}
-      <mesh position={[0, 0, 0]} receiveShadow>
-        <boxGeometry args={[BOARD_OUTER, SLAB_HEIGHT, BOARD_OUTER]} />
+      <mesh position={[0,-TOP - .001,0]} rotation={[-Math.PI/2,0,0]}>
+        <planeGeometry args={[11.9,11.9]} />
+        <meshBasicMaterial map={shadow} transparent opacity={.72} depthWrite={false} />
+      </mesh>
+      <mesh geometry={rim}>
         {quality === 'high' ? (
-          <meshPhysicalMaterial
-            color={theme.rimColor}
-            emissive={theme.rimColor}
-            emissiveIntensity={0.28}
-            roughness={0.05}
-            metalness={0.18}
-            clearcoat={1}
-            clearcoatRoughness={0.03}
-            transmission={0.34}
-            thickness={0.65}
-            ior={1.54}
-            reflectivity={0.95}
-            envMapIntensity={1.65}
-          />
+          <meshPhysicalMaterial color="#d8f0ef" transmission={.96} ior={1.5} thickness={.50}
+            attenuationColor="#88cfce" attenuationDistance={1.8} roughness={.055} emissiveIntensity={0} />
         ) : (
-          <meshPhysicalMaterial
-            color={theme.rimColor}
-            emissive={theme.rimColor}
-            emissiveIntensity={0.28}
-            roughness={0.08}
-            metalness={0.22}
-            clearcoat={1}
-            clearcoatRoughness={0.04}
-            envMapIntensity={1.35}
-          />
+          <meshStandardMaterial onBeforeCompile={mobileCrystal} color="#bddddd" metalness={.91} roughness={.065} envMapIntensity={1.2} />
         )}
       </mesh>
-
-      {/* Luminous Beveled Cyan Rim Edges */}
-      <lineSegments geometry={outerRimGeo}>
-        <lineBasicMaterial color={theme.accent} transparent opacity={0.75} />
-      </lineSegments>
-      <lineSegments geometry={innerRimGeo}>
-        <lineBasicMaterial color="#cbd5e1" transparent opacity={0.32} />
-      </lineSegments>
-
-      {/* Deep Glossy Piano-Black Interior Playing Core */}
-      <mesh position={[0, 0.002, 0]} receiveShadow>
-        <boxGeometry args={[BOARD_INNER, SLAB_HEIGHT, BOARD_INNER]} />
-        <meshPhysicalMaterial
-          color="#020408"
-          roughness={0.14}
-          metalness={0.05}
-          clearcoat={0.38}
-          clearcoatRoughness={0.18}
-          reflectivity={0.22}
-          envMapIntensity={0.12}
-        />
-      </mesh>
-
-      {/* Xianxia Luminous Cyan Cloud-Scroll Corner Filigree */}
-      {xianxiaTheme &&
-        cornerConfigs.map((cfg, idx) => (
-          <mesh
-            key={idx}
-            position={cfg.pos}
-            rotation={[-Math.PI / 2, 0, cfg.rotZ]}
-          >
-            <planeGeometry args={[1.08, 1.08]} />
-            <meshBasicMaterial
-              map={filigreeTex}
-              transparent
-              opacity={0.78}
-              blending={THREE.AdditiveBlending}
-              depthWrite={false}
-            />
-          </mesh>
+      <mesh position={[0,(BOARD_TOP_Y - TOP)/2,0]}>
+        <boxGeometry args={[BOARD_INNER,TOP + BOARD_TOP_Y,BOARD_INNER]} />
+        {Array.from({length:6}, (_, face) => (
+          <meshPhysicalMaterial key={face} attach={`material-${face}`}
+            map={face === 2 ? field : null} color={face === 2 ? 'white' : '#080b10'}
+            roughness={.23} clearcoat={1} clearcoatRoughness={.055} envMapIntensity={.62} />
         ))}
-
-      {/* Crisp Silver-White Etched Grid Lines */}
-      <lineSegments geometry={gridGeo}>
-        <lineBasicMaterial color={theme.lineColor} transparent opacity={0.65} />
-      </lineSegments>
-
-      {/* Hoshi Star Points */}
-      {hoshiPoints.map((pt, i) => {
-        const [wx, wz] = coordToWorld(pt, size);
-        return (
-          <mesh key={i} position={[wx, BOARD_TOP_Y + 0.004, wz]} rotation={[-Math.PI / 2, 0, 0]}>
-            <circleGeometry args={[Math.max(0.05, cellStep * 0.13), 16]} />
-            <meshBasicMaterial color={theme.accent} transparent opacity={0.9} />
-          </mesh>
-        );
-      })}
+      </mesh>
 
       {/* Analytic Board-Plane Raycast Catcher */}
       <mesh
@@ -672,57 +497,46 @@ function GobanBoardAndStones({
       {/* Soft Under-Stone Mirror Reflections on Piano-Black Glass */}
       <instancedMesh ref={blackReflRef} args={[undefined, undefined, 361]} frustumCulled={false}>
         <planeGeometry args={[1, 1]} />
-        <meshBasicMaterial map={blackReflTex} transparent depthWrite={false} />
+        <meshBasicMaterial map={blackReflTex} opacity={.28} transparent depthWrite={false} />
       </instancedMesh>
       <instancedMesh ref={whiteReflRef} args={[undefined, undefined, 361]} frustumCulled={false}>
         <planeGeometry args={[1, 1]} />
-        <meshBasicMaterial map={whiteReflTex} transparent depthWrite={false} />
+        <meshBasicMaterial map={whiteReflTex} opacity={.22} transparent depthWrite={false} />
       </instancedMesh>
 
       {/* Instanced Smoked Teal-Obsidian Black Crystal Glass Stones */}
       <instancedMesh ref={blackMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false} castShadow>
         <meshPhysicalMaterial
-          color="#03121c"
-          emissive="#042636"
-          emissiveIntensity={0.42}
-          roughness={0.03}
-          metalness={0.25}
-          clearcoat={1}
-          clearcoatRoughness={0.02}
-          envMapIntensity={2.6}
+          color="#06131c" roughness={.045} ior={1.52} clearcoat={1} clearcoatRoughness={.035}
+          transmission={quality === 'high' ? .62 : 0} thickness={stoneScale * .30}
+          attenuationColor="#43888e" attenuationDistance={stoneScale * .23} envMapIntensity={1.45}
         />
       </instancedMesh>
 
       {/* Instanced Luminous Diamond-Crystal White Glass Stones */}
       <instancedMesh ref={whiteMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false} castShadow>
         <meshPhysicalMaterial
-          color="#edf5ff"
-          emissive="#1e293b"
-          emissiveIntensity={0.08}
-          roughness={0.03}
-          metalness={0.18}
-          clearcoat={1}
-          clearcoatRoughness={0.02}
-          envMapIntensity={2.25}
+          color="#eef4fa" roughness={.045} ior={1.53} clearcoat={1} clearcoatRoughness={.035}
+          transmission={quality === 'high' ? .92 : 0} thickness={stoneScale * .30}
+          transparent={quality === 'mobile'} opacity={quality === 'mobile' ? .47 : 1}
+          metalness={quality === 'mobile' ? .75 : 0} envMapIntensity={1.4}
         />
       </instancedMesh>
 
       {/* Last Move Highlight Ring */}
       {lastMovePos && (
-        <mesh position={[lastMovePos[0], BOARD_TOP_Y + stoneScale * 0.44, lastMovePos[1]]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[stoneScale * 0.21, stoneScale * 0.3, 24]} />
+        <mesh position={[lastMovePos[0], BOARD_TOP_Y + stoneScale * .301, lastMovePos[1]]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[stoneScale * .082, stoneScale * .098, 24]} />
           <meshBasicMaterial color={theme.accent} />
         </mesh>
       )}
 
       {/* Ghost Preview Stone + Reticle */}
       {ghostPos && (
-        <group position={[ghostPos[0], BOARD_TOP_Y + 0.015, ghostPos[1]]}>
+        <group position={[ghostPos[0], BOARD_TOP_Y + .001, ghostPos[1]]}>
           <mesh geometry={goishiGeo} scale={[stoneScale, stoneScale, stoneScale]}>
             <meshPhysicalMaterial
               color={playerTurnColor === 1 ? '#0e2938' : '#f8fafc'}
-              emissive={theme.accent}
-              emissiveIntensity={0.5}
               transparent
               opacity={0.66}
               roughness={0.06}
@@ -730,7 +544,7 @@ function GobanBoardAndStones({
             />
           </mesh>
           <mesh position={[0, 0.006, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[stoneScale * 0.52, stoneScale * 0.62, 24]} />
+            <ringGeometry args={[stoneScale * .425, stoneScale * .443, 24]} />
             <meshBasicMaterial color={theme.accent} transparent opacity={0.92} />
           </mesh>
         </group>
@@ -744,30 +558,21 @@ export function GlassGobanScene(props: GlassGobanSceneProps) {
 
   return (
     <Canvas
-      dpr={props.quality === 'high' ? [1, 2] : [1, 1.5]}
+      dpr={props.quality === 'high' ? [1, 2] : 1.25}
       camera={{ position: [-4.8, 5.4, 8.9], fov: 44, near: 0.1, far: 100 }}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
       style={{ touchAction: 'none', width: '100%', height: '100%' }}
-      onCreated={({ gl }) => {
-        gl.domElement.addEventListener('webglcontextlost', (e) => {
-          e.preventDefault();
-          props.onWebglError();
-        });
-      }}
     >
+      <ContextLossListener onError={props.onWebglError} />
       <color attach="background" args={[theme.bg]} />
       <fog attach="fog" args={[theme.fog, 17, 45]} />
 
       <ambientLight intensity={0.4} />
       <directionalLight position={[6, 12, 6]} intensity={0.75} color="#cbd5e1" />
-      <pointLight position={[-7, 5, 6]} intensity={0.95} color={theme.accent} />
-      <pointLight position={[7, 4, -6]} intensity={0.85} color="#38bdf8" />
-
-      {/* Slim perimeter Lightformers: crisp stone crescents & crystal rim sheen without grazing board washout */}
-      <Environment resolution={128}>
-        <Lightformer form="rect" intensity={1.7} position={[0, 6.5, -13]} rotation={[0.45, 0, 0]} scale={[14, 2.2, 1]} color="#e2e8f0" />
-        <Lightformer form="rect" intensity={1.6} position={[12, 5.5, -2]} rotation={[0, -Math.PI / 2, 0]} scale={[12, 2.2, 1]} color="#bae6fd" />
-        <Lightformer form="ring" intensity={1.9} position={[-11, 5.5, 2]} rotation={[0, Math.PI / 2, 0]} scale={5} color={theme.accent} />
+      <Environment resolution={256}>
+        <Lightformer intensity={4} position={[-3,8,-5]} rotation={[Math.PI/2,0,.58]} scale={[10,1.15,1]} color="#f1f5fa" />
+        <Lightformer intensity={3} position={[8,3,0]} rotation={[0,-Math.PI/2,-.18]} scale={[8,.65,1]} color="#d4e5ed" />
+        <Lightformer intensity={2.8} position={[-8,2,1]} rotation={[0,Math.PI/2,.15]} scale={[8,.38,1]} color="#e5edf2" />
       </Environment>
 
       {theme.starFactor > 0 && (
@@ -798,6 +603,7 @@ export function GlassGobanScene(props: GlassGobanSceneProps) {
       <OpponentPresence
         mood={props.mood}
         xianxiaTheme={props.xianxiaTheme}
+        reducedMotion={props.reducedMotion}
         visible={props.cameraPreset !== 'topdown'}
       />
 
@@ -809,7 +615,7 @@ export function GlassGobanScene(props: GlassGobanSceneProps) {
         reducedMotion={props.reducedMotion}
       />
 
-      <FpsMonitor onFps={props.onFps} />
+      <FpsMonitor key={props.quality} quality={props.quality} onFps={props.onFps} />
     </Canvas>
   );
 }

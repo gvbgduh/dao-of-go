@@ -78,7 +78,7 @@ export default function App() {
   const [quality, setQuality] = useState<QualityTier>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'mobile' : 'high',
   );
-  const [fps, setFps] = useState(60);
+  const [metrics, setMetrics] = useState<{ fps: number; p95: number } | null>(null);
   const [webglLost, setWebglLost] = useState(false);
 
   const [messageInput, setMessageInput] = useState('');
@@ -123,14 +123,10 @@ export default function App() {
   );
 
   const selectCameraPreset = useCallback((preset: CameraPreset) => {
-    if (preset === 'side34' || preset === 'horizon' || preset === 'front') {
-      setLast3dAngle(preset);
-      setTopdownZoom(1);
-    } else if (preset === 'orbit') {
-      setTopdownZoom(1);
-    }
+    if (preset !== 'topdown' && preset !== 'orbit') setLast3dAngle(preset);
+    if (autoFlipBack && preset !== 'topdown') setTopdownZoom(1);
     setCameraPreset(preset);
-  }, []);
+  }, [autoFlipBack]);
 
   const cycle3dAngle = useCallback(() => {
     const idx = THREE_D_ANGLES.findIndex((a) => a.id === last3dAngle);
@@ -139,14 +135,21 @@ export default function App() {
   }, [last3dAngle, selectCameraPreset]);
 
   const toggleTopDownFlip = useCallback(() => {
-    setCameraPreset((prev) => {
-      if (prev === 'topdown') {
-        setTopdownZoom(1);
-        return last3dAngle;
-      }
-      return 'topdown';
-    });
-  }, [last3dAngle]);
+    selectCameraPreset(cameraPreset === 'topdown' ? last3dAngle : 'topdown');
+  }, [cameraPreset, last3dAngle, selectCameraPreset]);
+
+  function askOpponent() {
+    const text = messageInput.trim();
+    if (!text) return;
+    setMessages(prev => [...prev,
+      { id: prev.length + 1, sender: 'player', text },
+      { id: prev.length + 2, sender: 'opponent', text: xianxiaTheme
+        ? '“Count the liberties of the nearest group with me. Even a spirit needs room to breathe.”'
+        : '“Let’s start with the nearest group. How many liberties can you count?”' },
+    ]);
+    setMessageInput('');
+    setShowChat(true);
+  }
 
   const handleSelectCoord = useCallback(
     (coord: Coord) => {
@@ -179,42 +182,27 @@ export default function App() {
     }
 
     const label = coordToGtp(ghostCoord, size);
-    const trimmed = messageInput.trim();
-    const nextMood: MoodId =
-      res.capturedCount > 0 ? 'startled' : trimmed.length > 0 ? 'amused' : 'calm';
+    const nextMood: MoodId = res.capturedCount > 0 ? 'startled' : 'calm';
 
     setBoard(res.nextBoard);
     setLastMove(ghostCoord);
     setGhostCoord(null);
     setTurnColor((c) => (c === 1 ? -1 : 1));
-    setMessageInput('');
     setMood(nextMood);
     setStatusNotice(
       res.capturedCount > 0 ? `Placed ${label} (captured ${res.capturedCount})` : `Placed ${label}`,
     );
 
-    const newEntries: ChatMessage[] = [];
-    if (trimmed) {
-      newEntries.push({
-        id: Date.now(),
-        sender: 'player',
-        moveLabel: label,
-        text: trimmed,
-      });
-    }
-    newEntries.push({
-      id: Date.now() + 1,
-      sender: 'opponent',
-      moveLabel: label,
+    setMessages(prev => [...prev, {
+      id: prev.length + 1, sender: 'opponent', moveLabel: label,
       text: xianxiaTheme ? MOOD_QUIPS[nextMood].xianxia : MOOD_QUIPS[nextMood].classic,
-    });
-    setMessages((prev) => [...prev, ...newEntries]);
+    }]);
 
     if (autoFlipBack && cameraPreset === 'topdown') {
       setTopdownZoom(1);
       setCameraPreset(last3dAngle);
     }
-  }, [autoFlipBack, board, cameraPreset, ghostCoord, last3dAngle, messageInput, size, turnColor, xianxiaTheme]);
+  }, [autoFlipBack, board, cameraPreset, ghostCoord, last3dAngle, size, turnColor, xianxiaTheme]);
 
   const activeCoordLabel = ghostCoord
     ? coordToGtp(ghostCoord, size)
@@ -241,7 +229,7 @@ export default function App() {
             {xianxiaTheme ? 'Xianxia' : 'Classic'}
           </button>
           <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">
-            {fps} FPS
+            {renderMode === '3d' && metrics ? `${metrics.fps} FPS · p95 ${metrics.p95.toFixed(1)} ms` : '—'}
           </span>
         </div>
 
@@ -277,7 +265,11 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setRenderMode((m) => (m === '3d' ? '2d' : '3d'))}
+            onClick={() => {
+              setWebglLost(false);
+              setMetrics(null);
+              setRenderMode(m => m === '3d' ? '2d' : '3d');
+            }}
             className={`flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg border cursor-pointer ${
               renderMode === '2d'
                 ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
@@ -291,7 +283,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setQuality((q) => (q === 'high' ? 'mobile' : 'high'))}
-            className="hidden sm:inline-flex px-2 py-1 text-xs rounded-lg border border-white/10 bg-slate-900 text-slate-300 cursor-pointer"
+            className="inline-flex px-2 py-1 text-xs rounded-lg border border-white/10 bg-slate-900 text-slate-300 cursor-pointer"
           >
             GPU: {quality === 'high' ? 'High' : 'Mobile'}
           </button>
@@ -316,7 +308,7 @@ export default function App() {
             reducedMotion={reducedMotion}
             onSelectCoord={handleSelectCoord}
             onHoverCoord={setHoverCoord}
-            onFps={setFps}
+            onFps={setMetrics}
             onWebglError={() => {
               setWebglLost(true);
               setRenderMode('2d');
@@ -508,19 +500,19 @@ export default function App() {
         </div>
 
         {/* Fine Nudge Controls + Message Input + Confirm */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {ghostCoord && (
-            <div className="flex items-center gap-0.5 rounded-lg bg-slate-900 border border-white/10 p-0.5 shrink-0">
-              <button type="button" onClick={() => nudgeGhost(-1, 0)} aria-label="Nudge left" className="p-1.5 text-slate-300 hover:text-white cursor-pointer">
+            <div className="max-sm:basis-full flex items-center gap-0.5 rounded-lg bg-slate-900 border border-white/10 p-0.5 shrink-0">
+              <button type="button" onClick={() => nudgeGhost(-1, 0)} aria-label="Nudge left" className="grid place-items-center min-h-11 min-w-11 text-slate-300 hover:text-white cursor-pointer">
                 <ArrowLeft className="w-3.5 h-3.5" />
               </button>
-              <button type="button" onClick={() => nudgeGhost(0, -1)} aria-label="Nudge up" className="p-1.5 text-slate-300 hover:text-white cursor-pointer">
+              <button type="button" onClick={() => nudgeGhost(0, -1)} aria-label="Nudge up" className="grid place-items-center min-h-11 min-w-11 text-slate-300 hover:text-white cursor-pointer">
                 <ArrowUp className="w-3.5 h-3.5" />
               </button>
-              <button type="button" onClick={() => nudgeGhost(0, 1)} aria-label="Nudge down" className="p-1.5 text-slate-300 hover:text-white cursor-pointer">
+              <button type="button" onClick={() => nudgeGhost(0, 1)} aria-label="Nudge down" className="grid place-items-center min-h-11 min-w-11 text-slate-300 hover:text-white cursor-pointer">
                 <ArrowDown className="w-3.5 h-3.5" />
               </button>
-              <button type="button" onClick={() => nudgeGhost(1, 0)} aria-label="Nudge right" className="p-1.5 text-slate-300 hover:text-white cursor-pointer">
+              <button type="button" onClick={() => nudgeGhost(1, 0)} aria-label="Nudge right" className="grid place-items-center min-h-11 min-w-11 text-slate-300 hover:text-white cursor-pointer">
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -531,20 +523,22 @@ export default function App() {
             value={messageInput}
             onChange={(e) => setMessageInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && ghostCoord) confirmMove();
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) askOpponent();
             }}
-            placeholder={xianxiaTheme ? 'Attach a thought, question, or joke to your move...' : 'Attach a question or note to your move...'}
+            aria-label="Question for opponent" placeholder="Ask your opponent…"
             className="flex-1 min-w-0 rounded-xl border border-white/15 bg-slate-900/90 px-3 py-2 text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
           />
 
+          <button type="button" onClick={askOpponent} disabled={!messageInput.trim()}
+            className="min-h-11 min-w-11 rounded-xl bg-slate-800 px-3 text-sm disabled:opacity-35">Ask</button>
           <button
             type="button"
             disabled={!ghostCoord}
             onClick={confirmMove}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-400 text-slate-950 font-semibold text-xs sm:text-sm disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0"
+            className="flex items-center min-h-11 gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-400 text-slate-950 font-semibold text-xs sm:text-sm disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0"
           >
             <Send className="w-3.5 h-3.5" />
-            <span>Place</span>
+            <span>{ghostCoord ? `Place ${coordToGtp(ghostCoord, size)}` : 'Place'}</span>
           </button>
         </div>
       </footer>

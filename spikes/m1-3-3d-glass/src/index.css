@@ -20,3 +20,10 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+@media (max-width: 767px) {
+  button, select {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
