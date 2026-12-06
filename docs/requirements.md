@@ -29,7 +29,7 @@
   - **`19×19`** — Full classical Go board for authentic long-form duels and endgame depth.
 - All three board sizes MUST be selectable across **Flow 1**, **Flow 2**, and **Flow 3** (Flow 1 lessons may additionally render compact illustrative sub-diagrams where helpful for teaching an isolated shape).
 
-### FR-2: Three Learning & Play Flows
+### FR-2: Three Learning & Play Flows & Beginner Ergonomics
 1. **Flow 1 — Interactive Codex (Rules, Strategies & Advanced Concepts):**
    - Optional reference and interactive curriculum for absolute beginners through intermediate concepts.
    - Visual, tap-to-explore lessons covering core rules (liberties, capture, atari, suicide/ko, scoring), foundational tactics & shapes (ladders, nets, snapbacks, two eyes, cutting/connecting, bamboo joints), and higher-level strategic concepts (corners-sides-center, joseki principles, influence vs. territory, endgame/yose).
@@ -37,8 +37,9 @@
 2. **Flow 2 — Guided Cultivation (Interactive AI Tutor):**
    - Play a real, turn-by-turn game against an AI mentor who actively teaches while playing.
    - **Default Mentor:** *Sect Master / Elder* persona (dry, understated, *Master Seventh*-style wisdom without spoilers); selectable alternative mentor roles (plus Classic Go Coach in Generic mode).
-   - **Active Guidance & Mistake Coaching:**
+   - **Active Guidance, Mistake Coaching & Takebacks:**
      - Explains *why* a move works or fails, highlights tactical errors and missed opportunities directly on the 3D glass board (visual highlights, threat indicators, alternative coordinates), and explains how to avoid repeating the mistake.
+     - Supports **Flow 2 Takebacks / Undo** (cleanly recomputing superko history and assessment) plus **beginner handicap stones / reverse komi** so absolute newcomers stay engaged rather than getting crushed 0–80.
      - Supports player prompts/questions attached directly to a move (e.g., asking why a cut works, questioning a shape, or joking mid-lesson).
 3. **Flow 3 — Daoist Duel (Free Play & Turn-Aware Banter):**
    - Play full games against colorful AI opponents where **every turn is framed by dialogue**:
@@ -54,43 +55,45 @@
   - By default (**OFF**), every persona, prompt, and UI string stays **100% spoiler-free** for *Beyond the Timescape* and all other cultivation novels.
   - An explicit Settings option lets the player turn **Spoiler / Reminiscence Mode ON** (globally or per completed book/series) once they finish reading, unlocking nostalgic lore callbacks, late-series banter, and reminiscent humor without endangering unspoiled defaults.
 
-### FR-4: Glossy 3D Glass Visuals, Backdrops & Precision Camera Controls
+### FR-4: Glossy 3D Glass Visuals, Backdrops & Precision Mobile Controls
 - **3D Glass Board & Stones:** Glossy black and white glass board slab with recessed glowing grid lines and star points (hoshi), paired with glossy black and white biconvex glass stones rendered in 3D perspective.
 - **Opponent Presence:** Stylistic visual presence of the opponent seated/positioned on the far side of the board that reflects active persona and mood.
 - **Selectable Backdrops:** Dark Void, Starry Sky, Nine Serenities Abyss, Moonlit Jade Pavilion, and Classic Obsidian Zen.
 - **Integrated Turn Chat & Message Bubble:** Clean chat stream paired with an unobtrusive message input bubble where the player writes thoughts/questions/jokes as they finish and confirm their turn.
-- **Camera Presets & 1-Tap Top-Down Surface Flip:**
+- **Camera Presets, 1-Tap Top-Down Flip & Phone `19×19` Precision:**
   - Multiple selectable 3D camera presets (e.g., *Duel Perspective*, *Close Tactical Angle*, *Low Dramatic*, *Free Orbit*).
-  - Dedicated **Flip to Top-Down Surface** button that smoothly rotates/moves the camera directly overhead for crisp, parallax-free move placement on touchscreens (`iPhone Max`, `iPad`) and dense `19×19` grids.
-  - **Smart Return:** Automatically flips back to the chosen 3D Duel perspective upon turn confirmation (configurable toggle) or via pressing the same button again.
-  - **Touch-Safe Placement:** Ghost-stone preview and explicit confirm step on touch devices so accidental taps never drop a permanent stone.
+  - Dedicated **Flip to Top-Down Surface** button for crisp, parallax-free move placement on touchscreens (`iPhone Max`, `iPad`) and dense `19×19` grids, with optional Auto-Flip-Back after confirming a turn.
+  - **Touch-Safe `19×19` Placement:** Ghost-stone preview + explicit confirm step, **zoom / offset-drag loupe / directional nudge controls** for `~21px` `19×19` touch cells on `iPhone Max`, plus an optional **2D Clarity Board** mode for battery/accessibility.
 
-### FR-5: Deterministic Go Rules & Position Assessor (Day 1)
+### FR-5: Deterministic Go Rules & Pre-Game Selectable Engine (`KataGo + Human-SL` First-Class)
 - Do **NOT** build a custom Go AI engine from scratch.
-- Do **NOT** rely on LLMs alone to enforce Go rules or judge board quality.
-- Integrate battle-tested open-source dependencies from Day 1 for:
-  1. **Deterministic Go Rules Engine:** Legal move generation, captures, ko/superko, suicide prevention, liberty counts, atari detection, dead-stone/territory scoring, and `.sgf` representation.
-  2. **Deterministic Go Position Assessor:** Objective move quality delta, winrate/score estimate, top candidate moves, and critical tactical threats—used both to ground Flow 2 coaching and to drive Flow 3 turn-aware opponent banter.
+- Do **NOT** rely on LLMs to enforce Go rules, invent coordinates unchecked, or judge turn quality.
+- Integrate `@sabaki/go-board` + `@sabaki/sgf` (`packages/go-core`) with **Chinese area scoring** for v0 (with 1-tap dead-stone confirmation and "play it out" dispute fallback; Japanese territory scoring deferred past v0).
+- Provide a **Pre-Game Engine & Challenge Selector** behind a generic `GoEngineAdapter` interface that preserves KataGo's **full native telemetry** without lowest-common-denominator truncation:
+  1. **`KataGo + Human-SL` (Default Primary):** Dual-model KataGo providing rank-calibrated human-like opponent moves (`20k` → `9d`), `humanPolicy` plausibility, `winrate`, `scoreLead`, top-K candidate PVs, and `ownership` territory maps.
+  2. **`KataGo Standard`:** Full-strength or candidate-shortlisted sparring & objective evaluation (`-cuda` on GPU or `-eigenavx2` CPU preset).
+  3. **`Offline / Rules-Only Demo`:** Zero-binary deterministic heuristic play so any fresh clone runs immediately.
 
-### FR-6: Pluggable AI Layer (CLI-First + Zero-Key Accessibility)
+### FR-6: Pluggable AI Layer (CLI-First + Max-Context-First)
 - Support swapping AI **Provider**, **Model**, and **Thinking / Reasoning Level** (per game and mid-game where supported).
-- **Target Local CLI Harnesses First:** Wrap locally authenticated CLI harnesses starting with **`claude`**, **`codex`**, **`agy`**, **`kimi` CLI**, and optionally **`pi`**, designed behind an extensible open-harness adapter interface so users can add other CLI harnesses cleanly without pasting raw API keys.
-- **Open-Source Accessibility:** Also support zero-key local open-weights models (e.g., `Ollama`), optional BYOK HTTP APIs (Gemini, OpenAI, Anthropic, Moonshot/Kimi, OpenRouter), and a built-in **Demo / Offline Evaluator Mode** so anyone cloning the repo can test the UI and Go flows immediately without credentials.
-- **Session vs. Full Context Strategy:** Explicitly benchmark and settle during `M1-2 (CLI harnesses & context strategy)` whether CLI adapters run via **Stateless Canonical Replay** (sending canonical board + assessor state + sliding message history each turn) or **Stateful Native CLI Sessions**, ensuring full move, message, and assessor continuity even when switching models mid-game.
+- **Target Local CLI Harnesses First:** Wrap locally authenticated CLI harnesses starting with **`claude`**, **`codex`**, **`agy`**, **`kimi` CLI**, and optionally **`pi`**, designed behind an extensible open-harness adapter interface so users avoid pasting raw API keys.
+- **Open-Source Accessibility:** Also support zero-key local open-weights models (e.g., `Ollama`), optional BYOK HTTP APIs (Gemini, OpenAI, Anthropic, Moonshot/Kimi, OpenRouter), and a built-in **Offline Demo Mode**.
+- **Max-Context-First Enrichment:** Prioritize rich conversational memory over premature token thrift (~1 game/day play pace). Feed **full verbatim turn-by-turn banter history**, **full ordered engine turn annotations** (`TurnAssessment` + game arc), and **current labeled board + recent grid transitions** so the AI can recall specific jokes, themes, and blunders from dozens of turns earlier.
+- **Session vs. Replay Verification (`M1-2 (CLI harnesses & context strategy)`):** Benchmark **Stateless Canonical Replay** (universal baseline supporting mid-game model switches) vs. optional **Native Stateful CLI Sessions**.
 
 ### FR-7: Game, Move & Message Persistence
-- Record every played game locally: board size, flow, opponent persona, theme/spoiler settings, model/provider choices, ordered moves/passes, timestamps, assessor snapshots, player messages, and AI responses.
-- **Storage Progression:** Start with clean local JSON files under `.gitignore`d `data/games/` behind a repository interface designed for an effortless later migration to local SQLite (plus standard `.sgf` export).
+- Record every played game locally: board size, flow, engine mode & rank, rules config, opponent persona, theme/spoiler settings, model/provider choices, ordered moves/passes, timestamps, compact engine annotations (`TurnAssessment`), player messages, and AI responses.
+- **Storage Progression:** Start with clean atomic local JSON files under `.gitignore`d `data/games/` (on WSL `ext4`) behind a repository interface designed for effortless migration to SQLite (`better-sqlite3`) later, plus `.sgf` export.
 - **Strict Public-Repo Hygiene:** Personal game logs and databases MUST never be committed or pushed to GitHub.
 
 ---
 
 ## 4. Non-Functional Requirements
 
-- **Responsiveness & Performance:** Smooth rendering and legible controls across Desktop (`>=1280px`), iPad (`768px–1024px`), and iPhone Max (`~430px` portrait/landscape), with adaptive 3D quality tiers so mobile Safari stays responsive and cool.
+- **Responsiveness & Performance:** Smooth rendering (`InstancedMesh` opaque clearcoat stones, baked environment lighting, single shared canvas/SVG for Flow 1 mini-boards) across Desktop (`>=1280px`), iPad (`768px–1024px`), and iPhone Max (`~430px`).
+- **CLI Sandboxing & Tailscale Security:** Never feed untrusted player chat into an agentic CLI with shell/file tools or repo `cwd` access; spawn all CLI harnesses in an empty `/tmp` `cwd` with tools, MCPs, and repo settings disabled, bind local server safely / verify Tailscale identity, and make turns resumable across Safari backgrounding.
 - **Spoiler-Free Guarantee & Opt-In Safety:** Zero spoilers for *Beyond the Timescape* or any other cultivation novels in default flows, prompts, character presets, and docs; opt-in spoiler reminiscence stays strictly gated behind Settings.
-- **Reliability of AI Turns:** Structured output validation + deterministic legality check with automatic retry/fallback so an LLM never leaves the board in an illegal state.
-- **Documentation & Governance Currency:** Keep `docs/` specifications and `trackers/` (`status.md`, `tasks.md`, `prompt.md`) cleanly separated and continuously updated, and enforce the Task & Decision ID Disclosure Rule per [AGENTS.md](../AGENTS.md).
+- **Latest Versions & Governance Currency:** Target latest stable toolchains (`Node.js v26.13.1+` + latest TypeScript/React/Three.js), keep `docs/` and `trackers/` cleanly separated, commit often, and follow the Task & Decision ID Disclosure Rule in [AGENTS.md](../AGENTS.md).
 
 ---
 
@@ -100,4 +103,6 @@ To keep delivery focused and avoid premature complexity, v0 explicitly excludes:
 - Personal user accounts, authentication profiles, or cloud multi-user sync.
 - Real-time human-vs-human online matchmaking.
 - Training or authoring a custom Go neural network or Monte Carlo engine from scratch.
+- Full Japanese territory scoring (deferred past v0; Chinese area scoring is locked for v0).
+- Production GNU Go runtime integration (superseded by `KataGo + Human-SL` + `Offline Demo`).
 - Native iOS/Android App Store packaging (responsive web + Tailscale HTTPS covers iPhone Max and iPad cleanly).

@@ -22,7 +22,7 @@ Every flow in **Dao of Go** supports all three official board sizes from Day 1:
 An optional, always-accessible visual reference and playground for learning Go without reading dry walls of text:
 - **Interactive Micro-Lessons:** Tap directly on glowing glass mini-boards and full `9×9` / `13×13` / `19×19` boards to test moves and see immediate visual consequences.
 - **Curriculum Tiers:**
-  - *Foundation Scrolls (Rules):* Alternating turns, intersections (not squares), liberties, capture, atari, forbidden suicide, ko rule, pass & territory counting.
+  - *Foundation Scrolls (Rules):* Alternating turns, intersections (not squares), liberties, capture, atari, forbidden suicide, ko rule, pass & Chinese area scoring.
   - *Sect Basics (Tactics & Shape):* Two eyes (life & death), false eyes, ladders, nets (geta), snapbacks, cutting vs. connecting, tiger's mouth, bamboo joint, empty triangle (and why elders groan at it).
   - *Elder Mysteries (Strategy):* Corners → sides → center priority, base & eye space, sente vs. gote (initiative), thick vs. thin shape, influence vs. territory, basic invasion/reduction thinking.
 - **Atmosphere Adaptation:** Written with wry cultivation analogies in Xianxia mode (*"A group without two eyes is merely a wandering rogue cultivator waiting for a tribulation"*), or crisp Go terminology in Classic mode.
@@ -30,11 +30,11 @@ An optional, always-accessible visual reference and playground for learning Go w
 ### Flow 2 — Guided Cultivation *(Interactive AI Tutor)*
 Live practice matches where your AI opponent is simultaneously your sparring partner and active coach:
 - **Interactive Teaching Loop:**
-  - Plays cleanly at an approachable pace across `9×9`, `13×13`, or `19×19`.
-  - Evaluates each player move using the deterministic Go rules & position assessor.
+  - Plays cleanly at your chosen challenge rank (`20k` beginner up to `9d` via **`KataGo + Human-SL`**) across `9×9`, `13×13`, or `19×19`, with optional **handicap stones / reverse komi** and **Flow 2 takebacks**.
+  - Evaluates each player move using deterministic Go rules + KataGo position telemetry.
   - **Visual Board Coaching:** Highlights threats (glowing atari rings), weak shapes, missed captures, or up to 2–3 recommended alternative intersections directly on the glass surface, paired with plain-English explanation of *why* and *how to avoid the error next time*.
   - **Pre-Move Hint / "Consult Elder":** Ask for a nudge before committing a stone without spoiling the whole move immediately.
-  - **Conversational Q&A:** Attach any question in the turn message bubble (*"Why couldn't I cut at D5?"*, *"Is this group alive?"*) and receive an answer grounded in the exact board state.
+  - **Conversational Q&A:** Attach any question in the turn message bubble (*"Why couldn't I cut at D5?"*, *"Is this group alive?"*, or *"What did I miss 10 moves ago?"*) and receive an answer grounded in full match history and engine annotations.
 - **Mentor Roles (Selectable, Default = Sect Master):**
   - *Default — Dry Sect Master:* Deadpan, understated, surprisingly patient beneath gruff sarcasm (channeled in the dry, grounded spirit of a weary seventh-peak master—**100% spoiler-free** unless you explicitly enable Spoiler Mode after finishing the novel).
   - *Gentle Academy Elder:* Encouraging, step-by-step explanations ideal for first-day beginners.
@@ -43,12 +43,13 @@ Live practice matches where your AI opponent is simultaneously your sparring par
 
 ### Flow 3 — Daoist Duel *(Free Play & Turn-Aware Banter)*
 Unscripted games where strategy, humor, storytelling, and personality collide on every single turn:
-- **Every Turn Tells a Story:** Your stone and your message go together; the opponent replies with their stone, mood shift, and dialogue.
+- **Every Turn Tells a Story:** Your stone and your message go together; the opponent replies with their stone, mood shift, and dialogue—with full memory of every earlier joke, remark, and engine-annotated turning point in the game.
 - **Player Message Bubble:** Before confirming your stone, you can optionally (or playfully!) include:
   - thoughts on your move (*"I definitely meant to build influence here and didn't misclick."*),
   - a question about Go or philosophy (*"Senior, is greed in the corner a sign of weak Dao heart?"*),
+  - callbacks to earlier turns (*"You laughed 12 moves ago—look at that group now!"*),
   - or an attempt to crack a joke / bluff the opponent.
-- **Turn-Quality-Aware Opponent Reactions:** Backed by the deterministic Go position assessor, the opponent actually *knows* what just happened on the board:
+- **Turn-Quality-Aware Opponent Reactions:** Backed by full `KataGo + Human-SL` telemetry, the opponent knows both objectively how strong the move was (`scoreLoss`, best alternatives) and how human/surprising it looked (`humanPolicy`):
   - **Brilliant / Sharp Move:** Raised eyebrow, reluctant respect, dropping an anecdote about an ancient match.
   - **Solid / Calm Move:** Philosophical commentary, quiet tea-sipping banter, story continuation.
   - **Inaccuracy / Greed:** Amused teasing, warning proverb, probing follow-up move.
@@ -59,18 +60,18 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
 
 ## 3. Turn-by-Turn Gameplay Loop
 
-1. **Setup / Resume:** Choose Flow (`Codex` / `Guided Cultivation` / `Daoist Duel`), Board Size (`9×9` / `13×13` / `19×19`), Theme (`Xianxia` or `Classic`), Backdrop, Persona, Settings (**Spoiler Mode OFF by default**), and AI (`Provider`, `Model`, `Thinking Level`).
-2. **3D Duel View:** Observe the glossy black & white glass board angled across a starry void or pavilion, with the opponent's presence seated across from you and the dialogue scroll beside/below.
-3. **Optional Top-Down Flip for Placement:** Tap the **Top-Down Surface** button (especially helpful on iPhone Max, iPad, or `19×19` boards). The camera smoothly glides directly overhead into a crisp top-down view.
+1. **Pre-Game Setup / Resume:** Choose Flow (`Codex` / `Guided Cultivation` / `Daoist Duel`), Board Size (`9×9` / `13×13` / `19×19`), **Engine & Challenge Mode** (`KataGo + Human-SL` rank `20k`→`9d`, `KataGo Standard`, or `Offline Demo`), optional **Handicap / Reverse Komi**, Theme (`Xianxia` or `Classic`), Backdrop, Persona, Settings (**Spoiler Mode OFF by default**), and AI (`Provider`, `Model`, `Thinking Level`).
+2. **3D Duel View (or Optional 2D Clarity Mode):** Observe the glossy black & white glass board angled across a starry void or pavilion, with the opponent's presence seated across from you and the dialogue scroll beside/below. (In the background, KataGo speculatively evaluates the current position while you think.)
+3. **Optional Top-Down Flip for Placement:** Tap the **Top-Down Surface** button (especially helpful on iPhone Max, iPad, or `19×19` boards). The camera smoothly glides directly overhead into a crisp top-down view (with pinch-zoom, drag-loupe, and arrow nudge on phones).
 4. **Aim & Preview:** Tap or hover an intersection to preview a translucent **ghost glass stone** with coordinate readout (`D4`, `Q16`). Adjust freely before confirming.
-5. **Attach Your Message:** Type a thought, question, joke, or bluff into the compact turn message bubble (or leave blank for a silent stone).
+5. **Attach Your Message:** Type a thought, question, callback, or joke into the compact turn message bubble (or leave blank for a silent stone).
 6. **Confirm Turn:** Tap **Place Stone & Send** (or **Pass**).
-   - If **Auto-Flip-Back** is enabled, the camera smoothly glides back to the 3D Duel perspective (you can also toggle manually anytime with the same flip button).
-7. **Deterministic Evaluation & AI Response:**
-   - The deterministic rules engine validates legality, resolves captures/ko, and computes tactical facts.
-   - The open-source position assessor scores move quality and candidate variations.
-   - The selected AI model receives the authoritative board + assessment + conversation history and returns a legal counter-move, mood state, and in-character message (plus visual coaching overlays in Flow 2).
-8. **Stone Drop & Reply:** The opponent's glass stone lands cleanly on the board, board highlights/mood react, and the match JSON record persists locally.
+   - If **Auto-Flip-Back** is enabled, the camera smoothly returns to `Duel 3D` (or press the same flip button anytime).
+7. **Deterministic Evaluation, Instant Counter-Move & Streaming Banter:**
+   - `packages/go-core` validates legality (returning clear teaching reasons on ko/suicide/occupied), resolves captures, and updates superko history.
+   - `KataGo + Human-SL` scores the player's move (`scoreLoss`, `humanPolicy`, alternatives) and selects the opponent's calibrated move immediately so the AI's glass stone lands cleanly on the board right away.
+   - The AI model receives the **full verbatim banter history + full ordered turn annotations + current labeled board & recent transitions** and streams the opponent's mood shift, story, coaching, and reply.
+8. **End-of-Game Chinese Area Scoring:** After two consecutive passes, KataGo `ownership` pre-marks dead groups for 1-tap player confirmation (with Tromp-Taylor/area "play it out" resolution for any disputed group), and the full game persists locally to JSON.
 
 ---
 
@@ -95,7 +96,7 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
 
 ### Procedural Cultivator Generator
 Generate fresh opponents on demand by combining:
-- **Realm / Rank** (Qi Condensation Rookie → Nascent Soul Old Freak),
+- **Realm / Rank** (Qi Condensation Rookie → Nascent Soul Old Freak, mapped cleanly to `Human-SL` strength tiers!),
 - **Sect / Background** (Pill Pavilion, Sword Valley, Ghost Market, Forgotten Peak),
 - **Personality Quirk** (Overly Suspicious, Tea Snob, Compulsive Storyteller, Deadpan Minimalist),
 - **Play Tendency** (Territory Hound, Moyo Dreamer, Fight-First Brawler, Trickster).
@@ -107,7 +108,7 @@ When Xianxia mode is toggled **OFF**, personas map seamlessly to relatable Go ar
 
 ## 5. Visual Backdrops & Glass Aesthetic
 
-- **Board & Stones:** High-gloss smoked obsidian/frost glass board slab with subtly luminous etched grid lines and glowing star points (`hoshi`), topped with specular biconvex glossy black and milky-white glass stones.
+- **Board & Stones:** High-gloss smoked obsidian/frost glass board slab with subtly luminous etched grid lines and glowing star points (`hoshi`), topped with specular biconvex glossy black and milky-white glass stones (`InstancedMesh` clearcoat with crisp rim contrast against the dark void).
 - **Selectable Backdrops:**
   1. **Astral Starry Void** — Deep space darkness with slowly drifting starlight and faint cosmic nebula depth.
   2. **Dark Void Minimal** — Ultra-clean near-black void spotlighting pure glass reflections.
