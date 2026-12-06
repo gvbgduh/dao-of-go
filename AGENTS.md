@@ -6,7 +6,7 @@
 
 Build **Dao of Go** (`dao-of-go`), an open-source, visually striking 3D glass Go (Weiqi) learning and sparring platform hosted from WSL (`~/dao-of-go`) and designed to make learning Go genuinely joyful, sustainable, and hilarious for an absolute beginner across desktop, laptop, iPad, and iPhone Max.
 
-The platform runs on Node.js (`v22+`) + TypeScript and sits on top of pluggable AI models—targeting local CLI harnesses first (`claude`, `codex`, `agy`, `kimi`, and optionally `pi`, plus extensible open harnesses, local models, and APIs)—paired with deterministic open-source Go rules and position assessment from Day 1. The default atmosphere celebrates humorous Xianxia cultivation lore (with a first-class toggle to switch to a clean Classic/Minimalist Go theme).
+The platform runs on the **latest Node.js (`v26.13.1`+) + TypeScript** and latest stable dependencies, sitting on top of pluggable AI models—targeting local CLI harnesses first (`claude`, `codex`, `agy`, `kimi`, and optionally `pi`, plus extensible open harnesses, local models, and APIs)—paired with deterministic open-source Go rules and first-class **KataGo + Human-SL** position assessment & difficulty calibration from Day 1. The default atmosphere celebrates humorous Xianxia cultivation lore (with a first-class toggle to switch to a clean Classic/Minimalist Go theme).
 
 ---
 
@@ -61,6 +61,7 @@ Trackers and affected specs are a mandatory part of every deliverable—not an a
 4. Update `docs/requirements.md`, `docs/game-overview.md`, `docs/design-overview.md`, or `docs/m1-1-go-stack-analysis.md` whenever scope, flows, schemas, or architecture change.
 5. Verify `cmp -s AGENTS.md CLAUDE.md` if either governance file was touched.
 6. Verify `git status` contains zero local personal data, secrets, or logs before committing.
+7. **Commit Often:** Make small, focused, verified commits at each logical checkpoint (and push cleanly) rather than letting huge un-committed diffs accumulate.
 
 ---
 
@@ -73,7 +74,7 @@ To balance engineering craft, throughput, quota efficiency, and cross-model obje
 | **Neon** (Orchestrator & Primary Implementer) | Architecture, task decomposition, 3D glass UI/UX craft, nuanced prompt/persona design, integration, and coordination. | Default driver for orchestration and high-craft implementation. |
 | **Hydrogen** (Bulk Worker) | Scaffolding, boilerplate, deterministic Go rules/assessor plumbing, CLI adapter wiring, unit/integration tests, and tracker/docs updates. | Delegate well-scoped underlying work here to keep momentum high. |
 | **Carbon** (Selective Oracle) | High-stakes architecture validation, tricky technical trade-offs, and finalized design reviews. | Invoke selectively and sparingly; reserve for consequential decisions rather than routine edits. |
-| **Astra (Astra 6.2)** (Design & Visuals Reviewer) | Design, architecture, and visual/3D UX review. | Invoke when reasonable for aesthetic, layout, camera UX, and high-level architecture sanity checks. |
+| **Astra (Astra 6.2)** (Design & Visuals Reviewer) | Design, architecture, and visual/3D UX review. | Invoke when reasonable for aesthetic, layout, camera UX, and mid/low-level architecture checks. |
 | **Sol (Sol 6.2)** (Implementation Checker) | Verification & implementation review: code correctness, edge cases, schema integrity, Go rules/assessor rigor, and error handling. | Use as the primary checker on implemented modules, concurrency, and test coverage. |
 | **Opus 5.5** (Cross-Family Critical Reviewer) | Independent critique on **both** design/architecture AND implementation to detect Gemini-family blind spots or assumptions. | Run isolated with fresh context. **Do NOT blindly agree with Opus 5.5—evaluate every objection on technical merit, evidence, and project constraints before accepting or rejecting it.** |
 | **Fable** *(Excluded)* | **Do not use.** | Explicitly excluded from this repository's workflow. |
@@ -97,16 +98,20 @@ To balance engineering craft, throughput, quota efficiency, and cross-model obje
 - **Default (`Spoiler Mode = OFF`):** ALL repository docs, UI copy, default character bios, and default AI prompt templates MUST remain **100% spoiler-free** for *Beyond the Timescape* (including Master Seventh and any plot twists) and all other Xianxia/cultivation novels. Draw strictly on surface tone, archetypes, dry humor, and general cultivation tropes.
 - **Opt-In (`Spoiler Mode = ON` in Settings):** Once a player finishes a novel/series, they may explicitly enable **Spoiler / Reminiscence Mode** in Settings (globally or per completed work) to unlock opt-in lore callbacks and reminiscent banter in local play. Any spoiler-tagged lore pack MUST stay strictly gated behind that setting and never leak into default flows or documentation.
 
-### 3. Deterministic Go Correctness
-- Never rely on an LLM alone to track board state, captures, ko, suicide rules, liberties, or move legality.
-- Always pair AI calls with the deterministic open-source Go rules layer and position assessor, and validate/retry illegal AI coordinates before committing a move.
+### 3. Deterministic Go Correctness & Engine-Driven Play
+- Never rely on an LLM alone to track board state, captures, ko, suicide rules, liberties, or judge turn quality.
+- Always decouple **move selection & assessment** (deterministic `packages/go-core` + first-class **KataGo + Human-SL** / `KataGo Standard` / `Offline Demo` adapter) from **LLM narration & coaching**.
 
 ### 4. Device, Responsiveness & 3D Ergonomics
 - Every UI and 3D board milestone MUST be verified across **Desktop**, **iPad**, and **iPhone Max** viewports (touch and pointer).
-- Maintain touch-safe stone placement (1-tap top-down camera flip + ghost stone preview/confirm) so 3D perspective never degrades playability on phones.
+- Maintain touch-safe stone placement (1-tap top-down camera flip + zoom/loupe/nudge + ghost stone preview/confirm, plus optional 2D Clarity mode) so 3D perspective never degrades playability on phones.
 - Support all three official board sizes (`9×9`, `13×13`, `19×19`) across all three learning/play flows.
 
 ### 5. Local Infrastructure & Tailscale Safety
 - Canonical checkout lives in WSL at `/home/gvbgduh/dao-of-go`.
 - Existing host Tailscale Serve mappings (`:8443`, `:8444`, `:8787`, `:9119`) belong to sibling projects and the agent runtime—**never modify or disrupt them**.
 - Reserve Tailscale Serve port `:8445` for `dao-of-go` when deployment is configured in `M6 (Tailscale & OSS launch)`.
+
+### 6. Latest Versions, Due Diligence & Max-Context-First Enrichment
+- **Latest Stable Versions:** Target latest stable toolchains and dependencies across the stack (Node.js `v26.13.1`+, latest React, Vite, Three.js, TypeScript, and `@sabaki/*`) and keep local WSL runtimes updated rather than anchoring to aging baselines.
+- **Max-Context-First:** Prioritize rich conversational and instructional continuity over premature token thrift (~1 game/day personal play profile). Feed full verbatim banter history, turn-by-turn engine annotations, and board transitions to AI models unless approaching hard model context limits.
