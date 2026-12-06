@@ -90,7 +90,7 @@
 ## 4. Pluggable AI Orchestrator (CLI-First + Max-Context-First)
 
 ### Uniform `AiProvider` & Max-Context-First Enrichment
-- **Prompt Packet (`Max-Context-First`):** Static persona, Flow rules & `spoilerSettings` (`{ spoilersEnabled: false, spoilerAllowlist: [] }`) placed first; followed by **full verbatim banter history**, **full ordered per-turn `TurnAssessment` summaries**, and **current labeled ASCII grid + recent grid transitions** (zero raw SGF noise). Budget the fully rendered prompt against the chosen model's context window (reserving output + harness overhead); only compact oldest turns deterministically (keeping source turn IDs, current board, latest turns, and instruction boundaries) if a marathon `19×19` match approaches the window ceiling.
+- **Prompt Packet (`Max-Context-First`):** Static persona, Flow rules & `spoilerSettings` (`{ spoilersEnabled: false }`) placed first; followed by **full verbatim banter history**, **full ordered per-turn `TurnAssessment` summaries**, and **current labeled ASCII grid + recent grid transitions** (zero raw SGF noise). Budget the fully rendered prompt against the chosen model's context window (reserving output + harness overhead); only compact oldest turns deterministically (keeping source turn IDs, current board, latest turns, and instruction boundaries) if a marathon `19×19` match approaches the window ceiling.
 - **Strict Output Contract:** Return `{ selectedCandidateId?, mood, message, coaching? }` (with optional `candidateId` validated strictly against the turn's immutable shortlist—never a raw coordinate fallback into an engine turn!).
 
 ### CLI Sandbox & Isolation Probe (`M1-2 (CLI harnesses & context strategy)`)

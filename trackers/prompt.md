@@ -18,7 +18,7 @@
    - All `Sol 6.2` engineering hardenings (`gameRevision` CAS, `includePolicy: true` sampling, CLI isolation probe, `selectedCandidateId`-only contract, pointer-capture fixes) and `Astra 6.2` visual/UX fixes (`Ask` vs `Place`, Flow 1 `9×9` capture opener, chamfered crystal bezel blueprint) are integrated into [docs/design-overview.md](../docs/design-overview.md), [trackers/status.md](./status.md), and [trackers/tasks.md](./tasks.md).
 
 ### Active Parallel Work
-- **`M1-4 (Curated Xianxia roster)` — In Progress:** `fellow-daoists/drafts/neon/` is staged in the repo; parallel character research (`fellow-daoists/drafts/astra/`) is underway before converging into `fellow-daoists/` and `docs/`.
+- **`M1-4 (Curated Xianxia roster)` — In Progress:** Both `fellow-daoists/drafts/neon/` and `fellow-daoists/drafts/astra/` are staged and validated (`scripts/verify-astra-roster.cjs`); see [roster reconciliation](./roster-reconciliation.md) for convergence & immortal-ensemble review before factoring final docs into `docs/`.
 
 ---
 
@@ -50,3 +50,11 @@ Open your next session with `/home/gvbgduh/dao-of-go` set as the active workspac
 - **Spoiler Mode OFF by Default (`D8 (Spoiler Mode toggle)`):** Keep default docs, bios, and prompts 100% spoiler-free; gate reminiscence lore strictly behind Settings.
 - **Docs vs. Trackers & Sync:** Durable specs in `docs/`, living trackers in `trackers/`, `AGENTS.md === CLAUDE.md` (`cmp -s`), `.gitignore`d `data/` on WSL `ext4`.
 - **Tailscale Safety:** Never touch `:8443`, `:8444`, `:8787`, or `:9119`; reserve `:8445` for `dao-of-go` in `M6 (Tailscale & OSS launch)`.
+
+## Latest roster handoff (`M1-4 (Curated Xianxia roster)`)
+
+Both parallel roster drafts are staged. Read [the reconciliation log](./roster-reconciliation.md), compare `fellow-daoists/drafts/neon/` with `fellow-daoists/drafts/astra/`, resolve core/reserve and schema choices, and source-review the requested immortal ensemble. User confirmed Big Senior Sister Yun Zhi. Do not implement canned speech: examples are non-binding guidance for generated dialogue. Keep explicit rank overrides independent of role choice.
+
+## Spoiler policy correction — single default-off toggle (`D8 (Spoiler Mode toggle)`)
+
+`spoilersEnabled` is the single player permission in Settings (**OFF by default**, **ON directly enables reminiscence guidance**—no reading logs, completion records, or per-series allowlists). Both parallel drafts, shared docs, and gating checks reflect this.
