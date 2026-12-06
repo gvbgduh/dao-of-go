@@ -1,7 +1,7 @@
-import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Environment, Lightformer, OrbitControls, Stars } from '@react-three/drei';
+import { Environment, Lightformer, OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import {
   isBoardCoord,
@@ -16,7 +16,7 @@ import {
   type StoneColor,
 } from '../goPreview.ts';
 
-import { crystalFrame, fieldTexture, tableGrain, contactShadow, reflection,
+import { crystalFrame, fieldTexture, tableGrain, plinthMask, contactShadow, reflection, skyTexture, type Surroundings,
   FIELD as BOARD_INNER, SPAN as BOARD_SPAN, TOP } from './crystalSurfaces.ts';
 
 interface GlassGobanSceneProps {
@@ -28,6 +28,8 @@ interface GlassGobanSceneProps {
   ghostCoord: Coord | null;
   playerTurnColor: StoneColor;
   cameraPreset: CameraPreset;
+  cameraRevision: number;
+  onTopdownZoomFree: () => void;
   topdownZoom: number;
   backdrop: BackdropId;
   mood: MoodId;
@@ -42,41 +44,68 @@ interface GlassGobanSceneProps {
 
 const BOARD_TOP_Y = TOP - .035;
 
-const BACKDROP_CONFIG: Record<
-  BackdropId,
-  { bg: string; fog: string; starFactor: number; accent: string }
-> = {
+const BACKDROP_CONFIG: Record<BackdropId, Surroundings> = {
   'starry-void': {
-    bg: '#02050d',
-    fog: '#02050d',
-    starFactor: 4.2,
-    accent: '#22d3ee',
+    bg: '#020716', aura: '#203f67', accent: '#8adfff',
+    tableTint: '#132132', starTint: '#c9eaff', starCount: 3200,
   },
   'dark-void': {
-    bg: '#020307',
-    fog: '#020307',
-    starFactor: 0,
-    accent: '#38bdf8',
+    bg: '#020306', aura: '#101721', accent: '#7e94ad',
+    tableTint: '#0e1218', starTint: '#b8c9d5', starCount: 0,
   },
   'nine-serenities': {
-    bg: '#021012',
-    fog: '#021012',
-    starFactor: 2.5,
-    accent: '#10b981',
+    bg: '#100923', aura: '#59356b', accent: '#cf9aff',
+    tableTint: '#261a2e', starTint: '#f3c9ff', starCount: 1200,
   },
   'jade-pavilion': {
-    bg: '#060812',
-    fog: '#060812',
-    starFactor: 2.8,
-    accent: '#f59e0b',
+    bg: '#03201c', aura: '#27634e', accent: '#ffd09a',
+    tableTint: '#132e25', starTint: '#ffe1a5', starCount: 290,
   },
   'obsidian-zen': {
-    bg: '#0a0e16',
-    fog: '#0a0e16',
-    starFactor: 0,
-    accent: '#94a3b8',
+    bg: '#121519', aura: '#454b54', accent: '#c3cad2',
+    tableTint: '#26282b', starTint: '#ecdbc5', starCount: 30,
   },
 };
+
+function Atmosphere({ theme, drift }: { theme: Surroundings; drift: boolean }) {
+  const scene = useThree(state => state.scene);
+  useLayoutEffect(() => {
+    scene.backgroundRotation.y = 0;
+  }, [scene, theme]);
+  useFrame((_, delta) => {
+    if (drift) scene.backgroundRotation.y += Math.min(delta, .1) * .008;
+  });
+  const sky = useMemo(() => skyTexture(theme), [theme]);
+  useEffect(() => () => sky.dispose(), [sky]);
+  return <primitive attach="background" object={sky} />;
+}
+
+// Keep the cube capture stable while frame metrics and game state update.
+const StudioEnvironment = memo(function StudioEnvironment({ accent }: { accent: string }) {
+  return (
+    <Environment resolution={256}>
+      <color attach="background" args={['#536878']} />
+      <Lightformer form="circle" position={[3, 8, -6]} rotation={[Math.PI / 2, 0, -.58]} scale={[6, 2, 1]}>
+        <shaderMaterial
+          side={THREE.DoubleSide}
+          vertexShader={`varying vec2 panelUv;
+            void main() {
+              panelUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }`}
+          fragmentShader={`varying vec2 panelUv;
+            void main() {
+              float glow = 1.0 - smoothstep(0.0, 0.5, distance(panelUv, vec2(0.5)));
+              gl_FragColor = vec4(mix(vec3(.086,.138,.188), vec3(1.4,1.6,1.8), glow), 1.0);
+            }`}
+        />
+      </Lightformer>
+      <Lightformer position={[-7, 4, 2]} scale={[7, 2, 1]} intensity={3.5} color="#e4f8ff" />
+      <Lightformer position={[8, 1, -2]} scale={[9, .75, 1]} intensity={5} color={accent} />
+      <Lightformer position={[1, -2, 8]} scale={[10, .55, 1]} intensity={4} color="#b7f8ff" />
+    </Environment>
+  );
+});
 
 const MOOD_COLORS: Record<MoodId, string> = {
   calm: '#2dd4bf',
@@ -186,11 +215,11 @@ function BoardPointerInput({
   const get = useThree(state => state.get);
   const activePointerId = useRef<number | null>(null);
   const activePointers = useRef(new Set<number>());
-  const handlers = useRef({ size, cameraPreset, onSelectCoord, onHoverCoord });
+  const handlers = useRef({ size, onSelectCoord, onHoverCoord });
 
   useLayoutEffect(() => {
-    handlers.current = { size, cameraPreset, onSelectCoord, onHoverCoord };
-  }, [size, cameraPreset, onSelectCoord, onHoverCoord]);
+    handlers.current = { size, onSelectCoord, onHoverCoord };
+  }, [size, onSelectCoord, onHoverCoord]);
 
   useLayoutEffect(() => {
     activePointerId.current = null;
@@ -264,8 +293,7 @@ function BoardPointerInput({
 
     function movedPastThreshold(event: PointerEvent) {
       const distance = Math.hypot(event.clientX - startX, event.clientY - startY);
-      // OrbitControls rotates on any movement, even before the normal tap threshold.
-      return distance > (handlers.current.cameraPreset === 'orbit' ? 0 : 8);
+      return distance > 8;
     }
 
     function handlePointerMove(event: PointerEvent) {
@@ -332,98 +360,157 @@ const mobileCrystal: THREE.MeshStandardMaterial['onBeforeCompile'] = shader => {
       vec3 transmitted = textureCubeUV(envMap, envMapRotation * direction, .065).rgb;
       float incidence = clamp(dot(normalize(vViewPosition), normal), 0., 1.);
       float rim = pow(1.0 - incidence, 3.0);
-      outgoingLight += rim * vec3(.20,.82,.96);
-      outgoingLight += transmitted * mix(vec3(.36,.74,.78), vec3(.84,.93,.94), incidence);
+      outgoingLight += rim * vec3(.10,.46,.55);
+      outgoingLight += .65 * transmitted * mix(vec3(.36,.74,.78), vec3(.84,.93,.94), incidence);
     #endif
     #include <opaque_fragment>
   `);
 };
 
+const TOPDOWN_MOUSE = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+const ORBIT_MOUSE = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+const TOPDOWN_TOUCH = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
+const ORBIT_TOUCH = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+
 function CameraRig({
-  cameraPreset,
-  topdownZoom,
-  ghostCoord,
-  size,
-  reducedMotion,
-}: {
-  cameraPreset: CameraPreset;
-  topdownZoom: number;
-  ghostCoord: Coord | null;
-  size: BoardSize;
-  reducedMotion: boolean;
-}) {
+  cameraPreset, cameraRevision, topdownZoom, onTopdownZoomFree, ghostCoord, size, reducedMotion,
+}: Pick<GlassGobanSceneProps, 'cameraPreset' | 'cameraRevision' | 'topdownZoom' | 'onTopdownZoomFree'
+  | 'ghostCoord' | 'size' | 'reducedMotion'>) {
   const { camera, gl, size: viewport } = useThree();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
-  const desiredPos = useMemo(() => new THREE.Vector3(), []);
-  const desiredTarget = useMemo(() => new THREE.Vector3(), []);
-  const currentTarget = useMemo(() => new THREE.Vector3(0, -0.15, -0.35), []);
-  const attachControls = useCallback((controls: OrbitControlsImpl | null) => {
-    controlsRef.current = controls;
-    controls?.target.copy(currentTarget);
-  }, [currentTarget]);
+  const pose = useMemo(() => ({ position: new THREE.Vector3(), target: new THREE.Vector3() }), []);
+  const saved = useRef<typeof pose | null>(null);
+  const previous = useRef<{ preset: CameraPreset; revision: number; scale: number; height: number } | null>(null);
+  const gliding = useRef(false);
+  const customZoom = useRef(false);
+  const focus = useRef<[number, number] | null>(null);
+  const aspect = Math.max(1, viewport.width) / Math.max(1, viewport.height);
+  // At 44° FOV the near bezel corner limits height and the far-right corner limits width.
+  const portraitScale = Math.max(1.42, 1.92 / aspect);
+  const fullHeight = 14.2 * Math.max(1, 1 / aspect);
+  const topdown = cameraPreset === 'topdown';
 
-  useFrame((_, delta) => {
-    if (cameraPreset === 'orbit') {
-      if (controlsRef.current) currentTarget.copy(controlsRef.current.target);
-      return;
-    }
+  // Sample the selected intersection only when a zoom command starts.
+  useLayoutEffect(() => {
+    focus.current = ghostCoord && isBoardCoord(ghostCoord, size) ? coordToWorld(ghostCoord, size) : null;
+  }, [ghostCoord, size]);
 
-    const aspect = Math.max(1, viewport.width) / Math.max(1, viewport.height);
-    const portraitScale = aspect < 1 ? Math.min(2.4, 1.4 / aspect) : 1;
-
-    let panX = 0;
-    let panZ = 0;
-    const zoom = Number.isFinite(topdownZoom) ? THREE.MathUtils.clamp(topdownZoom, 1, 2.6) : 1;
-    if (cameraPreset === 'topdown' && zoom > 1.05 && ghostCoord && isBoardCoord(ghostCoord, size)) {
-      const [wx, wz] = coordToWorld(ghostCoord, size);
-      const maxPan = (BOARD_SPAN / 2) * (1 - 1 / zoom);
-      panX = THREE.MathUtils.clamp(wx, -maxPan, maxPan);
-      panZ = THREE.MathUtils.clamp(wz, -maxPan, maxPan);
-    }
-
-    if (cameraPreset === 'side34') {
-      desiredPos.set(-4.8 * portraitScale, 5.4 * portraitScale, 8.9 * portraitScale);
-      desiredTarget.set(0, -0.15, -0.35);
+  useLayoutEffect(() => {
+    const controls = controlsRef.current;
+    if (!controls) return;
+    const prev = previous.current;
+    previous.current = { preset: cameraPreset, revision: cameraRevision, scale: portraitScale, height: fullHeight };
+    const { position, target } = pose;
+    // Relax the constraints during travel so clipping the old pose cannot interrupt the glide.
+    controls.minDistance = 0;
+    controls.maxDistance = Infinity;
+    controls.minPolarAngle = 0;
+    controls.maxPolarAngle = Math.PI;
+    if (prev?.preset === cameraPreset && prev.revision === cameraRevision && prev.height !== fullHeight && topdown) {
+      target.copy(controls.target);
+      position.copy(camera.position).sub(target).multiplyScalar(fullHeight / prev.height).add(target);
+    } else if (prev?.preset === cameraPreset && prev.revision === cameraRevision && !topdown) {
+      target.copy(controls.target);
+      position.copy(camera.position).sub(target).multiplyScalar(portraitScale / prev.scale).add(target);
+    } else if (topdown) {
+      if (prev && prev.preset !== 'topdown') {
+        saved.current = { position: camera.position.clone(), target: controls.target.clone() };
+      }
+      target.set(0, 0, 0);
+      if (topdownZoom > 1) {
+        const [x, z] = focus.current ?? [controls.target.x, controls.target.z];
+        target.set(x, 0, z);
+      }
+      position.set(0, fullHeight / topdownZoom, 0.00001).add(target);
+    } else if (prev?.preset === 'topdown' && prev.revision === cameraRevision && saved.current) {
+      position.copy(saved.current.position);
+      target.copy(saved.current.target);
     } else if (cameraPreset === 'horizon') {
-      desiredPos.set(-6.0 * portraitScale, 3.25 * portraitScale, 9.1 * portraitScale);
-      desiredTarget.set(0, 0.05, -0.35);
+      position.set(-6, 3.25, 9.1).multiplyScalar(portraitScale);
+      target.set(0, 0.05, -0.35);
     } else if (cameraPreset === 'compare65') {
       const elevation = THREE.MathUtils.degToRad(65);
       const distance = 15.9 * THREE.MathUtils.clamp(1 / aspect, 1, 2.5);
-      desiredTarget.set(0, TOP, .36);
-      desiredPos.set(Math.sin(-.085) * Math.cos(elevation), Math.sin(elevation),
-        Math.cos(-.085) * Math.cos(elevation)).multiplyScalar(distance).add(desiredTarget);
+      target.set(0, TOP, .36);
+      position.set(Math.sin(-.085) * Math.cos(elevation), Math.sin(elevation),
+        Math.cos(-.085) * Math.cos(elevation)).multiplyScalar(distance).add(target);
     } else if (cameraPreset === 'front') {
-      desiredPos.set(0, 7.2 * portraitScale, 9.6 * portraitScale);
-      desiredTarget.set(0, -0.1, -0.5);
+      position.set(0, 7.2, 9.6).multiplyScalar(portraitScale);
+      target.set(0, -0.1, -0.5);
     } else {
-      // Keep tiny +Z offset so camera.lookAt preserves world-up (+Y) -> board stays perfectly square upright!
-      const height = (14.2 * (aspect < 1 ? Math.min(1.88, 1.05 / aspect) : 1)) / zoom;
-      desiredPos.set(panX, height, panZ + 0.06);
-      desiredTarget.set(panX, 0, panZ);
+      position.set(-4.8, 5.4, 8.9).multiplyScalar(portraitScale);
+      target.set(0, -0.15, -0.35);
     }
-
-    const dt = Number.isFinite(delta) ? THREE.MathUtils.clamp(delta, 0, .25) : 0;
-    const alpha = reducedMotion ? 1 : 1 - Math.exp(-11 * dt);
-    camera.position.lerp(desiredPos, alpha);
-    currentTarget.lerp(desiredTarget, alpha);
+    if (!prev) {
+      controls.target.copy(target);
+      camera.position.copy(position);
+      camera.lookAt(target);
+    }
     camera.up.set(0, 1, 0);
-    camera.lookAt(currentTarget);
+    gliding.current = true;
+    customZoom.current = false;
+  }, [camera, cameraPreset, cameraRevision, pose, aspect, portraitScale, fullHeight, topdown, topdownZoom]);
+
+  function releaseCamera(interrupted = false) {
+    const controls = controlsRef.current;
+    if (!controls || !gliding.current) return;
+    gliding.current = false;
+    controls.minDistance = topdown ? fullHeight / 2.6 : 5;
+    controls.maxDistance = topdown ? fullHeight : Math.max(24, 24 * portraitScale);
+    controls.minPolarAngle = topdown ? 0 : 0.000001;
+    controls.maxPolarAngle = topdown ? 0 : Math.PI / 2.08;
+    if (topdown) {
+      const distance = THREE.MathUtils.clamp(camera.position.distanceTo(controls.target),
+        controls.minDistance, controls.maxDistance);
+      camera.position.copy(controls.target);
+      camera.position.y += distance;
+      camera.position.z += 0.00001;
+      controls.update();
+      if (interrupted && Math.abs(distance - fullHeight / topdownZoom) > 0.0001) {
+        customZoom.current = true;
+        onTopdownZoomFree();
+      }
+    }
+  }
+
+  useFrame((_, delta) => {
+    const controls = controlsRef.current;
+    if (!controls) return;
+    if (gliding.current) {
+      const alpha = reducedMotion ? 1 : 1 - Math.exp(-11 * Math.min(delta, .25));
+      camera.position.lerp(pose.position, alpha);
+      controls.target.lerp(pose.target, alpha);
+      if (camera.position.distanceToSquared(pose.position) + controls.target.distanceToSquared(pose.target) < 1e-6) {
+        camera.position.copy(pose.position);
+        controls.target.copy(pose.target);
+        releaseCamera();
+      }
+      controls.update();
+    } else if (topdown) {
+      const target = controls.target;
+      const x = THREE.MathUtils.clamp(target.x, -BOARD_SPAN / 2, BOARD_SPAN / 2);
+      const z = THREE.MathUtils.clamp(target.z, -BOARD_SPAN / 2, BOARD_SPAN / 2);
+      camera.position.x += x - target.x;
+      camera.position.y -= target.y;
+      camera.position.z += z - target.z;
+      target.set(x, 0, z);
+      const distance = camera.position.distanceTo(target);
+      const movedFromCenter = topdownZoom === 1 && target.lengthSq() > 0.0001;
+      if (!customZoom.current && (Math.abs(fullHeight / topdownZoom - distance) > 0.0001 || movedFromCenter)) {
+        customZoom.current = true;
+        onTopdownZoomFree();
+      }
+    }
   });
 
-  return cameraPreset === 'orbit' ? (
-    <OrbitControls
-      domElement={gl.domElement}
-      ref={attachControls}
-      makeDefault
-      enableDamping={!reducedMotion}
-      dampingFactor={0.08}
-      minDistance={5}
-      maxDistance={24}
-      minPolarAngle={0.12}
-      maxPolarAngle={Math.PI / 2.08}
+  return (
+    <OrbitControls ref={controlsRef} domElement={gl.domElement} makeDefault
+      enableDamping={false} enableRotate={!topdown} enablePan enableZoom screenSpacePanning
+      mouseButtons={topdown ? TOPDOWN_MOUSE : ORBIT_MOUSE}
+      touches={topdown ? TOPDOWN_TOUCH : ORBIT_TOUCH}
+      onStart={() => releaseCamera(true)}
     />
-  ) : null;
+  );
 }
 
 function OpponentPresence({
@@ -516,6 +603,7 @@ function GobanBoardAndStones({
   const renderer = useThree(state => state.gl);
   const rim = useMemo(crystalFrame, []);
   const grain = useMemo(tableGrain, []);
+  const mask = useMemo(plinthMask, []);
   const shadow = useMemo(contactShadow, []);
   const field = useMemo(() => {
     const anisotropy = renderer.getContext().isContextLost() ? 1 : renderer.capabilities.getMaxAnisotropy();
@@ -525,8 +613,8 @@ function GobanBoardAndStones({
   const blackReflTex = useMemo(() => reflection(false), []);
   useEffect(() => () => field.dispose(), [field]);
   useEffect(() => () => {
-    rim.dispose(); grain.dispose(); shadow.dispose(); whiteReflTex.dispose(); blackReflTex.dispose();
-  }, [rim, grain, shadow, whiteReflTex, blackReflTex]);
+    rim.dispose(); grain.dispose(); mask.dispose(); shadow.dispose(); whiteReflTex.dispose(); blackReflTex.dispose();
+  }, [rim, grain, mask, shadow, whiteReflTex, blackReflTex]);
 
   const { blackCoords, whiteCoords } = useMemo(() => {
     const black: Coord[] = [];
@@ -591,7 +679,9 @@ function GobanBoardAndStones({
   }, [blackCoords, whiteCoords, size, stoneScale]);
 
   const lastMovePos = lastMove && isBoardCoord(lastMove, size) ? coordToWorld(lastMove, size) : null;
-  const ghostPos = ghostCoord && isBoardCoord(ghostCoord, size) ? coordToWorld(ghostCoord, size) : null;
+  const ghostValid = ghostCoord !== null && isBoardCoord(ghostCoord, size);
+  const ghostPos = ghostValid ? coordToWorld(ghostCoord, size) : null;
+  const ghostOccupied = ghostValid && board[ghostCoord.row * size + ghostCoord.col] !== 0;
 
   useFrame(({ camera }) => {
     // Project the virtual image below the lacquer toward the viewer.
@@ -603,11 +693,11 @@ function GobanBoardAndStones({
 
   return (
     <group>
-      <mesh position={[0, -TOP - .003, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[80,80]} />
-        <meshStandardMaterial color="#10141b" map={grain} bumpMap={grain} bumpScale={.012} roughness={.68} />
+      <mesh renderOrder={-2} position={[0, -TOP - .003, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[17,17]} />
+        <meshStandardMaterial color={theme.tableTint} alphaMap={mask} transparent depthWrite={false} map={grain} bumpMap={grain} bumpScale={.012} roughness={.68} />
       </mesh>
-      <mesh position={[0,-TOP - .001,0]} rotation={[-Math.PI/2,0,0]}>
+      <mesh renderOrder={-1} position={[0,-TOP - .001,0]} rotation={[-Math.PI/2,0,0]}>
         <planeGeometry args={[11.9,11.9]} />
         <meshBasicMaterial map={shadow} transparent opacity={.72} depthWrite={false} />
       </mesh>
@@ -616,7 +706,7 @@ function GobanBoardAndStones({
           <meshPhysicalMaterial color="#e0faff" transmission={.96} ior={1.5} thickness={.50}
             attenuationColor="#6ad9e8" attenuationDistance={1.25} envMapIntensity={2.15} clearcoat={1} clearcoatRoughness={.045} roughness={.055} emissiveIntensity={0} />
         ) : (
-          <meshStandardMaterial onBeforeCompile={mobileCrystal} color="#9acbd4" metalness={.64} roughness={.065} envMapIntensity={1.65} />
+          <meshStandardMaterial onBeforeCompile={mobileCrystal} color="#356873" metalness={.64} roughness={.065} envMapIntensity={1.05} />
         )}
       </mesh>
       <mesh position={[0,(BOARD_TOP_Y - TOP)/2,0]}>
@@ -668,19 +758,19 @@ function GobanBoardAndStones({
 
       {/* Ghost Preview Stone + Reticle */}
       {ghostPos && (
-        <group position={[ghostPos[0], BOARD_TOP_Y + .001, ghostPos[1]]}>
+        <group position={[ghostPos[0], BOARD_TOP_Y + (ghostOccupied ? stoneScale * 0.32 : 0.001), ghostPos[1]]}>
           <mesh geometry={goishiGeo} scale={[stoneScale, stoneScale, stoneScale]}>
             <meshPhysicalMaterial
               color={playerTurnColor === 1 ? '#0e2938' : '#f8fafc'}
               transparent
-              opacity={0.66}
+              opacity={ghostOccupied ? 0.35 : 0.66}
               roughness={0.06}
               clearcoat={1}
             />
           </mesh>
           <mesh position={[0, 0.006, 0]} rotation={[-Math.PI / 2, 0, 0]}>
             <ringGeometry args={[stoneScale * .425, stoneScale * .443, 24]} />
-            <meshBasicMaterial color={theme.accent} transparent opacity={0.92} />
+            <meshBasicMaterial color={ghostOccupied ? '#fb7185' : theme.accent} transparent opacity={0.92} />
           </mesh>
         </group>
       )}
@@ -698,57 +788,25 @@ export function GlassGobanScene(props: GlassGobanSceneProps) {
 }
 
 function GobanCanvas(props: GlassGobanSceneProps) {
-  const [lowerMobileDpr, setLowerMobileDpr] = useState(false);
+  const [lowerDpr, setLowerDpr] = useState(false);
   const theme = BACKDROP_CONFIG[props.backdrop];
 
   return (
     <Canvas
       key={props.canvasRetryKey}
-      dpr={props.quality === 'high' ? [1, 2] : lowerMobileDpr ? 1 : 1.25}
+      dpr={lowerDpr ? 1 : props.quality === 'high' ? [1, 1.5] : [1, 1.25]}
       camera={{ position: [-4.8, 5.4, 8.9], fov: 44, near: 0.1, far: 100 }}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
       style={{ touchAction: 'none', width: '100%', height: '100%' }}
     >
       <ContextLossListener onError={props.onWebglError} />
       <BoardPointerInput {...props} />
-      <color attach="background" args={[theme.bg]} />
-      <fog attach="fog" args={[theme.fog, 17, 45]} />
+      <Atmosphere theme={theme} drift={props.backdrop === 'starry-void' && !props.reducedMotion} />
+      <fog attach="fog" args={[theme.bg, 30, 70]} />
 
       <ambientLight intensity={0.4} />
       <directionalLight position={[6, 12, 6]} intensity={0.75} color="#cbd5e1" />
-      <Environment resolution={256}>
-        <color attach="background" args={['#536878']} />
-        <Lightformer form="circle" position={[3, 8, -6]} rotation={[Math.PI / 2, 0, -.58]} scale={[6, 2, 1]}>
-          <shaderMaterial
-            side={THREE.DoubleSide}
-            vertexShader={`varying vec2 panelUv;
-              void main() {
-                panelUv = uv;
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-              }`}
-            fragmentShader={`varying vec2 panelUv;
-              void main() {
-                float glow = 1.0 - smoothstep(0.0, 0.5, distance(panelUv, vec2(0.5)));
-                gl_FragColor = vec4(mix(vec3(.086,.138,.188), vec3(1.4,1.6,1.8), glow), 1.0);
-              }`}
-          />
-        </Lightformer>
-        <Lightformer position={[-7, 4, 2]} scale={[7, 2, 1]} intensity={3.5} color="#e4f8ff" />
-        <Lightformer position={[8, 1, -2]} scale={[9, .75, 1]} intensity={5} color="#96e8ff" />
-        <Lightformer position={[1, -2, 8]} scale={[10, .55, 1]} intensity={4} color="#b7f8ff" />
-      </Environment>
-
-      {theme.starFactor > 0 && (
-        <Stars
-          radius={26}
-          depth={16}
-          count={props.quality === 'high' ? 1400 : 650}
-          factor={theme.starFactor}
-          saturation={0.2}
-          fade
-          speed={props.reducedMotion ? 0 : 0.35}
-        />
-      )}
+      <StudioEnvironment key={props.backdrop} accent={theme.accent} />
 
       <GobanBoardAndStones
         size={props.size}
@@ -770,6 +828,8 @@ function GobanCanvas(props: GlassGobanSceneProps) {
 
       <CameraRig
         cameraPreset={props.cameraPreset}
+        cameraRevision={props.cameraRevision}
+        onTopdownZoomFree={props.onTopdownZoomFree}
         topdownZoom={props.topdownZoom}
         ghostCoord={props.ghostCoord}
         size={props.size}
@@ -779,7 +839,7 @@ function GobanCanvas(props: GlassGobanSceneProps) {
       <FpsMonitor
         key={props.quality}
         onFps={props.onFps}
-        onSlowFrameRate={props.quality === 'mobile' && !lowerMobileDpr ? () => setLowerMobileDpr(true) : undefined}
+        onSlowFrameRate={lowerDpr ? undefined : () => setLowerDpr(true)}
       />
     </Canvas>
   );

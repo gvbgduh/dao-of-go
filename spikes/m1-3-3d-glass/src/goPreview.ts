@@ -2,8 +2,8 @@ export type BoardSize = 9 | 13 | 19;
 export type StoneColor = 1 | -1; // 1 = Black, -1 = White
 export type CellValue = 0 | StoneColor;
 export type PresetId = 'opening-9' | 'midgame-13' | 'stress-19';
-export type ThreeDAnglePreset = 'side34' | 'compare65' | 'horizon' | 'front';
-export type CameraPreset = ThreeDAnglePreset | 'topdown' | 'orbit';
+export type ThreeDAnglePreset = 'orbit' | 'side34' | 'compare65' | 'horizon' | 'front';
+export type CameraPreset = ThreeDAnglePreset | 'topdown';
 export type BackdropId =
   | 'starry-void'
   | 'dark-void'
@@ -14,6 +14,7 @@ export type MoodId = 'calm' | 'amused' | 'startled' | 'deadpan';
 export type QualityTier = 'high' | 'mobile';
 
 export const THREE_D_ANGLES: Array<{ id: ThreeDAnglePreset; label: string }> = [
+  { id: 'orbit', label: 'Orbit (Hero)' },
   { id: 'compare65', label: '65° Compare' },
   { id: 'side34', label: 'Side 3/4' },
   { id: 'horizon', label: 'Low Horizon' },

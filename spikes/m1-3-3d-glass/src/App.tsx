@@ -1,17 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Camera,
   Eye,
   FlipVertical2,
   MessageSquare,
+  Orbit,
   RotateCcw,
   Send,
   Sparkles,
-  ZoomIn,
 } from 'lucide-react';
 import { GlassGobanScene } from './components/GlassGobanScene.tsx';
 import { ClarityBoard2D } from './components/ClarityBoard2D.tsx';
@@ -70,23 +69,26 @@ export default function App() {
   const [ghostCoord, setGhostCoord] = useState<Coord | null>(null);
   const [hoverCoord, setHoverCoord] = useState<Coord | null>(null);
 
-  const [last3dAngle, setLast3dAngle] = useState<ThreeDAnglePreset>('side34');
-  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('side34');
+  const [last3dAngle, setLast3dAngle] = useState<ThreeDAnglePreset>('orbit');
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('orbit');
+  const [cameraRevision, setCameraRevision] = useState(0);
+  const [viewOpen, setViewOpen] = useState(false);
   const [autoFlipBack, setAutoFlipBack] = useState(true);
   const [topdownZoom, setTopdownZoom] = useState(1);
+  const [customZoom, setCustomZoom] = useState(false);
+  const onTopdownZoomFree = useCallback(() => setCustomZoom(true), []);
   const [renderMode, setRenderMode] = useState<'3d' | '2d'>('3d');
   const [backdrop, setBackdrop] = useState<BackdropId>('starry-void');
   const [mood, setMood] = useState<MoodId>('calm');
   const [xianxiaTheme, setXianxiaTheme] = useState(true);
-  const [quality, setQuality] = useState<QualityTier>(() =>
-    typeof window !== 'undefined' && window.innerWidth < 768 ? 'mobile' : 'high',
-  );
+  const [quality, setQuality] = useState<QualityTier>('high');
   const [metrics, setMetrics] = useState<{ fps: number; p95: number } | null>(null);
   const [webglLost, setWebglLost] = useState(false);
   const [canvasRetryKey, setCanvasRetryKey] = useState(0);
 
   const showClarity = useCallback(() => {
     setMetrics(null);
+    setViewOpen(false);
     setHoverCoord(null);
     setRenderMode('2d');
   }, []);
@@ -114,6 +116,24 @@ export default function App() {
     },
   ]);
 
+  const [readThrough, setReadThrough] = useState(0);
+  const [hiddenToast, setHiddenToast] = useState(0);
+  const historyList = useRef<HTMLDivElement>(null);
+  const latest = messages[messages.length - 1]!;
+  const unread = latest.id > readThrough;
+  const toastVisible = !showChat && unread && latest.id > hiddenToast;
+
+  useEffect(() => {
+    if (showChat) {
+      setReadThrough(latest.id);
+      const list = historyList.current;
+      if (list) list.scrollTop = list.scrollHeight;
+    }
+    if (!toastVisible) return;
+    const timeout = window.setTimeout(() => setHiddenToast(latest.id), 4500);
+    return () => window.clearTimeout(timeout);
+  }, [latest.id, showChat, toastVisible]);
+
   const [reducedMotion, setReducedMotion] = useState(false);
   useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -134,6 +154,7 @@ export default function App() {
     setGhostCoord(null);
     setHoverCoord(null);
     setTopdownZoom(1);
+    setCustomZoom(false);
     setStatusNotice(`Loaded ${preset} (${next.size}×${next.size})`);
   }, []);
 
@@ -146,33 +167,17 @@ export default function App() {
     [loadPreset],
   );
 
-  const selectCameraPreset = useCallback((preset: CameraPreset) => {
-    if (preset !== 'topdown' && preset !== 'orbit') setLast3dAngle(preset);
-    if (autoFlipBack && preset !== 'topdown') setTopdownZoom(1);
+  function selectCameraPreset(preset: ThreeDAnglePreset) {
+    setViewOpen(false);
+    setLast3dAngle(preset);
     setCameraPreset(preset);
-  }, [autoFlipBack]);
+    setCameraRevision(revision => revision + 1);
+  }
 
-  const cycle3dAngle = useCallback(() => {
-    const idx = THREE_D_ANGLES.findIndex((a) => a.id === last3dAngle);
-    const next = THREE_D_ANGLES[(idx + 1) % THREE_D_ANGLES.length]!.id;
-    selectCameraPreset(next);
-  }, [last3dAngle, selectCameraPreset]);
-
-  const toggleTopDownFlip = useCallback(() => {
-    selectCameraPreset(cameraPreset === 'topdown' ? last3dAngle : 'topdown');
-  }, [cameraPreset, last3dAngle, selectCameraPreset]);
-
-  function askOpponent() {
-    const text = messageInput.trim();
-    if (!text) return;
-    setMessages(prev => [...prev,
-      { id: prev.length + 1, sender: 'player', text },
-      { id: prev.length + 2, sender: 'opponent', text: xianxiaTheme
-        ? '“Count the liberties of the nearest group with me. Even a spirit needs room to breathe.”'
-        : '“Let’s start with the nearest group. How many liberties can you count?”' },
-    ]);
-    setMessageInput('');
-    setShowChat(true);
+  function toggleTopDownFlip() {
+    setCustomZoom(false);
+    setViewOpen(false);
+    setCameraPreset(cameraPreset === 'topdown' ? last3dAngle : 'topdown');
   }
 
   const handleSelectCoord = useCallback(
@@ -198,60 +203,89 @@ export default function App() {
       const col = Math.max(0, Math.min(size - 1, base.col + dc));
       const row = Math.max(0, Math.min(size - 1, base.row + dr));
       setGhostCoord({ col, row });
+      setStatusNotice(null);
     },
     [ghostCoord, size],
   );
 
-  const confirmMove = useCallback(() => {
-    if (!ghostCoord) return;
-    if (!isBoardCoord(ghostCoord, size)) {
-      setGhostCoord(null);
+  const ghostOccupied = ghostCoord !== null
+    && isBoardCoord(ghostCoord, size)
+    && board[ghostCoord.row * size + ghostCoord.col] !== 0;
+
+  const trimmedMessage = messageInput.trim();
+  const canPlace = ghostCoord !== null && !ghostOccupied;
+  const canSendOnly = ghostCoord === null && trimmedMessage.length > 0;
+  const canSubmit = canPlace || canSendOnly;
+
+  const submitAction = useCallback(() => {
+    if (ghostCoord) {
+      if (!isBoardCoord(ghostCoord, size)) {
+        setGhostCoord(null);
+        setHoverCoord(null);
+        setStatusNotice('That intersection is outside the current board.');
+        return;
+      }
+      const res = tryPlaceStone(board, size, ghostCoord, turnColor, seenPositions);
+      if (!res.ok) {
+        setGhostCoord(null);
+        setHoverCoord(null);
+        setStatusNotice(`Illegal move (${res.reason}) at ${coordToGtp(ghostCoord, size)}.`);
+        return;
+      }
+
+      const label = coordToGtp(ghostCoord, size);
+      const nextMood: MoodId = res.capturedCount > 0 ? 'startled' : 'calm';
+
+      setBoard(res.nextBoard);
+      setSeenPositions(previous => [...previous, board]);
       setHoverCoord(null);
-      setStatusNotice('That intersection is outside the current board.');
+      setLastMove(ghostCoord);
+      setGhostCoord(null);
+      setTurnColor((c) => (c === 1 ? -1 : 1));
+      setMood(nextMood);
+      setStatusNotice(
+        res.capturedCount > 0 ? `Placed ${label} (captured ${res.capturedCount})` : `Placed ${label}`,
+      );
+
+      setMessages(prev => {
+        const next = [...prev];
+        if (trimmedMessage) {
+          next.push({ id: next.length + 1, sender: 'player', moveLabel: label, text: trimmedMessage });
+        }
+        next.push({
+          id: next.length + 1, sender: 'opponent', moveLabel: label,
+          text: xianxiaTheme ? MOOD_QUIPS[nextMood].xianxia : MOOD_QUIPS[nextMood].classic,
+        });
+        return next;
+      });
+      setMessageInput('');
+
+      if (autoFlipBack && cameraPreset === 'topdown') {
+        setTopdownZoom(1);
+        setViewOpen(false);
+        setCameraPreset(last3dAngle);
+      }
       return;
     }
-    const res = tryPlaceStone(board, size, ghostCoord, turnColor, seenPositions);
-    if (!res.ok) {
-      setGhostCoord(null);
-      setHoverCoord(null);
-      setStatusNotice(`Illegal move (${res.reason}) at ${coordToGtp(ghostCoord, size)}.`);
-      return;
-    }
 
-    const label = coordToGtp(ghostCoord, size);
-    const nextMood: MoodId = res.capturedCount > 0 ? 'startled' : 'calm';
-
-    setBoard(res.nextBoard);
-    setSeenPositions(previous => [...previous, board]);
-    setHoverCoord(null);
-    setLastMove(ghostCoord);
-    setGhostCoord(null);
-    setTurnColor((c) => (c === 1 ? -1 : 1));
-    setMood(nextMood);
-    setStatusNotice(
-      res.capturedCount > 0 ? `Placed ${label} (captured ${res.capturedCount})` : `Placed ${label}`,
-    );
-
-    setMessages(prev => [...prev, {
-      id: prev.length + 1, sender: 'opponent', moveLabel: label,
-      text: xianxiaTheme ? MOOD_QUIPS[nextMood].xianxia : MOOD_QUIPS[nextMood].classic,
-    }]);
-
-    if (autoFlipBack && cameraPreset === 'topdown') {
-      setTopdownZoom(1);
-      setCameraPreset(last3dAngle);
-    }
-  }, [autoFlipBack, board, cameraPreset, ghostCoord, last3dAngle, seenPositions, size, turnColor, xianxiaTheme]);
+    if (!trimmedMessage) return;
+    setMessages(prev => [...prev,
+      { id: prev.length + 1, sender: 'player', text: trimmedMessage },
+      { id: prev.length + 2, sender: 'opponent', text: xianxiaTheme
+        ? '“Count the liberties of the nearest group with me. Even a spirit needs room to breathe.”'
+        : '“Let’s start with the nearest group. How many liberties can you count?”' },
+    ]);
+    setMessageInput('');
+  }, [autoFlipBack, board, cameraPreset, ghostCoord, last3dAngle, seenPositions, size, trimmedMessage, turnColor, xianxiaTheme]);
 
   const activeCoordLabel = ghostCoord
-    ? coordToGtp(ghostCoord, size)
+    ? `${coordToGtp(ghostCoord, size)}${ghostOccupied ? ' · occupied' : ''}`
     : hoverCoord
       ? coordToGtp(hoverCoord, size)
-      : 'Aim on board';
+      : 'Aim or use arrows';
 
   const opponentName = xianxiaTheme ? 'Seventh-Peak Dry Master' : 'Classic Go Sensei';
-  const latestOpponentMsg = [...messages].reverse().find((m) => m.sender === 'opponent')?.text ?? '';
-  const active3dLabel = THREE_D_ANGLES.find((a) => a.id === last3dAngle)?.label ?? 'Side 3/4';
+  const overlayButton = 'min-h-11 rounded-xl border border-white/15 bg-slate-950/90 px-3 text-xs font-semibold text-slate-100 shadow-lg';
 
   return (
     <div className="relative flex flex-col h-[100dvh] w-screen bg-slate-950 text-slate-100 overflow-hidden">
@@ -320,7 +354,7 @@ export default function App() {
             onClick={() => setQuality((q) => (q === 'high' ? 'mobile' : 'high'))}
             className="inline-flex px-2 py-1 text-xs rounded-lg border border-white/10 bg-slate-900 text-slate-300 cursor-pointer"
           >
-            GPU: {quality === 'high' ? 'High' : 'Mobile'}
+            GPU: {quality === 'high' ? 'High' : 'Low'}
           </button>
         </div>
       </header>
@@ -335,7 +369,7 @@ export default function App() {
       )}
 
       {/* Main Canvas Stage */}
-      <main className="relative flex-1 min-h-0">
+      <main className="relative flex-1 min-h-0 [container-type:size]">
         {renderMode === '3d' && !webglLost ? (
           <GlassGobanScene
             canvasRetryKey={canvasRetryKey}
@@ -346,7 +380,9 @@ export default function App() {
             ghostCoord={ghostCoord}
             playerTurnColor={turnColor}
             cameraPreset={cameraPreset}
+            cameraRevision={cameraRevision}
             topdownZoom={topdownZoom}
+            onTopdownZoomFree={onTopdownZoomFree}
             backdrop={backdrop}
             mood={mood}
             quality={quality}
@@ -368,134 +404,85 @@ export default function App() {
           />
         )}
 
-        {/* Opponent Presence Dialogue Overlay */}
-        <div className="pointer-events-none absolute top-3 left-3 right-3 sm:right-auto sm:max-w-md z-10">
-          <div className="pointer-events-auto rounded-xl border border-white/12 bg-slate-950/70 backdrop-blur-md px-3 py-2 shadow-lg">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-cyan-300 mb-0.5">
-              <span className="font-semibold">{opponentName}</span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setMood((m) =>
-                      m === 'calm'
-                        ? 'amused'
-                        : m === 'amused'
-                          ? 'startled'
-                          : m === 'startled'
-                            ? 'deadpan'
-                            : 'calm',
-                    )
-                  }
-                  className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-slate-300 capitalize cursor-pointer"
-                >
-                  Mood: {mood}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowChat((v) => !v)}
-                  className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-slate-200 cursor-pointer"
-                >
-                  <MessageSquare className="w-3 h-3" />
-                  {messages.length}
-                </button>
-              </div>
-            </div>
-            <p className="text-xs text-slate-200 leading-snug">{latestOpponentMsg}</p>
-          </div>
-        </div>
+        <button type="button" onClick={() => setShowChat(open => !open)}
+          aria-label={`Conversation, ${messages.length} messages${unread ? ', unread' : ''}`}
+          aria-expanded={showChat} aria-controls="conversation"
+          className={`${overlayButton} absolute top-3 left-3 z-10 min-w-11 flex items-center justify-center gap-1.5`}>
+          <MessageSquare className="size-4 text-cyan-200" />
+          <span className="rounded-full bg-white/10 px-1.5 tabular-nums">{messages.length}</span>
+          {!showChat && unread && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-cyan-300" />}
+        </button>
 
-        {/* Collapsible Chat Drawer */}
+        {toastVisible && (
+          <div className="absolute top-16 left-3 z-10 flex w-max max-w-[min(19rem,calc(100%-1.5rem))] items-start rounded-xl border border-cyan-300/25 bg-slate-950/90 shadow-xl">
+            <button type="button" onClick={() => setShowChat(true)} aria-label={`Open conversation: ${latest.text}`}
+              className="min-w-0 px-3 py-2 text-left text-xs">
+              <span className="block font-semibold text-cyan-200">{latest.sender === 'player' ? 'You' : opponentName}</span>
+              <span role="status" className="line-clamp-3">{latest.text}</span>
+            </button>
+            <button type="button" aria-label="Dismiss message" onClick={() => setHiddenToast(latest.id)}
+              className="min-h-8 min-w-8 text-lg text-slate-300">×</button>
+          </div>
+        )}
+
         {showChat && (
-          <aside className="absolute top-24 left-3 right-3 sm:left-3 sm:right-auto sm:w-96 max-h-56 overflow-y-auto z-20 rounded-xl border border-white/15 bg-slate-950/90 backdrop-blur-lg p-3 space-y-2 shadow-2xl">
-            {messages.map((m) => (
-              <div key={m.id} className="text-xs">
-                <span className={m.sender === 'player' ? 'text-amber-300 font-semibold' : 'text-cyan-300 font-semibold'}>
-                  {m.sender === 'player' ? 'You' : opponentName}
-                  {m.moveLabel ? ` (${m.moveLabel})` : ''}:{' '}
-                </span>
-                <span className="text-slate-200">{m.text}</span>
-              </div>
-            ))}
+          <aside id="conversation" aria-label="Conversation history"
+            className="absolute left-3 top-16 bottom-auto z-20 flex max-h-[calc(100%-4.75rem)] w-[min(23rem,calc(100%-1.5rem))] flex-col rounded-xl border border-white/15 bg-slate-950/95 shadow-2xl">
+            <header className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3">
+              <h2 className="text-sm font-semibold">Conversation</h2>
+              <button type="button" className="min-h-11 text-xs capitalize text-cyan-200" onClick={() => {
+                const moods: MoodId[] = ['calm', 'amused', 'startled', 'deadpan'];
+                setMood(current => moods[(moods.indexOf(current) + 1) % moods.length]!);
+              }}>Mood: {mood}</button>
+            </header>
+            <div ref={historyList} className="flex max-h-64 flex-col gap-2 overflow-y-auto p-3">
+              {messages.map(m => (
+                <div key={m.id} className={`max-w-[90%] shrink-0 rounded-xl px-3 py-2 text-xs break-words ${m.sender === 'player'
+                  ? 'self-end bg-amber-400/10 text-amber-100' : 'self-start bg-cyan-400/10 text-cyan-100'}`}>
+                  <strong className="mb-0.5 block">{m.sender === 'player' ? 'You' : opponentName}{m.moveLabel && ` (${m.moveLabel})`}</strong>
+                  {m.text}
+                </div>
+              ))}
+            </div>
           </aside>
         )}
 
-        {/* Camera Angle Switcher & Top-Down Flip Controls */}
-        <div className="absolute bottom-3 right-3 z-10 flex flex-col items-end gap-2">
-          {renderMode === '3d' && cameraPreset === 'topdown' && (
-            <div className="flex items-center gap-1 rounded-xl border border-cyan-400/25 bg-slate-950/80 backdrop-blur-md p-1">
-              <ZoomIn className="w-3.5 h-3.5 text-cyan-300 ml-1" />
-              {[1, 1.8, 2.6].map((z) => (
-                <button
-                  key={z}
-                  type="button"
-                  onClick={() => setTopdownZoom(z)}
-                  className={`px-2 py-1 text-xs rounded-lg cursor-pointer ${
-                    topdownZoom === z ? 'bg-cyan-500 text-slate-950 font-semibold' : 'text-slate-300'
-                  }`}
-                >
-                  {z}×
-                </button>
-              ))}
-            </div>
-          )}
-
-          {renderMode === '3d' && (
-            <div className="flex flex-wrap justify-end items-center gap-1.5">
-              {/* Desktop 3D Perspective Switcher */}
-              <div className="hidden md:flex rounded-xl border border-white/10 bg-slate-950/80 backdrop-blur-md p-1 gap-1">
-                {THREE_D_ANGLES.map((ang) => (
-                  <button
-                    key={ang.id}
-                    type="button"
-                    onClick={() => selectCameraPreset(ang.id)}
-                    className={`px-2.5 py-1 text-xs rounded-lg cursor-pointer ${
-                      cameraPreset === ang.id
-                        ? 'bg-white/15 text-white font-medium'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {ang.label}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => selectCameraPreset('orbit')}
-                  className={`px-2.5 py-1 text-xs rounded-lg cursor-pointer ${
-                    cameraPreset === 'orbit'
-                      ? 'bg-white/15 text-white font-medium'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  Orbit
-                </button>
-              </div>
-
-              {/* Mobile 1-Tap 3D Angle Cycle Pill */}
-              <button
-                type="button"
-                onClick={cycle3dAngle}
-                className="md:hidden flex items-center gap-1 px-2.5 py-2.5 rounded-xl text-xs font-medium bg-slate-900/90 text-slate-200 border border-white/15 cursor-pointer"
-              >
-                <Camera className="w-3.5 h-3.5 text-cyan-300" />
-                <span>{active3dLabel}</span>
+        {renderMode === '3d' && (
+          <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5">
+            {cameraPreset === 'topdown' && (
+              <select aria-label="Top-down zoom" value={customZoom ? 'custom' : topdownZoom} className={overlayButton}
+                onChange={event => {
+                  setCustomZoom(false);
+                  setTopdownZoom(Number(event.target.value));
+                  setCameraRevision(revision => revision + 1);
+                }}>
+                {customZoom && <option value="custom" disabled>Custom</option>}
+                {[1, 1.8, 2.6].map(zoom => <option key={zoom} value={zoom}>{zoom}×</option>)}
+              </select>
+            )}
+            <div className="relative">
+              <button type="button" aria-expanded={viewOpen} aria-controls="view-options"
+                className={`${overlayButton} flex items-center gap-1.5`} onClick={() => setViewOpen(open => !open)}>
+                <Orbit className="size-4 text-cyan-200" />View
               </button>
-
-              <button
-                type="button"
-                onClick={toggleTopDownFlip}
-                className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold shadow-lg border cursor-pointer transition ${
-                  cameraPreset === 'topdown'
-                    ? 'bg-cyan-400 text-slate-950 border-cyan-300'
-                    : 'bg-slate-900/90 text-cyan-200 border-cyan-400/40 hover:bg-slate-800'
-                }`}
-              >
-                <FlipVertical2 className="w-4 h-4" />
-                {cameraPreset === 'topdown' ? `Flip to ${active3dLabel}` : 'Top-Down Surface'}
-              </button>
+              {viewOpen && (
+                <div id="view-options" className="absolute right-0 bottom-full mb-1.5 grid max-h-[calc(100cqh-4.5rem)] w-max overflow-y-auto rounded-xl border border-white/15 bg-slate-950/95 p-1 shadow-xl">
+                  {THREE_D_ANGLES.map(angle => (
+                    <button key={angle.id} type="button" onClick={() => selectCameraPreset(angle.id)}
+                      aria-pressed={cameraPreset === angle.id}
+                      className="min-h-11 rounded-lg px-3 text-left text-xs aria-pressed:bg-cyan-400/15 aria-pressed:text-cyan-200">
+                      {angle.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
-        </div>
+            <button type="button" onClick={toggleTopDownFlip}
+              className={`${overlayButton} flex items-center gap-1.5 text-cyan-200`}>
+              <FlipVertical2 className="size-4" />{cameraPreset === 'topdown' ? 'Flip to 3D' : 'Top-Down'}
+            </button>
+          </div>
+        )}
       </main>
 
       {/* Bottom Turn & Message Bar */}
@@ -508,6 +495,16 @@ export default function App() {
               }`}
             />
             <span className="font-mono font-semibold text-cyan-300">{activeCoordLabel}</span>
+            {ghostCoord && (
+              <button
+                type="button"
+                onClick={() => setGhostCoord(null)}
+                aria-label="Clear selected stone"
+                className="rounded px-1.5 py-0.5 text-[11px] border border-white/10 bg-slate-900 text-slate-300 hover:text-white cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
             {statusNotice && <span className="text-slate-400 truncate">{statusNotice}</span>}
           </div>
 
@@ -529,59 +526,46 @@ export default function App() {
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
-            {renderMode === '3d' && (
-              <button
-                type="button"
-                onClick={() => selectCameraPreset('orbit')}
-                title="Free Orbit"
-                className="md:hidden p-1.5 rounded-lg border border-white/10 bg-slate-900 text-slate-300 cursor-pointer"
-              >
-                <Camera className="w-3.5 h-3.5" />
-              </button>
-            )}
           </div>
         </div>
 
         {/* Fine Nudge Controls + Message Input + Confirm */}
         <div className="flex flex-wrap items-center gap-2">
-          {ghostCoord && (
-            <div className="max-sm:basis-full flex items-center gap-0.5 rounded-lg bg-slate-900 border border-white/10 p-0.5 shrink-0">
-              <button type="button" onClick={() => nudgeGhost(-1, 0)} aria-label="Nudge left" className="grid place-items-center min-h-11 min-w-11 text-slate-300 hover:text-white cursor-pointer">
-                <ArrowLeft className="w-3.5 h-3.5" />
-              </button>
-              <button type="button" onClick={() => nudgeGhost(0, -1)} aria-label="Nudge up" className="grid place-items-center min-h-11 min-w-11 text-slate-300 hover:text-white cursor-pointer">
-                <ArrowUp className="w-3.5 h-3.5" />
-              </button>
-              <button type="button" onClick={() => nudgeGhost(0, 1)} aria-label="Nudge down" className="grid place-items-center min-h-11 min-w-11 text-slate-300 hover:text-white cursor-pointer">
-                <ArrowDown className="w-3.5 h-3.5" />
-              </button>
-              <button type="button" onClick={() => nudgeGhost(1, 0)} aria-label="Nudge right" className="grid place-items-center min-h-11 min-w-11 text-slate-300 hover:text-white cursor-pointer">
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
+          <div className="max-sm:basis-full flex items-center justify-between sm:justify-start gap-0.5 rounded-lg bg-slate-900 border border-white/10 p-0.5 shrink-0">
+            <button type="button" onClick={() => nudgeGhost(-1, 0)} aria-label="Nudge left" className="grid place-items-center min-h-11 min-w-11 max-sm:flex-1 text-slate-300 hover:text-white cursor-pointer">
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <button type="button" onClick={() => nudgeGhost(0, -1)} aria-label="Nudge up" className="grid place-items-center min-h-11 min-w-11 max-sm:flex-1 text-slate-300 hover:text-white cursor-pointer">
+              <ArrowUp className="w-4 h-4" />
+            </button>
+            <button type="button" onClick={() => nudgeGhost(0, 1)} aria-label="Nudge down" className="grid place-items-center min-h-11 min-w-11 max-sm:flex-1 text-slate-300 hover:text-white cursor-pointer">
+              <ArrowDown className="w-4 h-4" />
+            </button>
+            <button type="button" onClick={() => nudgeGhost(1, 0)} aria-label="Nudge right" className="grid place-items-center min-h-11 min-w-11 max-sm:flex-1 text-slate-300 hover:text-white cursor-pointer">
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
 
           <input
             type="text"
             value={messageInput}
             onChange={(e) => setMessageInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) askOpponent();
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing && canSubmit) submitAction();
             }}
-            aria-label="Question for opponent" placeholder="Ask your opponent…"
+            aria-label="Message for opponent"
+            placeholder={canPlace ? 'Add a message with your move…' : 'Message opponent, or aim a stone to place…'}
             className="flex-1 min-w-0 rounded-xl border border-white/15 bg-slate-900/90 px-3 py-2 text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
           />
 
-          <button type="button" onClick={askOpponent} disabled={!messageInput.trim()}
-            className="min-h-11 min-w-11 rounded-xl bg-slate-800 px-3 text-sm disabled:opacity-35">Ask</button>
           <button
             type="button"
-            disabled={!ghostCoord}
-            onClick={confirmMove}
+            disabled={!canSubmit}
+            onClick={submitAction}
             className="flex items-center min-h-11 gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-400 text-slate-950 font-semibold text-xs sm:text-sm disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0"
           >
             <Send className="w-3.5 h-3.5" />
-            <span>{ghostCoord ? `Place ${coordToGtp(ghostCoord, size)}` : 'Place'}</span>
+            <span>{ghostCoord ? `Place ${coordToGtp(ghostCoord, size)}` : canSendOnly ? 'Send' : 'Place'}</span>
           </button>
         </div>
       </footer>
