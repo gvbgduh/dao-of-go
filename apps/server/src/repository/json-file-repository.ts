@@ -529,6 +529,9 @@ export class JsonFileGameRepository implements GameRepository {
       const nextTurns = game.turns.slice();
       nextTurns[turnIdx] = updatedTurn;
 
+      const entryTheme = input.theme ?? game.settings.theme;
+      const entryPersonaId = input.personaId ?? game.settings.personaId;
+
       const newBanter: BanterEntry[] = [];
       if (turn.playerMessage) {
         newBanter.push({
@@ -539,6 +542,8 @@ export class JsonFileGameRepository implements GameRepository {
           speakerRole: 'player',
           speakerName: input.playerSpeakerName,
           message: turn.playerMessage,
+          theme: entryTheme,
+          personaId: entryPersonaId,
           containsReminiscenceLore: false,
           createdAt: now,
         });
@@ -553,6 +558,8 @@ export class JsonFileGameRepository implements GameRepository {
         message: input.aiMessage,
         mood: input.aiMood,
         coaching: input.aiCoaching,
+        theme: entryTheme,
+        personaId: entryPersonaId,
         containsReminiscenceLore: input.containsReminiscenceLore,
         providerId: input.providerId,
         model: input.model,
@@ -597,6 +604,10 @@ export class JsonFileGameRepository implements GameRepository {
       const now = new Date().toISOString();
       const nextRevision = game.gameRevision + 1;
       const turnNumber = game.turns.length;
+      const entryTheme = input.theme ?? game.settings.theme;
+      const entryPersonaId = input.personaId ?? game.settings.personaId;
+      const playerContainsLore =
+        input.playerContainsReminiscenceLore ?? input.containsReminiscenceLore;
 
       const updated: StoredGame = {
         ...game,
@@ -611,7 +622,9 @@ export class JsonFileGameRepository implements GameRepository {
             speakerRole: 'player',
             speakerName: input.playerSpeakerName,
             message: input.playerQuestion,
-            containsReminiscenceLore: false,
+            theme: entryTheme,
+            personaId: entryPersonaId,
+            containsReminiscenceLore: playerContainsLore,
             createdAt: now,
           },
           {
@@ -624,6 +637,8 @@ export class JsonFileGameRepository implements GameRepository {
             message: input.aiMessage,
             mood: input.aiMood,
             coaching: input.aiCoaching,
+            theme: entryTheme,
+            personaId: entryPersonaId,
             containsReminiscenceLore: input.containsReminiscenceLore,
             providerId: input.providerId,
             model: input.model,

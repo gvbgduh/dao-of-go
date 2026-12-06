@@ -1,0 +1,562 @@
+import {
+  type BanterEntry,
+  type CandidateMove,
+  type CoachingFrequency,
+  type CuratedRosterCatalog,
+  type FlowId,
+  getPersonaById,
+  type StoredGame,
+  type ThemeMode,
+  type TurnAssessment,
+  type TurnRecord,
+} from '@dao-of-go/shared';
+import type { GoGameSession } from '@dao-of-go/go-core';
+import {
+  containsSpoilerOrLoreTerms,
+  filterEligibleHistory,
+  type ReactionContext,
+  resolvePersonaPromptContext,
+  resolveReactionContext,
+  textContainsXianxiaTerms,
+} from './fellow-daoists-bridge.js';
+
+export class ContextBudgetExceededError extends Error {
+  readonly details: Record<string, unknown>;
+  constructor(message: string, details: Record<string, unknown>) {
+    super(message);
+    this.name = 'ContextBudgetExceededError';
+    this.details = details;
+  }
+}
+
+export interface CompactedTurnBlock {
+  readonly turnRange: readonly [number, number];
+  readonly sourceTurnIds: readonly string[];
+  readonly summary: string;
+}
+
+export interface BudgetedPromptResult {
+  readonly prompt: string;
+  readonly estimatedTokens: number;
+  readonly usableBudget: number;
+  readonly compacted: boolean;
+  readonly compactedBlocks: readonly CompactedTurnBlock[];
+  readonly verbatimTurnCount: number;
+}
+
+export function estimateTokens(text: string): number {
+  if (!text) return 0;
+  const bytes = Buffer.byteLength(text, 'utf8');
+  return Math.max(Math.ceil(bytes / 2.8), Math.ceil(text.length / 2.8)) + 8;
+}
+
+interface PromptTurnSlice {
+  readonly turnNumber: number;
+  readonly turnId: string;
+  readonly moveSummary: string;
+  readonly assessmentSummary: string | null;
+  readonly banterLines: readonly string[];
+  readonly isNotable: boolean;
+  readonly notableReason: string | null;
+}
+
+function summarizeAssessment(
+  turnNumber: number,
+  color: string,
+  coord: string,
+  a: TurnAssessment | null,
+): string {
+  if (!a) {
+    return `T${turnNumber} ${color} ${coord}: [no assessment]`;
+  }
+  const q = a.moveQuality ?? `unknown(${a.unknownReason ?? 'n/a'})`;
+  const loss = a.scoreLoss !== null ? `loss=${a.scoreLoss.toFixed(1)}` : 'loss=n/a';
+  const wr = a.winrateAfter !== null ? `wr=${(a.winrateAfter * 100).toFixed(1)}%` : 'wr=n/a';
+  const hp = a.humanPolicy !== null ? `hp=${(a.humanPolicy * 100).toFixed(1)}%` : 'hp=null';
+  return `T${turnNumber} ${color} ${coord}: ${q} (${loss}, ${wr}, ${hp}) | ${a.tacticalFacts.summary}`;
+}
+
+function buildStaticPrefix(input: {
+  readonly game: StoredGame;
+  readonly catalog: CuratedRosterCatalog;
+  readonly mode: 'turn' | 'ask';
+  readonly reactionContext: ReactionContext | null;
+}): string {
+  const { game, catalog, mode, reactionContext } = input;
+  const { settings } = game;
+  const personaCtx = resolvePersonaPromptContext({
+    catalog,
+    personaId: settings.personaId,
+    effectiveRank: settings.humanSLProfile,
+    theme: settings.theme,
+    spoilerSettings: settings.spoilerSettings,
+  });
+
+  const isClassic = settings.theme === 'classic';
+  const flowNote: Record<FlowId, string> = isClassic
+    ? {
+        codex: 'Flow 1 (Interactive Codex): concise rules and tactical clarity.',
+        tutor:
+          'Flow 2 (Guided Tutor): patient teaching throughout the game, gentle prevention tips, and board-linked explanations.',
+        duel:
+          settings.coachingFrequency === 'on_demand'
+            ? 'Flow 3 (Focused Sparring): concise match commentary only; omit unprompted coaching unless asked.'
+            : settings.coachingFrequency === 'mistakes_only'
+              ? 'Flow 3 (Focused Sparring): concise commentary; add coaching field only on clear mistakes/blunders.'
+              : 'Flow 3 (Focused Sparring): crisp turn-quality-aware commentary with focused coaching notes.',
+      }
+    : {
+        codex: 'Flow 1 (Interactive Codex): concise rules/tactics clarity.',
+        tutor:
+          'Flow 2 (Guided Cultivation): patient teaching throughout the game, gentle prevention tips, and board-linked explanations.',
+        duel:
+          settings.coachingFrequency === 'on_demand'
+            ? 'Flow 3 (Daoist Duel): lively in-character banter only; omit unprompted coaching unless asked.'
+            : settings.coachingFrequency === 'mistakes_only'
+              ? 'Flow 3 (Daoist Duel): lively banter; add coaching field only on clear mistakes/blunders.'
+              : 'Flow 3 (Daoist Duel): lively turn-quality-aware banter with crisp coaching observations.',
+      };
+
+  const lines: string[] = [
+    '=== SYSTEM & PERSONA CONTRACT ===',
+    `Theme: ${settings.theme} | SpoilersEnabled: ${settings.spoilerSettings.spoilersEnabled} | Board: ${game.rules.boardSize}x${game.rules.boardSize} | Komi: ${game.rules.komi} | Rules: Chinese Area + Positional Superko`,
+    flowNote[settings.flow],
+    `Persona JSON: ${JSON.stringify(personaCtx.narrationPersona)}`,
+  ];
+
+  if (personaCtx.rankFraming.narrationCue) {
+    lines.push(`Rank Framing: ${personaCtx.rankFraming.narrationCue}`);
+  }
+  if (personaCtx.reminiscenceDirective) {
+    lines.push(
+      `Opt-In Reminiscence Guidance (Spoiler Mode ON): ${personaCtx.reminiscenceDirective.promptDirective} (themes: ${personaCtx.reminiscenceDirective.callbackThemes.join(', ')})`,
+    );
+  }
+  if (reactionContext) {
+    lines.push(
+      `Latest Turn Reaction Context: quality=${reactionContext.quality ?? 'unknown'}, event=${reactionContext.event ?? 'none'}`,
+    );
+  }
+
+  lines.push(
+    mode === 'turn'
+      ? 'Output strictly valid JSON matching { selectedCandidateId, mood, message, coaching }. Choose selectedCandidateId ONLY from the immutable shortlist below; NEVER invent coordinates outside the shortlist.'
+      : 'Output strictly valid JSON matching { selectedCandidateId: null, mood, message, coaching }. Answer the player question faithfully using ONLY provided Go facts and eligible history; invent no board states or lore.',
+  );
+
+  return lines.join('\n');
+}
+
+function filterHistoryForPromptTheme(
+  eligibleBanter: readonly BanterEntry[],
+  catalog: CuratedRosterCatalog,
+  theme: ThemeMode,
+): readonly BanterEntry[] {
+  if (theme !== 'classic') {
+    return eligibleBanter;
+  }
+  return eligibleBanter.filter((entry) => {
+    if (entry.theme === 'xianxia') {
+      return false;
+    }
+    const coachingText = entry.coaching ?? '';
+    if (
+      textContainsXianxiaTerms(entry.message) ||
+      textContainsXianxiaTerms(coachingText) ||
+      containsSpoilerOrLoreTerms(entry.message, catalog) ||
+      containsSpoilerOrLoreTerms(coachingText, catalog)
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
+function formatBanterLine(
+  entry: BanterEntry,
+  catalog: CuratedRosterCatalog,
+  fallbackClassicSpeaker: string | null,
+  theme: ThemeMode,
+): string {
+  let displaySpeaker = entry.speakerName;
+  if (theme === 'classic' && entry.speakerRole === 'ai') {
+    const entryPersona = entry.personaId ? getPersonaById(catalog, entry.personaId) : null;
+    displaySpeaker =
+      entryPersona?.classicCounterpartName ?? fallbackClassicSpeaker ?? entry.speakerName;
+  }
+  const coachingSuffix = entry.coaching ? ` [Coaching: ${entry.coaching}]` : '';
+  return `T${entry.turnNumber}(${entry.turnId}) [${displaySpeaker}]: ${entry.message}${coachingSuffix}`;
+}
+
+function buildAskSlices(
+  entries: readonly BanterEntry[],
+  catalog: CuratedRosterCatalog,
+  fallbackClassicSpeaker: string | null,
+  theme: ThemeMode,
+): readonly PromptTurnSlice[] {
+  const byTurnId = new Map<string, BanterEntry[]>();
+  for (const e of entries) {
+    const list = byTurnId.get(e.turnId) ?? [];
+    list.push(e);
+    byTurnId.set(e.turnId, list);
+  }
+  const out: PromptTurnSlice[] = [];
+  for (const [turnId, group] of byTurnId.entries()) {
+    const tn = group[0]?.turnNumber ?? 0;
+    out.push({
+      turnNumber: tn,
+      turnId,
+      moveSummary: 'Ask Q&A',
+      assessmentSummary: null,
+      banterLines: group.map((b) => formatBanterLine(b, catalog, fallbackClassicSpeaker, theme)),
+      isNotable: false,
+      notableReason: null,
+    });
+  }
+  return out;
+}
+
+function isNotableQuality(q: TurnAssessment['moveQuality'] | undefined): boolean {
+  return q === 'brilliant' || q === 'blunder' || q === 'mistake' || q === 'inaccuracy';
+}
+
+function buildTurnSlices(
+  turns: readonly TurnRecord[],
+  eligibleBanter: readonly BanterEntry[],
+  catalog: CuratedRosterCatalog,
+  fallbackClassicSpeaker: string | null,
+  theme: ThemeMode,
+): readonly PromptTurnSlice[] {
+  const themeSafeBanter = filterHistoryForPromptTheme(eligibleBanter, catalog, theme);
+  const banterByTurn = new Map<number, BanterEntry[]>();
+  for (const entry of themeSafeBanter) {
+    const arr = banterByTurn.get(entry.turnNumber) ?? [];
+    arr.push(entry);
+    banterByTurn.set(entry.turnNumber, arr);
+  }
+
+  const slices: PromptTurnSlice[] = [];
+  const preTurnZeroAsks = banterByTurn.get(0) ?? [];
+  if (preTurnZeroAsks.length > 0) {
+    slices.push(...buildAskSlices(preTurnZeroAsks, catalog, fallbackClassicSpeaker, theme));
+  }
+
+  for (const t of turns) {
+    const moveSummary = t.aiMoveGtp
+      ? `${t.playerColor}:${t.playerMoveGtp} / ${t.aiColor}:${t.aiMoveGtp}`
+      : `${t.playerColor}:${t.playerMoveGtp}`;
+    const pAssess = summarizeAssessment(
+      t.turnNumber,
+      t.playerColor,
+      t.playerMoveGtp,
+      t.playerAssessment,
+    );
+    const aAssess = t.aiMoveGtp
+      ? summarizeAssessment(t.turnNumber, t.aiColor ?? 'W', t.aiMoveGtp, t.aiAssessment)
+      : null;
+
+    const lines = (banterByTurn.get(t.turnNumber) ?? []).map((b) =>
+      formatBanterLine(b, catalog, fallbackClassicSpeaker, theme),
+    );
+
+    const notableTags: string[] = [];
+    const pQual = t.playerAssessment?.moveQuality;
+    const aQual = t.aiAssessment?.moveQuality;
+    if (isNotableQuality(pQual)) notableTags.push(`${t.playerColor}:${pQual}`);
+    if (isNotableQuality(aQual)) notableTags.push(`${t.aiColor ?? 'W'}:${aQual}`);
+    if (t.playerCapturedCount >= 4) notableTags.push(`${t.playerColor}:cap${t.playerCapturedCount}`);
+    if (t.aiCapturedCount >= 4) notableTags.push(`${t.aiColor ?? 'W'}:cap${t.aiCapturedCount}`);
+    if (
+      t.playerAssessment?.tacticalFacts.isKoCapture ||
+      t.aiAssessment?.tacticalFacts.isKoCapture
+    ) {
+      notableTags.push('ko');
+    }
+
+    slices.push({
+      turnNumber: t.turnNumber,
+      turnId: t.turnId,
+      moveSummary,
+      assessmentSummary: aAssess ? `${pAssess}\n${aAssess}` : pAssess,
+      banterLines: lines,
+      isNotable: notableTags.length > 0,
+      notableReason: notableTags.length > 0 ? notableTags.join(',') : null,
+    });
+  }
+
+  const maxCoveredTurn = turns.length > 0 ? turns[turns.length - 1]!.turnNumber : 0;
+  const postTurnAsks = themeSafeBanter.filter((e) => e.turnNumber > maxCoveredTurn);
+  if (postTurnAsks.length > 0) {
+    slices.push(...buildAskSlices(postTurnAsks, catalog, fallbackClassicSpeaker, theme));
+  }
+
+  return slices;
+}
+
+function compactSlices(slices: readonly PromptTurnSlice[], denseMode: boolean): CompactedTurnBlock {
+  const first = slices[0]!;
+  const last = slices[slices.length - 1]!;
+  const sourceTurnIds = slices.map((s) => s.turnId);
+  const notable = slices
+    .filter((s) => s.isNotable)
+    .map((s) => `T${s.turnNumber}(${s.moveSummary}${s.notableReason ? ` [${s.notableReason}]` : ''})`);
+
+  if (denseMode) {
+    return {
+      turnRange: [first.turnNumber, last.turnNumber],
+      sourceTurnIds,
+      summary: `[COMPACTED TURNS ${first.turnNumber}-${last.turnNumber} | count=${slices.length} | rangeIds=${first.turnId}..${last.turnId} | notable=${notable.slice(0, 6).join(', ') || 'steady'}]`,
+    };
+  }
+
+  const recentEchoes = slices
+    .flatMap((s) => s.banterLines)
+    .slice(-4)
+    .map((line) => line.slice(0, 96));
+
+  return {
+    turnRange: [first.turnNumber, last.turnNumber],
+    sourceTurnIds,
+    summary: [
+      `[COMPACTED TURNS ${first.turnNumber}-${last.turnNumber} | sourceTurnIds=${sourceTurnIds.join(',')}]`,
+      `Moves: ${slices.map((s) => `${s.turnNumber}.${s.moveSummary}`).join(' ; ')}`,
+      `Notable: ${notable.length > 0 ? notable.join(', ') : 'steady development'}`,
+      `Banter echoes: ${recentEchoes.length > 0 ? recentEchoes.join(' | ') : 'none'}`,
+    ].join('\n'),
+  };
+}
+
+function renderPacket(parts: {
+  readonly staticPrefix: string;
+  readonly compactedBlocks: readonly CompactedTurnBlock[];
+  readonly verbatimSlices: readonly PromptTurnSlice[];
+  readonly dynamicSuffix: string;
+}): string {
+  const assessments = parts.verbatimSlices
+    .map((s) => s.assessmentSummary)
+    .filter((a): a is string => a !== null);
+
+  return [
+    parts.staticPrefix,
+    '',
+    '=== COMPACTED EARLIER HISTORY ===',
+    parts.compactedBlocks.length > 0
+      ? parts.compactedBlocks.map((b) => b.summary).join('\n\n')
+      : '(none — full verbatim match history follows)',
+    '',
+    '=== VERBATIM BANTER HISTORY ===',
+    ...parts.verbatimSlices.flatMap((s) => s.banterLines),
+    '',
+    '=== ENGINE TURN ASSESSMENTS ===',
+    ...assessments,
+    '',
+    '=== CURRENT BOARD, TRANSITIONS & TURN CONTRACT ===',
+    parts.dynamicSuffix,
+  ].join('\n');
+}
+
+export function buildMaxContextPrompt(input: {
+  readonly game: StoredGame;
+  readonly session: GoGameSession;
+  readonly catalog: CuratedRosterCatalog;
+  readonly mode: 'turn' | 'ask';
+  readonly candidateShortlist?: readonly CandidateMove[];
+  readonly latestPlayerAssessment?: TurnAssessment | null;
+  readonly latestCapturedCount?: number;
+  readonly playerQuestion?: string | null;
+  readonly contextWindowTokens?: number;
+  readonly reservedOutputTokens?: number;
+  readonly harnessOverheadTokens?: number;
+  readonly minRecentVerbatimTurns?: number;
+  readonly compactionBatchSize?: number;
+}): BudgetedPromptResult {
+  const contextWindowTokens = input.contextWindowTokens ?? 128_000;
+  const reservedOutputTokens = input.reservedOutputTokens ?? 2_048;
+  const harnessOverheadTokens = input.harnessOverheadTokens ?? 1_500;
+  const minRecentVerbatimTurns = input.minRecentVerbatimTurns ?? 12;
+  const compactionBatchSize = input.compactionBatchSize ?? 20;
+
+  if (
+    !Number.isInteger(contextWindowTokens) ||
+    contextWindowTokens < 1 ||
+    !Number.isInteger(reservedOutputTokens) ||
+    reservedOutputTokens < 0 ||
+    !Number.isInteger(harnessOverheadTokens) ||
+    harnessOverheadTokens < 0 ||
+    !Number.isInteger(minRecentVerbatimTurns) ||
+    minRecentVerbatimTurns < 1 ||
+    !Number.isInteger(compactionBatchSize) ||
+    compactionBatchSize < 1
+  ) {
+    throw new RangeError('Invalid Max-Context-First token budget parameters');
+  }
+
+  const usableBudget = contextWindowTokens - reservedOutputTokens - harnessOverheadTokens;
+  if (usableBudget <= 0) {
+    throw new ContextBudgetExceededError('Usable token budget is non-positive', {
+      contextWindowTokens,
+      reservedOutputTokens,
+      harnessOverheadTokens,
+    });
+  }
+
+  const eligibleEntries = filterEligibleHistory(
+    input.game.banterHistory.map((b) => ({
+      ...b,
+      id: b.entryId,
+    })),
+    input.game.settings.spoilerSettings,
+    input.game.settings.theme,
+  );
+
+  const reactionContext =
+    input.mode === 'turn'
+      ? resolveReactionContext({
+          moveQuality: input.latestPlayerAssessment?.moveQuality ?? null,
+          capturedCount: input.latestCapturedCount ?? 0,
+          isKoFight: input.latestPlayerAssessment?.tacticalFacts.isKoCapture ?? false,
+        })
+      : null;
+
+  const staticPrefix = buildStaticPrefix({
+    game: input.game,
+    catalog: input.catalog,
+    mode: input.mode,
+    reactionContext,
+  });
+
+  const personaCtx = resolvePersonaPromptContext({
+    catalog: input.catalog,
+    personaId: input.game.settings.personaId,
+    effectiveRank: input.game.settings.humanSLProfile,
+    theme: input.game.settings.theme,
+    spoilerSettings: input.game.settings.spoilerSettings,
+  });
+  const classicAiSpeakerName =
+    input.game.settings.theme === 'classic' ? personaCtx.persona.classicCounterpartName : null;
+
+  const slices = buildTurnSlices(
+    input.game.turns,
+    eligibleEntries,
+    input.catalog,
+    classicAiSpeakerName,
+    input.game.settings.theme,
+  );
+
+  const recentMoves = input.session.getMoves().slice(-4);
+  const transitions =
+    recentMoves.length > 0
+      ? recentMoves.map(
+          (m) =>
+            `T${m.moveNumber}: ${m.color} ${m.gtpCoord}${m.capturedCount > 0 ? ` (captured ${m.capturedCount})` : ''}`,
+        )
+      : ['(opening position)'];
+
+  const suffixParts = [
+    `Current Turn to Play: ${input.session.getCurrentTurn()} | Phase: ${input.session.getPhase()}`,
+    'Current Labeled Board:',
+    input.session.renderAsciiBoard(),
+    '',
+    'Recent Grid Transitions:',
+    ...transitions,
+  ];
+
+  if (input.mode === 'turn' && input.candidateShortlist && input.candidateShortlist.length > 0) {
+    suffixParts.push('', `Immutable Shortlist (gameRevision=${input.game.gameRevision}):`);
+    for (const c of input.candidateShortlist) {
+      const hp = c.humanPolicy !== null ? `${(c.humanPolicy * 100).toFixed(1)}%` : 'n/a';
+      suffixParts.push(`- ${c.candidateId}: ${c.gtpCoord} (tag=${c.styleTag}, humanPolicy=${hp})`);
+    }
+  }
+  if (input.playerQuestion) {
+    suffixParts.push('', `Player Message / Question: ${input.playerQuestion}`);
+  }
+  const dynamicSuffix = suffixParts.join('\n');
+
+  const newestSlice = slices.length > 0 ? [slices[slices.length - 1]!] : [];
+  const floorPrompt = renderPacket({
+    staticPrefix,
+    compactedBlocks: [],
+    verbatimSlices: newestSlice,
+    dynamicSuffix,
+  });
+  const floorTokens = estimateTokens(floorPrompt);
+  if (floorTokens > usableBudget) {
+    throw new ContextBudgetExceededError(
+      'Protected prefix, newest turn, and board suffix exceed usable budget',
+      { floorTokens, usableBudget },
+    );
+  }
+
+  const fullPrompt = renderPacket({
+    staticPrefix,
+    compactedBlocks: [],
+    verbatimSlices: slices,
+    dynamicSuffix,
+  });
+  const fullTokens = estimateTokens(fullPrompt);
+  if (fullTokens <= usableBudget) {
+    return {
+      prompt: fullPrompt,
+      estimatedTokens: fullTokens,
+      usableBudget,
+      compacted: false,
+      compactedBlocks: [],
+      verbatimTurnCount: slices.length,
+    };
+  }
+
+  const compactedBlocks: CompactedTurnBlock[] = [];
+  let cursor = 0;
+  const protectedStart = Math.max(0, slices.length - Math.max(1, minRecentVerbatimTurns));
+
+  const tryCommit = (blocks: readonly CompactedTurnBlock[], startIdx: number): BudgetedPromptResult | null => {
+    const candidate = renderPacket({
+      staticPrefix,
+      compactedBlocks: blocks,
+      verbatimSlices: slices.slice(startIdx),
+      dynamicSuffix,
+    });
+    const tokens = estimateTokens(candidate);
+    if (tokens <= usableBudget) {
+      return {
+        prompt: candidate,
+        estimatedTokens: tokens,
+        usableBudget,
+        compacted: true,
+        compactedBlocks: blocks,
+        verbatimTurnCount: slices.length - startIdx,
+      };
+    }
+    return null;
+  };
+
+  while (cursor < protectedStart) {
+    const batchEnd = Math.min(cursor + compactionBatchSize, protectedStart);
+    compactedBlocks.push(compactSlices(slices.slice(cursor, batchEnd), false));
+    cursor = batchEnd;
+    const hit = tryCommit(compactedBlocks, cursor);
+    if (hit) return hit;
+  }
+
+  while (cursor < slices.length - 1) {
+    const step = Math.max(1, Math.floor(compactionBatchSize / 2));
+    const batchEnd = Math.min(cursor + step, slices.length - 1);
+    compactedBlocks.push(compactSlices(slices.slice(cursor, batchEnd), false));
+    cursor = batchEnd;
+    const hit = tryCommit(compactedBlocks, cursor);
+    if (hit) return hit;
+  }
+
+  if (cursor > 0) {
+    const denseBlock = compactSlices(slices.slice(0, cursor), true);
+    const hit = tryCommit([denseBlock], cursor);
+    if (hit) return hit;
+  }
+
+  throw new ContextBudgetExceededError('Compacted history still exceeds usable token budget', {
+    usableBudget,
+  });
+}
+
+export type { CoachingFrequency };

@@ -124,6 +124,8 @@ export interface CompleteTurnNarrationInput {
   readonly speakerName: string;
   readonly playerSpeakerName: string;
   readonly containsReminiscenceLore: boolean;
+  readonly theme?: BanterEntry['theme'];
+  readonly personaId?: string;
   readonly providerId?: BanterEntry['providerId'];
   readonly model?: string | null;
 }
@@ -139,6 +141,9 @@ export interface AppendAskBanterInput {
   readonly aiMood: AiMood;
   readonly aiCoaching: string | null;
   readonly containsReminiscenceLore: boolean;
+  readonly playerContainsReminiscenceLore?: boolean;
+  readonly theme?: BanterEntry['theme'];
+  readonly personaId?: string;
   readonly providerId?: BanterEntry['providerId'];
   readonly model?: string | null;
 }

@@ -149,7 +149,7 @@ export interface ChineseAreaScoreBreakdown {
   readonly margin: number;
 }
 
-export type AiProviderId =
+export type BuiltinAiProviderId =
   | 'codex'
   | 'claude'
   | 'kimi'
@@ -159,6 +159,8 @@ export type AiProviderId =
   | 'openai_api'
   | 'anthropic_api'
   | 'offline_demo';
+
+export type AiProviderId = BuiltinAiProviderId | (string & {});
 
 export interface AiProviderConfig {
   readonly providerId: AiProviderId;
@@ -176,6 +178,8 @@ export interface BanterEntry {
   readonly message: string;
   readonly mood?: AiMood;
   readonly coaching?: string | null;
+  readonly theme?: ThemeMode;
+  readonly personaId?: string;
   readonly containsReminiscenceLore: boolean;
   readonly providerId?: AiProviderId;
   readonly model?: string | null;

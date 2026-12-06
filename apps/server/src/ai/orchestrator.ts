@@ -1,0 +1,291 @@
+import type {
+  AiProviderId,
+  CandidateMove,
+  CuratedRosterCatalog,
+  StoredGame,
+  TurnAssessment,
+} from '@dao-of-go/shared';
+import type { GoGameSession } from '@dao-of-go/go-core';
+import { detectOutputLeakage } from './fellow-daoists-bridge.js';
+import { BUILTIN_CLI_HARNESSES, HarnessRegistry } from './isolation-probe.js';
+import { buildTurnOutputSchema, validateAiOutput } from './output-validator.js';
+import { buildMaxContextPrompt } from './prompt-builder.js';
+import { AnthropicRestProvider, OpenAiCompatibleRestProvider } from './providers/byok-rest-provider.js';
+import { CliHarnessAiProvider } from './providers/cli-provider.js';
+import { OfflineDemoAiProvider } from './providers/offline-demo-provider.js';
+import { OllamaAiProvider } from './providers/ollama-provider.js';
+import type {
+  AiProvider,
+  AiProviderExecutionResult,
+  AiProviderRequest,
+  AiProviderStatus,
+  AiValidatedOutput,
+  CliHarnessDescriptor,
+  HarnessProbeResult,
+} from './types.js';
+
+export class AiShortlistPreconditionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AiShortlistPreconditionError';
+  }
+}
+
+function sanitizeFallbackReason(err: unknown): string {
+  if (!(err instanceof Error)) {
+    return 'Provider execution failed';
+  }
+  const msg = err.message.replace(/[\r\n]+/g, ' ').trim();
+  if (msg.length <= 160) return msg;
+  return `${msg.slice(0, 157)}...`;
+}
+
+export interface AiOrchestratorOptions {
+  readonly catalog: CuratedRosterCatalog;
+  readonly harnessRegistry?: HarnessRegistry;
+  readonly customProviders?: readonly AiProvider[];
+  readonly contextWindowOverride?: number;
+}
+
+export class AiOrchestrator {
+  readonly catalog: CuratedRosterCatalog;
+  readonly registry: HarnessRegistry;
+  private readonly providers = new Map<AiProviderId, AiProvider>();
+  private readonly demoProvider: OfflineDemoAiProvider;
+  private readonly contextWindowOverride?: number;
+
+  constructor(options: AiOrchestratorOptions) {
+    this.catalog = options.catalog;
+    this.registry = options.harnessRegistry ?? new HarnessRegistry(BUILTIN_CLI_HARNESSES);
+    this.contextWindowOverride = options.contextWindowOverride;
+    this.demoProvider = new OfflineDemoAiProvider(options.catalog);
+
+    this.providers.set('offline_demo', this.demoProvider);
+    for (const desc of this.registry.listDescriptors()) {
+      this.providers.set(desc.id, new CliHarnessAiProvider(desc.id, this.registry));
+    }
+    this.providers.set('ollama', new OllamaAiProvider());
+    this.providers.set('openai_api', new OpenAiCompatibleRestProvider());
+    this.providers.set('anthropic_api', new AnthropicRestProvider());
+
+    for (const custom of options.customProviders ?? []) {
+      this.providers.set(custom.providerId, custom);
+    }
+  }
+
+  registerHarness(descriptor: CliHarnessDescriptor): void {
+    this.registry.register(descriptor);
+    this.providers.set(
+      descriptor.id,
+      new CliHarnessAiProvider(descriptor.id, this.registry),
+    );
+  }
+
+  registerProvider(provider: AiProvider): void {
+    this.providers.set(provider.providerId, provider);
+  }
+
+  async probeHarnesses(): Promise<readonly HarnessProbeResult[]> {
+    return this.registry.probeAll();
+  }
+
+  listProviderStatuses(): readonly AiProviderStatus[] {
+    return Array.from(this.providers.values()).map((p) => p.getStatus());
+  }
+
+  private resolveContextWindowTokens(
+    providerId: AiProviderId,
+    model: string | null,
+    provider?: AiProvider,
+  ): number {
+    if (this.contextWindowOverride) return this.contextWindowOverride;
+    if (provider?.getContextWindowTokens) {
+      return provider.getContextWindowTokens(model);
+    }
+    const desc = this.registry.getDescriptor(providerId);
+    return desc?.contextWindowTokens ?? 128_000;
+  }
+
+  private validateProviderOutput(
+    request: AiProviderRequest,
+    rawOut: AiValidatedOutput,
+  ): AiValidatedOutput {
+    const schemaCheck = validateAiOutput(JSON.stringify(rawOut), {
+      mode: request.kind,
+      expectedGameRevision: request.expectedGameRevision,
+      candidateShortlist: request.kind === 'turn' ? request.candidateShortlist : [],
+    });
+    if (!schemaCheck.ok) {
+      throw new Error(`Provider output failed structural validation (${schemaCheck.reason})`);
+    }
+    const combined = `${schemaCheck.value.message}\n${schemaCheck.value.coaching ?? ''}`;
+    const leak = detectOutputLeakage(
+      combined,
+      this.catalog,
+      request.game.settings.spoilerSettings,
+      request.game.settings.theme,
+    );
+    if (leak) {
+      throw new Error(`Runtime output guard triggered: ${leak}`);
+    }
+    return schemaCheck.value;
+  }
+
+  private async runWithSafetyAndFallback(input: {
+    readonly makeRequest: (prompt: string) => AiProviderRequest;
+    readonly buildPrompt: (contextWindowTokens: number) => string;
+    readonly game: StoredGame;
+    readonly fallbackOnProviderError: boolean;
+  }): Promise<AiProviderExecutionResult> {
+    const started = Date.now();
+    const { game } = input;
+    const providerId = game.settings.aiConfig.providerId;
+    const provider = this.providers.get(providerId);
+
+    const runFallback = async (fallbackReason: string): Promise<AiProviderExecutionResult> => {
+      const demoWindow = this.resolveContextWindowTokens('offline_demo', null, this.demoProvider);
+      let demoPrompt = '';
+      try {
+        demoPrompt = input.buildPrompt(demoWindow);
+      } catch {
+        demoPrompt = '';
+      }
+      const demoRequest = input.makeRequest(demoPrompt);
+      const demoOut = this.validateProviderOutput(
+        demoRequest,
+        await this.demoProvider.execute(demoRequest),
+      );
+      return {
+        providerId: 'offline_demo',
+        model: 'scripted-demo-v1',
+        output: demoOut,
+        fallbackUsed: true,
+        fallbackReason,
+        latencyMs: Date.now() - started,
+      };
+    };
+
+    if (!provider) {
+      if (!input.fallbackOnProviderError) {
+        throw new Error(`Unknown AI provider "${providerId}"`);
+      }
+      return runFallback(`Unknown provider "${providerId}"`);
+    }
+
+    try {
+      const windowTokens = this.resolveContextWindowTokens(
+        providerId,
+        game.settings.aiConfig.model,
+        provider,
+      );
+      const prompt = input.buildPrompt(windowTokens);
+      const request = input.makeRequest(prompt);
+      const rawOut = await provider.execute(request);
+      const cleanOut = this.validateProviderOutput(request, rawOut);
+      return {
+        providerId,
+        model: game.settings.aiConfig.model ?? provider.getStatus().defaultModel,
+        output: cleanOut,
+        fallbackUsed: false,
+        fallbackReason: null,
+        latencyMs: Date.now() - started,
+      };
+    } catch (err) {
+      if (!input.fallbackOnProviderError || providerId === 'offline_demo') {
+        throw err;
+      }
+      return runFallback(sanitizeFallbackReason(err));
+    }
+  }
+
+  async narrateTurn(input: {
+    readonly game: StoredGame;
+    readonly session: GoGameSession;
+    readonly candidateShortlist: readonly CandidateMove[];
+    readonly latestPlayerAssessment: TurnAssessment | null;
+    readonly latestCapturedCount: number;
+    readonly playerMessage: string | null;
+    readonly fallbackOnProviderError?: boolean;
+  }): Promise<AiProviderExecutionResult> {
+    if (input.candidateShortlist.length === 0) {
+      throw new AiShortlistPreconditionError(
+        'Candidate shortlist must not be empty for turn narration',
+      );
+    }
+    for (const candidate of input.candidateShortlist) {
+      if (candidate.gameRevision !== input.game.gameRevision) {
+        throw new AiShortlistPreconditionError(
+          `Candidate ${candidate.candidateId} has stale gameRevision=${candidate.gameRevision} (expected ${input.game.gameRevision})`,
+        );
+      }
+    }
+
+    const allowedIds = input.candidateShortlist.map((c) => c.candidateId);
+    const schema = buildTurnOutputSchema({
+      allowedCandidateIds: allowedIds,
+      mode: 'turn',
+    });
+
+    return this.runWithSafetyAndFallback({
+      game: input.game,
+      fallbackOnProviderError: input.fallbackOnProviderError ?? true,
+      buildPrompt: (contextWindowTokens) =>
+        buildMaxContextPrompt({
+          game: input.game,
+          session: input.session,
+          catalog: this.catalog,
+          mode: 'turn',
+          candidateShortlist: input.candidateShortlist,
+          latestPlayerAssessment: input.latestPlayerAssessment,
+          latestCapturedCount: input.latestCapturedCount,
+          playerQuestion: input.playerMessage,
+          contextWindowTokens,
+        }).prompt,
+      makeRequest: (prompt) => ({
+        kind: 'turn',
+        game: input.game,
+        prompt,
+        candidateShortlist: input.candidateShortlist,
+        latestPlayerAssessment: input.latestPlayerAssessment,
+        latestCapturedCount: input.latestCapturedCount,
+        expectedGameRevision: input.game.gameRevision,
+        aiConfig: input.game.settings.aiConfig,
+        outputSchema: schema,
+      }),
+    });
+  }
+
+  async answerQuestion(input: {
+    readonly game: StoredGame;
+    readonly session: GoGameSession;
+    readonly question: string;
+    readonly fallbackOnProviderError?: boolean;
+  }): Promise<AiProviderExecutionResult> {
+    const schema = buildTurnOutputSchema({
+      allowedCandidateIds: [],
+      mode: 'ask',
+    });
+
+    return this.runWithSafetyAndFallback({
+      game: input.game,
+      fallbackOnProviderError: input.fallbackOnProviderError ?? true,
+      buildPrompt: (contextWindowTokens) =>
+        buildMaxContextPrompt({
+          game: input.game,
+          session: input.session,
+          catalog: this.catalog,
+          mode: 'ask',
+          playerQuestion: input.question,
+          contextWindowTokens,
+        }).prompt,
+      makeRequest: (prompt) => ({
+        kind: 'ask',
+        game: input.game,
+        prompt,
+        expectedGameRevision: input.game.gameRevision,
+        aiConfig: input.game.settings.aiConfig,
+        outputSchema: schema,
+      }),
+    });
+  }
+}
