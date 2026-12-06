@@ -93,7 +93,6 @@ export default function App() {
     }, options);
     return () => controller.abort();
   }, [viewOpen]);
-  const [autoFlipBack, setAutoFlipBack] = useState(true);
   const [topdownZoom, setTopdownZoom] = useState(1);
   const [zoomRevision, setZoomRevision] = useState(0);
   const [displayedZoom, setDisplayedZoom] = useState<number | null>(1);
@@ -291,12 +290,6 @@ export default function App() {
         return next;
       });
       setMessageInput('');
-
-      if (autoFlipBack && cameraPreset === 'topdown') {
-        setTopdownZoom(1);
-        setDisplayedZoom(1);
-        returnTo3D();
-      }
       return;
     }
 
@@ -308,7 +301,7 @@ export default function App() {
         : '“Let’s start with the nearest group. How many liberties can you count?”' },
     ]);
     setMessageInput('');
-  }, [autoFlipBack, board, cameraPreset, ghostCoord, returnTo3D, seenPositions, size, trimmedMessage, turnColor, xianxiaTheme]);
+  }, [board, ghostCoord, seenPositions, size, trimmedMessage, turnColor, xianxiaTheme]);
 
   const activeCoordLabel = ghostCoord
     ? `${coordToGtp(ghostCoord, size)}${ghostOccupied ? ' · occupied' : ''}`
@@ -430,6 +423,7 @@ export default function App() {
           />
         ) : (
           <ClarityBoard2D
+            boardRevision={boardRevision}
             size={size}
             board={board}
             lastMove={lastMove}
@@ -550,22 +544,15 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <label className="flex items-center gap-1 text-[11px] text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoFlipBack}
-                onChange={(e) => setAutoFlipBack(e.target.checked)}
-                className="accent-cyan-400"
-              />
-              Auto-flip
-            </label>
             <button
               type="button"
               onClick={() => handleSizeSwitch(size)}
-              title="Reset preset"
-              className="p-1.5 rounded-lg border border-white/10 bg-slate-900 text-slate-300 hover:text-white cursor-pointer"
+              aria-label="Reset demo board"
+              title="Reset demo board"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-white/10 bg-slate-900 text-slate-300 hover:text-white cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset</span>
             </button>
           </div>
         </div>
