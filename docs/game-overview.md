@@ -58,7 +58,28 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
 
 ---
 
-## 3. Turn-by-Turn Gameplay Loop
+## 3. Entry Screen, Flow Setup & Saved Games Hub
+
+When opening **Dao of Go**, players land on a calm, spoiler-free Sanctuary Hall serving both **new journeys across the 3 flows** and their **Saved Games / Match Ledger**:
+
+### A. Entry Hub & Saved Games Ledger (`GET /api/games`)
+- **Three Distinct Flow Portals** at the top/left:
+  1. **Flow 1 — Interactive Codex** *(learn by tapping glass trials)*
+  2. **Flow 2 — Guided Cultivation / Guided Tutor** *(practice with a teaching mentor, takebacks, handicap, and board hints)*
+  3. **Flow 3 — Daoist Duel / Focused Sparring** *(competitive story-driven match, banter memory, and challenge opponents)*
+- **Saved Games / Match Ledger:** Displays started & finished matches (`Playing`, `Scoring`, `Won · B+6.5`, `Lost · W+2.5`, `Draw`) with Flow badge, opponent/mentor name, board size (`9×9`/`13×13`/`19×19`), move count, and quick actions (**Continue**, **Review SGF / Board Replay**, **Export `.sgf`**).
+
+### B. Flow-Distinct Pre-Game & Trial Setup
+- **Flow 1 (`Interactive Codex`) — *Jade Slip Trial Pavilion* (Zero Match Setup Friction):**
+  - Instead of a match-configuration form, opens directly into a curated visual gallery of **micro-trials & interactive concepts** (opening with the `9×9` 1-liberty capture puzzle), a quick **Size Filter (`9×9` / `13×13` / `19×19`)**, a **Xianxia / Classic** terminology toggle, lesson completion badges, and a **"Take This Into Guided Training →"** bridge into Flow 2.
+- **Flow 2 (`Guided Cultivation` / `Guided Tutor`) — *Warm Courtyard Training Setup*:**
+  - Emphasizes safety, patience, and experimentation: Mentor selector (default **Seventh-Peak Dry Master**, or Classic coach), recommended **`9×9`** default (`13×13` / `19×19` selectable), **Difficulty / Rank Override** (supporting `"Please go easy on me"` gentle handicaps & reverse komi), **Coaching Frequency** (default `Active`), **Atmosphere (`Xianxia` / `Classic`)**, **Spoiler / Novel Lore Toggle** (OFF by default), and **AI Provider / Model / Thinking (`agy`, `codex`, Ollama, BYOK, or Offline Demo)**.
+- **Flow 3 (`Daoist Duel` / `Focused Sparring`) — *Challenge Hall Arena Setup*:**
+  - Visually distinct darker, match-focused card framing a head-to-head encounter: **Curated Opponent Carousel** OR **Procedural Cultivator Generator**, **`19×19` / `13×13` / `9×9`** arena size, **Challenge Rank Override**, **Arena Backdrop** preview (`Astral Starry Void`, `Nine Serenities Abyss`, `Moonlit Jade Pavilion`, etc.), **Unprompted Coaching Cap** (default `Mistakes Only` or `On Demand` so banter stays center stage), **Theme & Spoiler Toggle**, and **AI Provider / Model / Thinking**.
+
+---
+
+## 4. Turn-by-Turn Gameplay Loop
 
 1. **Pre-Game Setup / Resume:** Choose Flow (`Codex` / `Guided Cultivation` / `Daoist Duel`), Board Size (`9×9` / `13×13` / `19×19`), **Engine & Challenge Mode** (`KataGo + Human-SL` rank `20k`→`9d`, `KataGo Standard`, or `Offline Demo`), optional **Handicap / Reverse Komi**, Theme (`Xianxia` or `Classic`), Backdrop, Persona, Settings (**Spoiler Mode OFF by default**), and AI (`Provider`, `Model`, `Thinking Level`).
 2. **3D Duel View (or Optional 2D Clarity Mode):** Observe the glossy black & white glass board angled across a starry void or pavilion, with the opponent's presence seated across from you and the dialogue scroll beside/below. (In the background, KataGo speculatively evaluates the current position while you think.)
@@ -75,7 +96,7 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
 
 ---
 
-## 4. Curated Opponent Roster, Procedural Generator & Spoiler Toggle
+## 5. Curated Opponent Roster, Procedural Generator & Spoiler Toggle
 
 ### Settings → Spoiler / Novel Lore Toggle *(OFF by Default)*
 - **Spoiler Mode OFF (Default):** All curated novel-inspired characters and prompts capture **surface tone, comedy, and early/timeless archetype only**—zero plot spoilers, secret identities, or late-book events.
@@ -109,7 +130,7 @@ When Xianxia mode is toggled **OFF**, personas map seamlessly to relatable Go ar
 
 ---
 
-## 5. Visual Backdrops & Glass Aesthetic
+## 6. Visual Backdrops & Glass Aesthetic
 
 - **Board & Stones:** High-gloss smoked obsidian/frost glass board slab with subtly luminous etched grid lines and glowing star points (`hoshi`), topped with specular biconvex glossy black and milky-white glass stones (`InstancedMesh` clearcoat with crisp rim contrast against the dark void).
 - **Selectable Backdrops:**

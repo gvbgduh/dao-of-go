@@ -15,6 +15,8 @@ import {
   switchPersonaKeepingRankOverride,
 } from '../src/ai/fellow-daoists-bridge.js';
 import {
+  BUILTIN_CLI_HARNESSES,
+  extractAgyStreamJsonOutput,
   extractClaudeStructuredOutput,
   HarnessRegistry,
   runHarnessIsolationProbe,
@@ -903,5 +905,65 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
     expect((capturedOllamaBody as { options?: { num_ctx?: number } } | null)?.options?.num_ctx).toBe(
       8_192,
     );
+
+    // 9. AGY stream-json descriptor isolation probe & raw duplicate-key extraction.
+    const agyDupNdjson = [
+      JSON.stringify({ event: 'init', conversation_id: 'c1', init: {} }),
+      `{"event":"result","result":{"status":"SUCCESS","structured_output":{"selectedCandidateId":"cand_1","selectedCandidateId":"cand_2","mood":"calm","message":"hi","coaching":null}}}`,
+    ].join('\n');
+    const agyDupCheck = validateAiOutput(extractAgyStreamJsonOutput(agyDupNdjson), {
+      mode: 'turn',
+      expectedGameRevision: game.gameRevision,
+      candidateShortlist: makeCandidateShortlist(game.gameRevision),
+    });
+    expect(agyDupCheck.ok).toBe(false);
+    if (!agyDupCheck.ok) expect(agyDupCheck.reason).toBe('duplicate_key');
+
+    const agyBuiltin = BUILTIN_CLI_HARNESSES.find((d) => d.id === 'agy');
+    expect(agyBuiltin?.verifiedSandboxFlags).toBe(true);
+    expect(agyBuiltin?.usesStdinPrompt).toBe(true);
+    const agyMockScript = path.join(dir, 'agy-stream-mock.mjs');
+    await fs.writeFile(
+      agyMockScript,
+      `let buf = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', (c) => buf += c); process.stdin.on('end', () => { const msg = JSON.parse(buf.trim()); if (!String(msg?.message?.content || '').includes('cand_1')) process.exit(2); process.stdout.write(JSON.stringify({ event: 'init', conversation_id: 'c2' }) + '\\n'); process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', structured_output: { selectedCandidateId: 'cand_1', mood: 'calm', message: 'AGY stream OK.', coaching: null } } }) + '\\n'); });`,
+      'utf8',
+    );
+    const agyMockDesc: CliHarnessDescriptor = {
+      ...agyBuiltin!,
+      binaryNames: [process.execPath],
+      extraDirs: [path.dirname(process.execPath)],
+      buildInvocation: ({ schemaFile, prompt, model, thinkingLevel }) => {
+        const inner = agyBuiltin!.buildInvocation({
+          binaryPath: process.execPath,
+          workDir: dir,
+          controlDir: dir,
+          schemaFile,
+          schemaText: '{}',
+          outFile: '',
+          prompt,
+          model,
+          thinkingLevel,
+        });
+        return {
+          ...inner,
+          args: [agyMockScript, ...inner.args],
+        };
+      },
+    };
+    const agyReg = new HarnessRegistry([agyMockDesc]);
+    const agyOrch = new AiOrchestrator({ catalog, harnessRegistry: agyReg });
+    const agyStatus = agyOrch.listProviderStatuses().find((s) => s.providerId === 'agy');
+    expect(agyStatus?.supportsThinkingLevel).toBe(true);
+    const agyRun = await agyOrch.narrateTurn({
+      game: makeSampleGame({ aiConfig: { providerId: 'agy', model: 'gemini-4-neon-medium', thinkingLevel: 'low' } }),
+      session,
+      candidateShortlist: makeCandidateShortlist(game.gameRevision),
+      latestPlayerAssessment: null,
+      latestCapturedCount: 0,
+      playerMessage: null,
+    });
+    expect(agyRun.fallbackUsed).toBe(false);
+    expect(agyRun.providerId).toBe('agy');
+    expect(agyRun.output.message).toBe('AGY stream OK.');
   });
 });

@@ -38,7 +38,7 @@ export class CliHarnessAiProvider implements AiProvider {
       enabled: Boolean(probe?.enabled && desc?.verifiedSandboxFlags && desc?.usesStdinPrompt),
       status: probe ? probe.status : 'unconfigured',
       reason: probe?.reason ?? desc?.isolationNotes ?? 'Isolation probe has not run yet',
-      supportsThinkingLevel: this.harnessId === 'codex',
+      supportsThinkingLevel: this.harnessId === 'codex' || this.harnessId === 'agy',
       defaultModel: desc?.defaultModel ?? null,
       lastProbedAt: probe?.probedAt ?? null,
     };
@@ -47,6 +47,12 @@ export class CliHarnessAiProvider implements AiProvider {
   getContextWindowTokens(model: string | null): number {
     const desc = this.registry.getDescriptor(this.harnessId);
     const activeModel = (model ?? desc?.defaultModel ?? '').toLowerCase();
+    if (this.harnessId === 'agy') {
+      if (activeModel.includes('claude')) {
+        return activeModel.includes('1m') ? 1_000_000 : 200_000;
+      }
+      return 1_000_000;
+    }
     if (this.harnessId === 'claude' && activeModel.includes('1m')) {
       return 1_000_000;
     }
@@ -130,10 +136,10 @@ export class CliHarnessAiProvider implements AiProvider {
         thinkingLevel: requestedThinking,
       });
 
-      if (
-        !invocation.stdinText.includes(request.prompt) ||
-        invocation.args.some((arg) => arg.includes(request.prompt))
-      ) {
+      const stdinCarriesPrompt =
+        invocation.stdinText.includes(request.prompt) ||
+        invocation.stdinText.includes(JSON.stringify(request.prompt));
+      if (!stdinCarriesPrompt || invocation.args.some((arg) => arg.includes(request.prompt))) {
         throw new CliProviderError(
           `CLI harness "${this.harnessId}" violated stdin-only prompt isolation`,
         );

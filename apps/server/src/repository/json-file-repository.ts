@@ -259,13 +259,42 @@ export class JsonFileGameRepository implements GameRepository {
       if (!VALID_GAME_ID_PATTERN.test(gameId)) continue;
       try {
         const g = await this.readGameUnsafe(gameId);
+        const playerColor = g.turns[0]?.playerColor ?? g.rules.initialPlayer;
+        const winner = g.finalScore?.winner ?? null;
+        const margin = g.finalScore?.margin ?? null;
+        const status: GameListSummary['status'] =
+          g.phase === 'playing'
+            ? 'playing'
+            : g.phase === 'scoring'
+              ? 'scoring'
+              : winner === playerColor
+                ? 'won'
+                : winner === 'Draw' || winner === null
+                  ? 'draw'
+                  : 'lost';
+        const resultLabel =
+          g.finalScore === null
+            ? null
+            : g.finalScore.winner === 'Draw'
+              ? 'Draw'
+              : `${g.finalScore.winner}+${g.finalScore.margin}`;
+
         summaries.push({
           gameId: g.gameId,
           gameRevision: g.gameRevision,
           phase: g.phase,
+          status,
+          flow: g.settings.flow,
+          theme: g.settings.theme,
+          humanSLProfile: g.settings.humanSLProfile,
+          engineMode: g.settings.engineMode,
           boardSize: g.rules.boardSize,
           moveCount: g.moves.length,
           personaId: g.settings.personaId,
+          winner,
+          margin,
+          resultLabel,
+          createdAt: g.createdAt,
           updatedAt: g.updatedAt,
         });
       } catch {

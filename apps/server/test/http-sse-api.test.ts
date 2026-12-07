@@ -715,6 +715,26 @@ describe('Backend HTTP & Resumable SSE API', () => {
     expect(finalized.snapshot.finalScore?.whiteTotal).toBe(9.5);
     expect(finalized.snapshot.finalScore?.winner).toBe('W');
     expect(finalized.snapshot.finalScore?.margin).toBe(6.5);
+
+    // Enriched GET /api/games returns status, flow, rank, winner, margin, resultLabel for entry screen!
+    const gamesListResp = await fetch(`${restarted.baseUrl}/api/games`, {
+      headers: { 'Tailscale-User-Login': 'alice@example.ts.net' },
+    });
+    expect(gamesListResp.status).toBe(200);
+    const gamesList = (await gamesListResp.json()) as {
+      games: ReadonlyArray<{
+        gameId: string;
+        status: string;
+        flow: string;
+        winner: string | null;
+        resultLabel: string | null;
+      }>;
+    };
+    const finishedEntry = gamesList.games.find((g) => g.gameId === 'sse-scoring-game');
+    expect(finishedEntry?.status).toBe('lost');
+    expect(finishedEntry?.winner).toBe('W');
+    expect(finishedEntry?.resultLabel).toBe('W+6.5');
+    expect(finishedEntry?.flow).toBe('tutor');
   });
 
   it('transitions naturally through consecutive passes into scoring and supports dispute + oversized 413 handling', async () => {
@@ -799,6 +819,21 @@ describe('Backend HTTP & Resumable SSE API', () => {
     expect(disputeResp.status).toBe(200);
     const disputed = (await disputeResp.json()) as { snapshot: GameSnapshot };
     expect(disputed.snapshot.phase).toBe('playing');
+
+    const playingListResp = await fetch(`${baseUrl}/api/games`);
+    expect(playingListResp.status).toBe(200);
+    const playingList = (await playingListResp.json()) as {
+      games: ReadonlyArray<{
+        gameId: string;
+        status: string;
+        winner: string | null;
+        resultLabel: string | null;
+      }>;
+    };
+    const activeEntry = playingList.games.find((g) => g.gameId === 'natural-pass-scoring');
+    expect(activeEntry?.status).toBe('playing');
+    expect(activeEntry?.winner).toBeNull();
+    expect(activeEntry?.resultLabel).toBeNull();
 
     // Oversized body (> 256 KiB) cleanly returns HTTP 413.
     const hugeResp = await fetch(`${baseUrl}/api/games/natural-pass-scoring/ask`, {

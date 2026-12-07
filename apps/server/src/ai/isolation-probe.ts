@@ -175,10 +175,10 @@ export async function runHarnessIsolationProbe(
       thinkingLevel: probedThinkingLevel,
     });
 
-    if (
-      !invocation.stdinText.includes(prompt) ||
-      invocation.args.some((arg) => arg.includes(prompt))
-    ) {
+    const stdinCarriesPrompt =
+      invocation.stdinText.includes(prompt) ||
+      invocation.stdinText.includes(JSON.stringify(prompt));
+    if (!stdinCarriesPrompt || invocation.args.some((arg) => arg.includes(prompt))) {
       return {
         id: descriptor.id,
         status: 'isolation_failed',
@@ -505,13 +505,46 @@ export const BUILTIN_CLI_HARNESSES: readonly CliHarnessDescriptor[] = [
     id: 'agy',
     binaryNames: ['agy'],
     extraDirs: ['/home/gvbgduh/.local/bin'],
-    allowedAuthVars: [],
-    verifiedSandboxFlags: false,
-    usesStdinPrompt: false,
-    defaultModel: null,
-    contextWindowTokens: 128_000,
-    isolationNotes: 'Open-harness slot; fail-closed until verified sandbox flags are configured.',
-    buildInvocation: () => ({ args: [], stdinText: '', readOutputFile: false }),
+    allowedAuthVars: [
+      'GEMINI_API_KEY',
+      'GOOGLE_API_KEY',
+      'GOOGLE_APPLICATION_CREDENTIALS',
+      'GOOGLE_CLOUD_PROJECT',
+    ],
+    verifiedSandboxFlags: true,
+    usesStdinPrompt: true,
+    defaultModel: 'gemini-4-hydrogen-low',
+    contextWindowTokens: 1_000_000,
+    startupTimeoutMs: 25_000,
+    idleTimeoutMs: 45_000,
+    totalTimeoutMs: 90_000,
+    isolationNotes:
+      'Runs via stream-json stdin with --input-format stream-json --output-format stream-json --disable-slash-commands --sandbox --settings <deny-all> --json-schema <schemaFile>.',
+    buildInvocation: ({ schemaFile, prompt, model, thinkingLevel }) => {
+      const args = [
+        '--input-format',
+        'stream-json',
+        '--output-format',
+        'stream-json',
+        '--disable-slash-commands',
+        '--sandbox',
+        '--settings',
+        AGY_ISOLATION_SETTINGS_JSON,
+        '--json-schema',
+        schemaFile,
+        '--model',
+        model || 'gemini-4-hydrogen-low',
+      ];
+      if (thinkingLevel) {
+        args.push('--effort', thinkingLevel);
+      }
+      return {
+        args,
+        stdinText: `${JSON.stringify({ event: 'user', message: { content: prompt } })}\n`,
+        readOutputFile: false,
+      };
+    },
+    extractOutput: (stdout) => extractAgyStreamJsonOutput(stdout),
   },
   {
     id: 'pi',
@@ -526,6 +559,62 @@ export const BUILTIN_CLI_HARNESSES: readonly CliHarnessDescriptor[] = [
     buildInvocation: () => ({ args: [], stdinText: '', readOutputFile: false }),
   },
 ];
+
+const AGY_ISOLATION_SETTINGS_JSON = JSON.stringify({
+  toolPermission: 'strict',
+  allowNonWorkspaceAccess: false,
+  enableTerminalSandbox: true,
+  permissions: {
+    allow: [],
+    ask: [],
+    deny: [
+      'read_file(*)',
+      'write_file(*)',
+      'command(*)',
+      'mcp(*)',
+      'read_url(*)',
+      'execute_url(*)',
+      'download_url(*)',
+    ],
+  },
+});
+
+export function extractAgyStreamJsonOutput(stdout: string): string {
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  for (let idx = lines.length - 1; idx >= 0; idx--) {
+    const line = lines[idx]!;
+    let parsed: {
+      readonly event?: string;
+      readonly result?: {
+        readonly status?: string;
+        readonly response?: unknown;
+        readonly structured_output?: unknown;
+      };
+    };
+    try {
+      parsed = JSON.parse(line) as typeof parsed;
+    } catch {
+      continue;
+    }
+    if (parsed?.event !== 'result') continue;
+
+    const rawResultObj = extractRawJsonObjectProperty(line, 'result');
+    if (rawResultObj !== null) {
+      const rawStructured = extractRawJsonObjectProperty(rawResultObj, 'structured_output');
+      if (rawStructured !== null) {
+        return rawStructured;
+      }
+    }
+    if (typeof parsed.result?.response === 'string') {
+      return parsed.result.response;
+    }
+  }
+  return stdout;
+}
 
 export function extractClaudeStructuredOutput(stdout: string): string {
   const trimmed = stdout.trim();
