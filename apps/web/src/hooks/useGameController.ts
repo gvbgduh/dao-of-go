@@ -278,6 +278,12 @@ export function useGameController(gameId: string | null) {
     return (await score({ action: 'set_dead', deadVertices })) !== null;
   }
 
+  async function applyDeadStones(deadVertices: readonly (readonly [number, number])[]): Promise<boolean> {
+    const game = currentSession()?.snapshot;
+    if (!game || game.phase !== 'scoring' || previewMoveCount !== null) return false;
+    return (await score({ action: 'set_dead', deadVertices })) !== null;
+  }
+
   async function updateSettings(patch: Omit<UpdateSettingsRequest, 'expectedGameRevision'>): Promise<boolean> {
     const session = currentSession();
     const game = session?.snapshot;
@@ -321,7 +327,7 @@ export function useGameController(gameId: string | null) {
     latestVisualMood, refreshSnapshot,
     placeMove: (coord: BoardCoord, playerMessage?: string | null) => submitMove(coord, playerMessage),
     passTurn: (playerMessage?: string | null) => submitMove(null, playerMessage),
-    askQuestion, undoLastTurn, undoToMoveCount, proposeDeadStones, toggleDeadStoneGroup,
+    askQuestion, undoLastTurn, undoToMoveCount, proposeDeadStones, toggleDeadStoneGroup, applyDeadStones,
     disputeScoring: async () => (await score({ action: 'dispute' })) !== null,
     finalizeScoring: async () => (await score({ action: 'finalize' })) !== null,
     updateSettings,

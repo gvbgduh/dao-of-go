@@ -1,0 +1,938 @@
+import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import * as THREE from 'three';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Environment, Lightformer, OrbitControls, Stars } from '@react-three/drei';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import type { BoardSize } from '@dao-of-go/shared';
+import type { BoardCellValue as CellValue, BoardCoord as Coord, BoardStoneSign as StoneColor, VisualMoodId as MoodId } from '../../go/boardState';
+import { coordKey } from '../../go/boardState';
+import type { BackdropId } from '../entryTypes';
+import type { QualityTier } from '../matchTypes';
+import { isBoardCoord, isBoardSize, type CameraPreset, type BoardOverlays } from './boardTypes';
+
+import { crystalFrame, fieldTexture, tableGrain, plinthMask, contactShadow, reflection, skyTexture, type Surroundings,
+  FIELD as BOARD_INNER, SPAN as BOARD_SPAN, TOP } from './crystalSurfaces';
+
+export interface CameraPose {
+  position: THREE.Vector3;
+  target: THREE.Vector3;
+}
+
+interface GlassGobanSceneProps extends BoardOverlays {
+  canvasRetryKey: number;
+  boardRevision: number;
+  size: BoardSize;
+  board: CellValue[];
+  lastMove: Coord | null;
+  ghostCoord: Coord | null;
+  playerTurnColor: StoneColor;
+  cameraPreset: CameraPreset;
+  cameraRevision: number;
+  restore3DPose: boolean;
+  saved3DPose: RefObject<CameraPose | null>;
+  zoomRevision: number;
+  onTopdownZoomChange: (zoom: number | null) => void;
+  topdownZoom: number;
+  backdrop: BackdropId;
+  mood: MoodId;
+  quality: QualityTier;
+  xianxiaTheme: boolean;
+  reducedMotion: boolean;
+  onSelectCoord: (coord: Coord) => void;
+  onHoverCoord: (coord: Coord | null) => void;
+  onFps: (metrics: Metrics) => void;
+  onWebglError: () => void;
+}
+
+const BOARD_TOP_Y = TOP - .035;
+
+const BACKDROP_CONFIG: Record<BackdropId, Surroundings> = {
+  'starry-void': {
+    bg: '#020716', aura: '#203f67', accent: '#8adfff',
+    tableTint: '#132132', starTint: '#c9eaff', starCount: 3200,
+  },
+  'dark-void': {
+    bg: '#020306', aura: '#101721', accent: '#7e94ad',
+    tableTint: '#0e1218', starTint: '#b8c9d5', starCount: 0,
+  },
+  'nine-serenities': {
+    bg: '#100923', aura: '#59356b', accent: '#cf9aff',
+    tableTint: '#261a2e', starTint: '#f3c9ff', starCount: 1200,
+  },
+  'jade-pavilion': {
+    bg: '#03201c', aura: '#27634e', accent: '#ffd09a',
+    tableTint: '#132e25', starTint: '#ffe1a5', starCount: 290,
+  },
+  'obsidian-zen': {
+    bg: '#121519', aura: '#454b54', accent: '#c3cad2',
+    tableTint: '#26282b', starTint: '#ecdbc5', starCount: 30,
+  },
+};
+
+function Atmosphere({ theme, drift }: { theme: Surroundings; drift: boolean }) {
+  const scene = useThree(state => state.scene);
+  const sky = useMemo(() => skyTexture(theme), [theme]);
+  useLayoutEffect(() => {
+    const previousBackground = scene.background;
+    const previousRotation = scene.backgroundRotation.clone();
+    scene.background = sky;
+    scene.backgroundRotation.set(0, 0, 0);
+    return () => {
+      if (scene.background === sky) {
+        scene.background = previousBackground;
+        scene.backgroundRotation.copy(previousRotation);
+      }
+      sky.dispose();
+    };
+  }, [scene, sky]);
+  useFrame((_, delta) => {
+    if (drift) scene.backgroundRotation.y += Math.min(delta, .1) * .008;
+  });
+  return null;
+}
+
+// Keep the cube capture stable while frame metrics and game state update.
+const StudioEnvironment = memo(function StudioEnvironment({ accent }: { accent: string }) {
+  return (
+    <Environment resolution={256}>
+      <color attach="background" args={['#536878']} />
+      <Lightformer form="circle" position={[3, 8, -6]} rotation={[Math.PI / 2, 0, -.58]} scale={[6, 2, 1]}>
+        <shaderMaterial
+          side={THREE.DoubleSide}
+          vertexShader={`varying vec2 panelUv;
+            void main() {
+              panelUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }`}
+          fragmentShader={`varying vec2 panelUv;
+            void main() {
+              float glow = 1.0 - smoothstep(0.0, 0.5, distance(panelUv, vec2(0.5)));
+              gl_FragColor = vec4(mix(vec3(.086,.138,.188), vec3(1.4,1.6,1.8), glow), 1.0);
+            }`}
+        />
+      </Lightformer>
+      <Lightformer position={[-7, 4, 2]} scale={[7, 2, 1]} intensity={3.5} color="#e4f8ff" />
+      <Lightformer position={[8, 1, -2]} scale={[9, .75, 1]} intensity={5} color={accent} />
+      <Lightformer position={[1, -2, 8]} scale={[10, .55, 1]} intensity={4} color="#b7f8ff" />
+    </Environment>
+  );
+});
+
+const MOOD_COLORS: Record<MoodId, string> = {
+  calm: '#2dd4bf',
+  amused: '#f59e0b',
+  startled: '#fb7185',
+  deadpan: '#a78bfa',
+};
+
+function coordToWorld(coord: Coord, size: BoardSize): [number, number] {
+  const step = BOARD_SPAN / (size - 1);
+  const half = BOARD_SPAN / 2;
+  return [-half + coord.col * step, -half + coord.row * step];
+}
+
+function createGoishiGeometry(): THREE.LatheGeometry {
+  const pts: THREE.Vector2[] = [];
+  const r = 0.43;
+  const h = 0.30;
+  const steps = 12;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const angle = t * Math.PI;
+    const x = i === steps ? 0 : Math.sin(angle) * r;
+    const y = Math.max(0, ((1 - Math.cos(angle)) / 2 - .04) * h / .96);
+    pts.push(new THREE.Vector2(x, y));
+  }
+  return new THREE.LatheGeometry(pts, 24);
+}
+
+export type Metrics = { fps: number; p95: number };
+
+function FpsMonitor({ onFps, onPerfWindow }: {
+  onFps: (metrics: Metrics) => void;
+  onPerfWindow?: (p95: number) => void;
+}) {
+  const samples = useRef<number[]>([]);
+  const elapsed = useRef(0);
+  const warmupUntil = useRef(performance.now() + 2000);
+  useFrame((_, delta) => {
+    const ms = delta * 1000;
+    if (!Number.isFinite(ms) || ms <= 0 || (ms > 2000 && document.hidden)) {
+      samples.current = [];
+      elapsed.current = 0;
+      return;
+    }
+    samples.current.push(ms);
+    if (samples.current.length > 90) samples.current.shift();
+    elapsed.current += ms;
+    if (elapsed.current < 750 || samples.current.length < 8) return;
+    elapsed.current = 0;
+    const sorted = [...samples.current].sort((a, b) => a - b);
+    const p95 = sorted[Math.ceil(sorted.length * .95) - 1]!;
+    onFps({ fps: Math.round(1000 * sorted.length / sorted.reduce((a, b) => a + b)), p95 });
+    if (performance.now() >= warmupUntil.current) {
+      onPerfWindow?.(p95);
+    }
+  });
+  return null;
+}
+
+function ContextLossListener({ onError }: { onError: () => void }) {
+  const renderer = useThree(state => state.gl);
+  useLayoutEffect(() => {
+    const canvas = renderer.domElement;
+    let contextLost = renderer.getContext().isContextLost();
+    function lost(event: Event) {
+      event.preventDefault();
+      if (contextLost) return;
+      contextLost = true;
+      onError();
+    }
+    function restored() {
+      // Recovery in the UI requires an explicit retry with a fresh canvas.
+      contextLost = false;
+    }
+    canvas.addEventListener('webglcontextlost', lost);
+    canvas.addEventListener('webglcontextrestored', restored);
+    if (contextLost) onError();
+    return () => {
+      canvas.removeEventListener('webglcontextlost', lost);
+      canvas.removeEventListener('webglcontextrestored', restored);
+    };
+  }, [renderer, onError]);
+  return null;
+}
+
+class CanvasErrorBoundary extends Component<{ children: ReactNode; onError: () => void }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch() {
+    this.props.onError();
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+const BOARD_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BOARD_TOP_Y);
+
+function BoardPointerInput({
+  size, board, boardRevision, cameraPreset, cameraRevision, zoomRevision, onSelectCoord, onHoverCoord,
+}: Pick<GlassGobanSceneProps, 'size' | 'board' | 'boardRevision' | 'cameraPreset' | 'cameraRevision' | 'zoomRevision'
+  | 'onSelectCoord' | 'onHoverCoord'>) {
+  const canvas = useThree(state => state.gl.domElement);
+  const get = useThree(state => state.get);
+  const activePointerId = useRef<number | null>(null);
+  const handlers = useRef({ size, onSelectCoord, onHoverCoord });
+
+  useLayoutEffect(() => {
+    handlers.current = { size, onSelectCoord, onHoverCoord };
+  }, [size, onSelectCoord, onHoverCoord]);
+
+  useLayoutEffect(() => {
+    activePointerId.current = null;
+    onHoverCoord(null);
+  }, [board, boardRevision, cameraPreset, cameraRevision, zoomRevision, onHoverCoord]);
+
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    const capture = { capture: true, passive: true, signal: controller.signal };
+    const local = { signal: controller.signal };
+    const pointer = new THREE.Vector2();
+    const hit = new THREE.Vector3();
+    const raycaster = new THREE.Raycaster();
+    const pointers = new Set<number>();
+    let startX = 0;
+    let startY = 0;
+
+    function pick(event: PointerEvent): Coord | null {
+      const { size } = handlers.current;
+      if (!isBoardSize(size)) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      pointer.set(
+        (event.clientX - rect.left) / rect.width * 2 - 1,
+        1 - (event.clientY - rect.top) / rect.height * 2,
+      );
+      if (Math.abs(pointer.x) > 1 || Math.abs(pointer.y) > 1) return null;
+      const { camera } = get();
+      camera.updateMatrixWorld();
+      raycaster.setFromCamera(pointer, camera);
+      if (!raycaster.ray.intersectPlane(BOARD_PLANE, hit)) return null;
+      const half = BOARD_SPAN / 2;
+      const step = BOARD_SPAN / (size - 1);
+      const limit = Math.min(BOARD_INNER / 2, half + step * .425);
+      if (Math.abs(hit.x) > limit || Math.abs(hit.z) > limit) return null;
+      const coord = { col: Math.round((hit.x + half) / step), row: Math.round((hit.z + half) / step) };
+      return isBoardCoord(coord, size) ? coord : null;
+    }
+
+    function abortTap() {
+      activePointerId.current = null;
+      handlers.current.onHoverCoord(null);
+    }
+
+    // Observe the gesture without changing capture or intercepting OrbitControls events.
+    function handlePointerDown(event: PointerEvent) {
+      pointers.add(event.pointerId);
+      if (pointers.size > 1) {
+        abortTap();
+        return;
+      }
+      if (event.target !== canvas || !event.isPrimary || event.button !== 0 || !pick(event)) return;
+      activePointerId.current = event.pointerId;
+      startX = event.clientX;
+      startY = event.clientY;
+    }
+
+    function movedPastThreshold(event: PointerEvent) {
+      const distance = Math.hypot(event.clientX - startX, event.clientY - startY);
+      return distance > 8;
+    }
+
+    function handlePointerMove(event: PointerEvent) {
+      if (pointers.size) {
+        if (activePointerId.current !== event.pointerId) return;
+        if (movedPastThreshold(event) || event.getCoalescedEvents?.().some(movedPastThreshold)) {
+          abortTap();
+          return;
+        }
+      } else if (event.target !== canvas || event.pointerType === 'touch') {
+        return;
+      }
+      handlers.current.onHoverCoord(pick(event));
+    }
+
+    function handlePointerUp(event: PointerEvent) {
+      const coord = activePointerId.current === event.pointerId && !movedPastThreshold(event)
+        && canvas.ownerDocument.elementFromPoint(event.clientX, event.clientY) === canvas
+        ? pick(event) : null;
+      if (activePointerId.current === event.pointerId) abortTap();
+      pointers.delete(event.pointerId);
+      if (coord) handlers.current.onSelectCoord(coord);
+    }
+
+    function handlePointerCancel(event: PointerEvent) {
+      if (activePointerId.current === event.pointerId) abortTap();
+      pointers.delete(event.pointerId);
+    }
+
+    function handleLostPointerCapture(event: PointerEvent) {
+      if (activePointerId.current === event.pointerId) abortTap();
+    }
+
+    function handleBlur() {
+      abortTap();
+      pointers.clear();
+    }
+
+    window.addEventListener('pointerdown', handlePointerDown, capture);
+    window.addEventListener('pointermove', handlePointerMove, capture);
+    window.addEventListener('pointerup', handlePointerUp, capture);
+    window.addEventListener('pointercancel', handlePointerCancel, capture);
+    window.addEventListener('blur', handleBlur, local);
+    window.addEventListener('lostpointercapture', handleLostPointerCapture, capture);
+    canvas.addEventListener('pointerleave', () => handlers.current.onHoverCoord(null), local);
+    canvas.addEventListener('wheel', abortTap, { ...capture, passive: true });
+    return () => {
+      controller.abort();
+      handleBlur();
+    };
+  }, [canvas, get]);
+  return null;
+}
+
+const mobileCrystal: THREE.MeshStandardMaterial['onBeforeCompile'] = shader => {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+    #ifdef ENVMAP_TYPE_CUBE_UV
+      vec3 through = refract(-normalize(vViewPosition), normal, 1.0 / 1.5);
+      vec3 direction = inverseTransformDirection(through, viewMatrix);
+      vec3 transmitted = textureCubeUV(envMap, envMapRotation * direction, .065).rgb;
+      float incidence = clamp(dot(normalize(vViewPosition), normal), 0., 1.);
+      float rim = pow(1.0 - incidence, 3.0);
+      outgoingLight += rim * vec3(.10,.46,.55);
+      outgoingLight += .65 * transmitted * mix(vec3(.36,.74,.78), vec3(.84,.93,.94), incidence);
+    #endif
+    #include <opaque_fragment>
+  `);
+};
+
+const blackCrystalStone: THREE.MeshPhysicalMaterial['onBeforeCompile'] = shader => {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+    float viewDot = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
+    float edgeFresnel = pow(1.0 - viewDot, 2.8);
+    outgoingLight += edgeFresnel * vec3(0.08, 0.36, 0.45);
+    #ifdef ENVMAP_TYPE_CUBE_UV
+      vec3 refr = refract(-normalize(vViewPosition), normal, 1.0 / 1.52);
+      vec3 refrWorld = inverseTransformDirection(refr, viewMatrix);
+      outgoingLight += 0.14 * textureCubeUV(envMap, envMapRotation * refrWorld, 0.08).rgb * vec3(0.35, 0.72, 0.80);
+    #endif
+    #include <opaque_fragment>
+  `);
+};
+
+const whiteCrystalStone: THREE.MeshPhysicalMaterial['onBeforeCompile'] = shader => {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+    float viewDot = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
+    float edgeFresnel = pow(1.0 - viewDot, 2.4);
+    outgoingLight += edgeFresnel * vec3(0.42, 0.48, 0.56);
+    #ifdef ENVMAP_TYPE_CUBE_UV
+      vec3 refr = refract(-normalize(vViewPosition), normal, 1.0 / 1.53);
+      vec3 refrWorld = inverseTransformDirection(refr, viewMatrix);
+      outgoingLight += 0.32 * textureCubeUV(envMap, envMapRotation * refrWorld, 0.05).rgb * vec3(0.88, 0.94, 1.0);
+    #endif
+    #include <opaque_fragment>
+  `);
+};
+
+const ZOOM_PRESETS = [1, 1.8, 2.6];
+const TOPDOWN_MOUSE = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+const ORBIT_MOUSE = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+const TOPDOWN_TOUCH = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
+const ORBIT_TOUCH = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+
+function CameraRig({
+  cameraPreset, cameraRevision, restore3DPose, saved3DPose, zoomRevision, topdownZoom,
+  onTopdownZoomChange, ghostCoord, size, reducedMotion,
+}: Pick<GlassGobanSceneProps, 'cameraPreset' | 'cameraRevision' | 'restore3DPose' | 'saved3DPose'
+  | 'zoomRevision' | 'topdownZoom' | 'onTopdownZoomChange'
+  | 'ghostCoord' | 'size' | 'reducedMotion'>) {
+  const { camera, gl, size: viewport } = useThree();
+  const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const pose = useMemo(() => ({ position: new THREE.Vector3(), target: new THREE.Vector3() }), []);
+  const previous = useRef<{ preset: CameraPreset; revision: number; zoomRevision: number; scale: number; height: number } | null>(null);
+  const gliding = useRef(false);
+  const reportedZoom = useRef<number | null>(topdownZoom);
+  const focus = useRef<[number, number] | null>(null);
+  const aspect = Math.max(1, viewport.width) / Math.max(1, viewport.height);
+  // At 44° FOV the near bezel corner limits height and the far-right corner limits width.
+  const portraitScale = aspect < 1 ? Math.min(2.85, 1.58 / aspect) : Math.max(1.18, 1.58 / aspect);
+  const fullHeight = 14.2 * Math.max(1, 1 / aspect);
+  const topdown = cameraPreset === 'topdown';
+
+  // Sample the selected intersection only when a zoom command starts.
+  useLayoutEffect(() => {
+    focus.current = ghostCoord && isBoardCoord(ghostCoord, size) ? coordToWorld(ghostCoord, size) : null;
+  }, [ghostCoord, size]);
+
+  useLayoutEffect(() => {
+    const controls = controlsRef.current;
+    if (!controls) return;
+    const prev = previous.current;
+    previous.current = { preset: cameraPreset, revision: cameraRevision, zoomRevision, scale: portraitScale, height: fullHeight };
+    const resizing = prev?.preset === cameraPreset && prev.revision === cameraRevision
+      && (!topdown || prev.zoomRevision === zoomRevision);
+    if (resizing && prev.height === fullHeight && prev.scale === portraitScale) return;
+    const { position, target } = pose;
+    // Relax the constraints during travel so clipping the old pose cannot interrupt the glide.
+    controls.minDistance = 0;
+    controls.maxDistance = Infinity;
+    controls.minPolarAngle = 0;
+    controls.maxPolarAngle = Math.PI;
+    if (resizing) {
+      const ratio = topdown ? fullHeight / prev.height : portraitScale / prev.scale;
+      if (!gliding.current) {
+        target.copy(controls.target);
+        position.copy(camera.position);
+      }
+      position.sub(target).multiplyScalar(ratio).add(target);
+    } else if (topdown) {
+      if (prev && prev.preset !== 'topdown') {
+        saved3DPose.current = { position: camera.position.clone(), target: controls.target.clone() };
+      }
+      target.set(0, 0, 0);
+      if (topdownZoom > 1) {
+        const [x, z] = focus.current ?? [controls.target.x, controls.target.z];
+        target.set(x, 0, z);
+      }
+      position.set(0, fullHeight / topdownZoom, 0.00001).add(target);
+    } else if (prev?.preset === 'topdown' && restore3DPose && saved3DPose.current) {
+      position.copy(saved3DPose.current.position);
+      target.copy(saved3DPose.current.target);
+    } else if (cameraPreset === 'side34') {
+      position.set(-5.6, 5.0, 8.8).multiplyScalar(portraitScale);
+      target.set(0, -0.15, -0.35);
+    } else if (cameraPreset === 'horizon') {
+      position.set(-6, 3.25, 9.1).multiplyScalar(portraitScale);
+      target.set(0, 0.05, -0.35);
+    } else if (cameraPreset === 'compare65') {
+      const elevation = THREE.MathUtils.degToRad(65);
+      const distance = 15.9 * THREE.MathUtils.clamp(1 / aspect, 1, 2.5);
+      target.set(0, TOP, .36);
+      position.set(Math.sin(-.085) * Math.cos(elevation), Math.sin(elevation),
+        Math.cos(-.085) * Math.cos(elevation)).multiplyScalar(distance).add(target);
+    } else if (cameraPreset === 'front') {
+      position.set(0, 7.2, 9.6).multiplyScalar(portraitScale);
+      target.set(0, -0.1, -0.5);
+    } else {
+      position.set(-4.8, 5.4, 8.9).multiplyScalar(portraitScale);
+      target.set(0, -0.15, -0.35);
+    }
+    const immediate = !prev || (resizing && !gliding.current);
+    if (immediate) {
+      controls.target.copy(target);
+      camera.position.copy(position);
+    }
+    camera.up.set(0, 1, 0);
+    if (topdown && !resizing) reportedZoom.current = topdownZoom;
+    gliding.current = true;
+    if (immediate) releaseCamera();
+  }, [camera, cameraPreset, cameraRevision, restore3DPose, saved3DPose, zoomRevision, pose, aspect, portraitScale, fullHeight, topdown, topdownZoom]);
+
+  function clampTopdown(controls: OrbitControlsImpl) {
+    const { target } = controls;
+    const distance = THREE.MathUtils.clamp(camera.position.distanceTo(target), fullHeight / 2.6, fullHeight);
+    target.set(
+      THREE.MathUtils.clamp(target.x, -BOARD_SPAN / 2, BOARD_SPAN / 2),
+      0,
+      THREE.MathUtils.clamp(target.z, -BOARD_SPAN / 2, BOARD_SPAN / 2),
+    );
+    // The tiny positive Z component keeps the overhead orientation upright.
+    camera.position.set(0, distance, .00001).setLength(distance).add(target);
+    camera.lookAt(target);
+    return distance;
+  }
+
+  function releaseCamera() {
+    const controls = controlsRef.current;
+    if (!controls || !gliding.current) return;
+    gliding.current = false;
+    controls.minDistance = topdown ? fullHeight / 2.6 : 5;
+    controls.maxDistance = topdown ? fullHeight : Math.max(24, 24 * portraitScale);
+    controls.minPolarAngle = topdown ? 0 : 0.000001;
+    controls.maxPolarAngle = topdown ? 0 : Math.PI / 2.08;
+    if (topdown) clampTopdown(controls);
+    controls.update();
+  }
+
+  useFrame((_, delta) => {
+    const controls = controlsRef.current;
+    if (!controls) return;
+    if (gliding.current) {
+      const alpha = reducedMotion ? 1 : 1 - Math.exp(-11 * Math.min(delta, .25));
+      camera.position.lerp(pose.position, alpha);
+      controls.target.lerp(pose.target, alpha);
+      if (camera.position.distanceToSquared(pose.position) + controls.target.distanceToSquared(pose.target) < 1e-6) {
+        camera.position.copy(pose.position);
+        controls.target.copy(pose.target);
+        releaseCamera();
+      }
+      controls.update();
+    } else if (topdown) {
+      const zoom = fullHeight / clampTopdown(controls);
+      const selection = ZOOM_PRESETS.find(preset => Math.abs(zoom - preset) <= .001) ?? null;
+      if (reportedZoom.current !== selection) {
+        reportedZoom.current = selection;
+        onTopdownZoomChange(selection);
+      }
+    }
+  });
+
+  return (
+    <OrbitControls ref={controlsRef} domElement={gl.domElement} makeDefault
+      enableDamping={false} enableRotate={!topdown} enablePan enableZoom screenSpacePanning
+      mouseButtons={topdown ? TOPDOWN_MOUSE : ORBIT_MOUSE}
+      touches={topdown ? TOPDOWN_TOUCH : ORBIT_TOUCH}
+      onStart={releaseCamera}
+    />
+  );
+}
+
+function OpponentPresence({
+  mood,
+  xianxiaTheme,
+  visible, reducedMotion,
+}: {
+  mood: MoodId;
+  xianxiaTheme: boolean;
+  visible: boolean; reducedMotion: boolean;
+}) {
+  const ringRef = useRef<THREE.Mesh>(null);
+  const coreRef = useRef<THREE.Mesh>(null);
+  const color = MOOD_COLORS[mood];
+
+  useFrame((state) => {
+    if (reducedMotion) return;
+    const t = state.clock.elapsedTime;
+    if (ringRef.current) {
+      ringRef.current.rotation.z = t * 0.4;
+      ringRef.current.position.y = 1.65 + Math.sin(t * 1.4) * 0.08;
+    }
+    if (coreRef.current) {
+      coreRef.current.rotation.y = t * 0.6;
+      coreRef.current.position.y = 1.65 + Math.sin(t * 1.4) * 0.08;
+    }
+  });
+
+  if (!visible) return null;
+
+  return (
+    <group position={[0, -0.05, -7.2]}>
+      <mesh position={[0, 0.14, 0]}>
+        <cylinderGeometry args={[1.2, 1.48, 0.28, 32]} />
+        <meshPhysicalMaterial
+          color="#06111a"
+          roughness={0.1}
+          metalness={0.35}
+          clearcoat={1}
+          clearcoatRoughness={0.08}
+        />
+      </mesh>
+      <mesh ref={coreRef} position={[0, 1.65, 0]}>
+        <octahedronGeometry args={[0.58, 0]} />
+        <meshPhysicalMaterial
+          color="#091522"
+          emissive={color}
+          emissiveIntensity={xianxiaTheme ? 0.95 : 0.45}
+          roughness={0.06}
+          metalness={0.22}
+          clearcoat={1}
+        />
+      </mesh>
+      {xianxiaTheme && (
+        <mesh ref={ringRef} position={[0, 1.65, 0]} rotation={[Math.PI / 2.4, 0, 0]}>
+          <torusGeometry args={[1.02, 0.03, 12, 48]} />
+          <meshStandardMaterial color={color} emissive={color} emissiveIntensity={1.35} />
+        </mesh>
+      )}
+    </group>
+  );
+}
+
+function GobanBoardAndStones({
+  deadStoneKeys, highlightCoords,
+  size,
+  board,
+  lastMove,
+  ghostCoord,
+  playerTurnColor,
+  backdrop,
+  quality,
+  xianxiaTheme,
+}: {
+  size: BoardSize;
+  board: CellValue[];
+  lastMove: Coord | null;
+  ghostCoord: Coord | null;
+  playerTurnColor: StoneColor;
+  backdrop: BackdropId;
+  quality: QualityTier;
+  xianxiaTheme: boolean;
+} & BoardOverlays) {
+  const cellStep = BOARD_SPAN / (size - 1);
+  const stoneScale = cellStep;
+  const theme = BACKDROP_CONFIG[backdrop];
+
+  const goishiGeo = useMemo(() => createGoishiGeometry(), []);
+  useEffect(() => () => goishiGeo.dispose(), [goishiGeo]);
+
+  const renderer = useThree(state => state.gl);
+  const rim = useMemo(crystalFrame, []);
+  const grain = useMemo(tableGrain, []);
+  const mask = useMemo(plinthMask, []);
+  const shadow = useMemo(contactShadow, []);
+  const field = useMemo(() => {
+    const anisotropy = renderer.getContext().isContextLost() ? 1 : renderer.capabilities.getMaxAnisotropy();
+    return fieldTexture(size, xianxiaTheme, Number.isFinite(anisotropy) ? Math.max(1, anisotropy) : 1);
+  }, [size, xianxiaTheme, renderer]);
+  const whiteReflTex = useMemo(() => reflection(true), []);
+  const blackReflTex = useMemo(() => reflection(false), []);
+  useEffect(() => () => field.dispose(), [field]);
+  useEffect(() => () => {
+    rim.dispose(); grain.dispose(); mask.dispose(); shadow.dispose(); whiteReflTex.dispose(); blackReflTex.dispose();
+  }, [rim, grain, mask, shadow, whiteReflTex, blackReflTex]);
+
+  const { blackCoords, whiteCoords } = useMemo(() => {
+    const black: Coord[] = [];
+    const white: Coord[] = [];
+    for (let row = 0; row < size; row++) {
+      for (let col = 0; col < size; col++) {
+        const val = board[row * size + col];
+        if (val === 1) black.push({ col, row });
+        else if (val === -1) white.push({ col, row });
+      }
+    }
+    return { blackCoords: black, whiteCoords: white };
+  }, [board, size]);
+
+  const blackMeshRef = useRef<THREE.InstancedMesh>(null);
+  const whiteMeshRef = useRef<THREE.InstancedMesh>(null);
+  const blackReflRef = useRef<THREE.InstancedMesh>(null);
+  const whiteReflRef = useRef<THREE.InstancedMesh>(null);
+
+  useEffect(() => {
+    const dummy = new THREE.Object3D();
+    if (blackMeshRef.current && blackReflRef.current) {
+      blackMeshRef.current.count = blackCoords.length;
+      blackReflRef.current.count = blackCoords.length;
+      blackCoords.forEach((c, idx) => {
+        const [wx, wz] = coordToWorld(c, size);
+        dummy.rotation.set(0, 0, 0);
+        dummy.position.set(wx, BOARD_TOP_Y, wz);
+        dummy.scale.set(stoneScale, stoneScale, stoneScale);
+        dummy.updateMatrix();
+        blackMeshRef.current!.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(wx, BOARD_TOP_Y + 0.002, wz);
+        dummy.rotation.set(-Math.PI / 2, 0, 0);
+        dummy.scale.set(stoneScale, stoneScale, 1);
+        dummy.updateMatrix();
+        blackReflRef.current!.setMatrixAt(idx, dummy.matrix);
+      });
+      blackMeshRef.current.instanceMatrix.needsUpdate = true;
+      blackReflRef.current.instanceMatrix.needsUpdate = true;
+    }
+    if (whiteMeshRef.current && whiteReflRef.current) {
+      whiteMeshRef.current.count = whiteCoords.length;
+      whiteReflRef.current.count = whiteCoords.length;
+      whiteCoords.forEach((c, idx) => {
+        const [wx, wz] = coordToWorld(c, size);
+        dummy.rotation.set(0, 0, 0);
+        dummy.position.set(wx, BOARD_TOP_Y, wz);
+        dummy.scale.set(stoneScale, stoneScale, stoneScale);
+        dummy.updateMatrix();
+        whiteMeshRef.current!.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(wx, BOARD_TOP_Y + 0.002, wz);
+        dummy.rotation.set(-Math.PI / 2, 0, 0);
+        dummy.scale.set(stoneScale, stoneScale, 1);
+        dummy.updateMatrix();
+        whiteReflRef.current!.setMatrixAt(idx, dummy.matrix);
+      });
+      whiteMeshRef.current.instanceMatrix.needsUpdate = true;
+      whiteReflRef.current.instanceMatrix.needsUpdate = true;
+    }
+  }, [blackCoords, whiteCoords, size, stoneScale]);
+
+  const lastMovePos = lastMove && isBoardCoord(lastMove, size) ? coordToWorld(lastMove, size) : null;
+  const ghostValid = ghostCoord !== null && isBoardCoord(ghostCoord, size);
+  const ghostPos = ghostValid ? coordToWorld(ghostCoord, size) : null;
+  const ghostOccupied = ghostValid && board[ghostCoord.row * size + ghostCoord.col] !== 0;
+
+  useFrame(({ camera }) => {
+    // Project the virtual image below the lacquer toward the viewer.
+    const shift = Math.min(.65, .15 / Math.max(.1, camera.position.y - BOARD_TOP_Y)) * stoneScale;
+    for (const mesh of [blackReflRef.current, whiteReflRef.current]) {
+      if (mesh) mesh.position.set(camera.position.x * shift, 0, camera.position.z * shift);
+    }
+  });
+
+  return (
+    <group>
+      <mesh renderOrder={-2} position={[0, -TOP - .003, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[17,17]} />
+        <meshStandardMaterial color={theme.tableTint} alphaMap={mask} transparent depthWrite={false} map={grain} bumpMap={grain} bumpScale={.012} roughness={.68} />
+      </mesh>
+      <mesh renderOrder={-1} position={[0,-TOP - .001,0]} rotation={[-Math.PI/2,0,0]}>
+        <planeGeometry args={[11.9,11.9]} />
+        <meshBasicMaterial map={shadow} transparent opacity={.72} depthWrite={false} />
+      </mesh>
+      <mesh geometry={rim}>
+        {quality === 'high' ? (
+          <meshPhysicalMaterial color="#e0faff" transmission={.96} ior={1.5} thickness={.50}
+            attenuationColor="#6ad9e8" attenuationDistance={1.25} envMapIntensity={2.15} clearcoat={1} clearcoatRoughness={.045} roughness={.055} emissiveIntensity={0} />
+        ) : (
+          <meshStandardMaterial onBeforeCompile={mobileCrystal} customProgramCacheKey={() => 'mobile-crystal-bezel-v1'} color="#356873" metalness={.64} roughness={.065} envMapIntensity={1.05} />
+        )}
+      </mesh>
+      <mesh position={[0,(BOARD_TOP_Y - TOP)/2,0]}>
+        <boxGeometry args={[BOARD_INNER,TOP + BOARD_TOP_Y,BOARD_INNER]} />
+        {Array.from({length:6}, (_, face) => (
+          <meshPhysicalMaterial key={face} attach={`material-${face}`}
+            map={face === 2 ? field : null} color={face === 2 ? 'white' : '#080b10'}
+            roughness={.26} clearcoat={1} clearcoatRoughness={.16} envMapIntensity={.36} />
+        ))}
+      </mesh>
+
+      {/* Soft Under-Stone Mirror Reflections on Piano-Black Glass */}
+      <instancedMesh ref={blackReflRef} args={[undefined, undefined, 361]} frustumCulled={false}>
+        <planeGeometry args={[1, 1]} />
+        <meshBasicMaterial map={blackReflTex} opacity={.28} transparent depthWrite={false} />
+      </instancedMesh>
+      <instancedMesh ref={whiteReflRef} args={[undefined, undefined, 361]} frustumCulled={false}>
+        <planeGeometry args={[1, 1]} />
+        <meshBasicMaterial map={whiteReflTex} opacity={.34} transparent depthWrite={false} />
+      </instancedMesh>
+
+      {/* Instanced Smoked Teal-Obsidian Black Crystal Glass Stones (single-pass Fresnel for 19x19 mobile safety) */}
+      <instancedMesh ref={blackMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false}>
+        <meshPhysicalMaterial
+          color="#051620" roughness={.04} metalness={.08} ior={1.52} clearcoat={1} clearcoatRoughness={.025}
+          envMapIntensity={1.65} onBeforeCompile={blackCrystalStone} customProgramCacheKey={() => 'black-crystal-stone-v1'}
+        />
+      </instancedMesh>
+
+      {/* Instanced Luminous Diamond-Crystal White Glass Stones (single-pass translucent crystal) */}
+      <instancedMesh ref={whiteMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false}>
+        <meshPhysicalMaterial
+          color="#eaf2fa" roughness={.045} metalness={.04} ior={1.53} clearcoat={1} clearcoatRoughness={.025}
+          transparent opacity={.89} envMapIntensity={1.85}
+          onBeforeCompile={whiteCrystalStone} customProgramCacheKey={() => 'white-crystal-stone-v1'}
+        />
+      </instancedMesh>
+
+      {highlightCoords?.map(point => {
+        const [x, z] = coordToWorld(point, size);
+        return <mesh key={coordKey(point)} position={[x, BOARD_TOP_Y + .012, z]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[cellStep * .44, cellStep * .47, 32]} />
+          <meshBasicMaterial color="#67e8f9" transparent opacity={.75} />
+        </mesh>;
+      })}
+      {deadStoneKeys && board.map((stone, index) => {
+        const point = { col: index % size, row: Math.floor(index / size) };
+        if (!stone || !deadStoneKeys.has(coordKey(point))) return null;
+        const [x, z] = coordToWorld(point, size);
+        return <group key={index} position={[x, BOARD_TOP_Y + cellStep * .32, z]}>
+          {[-1, 1].map(sign => <mesh key={sign} rotation={[0, sign * Math.PI / 4, 0]}>
+            <boxGeometry args={[cellStep * .54, cellStep * .025, cellStep * .085]} />
+            <meshBasicMaterial color="#fb7185" />
+          </mesh>)}
+        </group>;
+      })}
+      {/* Last Move Highlight Ring */}
+      {lastMovePos && (
+        <mesh position={[lastMovePos[0], BOARD_TOP_Y + stoneScale * .301, lastMovePos[1]]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[stoneScale * .082, stoneScale * .098, 24]} />
+          <meshBasicMaterial color={theme.accent} />
+        </mesh>
+      )}
+
+      {/* Ghost Preview Stone + Reticle */}
+      {ghostPos && (
+        <group position={[ghostPos[0], BOARD_TOP_Y + (ghostOccupied ? stoneScale * 0.32 : 0.001), ghostPos[1]]}>
+          <mesh geometry={goishiGeo} scale={[stoneScale, stoneScale, stoneScale]}>
+            <meshPhysicalMaterial
+              color={playerTurnColor === 1 ? '#0e2938' : '#f8fafc'}
+              transparent
+              opacity={ghostOccupied ? 0.35 : 0.66}
+              roughness={0.06}
+              clearcoat={1}
+            />
+          </mesh>
+          <mesh position={[0, 0.006, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[stoneScale * .425, stoneScale * .443, 24]} />
+            <meshBasicMaterial color={ghostOccupied ? '#fb7185' : theme.accent} transparent opacity={0.92} />
+          </mesh>
+        </group>
+      )}
+    </group>
+  );
+}
+
+export function GlassGobanScene(props: GlassGobanSceneProps) {
+  if (!isBoardSize(props.size)) return null;
+  return (
+    <CanvasErrorBoundary key={props.canvasRetryKey} onError={props.onWebglError}>
+      <GobanCanvas {...props} />
+    </CanvasErrorBoundary>
+  );
+}
+
+const HIGH_DPR_TIERS: ReadonlyArray<[number, number]> = [[1, 2], [1, 1.5], [1, 1.25]];
+
+function GobanCanvas(props: GlassGobanSceneProps) {
+  const [dprTier, setDprTier] = useState(0);
+  const streakRef = useRef({ slow: 0, fast: 0 });
+  const theme = BACKDROP_CONFIG[props.backdrop];
+
+  useEffect(() => {
+    setDprTier(0);
+    streakRef.current = { slow: 0, fast: 0 };
+  }, [props.quality, props.size]);
+
+  function handlePerfWindow(p95: number) {
+    if (props.quality !== 'high') return;
+    if (p95 > 36) {
+      streakRef.current.slow += 1;
+      streakRef.current.fast = 0;
+      if (streakRef.current.slow >= 3) {
+        streakRef.current.slow = 0;
+        setDprTier(t => Math.min(HIGH_DPR_TIERS.length - 1, t + 1));
+      }
+    } else if (p95 < 24) {
+      streakRef.current.fast += 1;
+      streakRef.current.slow = 0;
+      if (streakRef.current.fast >= 3) {
+        streakRef.current.fast = 0;
+        setDprTier(t => Math.max(0, t - 1));
+      }
+    } else {
+      streakRef.current.slow = 0;
+      streakRef.current.fast = 0;
+    }
+  }
+
+  return (
+    <Canvas
+      key={props.canvasRetryKey}
+      dpr={props.quality === 'high' ? HIGH_DPR_TIERS[dprTier]! : [1, 1.5]}
+      camera={{ position: [-4.8, 5.4, 8.9], fov: 44, near: 0.1, far: 100 }}
+      gl={{ antialias: true, powerPreference: 'high-performance' }}
+      style={{ touchAction: 'none', width: '100%', height: '100%' }}
+    >
+      <ContextLossListener onError={props.onWebglError} />
+      {props.interactive !== false && <BoardPointerInput {...props} />}
+      <fog attach="fog" args={[theme.bg, 30, 70]} />
+
+      <ambientLight intensity={0.4} />
+      <directionalLight position={[6, 12, 6]} intensity={0.75} color="#cbd5e1" />
+      <StudioEnvironment key={props.backdrop} accent={theme.accent} />
+      <Atmosphere theme={theme} drift={props.backdrop === 'starry-void' && !props.reducedMotion} />
+
+      {theme.starCount > 0 && (
+        <Stars
+          radius={34}
+          depth={22}
+          count={props.quality === 'high' ? Math.min(theme.starCount, 1200) : Math.min(theme.starCount, 500)}
+          factor={2.2}
+          saturation={0.25}
+          fade
+          speed={props.reducedMotion ? 0 : 0.25}
+        />
+      )}
+
+      <GobanBoardAndStones
+        deadStoneKeys={props.deadStoneKeys} highlightCoords={props.highlightCoords}
+        size={props.size}
+        board={props.board}
+        lastMove={props.lastMove}
+        ghostCoord={props.ghostCoord}
+        playerTurnColor={props.playerTurnColor}
+        backdrop={props.backdrop}
+        quality={props.quality}
+        xianxiaTheme={props.xianxiaTheme}
+      />
+
+      <OpponentPresence
+        mood={props.mood}
+        xianxiaTheme={props.xianxiaTheme}
+        reducedMotion={props.reducedMotion}
+        visible={props.cameraPreset !== 'topdown' && props.cameraPreset !== 'compare65'}
+      />
+
+      <CameraRig
+        cameraPreset={props.cameraPreset}
+        cameraRevision={props.cameraRevision}
+        restore3DPose={props.restore3DPose}
+        saved3DPose={props.saved3DPose}
+        zoomRevision={props.zoomRevision}
+        onTopdownZoomChange={props.onTopdownZoomChange}
+        topdownZoom={props.topdownZoom}
+        ghostCoord={props.ghostCoord}
+        size={props.size}
+        reducedMotion={props.reducedMotion}
+      />
+
+      <FpsMonitor
+        key={`${props.quality}-${props.size}`}
+        onFps={props.onFps}
+        onPerfWindow={handlePerfWindow}
+      />
+    </Canvas>
+  );
+}

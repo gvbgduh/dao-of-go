@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
+import { MatchView } from './components/MatchView';
 import { EntryHub } from './components/EntryHub';
 import { backdrops } from './components/Flow2TutorSetup';
 import type { AppearanceTheme, BackdropId } from './components/entryTypes';
@@ -37,8 +38,8 @@ export function App() {
     history.pushState(null, '', url);
     setGame(selection());
   }
-  if (game.id) return <main className="match-placeholder glass-panel"><h1>{game.review ? 'Match review' : 'Match room'}</h1>
-    <p>Game {game.id}</p><p>The board view is coming in the next step.</p>
-    <button onClick={() => navigate(null, false)}>Back to Sanctuary</button></main>;
+  if (game.id) return <MatchView key={game.id + '/' + game.review} gameId={game.id} initialReviewMode={game.review}
+    appearance={appearance} onAppearanceChange={setAppearance} backdrop={backdrop} onBackdropChange={setBackdrop}
+    onBackToSanctuary={() => navigate(null, false)}/>;
   return <EntryHub appearance={appearance} onAppearanceChange={setAppearance} backdrop={backdrop} onBackdropChange={setBackdrop} onOpenGame={navigate}/>;
 }
