@@ -393,6 +393,7 @@ export interface PlayTurnRequest {
   readonly requestId: string;
   readonly move: string;
   readonly playerMessage?: string | null;
+  readonly resume?: true;
 }
 
 export interface AskQuestionRequest {

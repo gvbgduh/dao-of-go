@@ -29,9 +29,9 @@ function statusBadge(g: GameListSummary): { readonly label: string; readonly ton
     case 'scoring':
       return { label: 'Scoring', tone: '--accent-amber' };
     case 'won':
-      return { label: g.resultLabel ?? 'Won', tone: '--accent-emerald' };
+      return { label: g.resultLabel ? `Won · ${g.resultLabel}` : 'Won', tone: '--accent-emerald' };
     case 'lost':
-      return { label: g.resultLabel ?? 'Lost', tone: '--accent-rose' };
+      return { label: g.resultLabel ? `Lost · ${g.resultLabel}` : 'Lost', tone: '--accent-rose' };
     case 'draw':
       return { label: g.resultLabel ?? 'Draw', tone: '--text-secondary' };
   }
@@ -49,9 +49,9 @@ function flowLabel(flow: FlowId, themeMode: ThemeMode): string {
   }
 }
 
-function resolvePersonaName(roster: PublicRosterSummary | null, personaId: string): string {
-  if (!roster) return personaId;
-  return [...roster.mentors, ...roster.opponents].find((p) => p.id === personaId)?.name ?? personaId;
+function resolvePersonaName(roster: PublicRosterSummary | null, personaId: string, fallback: string): string {
+  if (!roster) return fallback;
+  return [...roster.mentors, ...roster.opponents].find((p) => p.id === personaId)?.name ?? fallback;
 }
 
 const dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -82,21 +82,22 @@ function LedgerRow({
   readonly onReviewGame: (gameId: string) => void;
 }) {
   const status = statusBadge(game);
-  const personaName = resolvePersonaName(roster, game.personaId);
+  const role = game.flow === 'duel' ? 'Opponent' : 'Mentor';
+  const personaName = resolvePersonaName(roster, game.personaId, themeMode === 'classic' ? role : game.personaId);
   const active = game.status === 'playing' || game.status === 'scoring';
   const rank = game.humanSLProfile.replace('rank_', '');
 
   return (
-    <li className="flex flex-col gap-3 rounded-xl border border-[color:var(--border-glass)] bg-[color:var(--bg-surface-strong)] p-4 md:flex-row md:items-center md:justify-between">
-      <div className="min-w-0 flex-1">
+    <li className="flex flex-col gap-3 rounded-xl border border-[color:var(--border-glass)] bg-[color:var(--bg-surface-strong)] p-4">
+      <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate font-bold text-[color:var(--text-primary)]">
-            {themeMode === 'xianxia' ? `vs. ${personaName}` : `Opponent: ${personaName}`}
+          <span className="font-bold text-[color:var(--text-primary)] break-words">
+            {themeMode === 'xianxia' ? `vs. ${personaName}` : personaName}
           </span>
           <Badge label={status.label} tone={status.tone} />
           <Badge label={flowLabel(game.flow, themeMode)} tone="--accent-azure" />
         </div>
-        <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-sm text-[color:var(--text-secondary)]">
+        <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-sm text-[color:var(--text-secondary)]">
           <span>{`${game.boardSize}×${game.boardSize}`}</span>
           <span aria-label={`Rank ${rank}`}>Rank {rank}</span>
           <span>{`${game.moveCount} moves`}</span>
@@ -105,7 +106,7 @@ function LedgerRow({
           </span>
         </p>
       </div>
-      <div className="flex flex-wrap gap-2 md:justify-end">
+      <div className="flex flex-wrap gap-2">
         {active && (
           <button
             type="button"

@@ -321,7 +321,8 @@ export function TurnTimelinePanel(props: TurnTimelinePanelProps) {
     () => [...(roster?.mentors ?? []), ...(roster?.opponents ?? [])].find(p => p.id === personaId) ?? null,
     [roster, personaId],
   );
-  const personaName = persona?.name ?? personaId;
+  const personaName = persona?.name ?? (snapshot.settings.theme === 'classic'
+    ? (snapshot.settings.flow === 'duel' ? 'Opponent' : 'Mentor') : personaId);
   const roleLabel = snapshot.settings.flow === 'duel' ? 'Opponent' : 'Mentor';
   const totalMoves = snapshot.moves.length;
 

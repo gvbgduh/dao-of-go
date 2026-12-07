@@ -525,7 +525,7 @@ export class GameService {
     if (typeof body.move !== 'string' || !body.move.trim()) {
       throw new HttpValidationError('move must be a non-empty GTP coordinate or PASS');
     }
-    const playerMessage =
+    const submittedMessage =
       body.playerMessage === undefined || body.playerMessage === null
         ? null
         : typeof body.playerMessage === 'string'
@@ -533,7 +533,7 @@ export class GameService {
           : (() => {
               throw new HttpValidationError('playerMessage must be a string or null');
             })();
-    if (playerMessage && playerMessage.length > 500) {
+    if (submittedMessage && submittedMessage.length > 500) {
       throw new HttpValidationError('playerMessage exceeds 500 characters');
     }
 
@@ -550,6 +550,16 @@ export class GameService {
     const normalizedGtp = vertexToGtp(normalizedVertex, preGame.rules.boardSize);
 
     const existingTurn = preGame.turns.find((t) => t.requestId === requestId);
+    if (body.resume === true && !existingTurn) {
+      throw new InvalidTurnStateError('The pending turn is no longer available.');
+    }
+    // The snapshot may redact the saved message. An explicit resume accepts
+    // that projected payload and reuses the original message internally.
+    const playerMessage = body.resume === true && existingTurn &&
+      expectedGameRevision === existingTurn.preTurnGameRevision &&
+      submittedMessage === this.projectTurnRecord(existingTurn, preGame).playerMessage
+      ? existingTurn.playerMessage
+      : submittedMessage;
     if (existingTurn && existingTurn.phase === 'complete') {
       if (
         existingTurn.playerMoveGtp !== normalizedGtp ||

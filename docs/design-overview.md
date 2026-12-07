@@ -117,6 +117,7 @@
   - **Idempotent Turn State Machine (`gameRevision` + `turnId` + `requestId` + `attemptId`):** Replace bare `expectedMoveNumber` (which aliases after takebacks!) with monotonic **`gameRevision`**. Persist staged phases **`engine_pending -> narration_pending -> complete`** (reusing committed move on narration retries; returning original result on duplicate `requestId`).
   - **Durability on WSL `ext4`:** Single writer process; write JSON via same-directory temp file -> `fsync` file -> atomic `rename` -> `fsync` directory. Preserve identical CAS & idempotency invariants when adding **`better-sqlite3`** later (`M6-2 (SQLite upgrade & SGF polish)`).
   - **Browser API contracts** live in `@dao-of-go/shared`. `GET /api/roster` accepts optional `theme=xianxia|classic` and `spoilers=true|false` query parameters. Defaults are Xianxia and spoilers disabled. Invalid values return HTTP 400. Classic returns each persona’s Classic counterpart and always disables reminiscence flags.
+  - **Saved turn recovery:** The browser can resume a pending turn with its saved request ID, pre-turn revision, and projected payload, or take back the pending move. An explicit resume reuses the original saved message server-side when the browser snapshot filters it.
   - **Resumable SSE:** Assign monotonic SSE event IDs; on iPhone/iPad Safari reconnect or replay gap, fetch the authoritative game snapshot + cursor before discarding disposable partial text.
 
 ---

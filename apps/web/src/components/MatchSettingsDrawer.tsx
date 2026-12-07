@@ -11,7 +11,7 @@ import type {
   UpdateSettingsRequest,
 } from '@dao-of-go/shared';
 import type { AppearanceTheme, BackdropId } from './entryTypes';
-import { backdrops } from './Flow2TutorSetup';
+import { backdrops, classicBackdrops } from './Flow2TutorSetup';
 import type { MatchSettingsDrawerProps, QualityTier } from './matchTypes';
 
 type ThinkingLevel = '' | 'low' | 'medium' | 'high';
@@ -175,7 +175,7 @@ function Segmented<T extends string>(props: {
               type="button"
               role="radio"
               aria-checked={active}
-              onClick={() => props.onChange(option.value)}
+              onClick={() => { if (!active) props.onChange(option.value); }}
               style={{
                 ...buttonBase,
                 flex: '1 1 0',
@@ -198,8 +198,11 @@ function Segmented<T extends string>(props: {
 // ---------------------------------------------------------------------------
 
 export function MatchSettingsDrawer(props: MatchSettingsDrawerProps) {
+  return props.open ? <OpenMatchSettingsDrawer {...props} key={props.snapshot.gameId} /> : null;
+}
+
+function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
   const {
-    open,
     onClose,
     snapshot,
     roster,
@@ -217,30 +220,25 @@ export function MatchSettingsDrawer(props: MatchSettingsDrawerProps) {
   } = props;
 
   const settings = snapshot.settings;
-  const [draft, setDraft] = useState<SettingsDraft>(() => draftFromSettings(settings));
+  const [openingBaseline] = useState(() => ({ settings, draft: draftFromSettings(settings) }));
+  const [edits, setEdits] = useState<Partial<SettingsDraft>>({});
+  const dirtyFields: ReadonlySet<keyof SettingsDraft> = new Set(Object.keys(edits) as (keyof SettingsDraft)[]);
+  const serverDraft = settings === openingBaseline.settings ? openingBaseline.draft : draftFromSettings(settings);
+  const draft = { ...serverDraft, ...edits };
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  // Keep the draft synced with the server while the drawer is closed (covers
-  // revision bumps), so every open starts from the authoritative settings.
-  useEffect(() => {
-    if (open) return;
-    setDraft(draftFromSettings(settings));
-    setSavedAt(null);
-    setSaveError(null);
-  }, [open, settings, snapshot.gameRevision]);
-
-  // Escape closes; focus the panel on open.
   const panelRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (!open) return;
+    panelRef.current?.focus();
+  }, []);
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    panelRef.current?.focus();
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [onClose]);
 
   const personas = useMemo(
     () => [...(roster?.mentors ?? []), ...(roster?.opponents ?? [])],
@@ -250,41 +248,37 @@ export function MatchSettingsDrawer(props: MatchSettingsDrawerProps) {
   const selectedProvider = providers.find(p => p.providerId === draft.providerId) ?? null;
   const selectedPersona = personas.find(p => p.id === draft.personaId) ?? null;
 
-  const patch = useMemo((): Omit<UpdateSettingsRequest, 'expectedGameRevision'> => {
+  function buildPatch(): Omit<UpdateSettingsRequest, 'expectedGameRevision'> {
     const next: { -readonly [K in keyof Omit<UpdateSettingsRequest, 'expectedGameRevision'>]: Omit<UpdateSettingsRequest, 'expectedGameRevision'>[K] } = {};
-    const model = draft.model.trim() === '' ? null : draft.model.trim();
-    const thinkingLevel = selectedProvider && !selectedProvider.supportsThinkingLevel
-      ? null
-      : draft.thinkingLevel === '' ? null : draft.thinkingLevel;
-    if (
-      draft.providerId !== settings.aiConfig.providerId ||
-      model !== settings.aiConfig.model ||
-      thinkingLevel !== settings.aiConfig.thinkingLevel
-    ) {
-      next.aiConfig = { providerId: draft.providerId, model, thinkingLevel };
+    const { aiConfig } = settings;
+    const providerId = dirtyFields.has('providerId') ? draft.providerId : aiConfig.providerId;
+    const model = dirtyFields.has('model') ? draft.model.trim() || null : aiConfig.model;
+    const thinkingLevel = dirtyFields.has('thinkingLevel') ? draft.thinkingLevel || null : aiConfig.thinkingLevel;
+    if (providerId !== aiConfig.providerId || model !== aiConfig.model || thinkingLevel !== aiConfig.thinkingLevel) {
+      next.aiConfig = { providerId, model, thinkingLevel };
     }
     const override = draft.rankOverride === '' ? null : draft.rankOverride;
-    if (draft.personaId !== settings.personaId) next.personaId = draft.personaId;
-    if (override !== settings.explicitRankOverride) next.explicitRankOverride = override;
+    if (dirtyFields.has('personaId') && draft.personaId !== settings.personaId) next.personaId = draft.personaId;
+    if (dirtyFields.has('rankOverride') && override !== settings.explicitRankOverride) next.explicitRankOverride = override;
     if (next.personaId !== undefined || next.explicitRankOverride !== undefined) {
       const effective = override ?? selectedPersona?.humanSLProfile ?? settings.humanSLProfile;
       if (effective !== settings.humanSLProfile) next.humanSLProfile = effective;
     }
-    if (draft.engineMode !== settings.engineMode) next.engineMode = draft.engineMode;
-    if (draft.coachingFrequency !== settings.coachingFrequency) next.coachingFrequency = draft.coachingFrequency;
-    if (draft.theme !== settings.theme) next.theme = draft.theme;
-    if (draft.spoilersEnabled !== settings.spoilerSettings.spoilersEnabled) {
+    if (dirtyFields.has('engineMode') && draft.engineMode !== settings.engineMode) next.engineMode = draft.engineMode;
+    if (dirtyFields.has('coachingFrequency') && draft.coachingFrequency !== settings.coachingFrequency) next.coachingFrequency = draft.coachingFrequency;
+    if (dirtyFields.has('theme') && draft.theme !== settings.theme) next.theme = draft.theme;
+    if (dirtyFields.has('spoilersEnabled') && draft.spoilersEnabled !== settings.spoilerSettings.spoilersEnabled) {
       next.spoilerSettings = { spoilersEnabled: draft.spoilersEnabled };
     }
     return next;
-  }, [draft, settings, selectedProvider, selectedPersona]);
+  }
+
+  const patch = buildPatch();
 
   const dirty = Object.keys(patch).length > 0;
 
-  if (!open) return null;
-
   const update = (changes: Partial<SettingsDraft>) => {
-    setDraft(prev => ({ ...prev, ...changes }));
+    setEdits(prev => ({ ...prev, ...changes }));
     setSavedAt(null);
     setSaveError(null);
   };
@@ -294,6 +288,13 @@ export function MatchSettingsDrawer(props: MatchSettingsDrawerProps) {
     setSaveError(null);
     const ok = await onSaveSettings(patch);
     if (ok) {
+      setEdits(current => {
+        const remaining = { ...current };
+        for (const field of dirtyFields) {
+          if (current[field] === edits[field]) delete remaining[field];
+        }
+        return remaining;
+      });
       setSavedAt(Date.now());
     } else {
       setSaveError('Settings were not saved. The game may have advanced — review and try again.');
@@ -366,7 +367,7 @@ export function MatchSettingsDrawer(props: MatchSettingsDrawerProps) {
                 }}
                 style={controlStyle}
               >
-                {Object.entries(backdrops).map(([id, name]) => (
+                {Object.entries(draft.theme === 'classic' ? classicBackdrops : backdrops).map(([id, name]) => (
                   <option key={id} value={id}>{name}</option>
                 ))}
               </select>
@@ -443,7 +444,7 @@ export function MatchSettingsDrawer(props: MatchSettingsDrawerProps) {
             <label style={fieldStyle}>
               Mentor / Opponent
               <select value={draft.personaId} onChange={event => update({ personaId: event.target.value })} style={controlStyle}>
-                {currentPersonaMissing && <option value={draft.personaId}>{draft.personaId}</option>}
+                {currentPersonaMissing && <option value={draft.personaId}>{draft.theme === 'classic' ? (snapshot.settings.flow === 'duel' ? 'Opponent' : 'Mentor') : draft.personaId}</option>}
                 {(roster?.mentors.length ?? 0) > 0 && (
                   <optgroup label="Mentors">
                     {roster?.mentors.map(p => (

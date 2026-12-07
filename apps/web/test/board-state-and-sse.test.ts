@@ -3,6 +3,7 @@ import { createRulesConfig, GoGameSession } from '@dao-of-go/go-core';
 import type { AiMood, GameSnapshot, SseEventType, TurnAssessment, TurnRecord } from '@dao-of-go/shared';
 import { ApiClientError, fetchRoster, getSgfDownloadUrl, playTurn } from '../src/api/client';
 import { subscribeGameEvents } from '../src/api/sse';
+import { useGameController } from '../src/hooks/useGameController';
 import {
   boardCoordToGtp, deadVerticesToCoordSet, deriveBoardView, extractHighlightCoords,
   getGtpColumns, getHoshiPoints, gtpCoordToBoardCoord, mapAiMoodToVisualMood,
@@ -191,15 +192,16 @@ describe('browser API', () => {
 function subscribe(afterEventId = 0) {
   vi.useFakeTimers();
   vi.stubGlobal('EventSource', MockEventSource);
-  const callbacks = { onEvent: vi.fn(), onResyncSnapshot: vi.fn(), onStatusChange: vi.fn() };
+  const callbacks = { onEvent: vi.fn(), onReconnectOpen: vi.fn(), onResyncSnapshot: vi.fn(), onStatusChange: vi.fn() };
   const subscription = subscribeGameEvents(gameId, { afterEventId, ...callbacks });
   return { ...callbacks, subscription, first: MockEventSource.connections[0]! };
 }
 
 describe('resumable game events', () => {
   it('deduplicates named events and reconnects with the last delivered cursor', async () => {
-    const { subscription, first, onEvent, onStatusChange } = subscribe(5);
+    const { subscription, first, onEvent, onReconnectOpen, onStatusChange } = subscribe(5);
     first.onopen?.();
+    expect(onReconnectOpen).not.toHaveBeenCalled();
     const eventTypes = [
       'turn_started', 'move_committed', 'narration_delta', 'turn_completed', 'ask_completed', 'game_updated',
     ] as const;
@@ -212,8 +214,10 @@ describe('resumable game events', () => {
     expect(first.close).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(500);
     expect(MockEventSource.connections[1]?.url).toBe('/api/games/game%2F1/events?afterEventId=11');
+    MockEventSource.connections[1]?.onopen?.();
+    expect(onReconnectOpen).toHaveBeenCalledOnce();
     subscription.unsubscribe();
-    expect(onStatusChange.mock.calls.flat()).toEqual(['connecting', 'open', 'reconnecting', 'closed']);
+    expect(onStatusChange.mock.calls.flat()).toEqual(['connecting', 'open', 'reconnecting', 'open', 'closed']);
   });
 
   it('closes on the ID-less resync frame and adopts the snapshot cursor, even when it is lower', async () => {
@@ -265,5 +269,193 @@ describe('resumable game events', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(onResyncSnapshot).not.toHaveBeenCalled();
     expect(MockEventSource.connections).toHaveLength(1);
+  });
+});
+
+
+type Cleanup = void | (() => void);
+
+const hooks = vi.hoisted(() => ({
+  index: 0,
+  values: new Map<number, unknown>(),
+  effects: new Map<number, { deps: readonly unknown[]; cleanup: Cleanup }>(),
+  afterRender: [] as (() => void)[],
+}));
+
+// Drive controller renders and effects in Node while using its real HTTP and SSE clients.
+vi.mock('react', () => ({
+  useState<T>(initial: T) {
+    const index = hooks.index++;
+    if (!hooks.values.has(index)) hooks.values.set(index, initial);
+    return [hooks.values.get(index) as T, (next: T | ((old: T) => T)) => {
+      const previous = hooks.values.get(index) as T;
+      hooks.values.set(index, typeof next === 'function' ? (next as (old: T) => T)(previous) : next);
+    }] as const;
+  },
+  useRef<T>(initial: T) {
+    const index = hooks.index++;
+    if (!hooks.values.has(index)) hooks.values.set(index, { current: initial });
+    return hooks.values.get(index) as { current: T };
+  },
+  useMemo: <T>(calculate: () => T) => calculate(),
+  useEffect(effect: () => Cleanup, deps: readonly unknown[]) {
+    const index = hooks.index++;
+    const previous = hooks.effects.get(index);
+    if (previous && deps.every((value, i) => Object.is(value, previous.deps[i]))) return;
+    hooks.afterRender.push(() => {
+      previous?.cleanup?.();
+      hooks.effects.set(index, { deps, cleanup: effect() });
+    });
+  },
+}));
+
+function renderController() {
+  hooks.index = 0;
+  const controller = useGameController(gameId);
+  for (const runEffect of hooks.afterRender.splice(0)) runEffect();
+  return controller;
+}
+
+function controllerSnapshot(gameRevision: number, ...coordinates: string[]): GameSnapshot {
+  const moves = replay(rules, ...coordinates);
+  return {
+    ...snapshot, gameRevision, latestEventId: gameRevision,
+    rules, moves, phase: 'playing', currentTurn: moves.length % 2 === 0 ? 'B' : 'W',
+    captures: { B: 0, W: 0 },
+    settings: {
+      flow: 'tutor', theme: 'classic', spoilerSettings: { spoilersEnabled: false },
+      aiConfig: { providerId: 'offline_demo', model: null, thinkingLevel: null },
+      personaId: 'mentor', engineMode: 'offline_demo', coachingFrequency: 'active',
+      humanSLProfile: 'rank_20k', explicitRankOverride: null,
+    },
+    boardAscii: '', turns: [], eligibleBanterHistory: [], deadStoneVertices: [], finalScore: null, updatedAt: '',
+  };
+}
+
+function emitRevision(id: number, gameRevision: number) {
+  MockEventSource.connections.at(-1)?.emit('game_updated', {
+    id, gameId, gameRevision, type: 'game_updated', payload: {}, timestamp: '',
+  });
+}
+
+describe('game controller', () => {
+  afterEach(() => {
+    for (const { cleanup } of hooks.effects.values()) cleanup?.();
+    hooks.effects.clear();
+    hooks.values.clear();
+  });
+
+  function start(fetchMock: typeof fetch) {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('EventSource', MockEventSource);
+    renderController();
+  }
+
+  it('coalesces SSE refreshes and retries failures and snapshots behind the highest observed revision', async () => {
+    const response = (revision: number) => Response.json({ snapshot: controllerSnapshot(revision) });
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(response(3))
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce(response(4))
+      .mockResolvedValueOnce(response(6));
+    start(fetchMock);
+    await vi.advanceTimersByTimeAsync(0);
+    emitRevision(4, 4);
+    emitRevision(5, 6);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(renderController().error).toBe('Offline');
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(renderController().snapshot?.gameRevision).toBe(4);
+    expect(renderController().error).toBeNull();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(renderController().snapshot?.gameRevision).toBe(6);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('ignores a late refresh failure after a successful SSE resync', async () => {
+    const stale = Promise.withResolvers<Response>();
+    const response = (revision: number) => Response.json({ snapshot: controllerSnapshot(revision) });
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response(3))
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce(response(5));
+    start(fetchMock);
+    await vi.advanceTimersByTimeAsync(0);
+    emitRevision(4, 5);
+    MockEventSource.connections[0]?.emit('resync_required', {});
+    await vi.advanceTimersByTimeAsync(500);
+    expect(renderController().snapshot?.gameRevision).toBe(5);
+
+    stale.reject(new Error('Late failure'));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(renderController().error).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('reconciles on reconnect without an event and exits preview on a rewritten prefix', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ snapshot: controllerSnapshot(3, 'A8', 'pass') }))
+      .mockResolvedValueOnce(Response.json({ snapshot: controllerSnapshot(4, 'A8', 'pass', 'D4') }))
+      .mockResolvedValueOnce(Response.json({ snapshot: controllerSnapshot(5, 'B8', 'pass', 'D4') }));
+    start(fetchMock);
+    await vi.advanceTimersByTimeAsync(0);
+    renderController().setPreviewMoveCount(2);
+    expect(renderController().previewMoveCount).toBe(2);
+    expect(await renderController().askQuestion('Why?')).toBeNull();
+    expect(await renderController().proposeDeadStones()).toBeNull();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    await renderController().refreshSnapshot();
+    expect(renderController().previewMoveCount).toBe(2);
+
+    const first = MockEventSource.connections[0];
+    first?.onopen?.();
+    first?.onerror?.();
+    await vi.advanceTimersByTimeAsync(500);
+    MockEventSource.connections.at(-1)?.onopen?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renderController().snapshot?.gameRevision).toBe(5);
+    expect(renderController().previewMoveCount).toBeNull();
+  });
+
+  it.each([
+    ['RevisionConflictError', 'Conflict', 'The game updated elsewhere. Synced with the server.'],
+    ['IdempotencyMismatchError', 'Conflict', 'Request conflict with a previous action. Synced with the server.'],
+    ['InvalidTurnStateError', 'Turn already in progress', 'Turn already in progress'],
+    ['InvalidTurnStateError', '', 'Action not valid in the current phase. Synced with the server.'],
+  ])('reports a %s received from the server', async (code, error, notice) => {
+    const next = controllerSnapshot(4);
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ snapshot: controllerSnapshot(3) }))
+      .mockResolvedValueOnce(Response.json({ snapshot: next, code, error }, { status: 409 }));
+    start(fetchMock);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await renderController().passTurn()).toBe(false);
+    expect(renderController().notice).toBe(notice);
+    expect(renderController().snapshot?.gameRevision).toBe(4);
+  });
+
+  it('reuses Ask request IDs across ambiguous failures and guards callbacks from stale renders', async () => {
+    const next = controllerSnapshot(4);
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ snapshot: controllerSnapshot(3) }))
+      .mockRejectedValueOnce(new Error('Connection lost'))
+      .mockResolvedValueOnce(Response.json({}, { status: 502 }))
+      .mockResolvedValueOnce(Response.json({ snapshot: next }));
+    start(fetchMock);
+    await vi.advanceTimersByTimeAsync(0);
+    const rendered = renderController();
+    expect(await rendered.askQuestion('Why?')).toBeNull();
+    expect(await rendered.askQuestion('Why?')).toBeNull();
+    expect(await rendered.askQuestion('Why?')).toMatchObject({ snapshot: next });
+    const bodies = fetchMock.mock.calls.slice(1).map(([, options]) => options?.body);
+    expect(new Set(bodies).size).toBe(1);
+    expect(await rendered.passTurn()).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(renderController().notice).toBe('Board updated — please review before confirming.');
   });
 });

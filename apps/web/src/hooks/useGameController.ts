@@ -30,12 +30,41 @@ interface GameSession {
   abort: AbortController;
   snapshot: GameSnapshot | null;
   busy: boolean;
+  targetRevision: number;
+  loadSeq: number;
+  lastSuccessfulLoad: number;
+  loadInFlight: Promise<GameSnapshot | null> | null;
+  retryTimer: ReturnType<typeof setTimeout> | undefined;
+  retryAttempt: number;
+  retryRequestIds: Map<string, string>;
   subscription: ReturnType<typeof subscribeGameEvents> | null;
 }
 
 type ScoringAction = {
   [Action in ScoringRequest['action']]: Omit<Extract<ScoringRequest, { action: Action }>, 'expectedGameRevision'>;
 }[ScoringRequest['action']];
+
+function conflictNotice(cause: api.ApiClientError): string {
+  switch (cause.code) {
+    case 'RevisionConflictError': return 'The game updated elsewhere. Synced with the server.';
+    case 'IdempotencyMismatchError': return 'Request conflict with a previous action. Synced with the server.';
+    case 'InvalidTurnStateError': return cause.message || 'Action not valid in the current phase. Synced with the server.';
+    default: return 'The game changed. Synced with the server.';
+  }
+}
+
+function movePrefixHash(moves: GameSnapshot['moves'], count: number): string {
+  return moves.slice(0, count).map(({ color, gtpCoord }) => color + ':' + gtpCoord).join(';');
+}
+
+interface TimelinePreview {
+  count: number;
+  prefix: string;
+}
+
+function previewMatches(preview: TimelinePreview, moves: GameSnapshot['moves']): boolean {
+  return preview.count <= moves.length && preview.prefix === movePrefixHash(moves, preview.count);
+}
 
 function isAiMood(value: unknown): value is AiMood {
   return value === 'calm' || value === 'amused' || value === 'impressed' ||
@@ -53,11 +82,19 @@ export function useGameController(gameId: string | null) {
   const [streamingNarration, setStreamingNarration] = useState<StreamingNarration | null>(null);
   const [optimisticMove, setOptimisticMove] = useState<{ color: StoneColor; coord: BoardCoord } | null>(null);
   const [proposal, setProposal] = useState<DeadGroupProposal | null>(null);
-  const [previewMoveCount, setPreview] = useState<number | null>(null);
+  const [preview, setPreview] = useState<TimelinePreview | null>(null);
   const snapshot = loadedSnapshot?.gameId === gameId ? loadedSnapshot : null;
+
+  const previewMoveCount = preview && snapshot && previewMatches(preview, snapshot.moves) ? preview.count : null;
 
   function currentSession() {
     return active.current?.gameId === gameId ? active.current : null;
+  }
+
+  function matchesRenderedRevision(game: GameSnapshot): boolean {
+    if (snapshot?.gameRevision === game.gameRevision) return true;
+    setNotice('Board updated — please review before confirming.');
+    return false;
   }
 
   function adopt(session: GameSession, next: GameSnapshot, resync = false) {
@@ -67,13 +104,14 @@ export function useGameController(gameId: string | null) {
         (!resync && next.gameRevision === previous.gameRevision && next.latestEventId < previous.latestEventId))) {
       return;
     }
+    if (next.gameRevision !== previous?.gameRevision) session.retryRequestIds.clear();
     session.snapshot = next;
     setSnapshot(next);
     if (resync || next.gameRevision !== previous?.gameRevision) {
       setOptimisticMove(null);
       setProposal(null);
     }
-    setPreview((count) => count !== null && count > next.moves.length ? null : count);
+    setPreview((current) => current && previewMatches(current, next.moves) ? current : null);
     const projectionChanged = previous && (
       previous.settings.theme !== next.settings.theme ||
       previous.settings.spoilerSettings.spoilersEnabled !== next.settings.spoilerSettings.spoilersEnabled
@@ -87,29 +125,68 @@ export function useGameController(gameId: string | null) {
 
   function reportError(session: GameSession, cause: unknown) {
     if (active.current !== session) return;
-    if (cause instanceof api.ApiClientError && cause.status === 409 && cause.snapshot) {
-      adopt(session, cause.snapshot);
+    if (cause instanceof api.ApiClientError && cause.status === 409) {
+      if (cause.snapshot) adopt(session, cause.snapshot);
+      else void load(session);
       setOptimisticMove(null);
       setError(null);
-      setNotice('The game changed. Synced with the server.');
+      setNotice(conflictNotice(cause));
       return;
     }
     setError(cause instanceof Error ? cause.message : String(cause));
   }
 
-  async function load(session: GameSession): Promise<GameSnapshot | null> {
+  function scheduleRetry(session: GameSession) {
+    if (session.retryTimer !== undefined) return;
+    const delay = 500 * 2 ** Math.min(session.retryAttempt++, 2);
+    session.retryTimer = setTimeout(() => {
+      session.retryTimer = undefined;
+      if (active.current === session) void load(session);
+    }, delay);
+  }
+
+  function load(session: GameSession): Promise<GameSnapshot | null> {
+    if (session.loadInFlight) return session.loadInFlight;
+    clearTimeout(session.retryTimer);
+    session.retryTimer = undefined;
+    const seq = ++session.loadSeq;
+    session.loadInFlight = fetchAndReconcile(session, seq);
+    return session.loadInFlight;
+  }
+
+  async function fetchAndReconcile(session: GameSession, seq: number): Promise<GameSnapshot | null> {
     try {
       const next = await api.fetchSnapshot(session.gameId, { signal: session.abort.signal });
       if (active.current !== session) return null;
       adopt(session, next);
+      session.lastSuccessfulLoad = seq;
+      setError(null);
       session.subscription ??= subscribeGameEvents(session.gameId, {
         afterEventId: next.latestEventId,
         onStatusChange: (status) => {
           if (active.current === session) setSseStatus(status);
         },
-        onResyncSnapshot: (fresh) => adopt(session, fresh, true),
+        onResyncSnapshot: (fresh) => {
+          if (active.current !== session) return;
+          adopt(session, fresh, true);
+          session.lastSuccessfulLoad = session.loadSeq;
+          setError(null);
+        },
+        onReconnectOpen: () => {
+          if (active.current !== session) return;
+          // An in-flight GET may have been served before the connection opened.
+          const inFlight = session.loadInFlight;
+          if (inFlight) {
+            void inFlight.then(() => {
+              if (active.current === session) void load(session);
+            });
+          } else void load(session);
+        },
         onEvent: (event) => {
           if (active.current !== session) return;
+          session.targetRevision = Math.max(session.targetRevision, event.gameRevision);
+          if (session.targetRevision > (session.snapshot?.gameRevision ?? -1) &&
+              session.retryTimer === undefined) void load(session);
           if (event.type === 'narration_delta') {
             const { turnId, text, mood, coaching } = event.payload;
             const known = session.snapshot?.turns.find((turn) => turn.turnId === turnId);
@@ -121,18 +198,23 @@ export function useGameController(gameId: string | null) {
               mood: isAiMood(mood) ? mood : stream?.turnId === turnId ? stream.mood : null,
               coaching: typeof coaching === 'string' ? coaching : null,
             }));
-          } else if (event.type !== 'resync_required' &&
-                     event.gameRevision > (session.snapshot?.gameRevision ?? -1)) {
-            // Fetch after each persisted change, including both sides' move commits.
-            void load(session);
           }
         },
       });
+      if ((session.snapshot?.gameRevision ?? -1) < session.targetRevision) scheduleRetry(session);
+      else session.retryAttempt = 0;
       return session.snapshot;
     } catch (cause) {
-      reportError(session, cause);
+      if (active.current === session && seq > session.lastSuccessfulLoad) {
+        reportError(session, cause);
+        scheduleRetry(session);
+      } else if (active.current === session &&
+                 (session.snapshot?.gameRevision ?? -1) < session.targetRevision) {
+        scheduleRetry(session);
+      }
       return null;
     } finally {
+      session.loadInFlight = null;
       if (active.current === session) setLoading(false);
     }
   }
@@ -152,11 +234,14 @@ export function useGameController(gameId: string | null) {
 
     const session: GameSession = {
       gameId, abort: new AbortController(), snapshot: null, busy: false, subscription: null,
+      targetRevision: -1, loadSeq: 0, lastSuccessfulLoad: 0, loadInFlight: null,
+      retryTimer: undefined, retryAttempt: 0, retryRequestIds: new Map(),
     };
     active.current = session;
     void load(session);
     return () => {
       active.current = null;
+      clearTimeout(session.retryTimer);
       session.abort.abort();
       session.subscription?.unsubscribe();
     };
@@ -203,11 +288,26 @@ export function useGameController(gameId: string | null) {
     }
   }
 
+  async function withRequestId<T>(session: GameSession, payloadKey: string, request: (id: string) => Promise<T>) {
+    const requestId = session.retryRequestIds.get(payloadKey) ?? crypto.randomUUID();
+    session.retryRequestIds.set(payloadKey, requestId);
+    try {
+      const result = await request(requestId);
+      session.retryRequestIds.delete(payloadKey);
+      return result;
+    } catch (cause) {
+      if (cause instanceof api.ApiClientError && cause.status >= 400 && cause.status < 500) {
+        session.retryRequestIds.delete(payloadKey);
+      }
+      throw cause;
+    }
+  }
+
   async function submitMove(coord: BoardCoord | null, playerMessage?: string | null): Promise<boolean> {
     const session = currentSession();
     const game = session?.snapshot;
-    if (!session || !game || session.busy || game.phase !== 'playing' ||
-        previewMoveCount !== null || pendingTurnPhase(game)) return false;
+    if (!session || !game || session.busy || previewMoveCount !== null || !matchesRenderedRevision(game) ||
+        game.phase !== 'playing' || pendingTurnPhase(game)) return false;
     let move = 'pass';
     if (coord) {
       const result = validateLocalMove(game.rules, game.moves, coord);
@@ -217,27 +317,30 @@ export function useGameController(gameId: string | null) {
       }
       move = result.gtpCoord;
     }
-    const requestId = crypto.randomUUID();
+    const message = playerMessage?.trim() || null;
+    const payloadKey = JSON.stringify(['move', move, message]);
     if (coord) setOptimisticMove({ color: game.currentTurn, coord });
-    return (await mutate(session, () => api.playTurn(session.gameId, {
-      expectedGameRevision: game.gameRevision, requestId, move, playerMessage,
-    }, { signal: session.abort.signal }), (result) => result.snapshot, 'submitting')) !== null;
+    return (await mutate(session, () => withRequestId(session, payloadKey, (requestId) => api.playTurn(session.gameId, {
+      expectedGameRevision: game.gameRevision, requestId, move, playerMessage: message,
+    }, { signal: session.abort.signal })), (result) => result.snapshot, 'submitting')) !== null;
   }
 
   async function askQuestion(question: string): Promise<AskQuestionResponse | null> {
     const session = currentSession();
     const game = session?.snapshot;
-    if (!session || !game || session.busy) return null;
-    const requestId = crypto.randomUUID();
-    return mutate(session, () => api.askQuestion(session.gameId, {
-      expectedGameRevision: game.gameRevision, requestId, question,
-    }, { signal: session.abort.signal }), (result) => result.snapshot, 'asking');
+    if (!session || !game || session.busy || previewMoveCount !== null ||
+        pendingTurnPhase(game) || !matchesRenderedRevision(game)) return null;
+    const normalized = question.trim();
+    const payloadKey = JSON.stringify(['ask', normalized]);
+    return mutate(session, () => withRequestId(session, payloadKey, (requestId) => api.askQuestion(session.gameId, {
+      expectedGameRevision: game.gameRevision, requestId, question: normalized,
+    }, { signal: session.abort.signal })), (result) => result.snapshot, 'asking');
   }
 
   async function undoToMoveCount(targetMoveCount: number): Promise<boolean> {
     const session = currentSession();
     const game = session?.snapshot;
-    if (!session || !game || !Number.isInteger(targetMoveCount) ||
+    if (!session || !game || !matchesRenderedRevision(game) || !Number.isInteger(targetMoveCount) ||
         targetMoveCount < 0 || targetMoveCount >= game.moves.length) return false;
     const result = await mutate(session, () => api.undoTurn(session.gameId, {
       expectedGameRevision: game.gameRevision, targetMoveCount,
@@ -246,9 +349,24 @@ export function useGameController(gameId: string | null) {
     return result !== null;
   }
 
+  async function resumePendingTurn(): Promise<boolean> {
+    const session = currentSession();
+    const game = session?.snapshot;
+    const turn = game?.turns.at(-1);
+    if (!session || !game || !turn || !pendingTurnPhase(game) ||
+        previewMoveCount !== null || !matchesRenderedRevision(game)) return false;
+    return (await mutate(session, () => api.playTurn(session.gameId, {
+      expectedGameRevision: turn.preTurnGameRevision,
+      requestId: turn.requestId,
+      move: turn.playerMoveGtp,
+      playerMessage: turn.playerMessage,
+      resume: true,
+    }, { signal: session.abort.signal }), (result) => result.snapshot, 'submitting')) !== null;
+  }
+
   function undoLastTurn(): Promise<boolean> {
     const game = currentSession()?.snapshot;
-    if (!game?.moves.length) return Promise.resolve(false);
+    if (!game || !matchesRenderedRevision(game) || !game.moves.length) return Promise.resolve(false);
     const lastTurn = game.turns.findLast((turn) => turn.playerMoveNumber <= game.moves.length);
     return undoToMoveCount(lastTurn ? lastTurn.playerMoveNumber - 1 : game.moves.length - 1);
   }
@@ -256,7 +374,8 @@ export function useGameController(gameId: string | null) {
   async function score(action: ScoringAction) {
     const session = currentSession();
     const game = session?.snapshot;
-    if (!session || !game || game.phase !== 'scoring') return null;
+    if (!session || !game || previewMoveCount !== null || !matchesRenderedRevision(game) ||
+        game.phase !== 'scoring') return null;
     return mutate(session, () => api.postScoring(session.gameId, {
       ...action, expectedGameRevision: game.gameRevision,
     }, { signal: session.abort.signal }), (result) => result.snapshot);
@@ -272,31 +391,36 @@ export function useGameController(gameId: string | null) {
 
   async function toggleDeadStoneGroup(coord: BoardCoord): Promise<boolean> {
     const game = currentSession()?.snapshot;
-    if (!game || game.phase !== 'scoring' || previewMoveCount !== null) return false;
+    if (!game || previewMoveCount !== null || !matchesRenderedRevision(game) || game.phase !== 'scoring') return false;
     const deadVertices = toggleDeadGroup(game.rules, game.moves, game.deadStoneVertices, coord);
     if (deadVertices === game.deadStoneVertices) return false;
     return (await score({ action: 'set_dead', deadVertices })) !== null;
   }
 
-  async function applyDeadStones(deadVertices: readonly (readonly [number, number])[]): Promise<boolean> {
+  async function applyDeadStones(proposal: DeadGroupProposal): Promise<boolean> {
     const game = currentSession()?.snapshot;
-    if (!game || game.phase !== 'scoring' || previewMoveCount !== null) return false;
-    return (await score({ action: 'set_dead', deadVertices })) !== null;
+    if (!game || !matchesRenderedRevision(game) || proposal.gameRevision !== game.gameRevision) return false;
+    return (await score({ action: 'set_dead', deadVertices: proposal.deadVertices })) !== null;
   }
 
   async function updateSettings(patch: Omit<UpdateSettingsRequest, 'expectedGameRevision'>): Promise<boolean> {
     const session = currentSession();
     const game = session?.snapshot;
-    if (!session || !game) return false;
+    if (!session || !game || !matchesRenderedRevision(game)) return false;
     return (await mutate(session, () => api.updateSettings(session.gameId, {
       ...patch, expectedGameRevision: game.gameRevision,
     }, { signal: session.abort.signal }), (next) => next)) !== null;
   }
 
   const setPreviewMoveCount: TimelinePreviewState['setPreviewMoveCount'] = (count) => {
-    const game = currentSession()?.snapshot;
-    setPreview(count !== null && game && Number.isFinite(count)
-      ? Math.max(0, Math.min(game.moves.length, Math.trunc(count))) : null);
+    if (count === null || !snapshot || !Number.isFinite(count)) {
+      setPreview(null);
+      return;
+    }
+    const moveCount = Math.max(0, Math.min(snapshot.moves.length, Math.trunc(count)));
+    const next = { count: moveCount, prefix: movePrefixHash(snapshot.moves, moveCount) };
+    const liveMoves = currentSession()?.snapshot?.moves;
+    setPreview(liveMoves && previewMatches(next, liveMoves) ? next : null);
   };
 
   const boardView = useMemo(() => snapshot && deriveBoardView({
@@ -322,12 +446,12 @@ export function useGameController(gameId: string | null) {
     ? localStage : pendingTurnPhase(snapshot) ?? localStage;
 
   return {
-    snapshot, loading, error, notice, sseStatus, pendingStage, streamingNarration, optimisticMove,
+    snapshot, loading, error, notice, sseStatus, pendingStage, localStage, streamingNarration, optimisticMove,
     proposal, previewMoveCount, setPreviewMoveCount, boardView, deadStoneKeys, highlightCoords,
     latestVisualMood, refreshSnapshot,
     placeMove: (coord: BoardCoord, playerMessage?: string | null) => submitMove(coord, playerMessage),
     passTurn: (playerMessage?: string | null) => submitMove(null, playerMessage),
-    askQuestion, undoLastTurn, undoToMoveCount, proposeDeadStones, toggleDeadStoneGroup, applyDeadStones,
+    askQuestion, resumePendingTurn, undoLastTurn, undoToMoveCount, proposeDeadStones, toggleDeadStoneGroup, applyDeadStones,
     disputeScoring: async () => (await score({ action: 'dispute' })) !== null,
     finalizeScoring: async () => (await score({ action: 'finalize' })) !== null,
     updateSettings,

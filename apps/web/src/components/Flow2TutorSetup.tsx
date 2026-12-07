@@ -11,6 +11,14 @@ export const backdrops = {
   'obsidian-zen': 'Classic Obsidian Zen',
 };
 
+export const classicBackdrops: Record<BackdropId, string> = {
+  'starry-void': 'Starry Night',
+  'dark-void': 'Minimal Dark',
+  'nine-serenities': 'Deep Abyss',
+  'jade-pavilion': 'Lantern Pavilion',
+  'obsidian-zen': 'Obsidian Studio',
+};
+
 export function MatchSetup(props: Setup) {
   const { duel, settings } = props;
   const classic = settings.themeMode === 'classic';
@@ -47,6 +55,7 @@ export function MatchSetup(props: Setup) {
       {duel && <label>Opponent pool<select value={all ? 'all' : 'core'} onChange={e => setAll(e.target.value === 'all')}>
         <option value="core">Core opponents</option><option value="all">All opponents</option></select></label>}
       <label>{role}<select value={persona?.id ?? ''} onChange={e => setPersona(e.target.value)}>
+        {!persona && <option value=''>{classic ? role : 'Loading roster…'}</option>}
         {personas?.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
       {persona && <article className="glass-card persona">
         <small>{duel ? 'Opponent' : 'Teaching mentor'} · {rank(persona.humanSLProfile)} · {persona.playstyleBias.replaceAll('_', ' ')}</small>
@@ -66,7 +75,7 @@ export function MatchSetup(props: Setup) {
       <label>{duel ? 'Coaching cap' : 'Coaching frequency'}<select value={frequency} onChange={e => setFrequency(e.target.value as CoachingFrequency)}>
         <option value="active">Active</option><option value="mistakes_only">Mistakes only</option><option value="on_demand">On demand</option></select></label>
       {props.duel && <label>Arena backdrop<select value={props.settings.selectedBackdrop} onChange={e => props.settings.onBackdropChange(e.target.value as BackdropId)}>
-        {Object.entries(backdrops).map(([id,name]) => <option key={id} value={id}>{name}</option>)}</select></label>}
+        {Object.entries(classic ? classicBackdrops : backdrops).map(([id,name]) => <option key={id} value={id}>{name}</option>)}</select></label>}
     </div></fieldset>
     <fieldset><legend>Engine &amp; narration</legend><div className="field-grid">
       <label>Engine mode<select value={engineMode} onChange={e => setEngine(e.target.value as EngineMode)}>

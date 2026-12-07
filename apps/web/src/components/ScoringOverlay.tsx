@@ -117,9 +117,9 @@ function ScoringBar(props: ScoringOverlayProps) {
             {proposalCount > 0 && (
               <button
                 type="button"
-                disabled={busy}
-                onClick={() => void onApplyDeadStones(proposal.deadVertices)}
-                style={accentButton('var(--accent-cyan)', busy)}
+                disabled={busy || proposalStale}
+                onClick={() => void onApplyDeadStones(proposal)}
+                style={accentButton('var(--accent-cyan)', busy || proposalStale)}
               >
                 Apply Proposal
               </button>
@@ -163,9 +163,11 @@ function FinishedModal(props: ScoringOverlayProps) {
     : `${finalScore?.winner === 'B' ? 'Black' : 'White'} wins by ${finalScore?.margin ?? 0}`;
 
   const personaId = snapshot.settings.personaId;
+  const fallbackName = snapshot.settings.theme === 'classic'
+    ? (snapshot.settings.flow === 'duel' ? 'Opponent' : 'Mentor') : personaId;
   const personaName = useMemo(
-    () => [...(roster?.mentors ?? []), ...(roster?.opponents ?? [])].find(p => p.id === personaId)?.name ?? personaId,
-    [roster, personaId],
+    () => [...(roster?.mentors ?? []), ...(roster?.opponents ?? [])].find(p => p.id === personaId)?.name ?? fallbackName,
+    [roster, personaId, fallbackName],
   );
   const playerColor = snapshot.turns[0]?.playerColor ?? null;
   let subline = `Chinese area scoring · vs ${personaName}`;

@@ -7,6 +7,7 @@ export interface GameEventsOptions {
   readonly baseUrl?: string;
   readonly afterEventId?: number;
   readonly onEvent: (event: SseEvent) => void;
+  readonly onReconnectOpen?: () => void;
   readonly onResyncSnapshot: (snapshot: GameSnapshot) => void;
   readonly onStatusChange: (status: SseStatus) => void;
 }
@@ -70,8 +71,10 @@ export function subscribeGameEvents(gameId: string, options: GameEventsOptions) 
     let openedAt = 0;
     connection.onopen = () => {
       if (source !== connection) return;
+      const wasReconnecting = status === 'reconnecting';
       openedAt = Date.now();
       setStatus('open');
+      if (wasReconnecting && source === connection) options.onReconnectOpen?.();
     };
     connection.onerror = () => {
       if (source !== connection) return;

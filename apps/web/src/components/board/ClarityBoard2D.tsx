@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BoardSize } from '@dao-of-go/shared';
 import type { BoardCellValue as CellValue, BoardCoord as Coord, BoardStoneSign as StoneColor } from '../../go/boardState';
 import { getGtpColumns, getHoshiPoints, coordKey } from '../../go/boardState';
 import { isBoardCoord, isBoardSize, type BoardOverlays } from './boardTypes';
 
 interface ClarityBoard2DProps extends BoardOverlays {
-  boardRevision: number;
+  tapResetKey?: string | number;
   size: BoardSize;
   board: CellValue[];
   lastMove: Coord | null;
@@ -37,7 +37,7 @@ function matchZoomPreset(zoom: number): number | null {
 
 export function ClarityBoard2D({
   deadStoneKeys, highlightCoords, interactive = true,
-  boardRevision,
+  tapResetKey,
   size,
   board,
   lastMove,
@@ -74,7 +74,11 @@ export function ClarityBoard2D({
     pointersRef.current.clear();
     tapRef.current = null;
     pinchRef.current = null;
-  }, [size, boardRevision]);
+  }, [size]);
+
+  useLayoutEffect(() => {
+    tapRef.current = null;
+  }, [tapResetKey, interactive]);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -230,7 +234,8 @@ export function ClarityBoard2D({
     const tap = tapRef.current;
     const wasSingle = pointers.size === 1 && tap?.id === event.pointerId;
 
-    if (allowTap && wasSingle && !tap.aborted) {
+    if (allowTap && wasSingle && !tap.aborted &&
+        event.currentTarget.contains(document.elementFromPoint(event.clientX, event.clientY))) {
       const dist = Math.hypot(event.clientX - tap.startX, event.clientY - tap.startY);
       if (dist <= 8) {
         const coord = clientToGridCoord(event.clientX, event.clientY);

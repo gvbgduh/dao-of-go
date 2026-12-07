@@ -1,6 +1,5 @@
 import type {
   AiMood,
-  BoardVertex,
   DeadGroupProposal,
   GameSnapshot,
   ProvidersListResponse,
@@ -42,7 +41,7 @@ export interface ScoringOverlayProps {
   readonly dismissedFinishedModal: boolean;
   readonly onDismissFinishedModal: () => void;
   readonly onProposeDeadStones: () => Promise<DeadGroupProposal | null>;
-  readonly onApplyDeadStones: (deadVertices: readonly BoardVertex[]) => Promise<boolean>;
+  readonly onApplyDeadStones: (proposal: DeadGroupProposal) => Promise<boolean>;
   readonly onDisputeScoring: () => Promise<boolean>;
   readonly onFinalizeScoring: () => Promise<boolean>;
   readonly onReturnToSanctuary: () => void;

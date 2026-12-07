@@ -144,6 +144,48 @@ describe('Backend HTTP & Resumable SSE API', () => {
     };
   }
 
+  it.each(['resume', 'take back'])('can %s a saved turn with a filtered player message', async (action) => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-pending-test-'));
+    cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const repo = new JsonFileGameRepository(dir);
+    await repo.init();
+    const catalog = await loadCuratedRosterFromDisk();
+    const orchestrator = new AiOrchestrator({ catalog });
+    const service = new GameService({ repo, catalog, orchestrator, sseHub: new SseHub() });
+    const initial = await service.createGame({ boardSize: 9 });
+    const { gameId } = initial;
+    const { GoGameSession } = await import('@dao-of-go/go-core');
+    const played = GoGameSession.replayFromPrefix(initial.rules, initial.moves).playGtp('B', 'A1');
+    if (!played.ok) throw new Error(played.message);
+    await repo.createOrResumeTurn({
+      gameId, expectedGameRevision: initial.gameRevision,
+      requestId: 'pending', attemptId: 'original', playerColor: 'B', playerMove: played.move,
+      nextPhaseAfterPlayer: 'playing', playerMessage: 'Tell me about Yun Zhi and Master Seventh.',
+    });
+
+    const saved = await service.getSnapshot(gameId);
+    const turn = saved.turns.at(-1)!;
+    expect(turn.phase).toBe('engine_pending');
+    expect(turn.playerMessage).toBeNull();
+    if (action === 'take back') {
+      const undone = await service.undoTurn(gameId, {
+        expectedGameRevision: saved.gameRevision, targetMoveCount: turn.playerMoveNumber - 1,
+      });
+      expect(undone.moves).toEqual([]);
+      expect(undone.turns).toEqual([]);
+      return;
+    }
+    const body = {
+      expectedGameRevision: turn.preTurnGameRevision, requestId: turn.requestId,
+      move: turn.playerMoveGtp, playerMessage: turn.playerMessage,
+    };
+    await expect(service.playTurn(gameId, body)).rejects.toMatchObject({ name: 'IdempotencyMismatchError' });
+    const resumed = await service.playTurn(gameId, { ...body, resume: true });
+    expect(resumed.turn.phase).toBe('complete');
+    expect(resumed.turn.playerMessage).toBeNull();
+    expect(resumed.snapshot.moves).toHaveLength(2);
+  });
+
   it.each(['theme=classic', 'theme=classic&spoilers=true'])(
     'returns Classic counterparts with reminiscence disabled for %s',
     async (query) => {

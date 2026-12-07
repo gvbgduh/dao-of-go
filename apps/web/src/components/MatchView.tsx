@@ -6,7 +6,7 @@ import { useGameController } from '../hooks/useGameController';
 import { ClarityBoard2D } from './board/ClarityBoard2D';
 import { GlassGobanScene, type CameraPose, type Metrics } from './board/GlassGobanScene';
 import { THREE_D_ANGLES, type CameraPreset, type ThreeDAnglePreset } from './board/boardTypes';
-import { backdrops } from './Flow2TutorSetup';
+import { backdrops, classicBackdrops } from './Flow2TutorSetup';
 import type { AppearanceTheme, BackdropId } from './entryTypes';
 import type { MatchSettingsDrawerProps, QualityTier } from './matchTypes';
 import { MatchSettingsDrawer } from './MatchSettingsDrawer';
@@ -95,6 +95,7 @@ export function MatchView(props: MatchViewProps) {
   const [ghost, setGhost] = useState<BoardCoord | null>(null);
   const [message, setMessage] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const [drawer, setDrawer] = useState(false);
   const [rail, setRail] = useState(true);
   const [dismissed, setDismissed] = useState(false);
@@ -128,6 +129,8 @@ export function MatchView(props: MatchViewProps) {
   const { size, board, currentTurn } = boardView;
   const live = previewMoveCount === null;
   const idle = pendingStage === 'idle' && !updating;
+  const canRecover = game.localStage === 'idle' &&
+    (pendingStage === 'engine_pending' || pendingStage === 'narration_pending');
   const playing = live && snapshot.phase === 'playing';
   const ghostCoord = playing ? ghost : null;
   const selected = ghostCoord ?? hover;
@@ -162,28 +165,17 @@ export function MatchView(props: MatchViewProps) {
   return <main className="flex h-dvh w-full min-w-0 flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
     <header className={panel + ' relative z-20 border-b px-2 py-1.5 sm:px-4'}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        {back}<strong>{persona?.name ?? snapshot.settings.personaId}</strong>
+        {back}<strong>{persona?.name ?? (theme === 'classic' ? (snapshot.settings.flow === 'duel' ? 'Opponent' : 'Mentor') : snapshot.settings.personaId)}</strong>
         <span>{snapshot.settings.humanSLProfile.replace('rank_', '')}</span>
         <span className="rounded-full bg-[var(--accent-azure-soft)] px-2 capitalize">{snapshot.settings.flow}</span>
         <span>Captures B {boardView.captures.B} / W {boardView.captures.W}</span><span>Move {boardView.moveCount}</span>
         <strong className="capitalize">{live && snapshot.phase !== 'playing' ? snapshot.phase : currentTurn === 'B' ? 'Black' : 'White'}</strong>
         {!clarity && metrics && <span>{metrics.fps} FPS</span>}
       </div>
-      <div className="mt-1 flex flex-wrap items-center gap-1">
-        <details className="relative"><summary className={control + ' cursor-pointer'} aria-label="View presets">◎ View</summary>
-          <div className={panel + ' absolute left-0 top-full z-30 grid w-40 gap-1 rounded-xl border p-1 shadow-lg'}>
-            {THREE_D_ANGLES.map(preset => <button key={preset.id} className={control} aria-pressed={!clarity && camera === preset.id}
-              onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); setRestorePose(false); setAngle(preset.id);
-                setCamera(preset.id); bumpCamera(n => n + 1); if (clarity) toggleRenderer(); }}>{preset.label}</button>)}
-          </div></details>
-        <button className={control} aria-pressed={!clarity && camera === 'topdown'} onClick={() => {
-          if (clarity) toggleRenderer();
-          const returning = !clarity && camera === 'topdown';
-          setRestorePose(returning); setCamera(returning ? angle : 'topdown'); setDisplayZoom(zoom);
-        }}>Top-Down</button>
+      <div className="mt-1 flex items-center gap-1 overflow-x-auto sm:flex-wrap">
         <button className={control} onClick={toggleRenderer}>{clarity ? '3D Glass' : '2D Clarity'}</button>
-        <select aria-label="Backdrop" className={control + ' max-w-36'} value={props.backdrop} onChange={e => props.onBackdropChange(e.target.value as BackdropId)}>
-          {Object.entries(backdrops).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
+        <select aria-label="Backdrop" className={control + ' max-w-44 sm:max-w-none'} value={props.backdrop} onChange={e => props.onBackdropChange(e.target.value as BackdropId)}>
+          {Object.entries(theme === 'classic' ? classicBackdrops : backdrops).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
         <button className={control} onClick={() => setQuality(quality === 'high' ? 'mobile' : 'high')}>GPU: {quality === 'high' ? 'High' : 'Low'}</button>
         <button className={control} onClick={() => props.onAppearanceChange(props.appearance === 'azure-dark' ? 'azure-light' : 'azure-dark')}>
           Azure {props.appearance === 'azure-dark' ? 'Dark' : 'Light'}</button>
@@ -195,24 +187,46 @@ export function MatchView(props: MatchViewProps) {
     {(game.error || serviceError) && <div role="alert">{game.error || serviceError} <button onClick={() => { game.clearError(); setServiceError(''); }}>Dismiss</button></div>}
     {game.notice && <p role="status">{game.notice}</p>}
     {!live && <button className={control} onClick={() => preview(null)}>Viewing Move {previewMoveCount} / {snapshot.moves.length} · Return to Live</button>}
+    {canRecover && <div className={panel + ' flex flex-wrap items-center gap-2 border-b px-2 py-1'}>
+      <span role="status">A saved turn is waiting to finish.</span>
+      <button className={control} disabled={!live || updating} onClick={async () => {
+        if (await game.resumePendingTurn()) setGhost(null);
+      }}>Resume Turn</button>
+      <button className={control} disabled={!live || updating} onClick={async () => {
+        if (await update(game.undoLastTurn)) setGhost(null);
+      }}>Take Back Move</button>
+    </div>}
     {lost && <div role="status">WebGL unavailable · Showing 2D Clarity <button className={control} onClick={toggleRenderer}>Retry 3D</button></div>}
     <div className="relative flex min-h-0 min-w-0 flex-1">
       <section aria-label="Go board" className="relative min-h-0 min-w-0 flex-1 [container-type:size]">
-        {clarity ? <ClarityBoard2D {...boardProps} onHoverCoord={setHover}/> : <GlassGobanScene {...boardProps} canvasRetryKey={retryKey}
+        {clarity ? <ClarityBoard2D {...boardProps} tapResetKey={`${snapshot.gameRevision}:${boardView.moveCount}:${snapshot.phase}`} onHoverCoord={setHover}/> : <GlassGobanScene {...boardProps} canvasRetryKey={retryKey}
           cameraPreset={camera} cameraRevision={cameraRevision} restore3DPose={restorePose} saved3DPose={savedPose}
           topdownZoom={zoom} zoomRevision={zoomRevision} onTopdownZoomChange={setDisplayZoom} backdrop={props.backdrop}
           mood={game.latestVisualMood} quality={quality} reducedMotion={reducedMotion} xianxiaTheme={theme === 'xianxia'}
           onHoverCoord={setHover} onWebglError={loseContext} onFps={setMetrics}/>}
-        <button className={control + ' absolute left-2 lg:hidden ' + (snapshot.phase === 'scoring' ? 'bottom-2' : 'top-2')} onClick={() => setDrawer(true)}>☰ Conversation</button>
-        <button className={control + ' absolute right-2 top-2 hidden lg:inline-flex'} onClick={() => setRail(!rail)}>{rail ? 'Hide' : 'Show'} timeline</button>
-        {!clarity && camera === 'topdown' && <select aria-label="Top-down zoom" className={control + ' absolute bottom-2 right-2'}
-          value={displayZoom ?? 'custom'} onChange={e => { const value = Number(e.target.value); setDisplayZoom(value); setZoom(value); bumpZoom(n => n + 1); }}>
-          {displayZoom === null && <option value="custom">Custom</option>}{[1, 1.8, 2.6].map(z => <option key={z} value={z}>{z}×</option>)}</select>}
+        <button className={control + ' absolute left-2 lg:!hidden ' + (snapshot.phase === 'scoring' ? 'bottom-2' : 'top-2')} onClick={() => setDrawer(true)}>☰ Conversation</button>
+        <button className={control + ' absolute right-2 top-2 max-lg:!hidden'} onClick={() => setRail(!rail)}>{rail ? 'Hide' : 'Show'} timeline</button>
+        <div className="absolute bottom-2 right-2 z-10 flex items-center gap-1">
+          {!clarity && camera === 'topdown' && <select aria-label="Top-down zoom" className={control}
+            value={displayZoom ?? 'custom'} onChange={e => { const value = Number(e.target.value); setDisplayZoom(value); setZoom(value); bumpZoom(n => n + 1); }}>
+            {displayZoom === null && <option value="custom">Custom</option>}{[1, 1.8, 2.6].map(z => <option key={z} value={z}>{z}×</option>)}</select>}
+          <details className="relative"><summary className={control + ' cursor-pointer'} aria-label="View presets">◎ View</summary>
+            <div className={panel + ' absolute right-0 bottom-full mb-1.5 z-30 grid w-40 gap-1 rounded-xl border p-1 shadow-lg'}>
+              {THREE_D_ANGLES.map(preset => <button key={preset.id} className={control} aria-pressed={!clarity && camera === preset.id}
+                onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); setRestorePose(false); setAngle(preset.id);
+                  setCamera(preset.id); bumpCamera(n => n + 1); if (clarity) toggleRenderer(); }}>{preset.label}</button>)}
+            </div></details>
+          <button className={control} aria-pressed={!clarity && camera === 'topdown'} onClick={() => {
+            if (clarity) toggleRenderer();
+            const returning = !clarity && camera === 'topdown';
+            setRestorePose(returning); setCamera(returning ? angle : 'topdown'); setDisplayZoom(zoom);
+          }}>{!clarity && camera === 'topdown' ? 'Flip to 3D' : 'Top-Down'}</button>
+        </div>
         {latest && hiddenToast !== latest.entryId && !drawer && live && <button className={panel + ' absolute left-2 right-2 top-14 line-clamp-2 rounded-xl border p-2 text-left text-sm lg:hidden'}
           onClick={() => setDrawer(true)}>{latest.message}</button>}
         {snapshot.phase !== 'playing' && <ScoringOverlay snapshot={snapshot} roster={roster} busy={!idle || !live} proposal={game.proposal}
           dismissedFinishedModal={dismissed} onDismissFinishedModal={() => setDismissed(true)} onProposeDeadStones={() => update(game.proposeDeadStones)}
-          onApplyDeadStones={vertices => update(() => game.applyDeadStones(vertices))} onDisputeScoring={() => update(game.disputeScoring)} onFinalizeScoring={() => update(game.finalizeScoring)} onReturnToSanctuary={props.onBackToSanctuary}/>}
+          onApplyDeadStones={proposal => update(() => game.applyDeadStones(proposal))} onDisputeScoring={() => update(game.disputeScoring)} onFinalizeScoring={() => update(game.finalizeScoring)} onReturnToSanctuary={props.onBackToSanctuary}/>}
       </section>
       {rail && <aside className={panel + ' hidden min-h-0 w-[22rem] overflow-y-auto border-l lg:block xl:w-[25rem]'}><TurnTimelinePanel {...timelineProps} /></aside>}
       {drawer && <aside role="dialog" aria-label="Conversation and timeline" className={panel + ' absolute inset-y-0 left-0 z-30 w-[min(100%,25rem)] overflow-y-auto border-r shadow-xl lg:hidden'}>
@@ -231,7 +245,7 @@ export function MatchView(props: MatchViewProps) {
       <div className="flex min-w-0 gap-1">
         <input aria-label="Message or question for AI" placeholder="Message or question for AI" value={message} onChange={e => setMessage(e.target.value)}
           className="min-w-0 flex-1 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-3"/>
-        <button className={control} disabled={!trimmed || pendingStage !== 'idle'} onClick={async () => {
+        <button className={control} disabled={!trimmed || !idle || !live} title={!live ? 'Return to the live board to ask a question.' : undefined} onClick={async () => {
           if (await game.askQuestion(trimmed)) setMessage(value => value === message ? '' : value);
         }}>{pendingStage === 'asking' ? 'Asking…' : 'Ask'}</button>
         <button className={control + ' border-[var(--accent-azure)]'} disabled={!canPlace} onClick={async () => {
@@ -239,7 +253,7 @@ export function MatchView(props: MatchViewProps) {
         }}>{pendingStage === 'submitting' ? 'Placing…' : 'Place' + (ghostCoord ? ' ' + label : '')}</button>
       </div>
     </footer>
-    <MatchSettingsDrawer {...props} open={settingsOpen} onClose={() => setSettingsOpen(false)} snapshot={snapshot} roster={roster}
+    <MatchSettingsDrawer {...props} open={settingsOpen} onClose={closeSettings} snapshot={snapshot} roster={roster}
       providersInfo={providersInfo} probingProviders={probing} onProbeProviders={probe} saving={!idle} onSaveSettings={saveSettings}
       quality={quality} onQualityChange={setQuality}/>
   </main>;
