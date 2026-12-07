@@ -25,7 +25,7 @@ import {
   type ReactionContext,
   type ReminiscencePack,
 } from '@dao-of-go/fellow-daoists';
-import type { HumanSLProfile, SpoilerSettings, ThemeMode } from './types.js';
+import type { HumanSLProfile, PublicRosterSummary, SpoilerSettings, ThemeMode } from './types.js';
 
 export type {
   CuratedPersona,
@@ -65,7 +65,7 @@ export {
 export function projectPublicRosterSummary(
   catalog: CuratedRosterCatalog,
   options?: { readonly theme?: ThemeMode; readonly spoilerSettings?: SpoilerSettings },
-) {
+): PublicRosterSummary {
   const theme = options?.theme ?? 'xianxia';
   const spoilerSettings = options?.spoilerSettings ?? DEFAULT_SPOILER_SETTINGS;
   const project = (p: CuratedPersona) => ({

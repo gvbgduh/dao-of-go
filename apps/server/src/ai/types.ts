@@ -1,11 +1,19 @@
 import type {
-  AiMood,
   AiProviderConfig,
   AiProviderId,
+  AiProviderStatus,
+  AiValidatedOutput,
   CandidateMove,
   GameSnapshot,
   StoredGame,
   TurnAssessment,
+} from '@dao-of-go/shared';
+
+export type {
+  AiProviderExecutionResult,
+  AiProviderStatus,
+  AiValidatedOutput,
+  HarnessProbeResult,
 } from '@dao-of-go/shared';
 
 export interface AiTurnPromptRequest {
@@ -30,42 +38,6 @@ export interface AiAskPromptRequest {
 }
 
 export type AiProviderRequest = AiTurnPromptRequest | AiAskPromptRequest;
-
-export interface AiValidatedOutput {
-  readonly selectedCandidateId: string | null;
-  readonly mood: AiMood;
-  readonly message: string;
-  readonly coaching: string | null;
-}
-
-export interface AiProviderExecutionResult {
-  readonly providerId: AiProviderId;
-  readonly model: string | null;
-  readonly output: AiValidatedOutput;
-  readonly fallbackUsed: boolean;
-  readonly fallbackReason: string | null;
-  readonly latencyMs: number;
-}
-
-export interface AiProviderStatus {
-  readonly providerId: AiProviderId;
-  readonly tier: 'cli' | 'oss_local' | 'byok_api' | 'demo';
-  readonly enabled: boolean;
-  readonly status:
-    | 'ready'
-    | 'passed'
-    | 'auth_required'
-    | 'isolation_failed'
-    | 'not_installed'
-    | 'timeout'
-    | 'execution_failed'
-    | 'schema_failed'
-    | 'unconfigured';
-  readonly reason: string | null;
-  readonly supportsThinkingLevel: boolean;
-  readonly defaultModel: string | null;
-  readonly lastProbedAt: string | null;
-}
 
 export interface AiProvider {
   readonly providerId: AiProviderId;
@@ -107,31 +79,6 @@ export interface CliHarnessDescriptor {
   readonly totalTimeoutMs?: number;
   readonly buildInvocation: (ctx: CliHarnessContext) => CliHarnessInvocation;
   readonly extractOutput?: (stdout: string) => string;
-}
-
-export interface HarnessProbeResult {
-  readonly id: string;
-  readonly status:
-    | 'passed'
-    | 'not_installed'
-    | 'auth_required'
-    | 'isolation_failed'
-    | 'timeout'
-    | 'execution_failed'
-    | 'schema_failed';
-  readonly enabled: boolean;
-  readonly binaryPath: string | null;
-  readonly binaryRealPath?: string | null;
-  readonly binaryFingerprint?: string | null;
-  readonly probedModel?: string | null;
-  readonly probedThinkingLevel?: string | null;
-  readonly reason: string | null;
-  readonly isolationNotes: string | null;
-  readonly spawnMs?: number;
-  readonly firstOutputMs?: number | null;
-  readonly totalMs?: number;
-  readonly createdFileCount?: number;
-  readonly probedAt: string;
 }
 
 export type TurnPromptSummary = {

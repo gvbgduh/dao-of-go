@@ -2,24 +2,37 @@ import crypto from 'node:crypto';
 import {
   BOARD_SIZES,
   type AiProviderConfig,
+  type AiProviderExecutionResult,
+  type AskQuestionRequest,
+  type AskQuestionResponse,
   type BanterEntry,
   type BoardVertex,
   type CandidateMove,
   type CoachingFrequency,
+  type CreateGameRequest,
   type CuratedRosterCatalog,
   type DeadGroupProposal,
   type EngineMode,
   type FlowId,
-  type GameSnapshot,
+  type GameListSummary,
   type GameSettings,
+  type GameSnapshot,
+  type HarnessProbeResult,
   type HumanSLProfile,
+  type PlayTurnRequest,
+  type PlayTurnResponse,
+  type ProvidersListResponse,
+  type ScoringRequest,
+  type ScoringResponse,
   type SpoilerSettings,
+  type SseEvent,
   type StoneColor,
   type StoredGame,
-  type SseEvent,
   type ThemeMode,
   type TurnAssessment,
   type TurnRecord,
+  type UndoTurnRequest,
+  type UpdateSettingsRequest,
   HUMAN_SL_PROFILES,
   getDefaultMentor,
   getPersonaById,
@@ -45,8 +58,7 @@ import {
   textContainsXianxiaTerms,
 } from '../ai/fellow-daoists-bridge.js';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
-import type { AiProviderExecutionResult, AiProviderStatus, HarnessProbeResult } from '../ai/types.js';
-import type { GameListSummary, GameRepository } from '../repository/types.js';
+import type { GameRepository } from '../repository/types.js';
 import {
   IdempotencyMismatchError,
   InvalidTurnStateError,
@@ -61,63 +73,14 @@ export class HttpValidationError extends Error {
   }
 }
 
-export interface CreateGameRequestBody {
-  readonly gameId?: string;
-  readonly boardSize?: (typeof BOARD_SIZES)[number];
-  readonly komi?: number;
-  readonly handicap?: number;
-  readonly flow?: FlowId;
-  readonly engineMode?: EngineMode;
-  readonly personaId?: string;
-  readonly humanSLProfile?: HumanSLProfile;
-  readonly explicitRankOverride?: HumanSLProfile | null;
-  readonly theme?: ThemeMode;
-  readonly spoilerSettings?: SpoilerSettings;
-  readonly aiConfig?: AiProviderConfig;
-  readonly coachingFrequency?: CoachingFrequency;
-}
-
-export interface PlayTurnRequestBody {
-  readonly expectedGameRevision: number;
-  readonly requestId: string;
-  readonly move: string;
-  readonly playerMessage?: string | null;
-}
-
-export interface AskQuestionRequestBody {
-  readonly expectedGameRevision: number;
-  readonly requestId: string;
-  readonly question: string;
-}
-
-export interface UndoTurnRequestBody {
-  readonly expectedGameRevision: number;
-  readonly targetMoveCount?: number;
-  readonly targetRevision?: number;
-}
-
-export type ScoringRequestBody =
-  | { readonly expectedGameRevision: number; readonly action: 'propose' }
-  | {
-      readonly expectedGameRevision: number;
-      readonly action: 'set_dead';
-      readonly deadVertices?: readonly BoardVertex[];
-      readonly deadCoords?: readonly string[];
-    }
-  | { readonly expectedGameRevision: number; readonly action: 'dispute' }
-  | { readonly expectedGameRevision: number; readonly action: 'finalize' };
-
-export interface UpdateSettingsRequestBody {
-  readonly expectedGameRevision: number;
-  readonly personaId?: string;
-  readonly explicitRankOverride?: HumanSLProfile | null;
-  readonly humanSLProfile?: HumanSLProfile;
-  readonly engineMode?: EngineMode;
-  readonly theme?: ThemeMode;
-  readonly spoilerSettings?: SpoilerSettings;
-  readonly aiConfig?: AiProviderConfig;
-  readonly coachingFrequency?: CoachingFrequency;
-}
+export type {
+  CreateGameRequest as CreateGameRequestBody,
+  PlayTurnRequest as PlayTurnRequestBody,
+  AskQuestionRequest as AskQuestionRequestBody,
+  UndoTurnRequest as UndoTurnRequestBody,
+  ScoringRequest as ScoringRequestBody,
+  UpdateSettingsRequest as UpdateSettingsRequestBody,
+} from '@dao-of-go/shared';
 
 export interface GameServiceOptions {
   readonly repo: GameRepository;
@@ -374,10 +337,7 @@ export class GameService {
     return this.repo.exportSgf(gameId);
   }
 
-  listProviders(): {
-    readonly kataGoAvailable: boolean;
-    readonly providers: readonly AiProviderStatus[];
-  } {
+  listProviders(): ProvidersListResponse {
     return {
       kataGoAvailable: this.kataGo !== null,
       providers: this.orchestrator.listProviderStatuses(),
@@ -388,7 +348,7 @@ export class GameService {
     return this.orchestrator.probeHarnesses();
   }
 
-  async createGame(body: CreateGameRequestBody): Promise<GameSnapshot> {
+  async createGame(body: CreateGameRequest): Promise<GameSnapshot> {
     const gameId =
       typeof body.gameId === 'string' && body.gameId.trim()
         ? body.gameId.trim()
@@ -555,12 +515,8 @@ export class GameService {
 
   async playTurn(
     gameId: string,
-    body: PlayTurnRequestBody,
-  ): Promise<{
-    readonly snapshot: GameSnapshot;
-    readonly turn: TurnRecord;
-    readonly idempotentHit: boolean;
-  }> {
+    body: PlayTurnRequest,
+  ): Promise<PlayTurnResponse> {
     const expectedGameRevision = this.assertNonNegRevision(body.expectedGameRevision);
     if (typeof body.requestId !== 'string' || !body.requestId.trim()) {
       throw new HttpValidationError('requestId must be a non-empty string');
@@ -1012,12 +968,8 @@ export class GameService {
 
   async askQuestion(
     gameId: string,
-    body: AskQuestionRequestBody,
-  ): Promise<{
-    readonly snapshot: GameSnapshot;
-    readonly result: AiProviderExecutionResult;
-    readonly idempotentHit: boolean;
-  }> {
+    body: AskQuestionRequest,
+  ): Promise<AskQuestionResponse> {
     const expectedGameRevision = this.assertNonNegRevision(body.expectedGameRevision);
     if (typeof body.requestId !== 'string' || !body.requestId.trim()) {
       throw new HttpValidationError('requestId must be a non-empty string');
@@ -1153,7 +1105,7 @@ export class GameService {
     };
   }
 
-  async undoTurn(gameId: string, body: UndoTurnRequestBody): Promise<GameSnapshot> {
+  async undoTurn(gameId: string, body: UndoTurnRequest): Promise<GameSnapshot> {
     const expectedGameRevision = this.assertNonNegRevision(body.expectedGameRevision);
     const current = await this.repo.loadGame(gameId);
     if (current.gameRevision !== expectedGameRevision) {
@@ -1198,11 +1150,8 @@ export class GameService {
 
   async handleScoring(
     gameId: string,
-    body: ScoringRequestBody,
-  ): Promise<{
-    readonly snapshot: GameSnapshot;
-    readonly proposal?: DeadGroupProposal;
-  }> {
+    body: ScoringRequest,
+  ): Promise<ScoringResponse> {
     const expectedGameRevision = this.assertNonNegRevision(body.expectedGameRevision);
     const game = await this.repo.loadGame(gameId);
 
@@ -1392,7 +1341,7 @@ export class GameService {
     throw new HttpValidationError('Invalid scoring action');
   }
 
-  async updateSettings(gameId: string, body: UpdateSettingsRequestBody): Promise<GameSnapshot> {
+  async updateSettings(gameId: string, body: UpdateSettingsRequest): Promise<GameSnapshot> {
     const expectedGameRevision = this.assertNonNegRevision(body.expectedGameRevision);
     const current = await this.repo.loadGame(gameId);
     if (current.gameRevision !== expectedGameRevision) {

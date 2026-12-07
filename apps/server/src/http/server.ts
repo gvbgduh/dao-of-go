@@ -1,5 +1,18 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
-import { projectPublicRosterSummary } from '@dao-of-go/shared';
+import {
+  projectPublicRosterSummary,
+  type ApiErrorResponse,
+  type AskQuestionRequest,
+  type CreateGameRequest,
+  type GamesListResponse,
+  type HealthResponse,
+  type PlayTurnRequest,
+  type ProbesListResponse,
+  type ScoringRequest,
+  type SnapshotResponse,
+  type UndoTurnRequest,
+  type UpdateSettingsRequest,
+} from '@dao-of-go/shared';
 import type { KataGoSupervisor } from '@dao-of-go/go-core/katago';
 import {
   GameNotFoundError,
@@ -10,16 +23,7 @@ import {
   SupersededAttemptError,
 } from '../repository/types.js';
 import { AiShortlistPreconditionError } from '../ai/orchestrator.js';
-import {
-  type AskQuestionRequestBody,
-  type CreateGameRequestBody,
-  GameService,
-  HttpValidationError,
-  type PlayTurnRequestBody,
-  type ScoringRequestBody,
-  type UndoTurnRequestBody,
-  type UpdateSettingsRequestBody,
-} from './game-service.js';
+import { GameService, HttpValidationError } from './game-service.js';
 import { InvalidSseCursorError, type SseHub } from './sse-hub.js';
 
 const MAX_JSON_BODY_BYTES = 256 * 1024;
@@ -159,7 +163,7 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             runtime: 'node',
             nodeVersion: process.version,
             kataGoAvailable: gameService.kataGo !== null,
-          });
+          } satisfies HealthResponse);
           return;
         }
 
@@ -186,7 +190,7 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             return;
           }
           const probes = await gameService.probeProviders();
-          sendJson(res, 200, { probes });
+          sendJson(res, 200, { probes } satisfies ProbesListResponse);
           return;
         }
 
@@ -195,20 +199,29 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             sendJson(res, 405, { error: 'Method not allowed' });
             return;
           }
-          sendJson(res, 200, projectPublicRosterSummary(gameService.catalog));
+          const theme = parsedUrl.searchParams.get('theme') ?? 'xianxia';
+          const spoilers = parsedUrl.searchParams.get('spoilers') ?? 'false';
+          if (theme !== 'xianxia' && theme !== 'classic') {
+            throw new HttpValidationError('theme must be xianxia or classic');
+          }
+          if (spoilers !== 'true' && spoilers !== 'false') {
+            throw new HttpValidationError('spoilers must be true or false');
+          }
+          const spoilerSettings = { spoilersEnabled: spoilers === 'true' };
+          sendJson(res, 200, projectPublicRosterSummary(gameService.catalog, { theme, spoilerSettings }));
           return;
         }
 
         if (pathname === '/api/games') {
           if (method === 'GET') {
             const games = await gameService.listGames();
-            sendJson(res, 200, { games });
+            sendJson(res, 200, { games } satisfies GamesListResponse);
             return;
           }
           if (method === 'POST') {
-            const body = (await readJsonBody(req)) as CreateGameRequestBody;
+            const body = (await readJsonBody(req)) as CreateGameRequest;
             const snapshot = await gameService.createGame(body);
-            sendJson(res, 201, { snapshot });
+            sendJson(res, 201, { snapshot } satisfies SnapshotResponse);
             return;
           }
           sendJson(res, 405, { error: 'Method not allowed' });
@@ -232,7 +245,7 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
               return;
             }
             const snapshot = await gameService.getSnapshot(decodedGameId);
-            sendJson(res, 200, { snapshot });
+            sendJson(res, 200, { snapshot } satisfies SnapshotResponse);
             return;
           }
 
@@ -241,7 +254,7 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
               sendJson(res, 405, { error: 'Method not allowed' });
               return;
             }
-            const body = (await readJsonBody(req)) as unknown as PlayTurnRequestBody;
+            const body = (await readJsonBody(req)) as unknown as PlayTurnRequest;
             const result = await gameService.playTurn(decodedGameId, body);
             sendJson(res, 200, result);
             return;
@@ -252,7 +265,7 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
               sendJson(res, 405, { error: 'Method not allowed' });
               return;
             }
-            const body = (await readJsonBody(req)) as unknown as AskQuestionRequestBody;
+            const body = (await readJsonBody(req)) as unknown as AskQuestionRequest;
             const result = await gameService.askQuestion(decodedGameId, body);
             sendJson(res, 200, result);
             return;
@@ -263,9 +276,9 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
               sendJson(res, 405, { error: 'Method not allowed' });
               return;
             }
-            const body = (await readJsonBody(req)) as unknown as UndoTurnRequestBody;
+            const body = (await readJsonBody(req)) as unknown as UndoTurnRequest;
             const snapshot = await gameService.undoTurn(decodedGameId, body);
-            sendJson(res, 200, { snapshot });
+            sendJson(res, 200, { snapshot } satisfies SnapshotResponse);
             return;
           }
 
@@ -274,7 +287,7 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
               sendJson(res, 405, { error: 'Method not allowed' });
               return;
             }
-            const body = (await readJsonBody(req)) as unknown as ScoringRequestBody;
+            const body = (await readJsonBody(req)) as unknown as ScoringRequest;
             const result = await gameService.handleScoring(decodedGameId, body);
             sendJson(res, 200, result);
             return;
@@ -285,9 +298,9 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
               sendJson(res, 405, { error: 'Method not allowed' });
               return;
             }
-            const body = (await readJsonBody(req)) as unknown as UpdateSettingsRequestBody;
+            const body = (await readJsonBody(req)) as unknown as UpdateSettingsRequest;
             const snapshot = await gameService.updateSettings(decodedGameId, body);
-            sendJson(res, 200, { snapshot });
+            sendJson(res, 200, { snapshot } satisfies SnapshotResponse);
             return;
           }
 
@@ -364,7 +377,7 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             error: err.message,
             code: err.name,
             snapshot,
-          });
+          } satisfies ApiErrorResponse);
           return;
         }
         sendJson(res, 500, { error: 'Internal server error', code: 'InternalError' });

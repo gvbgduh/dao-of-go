@@ -1,3 +1,5 @@
+import type { CuratedPersona } from '@dao-of-go/fellow-daoists';
+
 export const HUMAN_SL_PROFILES = [
   'rank_20k', 'rank_19k', 'rank_18k', 'rank_17k', 'rank_16k', 'rank_15k', 'rank_14k',
   'rank_13k', 'rank_12k', 'rank_11k', 'rank_10k', 'rank_9k', 'rank_8k', 'rank_7k',
@@ -286,4 +288,210 @@ export interface SseEvent {
   readonly type: SseEventType;
   readonly payload: Record<string, unknown>;
   readonly timestamp: string;
+}
+
+export type GameListStatus = 'playing' | 'scoring' | 'won' | 'lost' | 'draw';
+
+export interface GameListSummary {
+  readonly gameId: string;
+  readonly gameRevision: number;
+  readonly phase: GamePhase;
+  readonly status: GameListStatus;
+  readonly flow: FlowId;
+  readonly theme: ThemeMode;
+  readonly humanSLProfile: HumanSLProfile;
+  readonly engineMode: EngineMode;
+  readonly boardSize: number;
+  readonly moveCount: number;
+  readonly personaId: string;
+  readonly winner: StoneColor | 'Draw' | null;
+  readonly margin: number | null;
+  readonly resultLabel: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface AiValidatedOutput {
+  readonly selectedCandidateId: string | null;
+  readonly mood: AiMood;
+  readonly message: string;
+  readonly coaching: string | null;
+}
+
+export interface AiProviderExecutionResult {
+  readonly providerId: AiProviderId;
+  readonly model: string | null;
+  readonly output: AiValidatedOutput;
+  readonly fallbackUsed: boolean;
+  readonly fallbackReason: string | null;
+  readonly latencyMs: number;
+}
+
+export interface AiProviderStatus {
+  readonly providerId: AiProviderId;
+  readonly tier: 'cli' | 'oss_local' | 'byok_api' | 'demo';
+  readonly enabled: boolean;
+  readonly status:
+    | 'ready'
+    | 'passed'
+    | 'auth_required'
+    | 'isolation_failed'
+    | 'not_installed'
+    | 'timeout'
+    | 'execution_failed'
+    | 'schema_failed'
+    | 'unconfigured';
+  readonly reason: string | null;
+  readonly supportsThinkingLevel: boolean;
+  readonly defaultModel: string | null;
+  readonly lastProbedAt: string | null;
+}
+
+export interface HarnessProbeResult {
+  readonly id: string;
+  readonly status:
+    | 'passed'
+    | 'not_installed'
+    | 'auth_required'
+    | 'isolation_failed'
+    | 'timeout'
+    | 'execution_failed'
+    | 'schema_failed';
+  readonly enabled: boolean;
+  readonly binaryPath: string | null;
+  readonly binaryRealPath?: string | null;
+  readonly binaryFingerprint?: string | null;
+  readonly probedModel?: string | null;
+  readonly probedThinkingLevel?: string | null;
+  readonly reason: string | null;
+  readonly isolationNotes: string | null;
+  readonly spawnMs?: number;
+  readonly firstOutputMs?: number | null;
+  readonly totalMs?: number;
+  readonly createdFileCount?: number;
+  readonly probedAt: string;
+}
+
+export interface CreateGameRequest {
+  readonly gameId?: string;
+  readonly boardSize?: BoardSize;
+  readonly komi?: number;
+  readonly handicap?: number;
+  readonly flow?: FlowId;
+  readonly engineMode?: EngineMode;
+  readonly personaId?: string;
+  readonly humanSLProfile?: HumanSLProfile;
+  readonly explicitRankOverride?: HumanSLProfile | null;
+  readonly theme?: ThemeMode;
+  readonly spoilerSettings?: SpoilerSettings;
+  readonly aiConfig?: AiProviderConfig;
+  readonly coachingFrequency?: CoachingFrequency;
+}
+
+export interface PlayTurnRequest {
+  readonly expectedGameRevision: number;
+  readonly requestId: string;
+  readonly move: string;
+  readonly playerMessage?: string | null;
+}
+
+export interface AskQuestionRequest {
+  readonly expectedGameRevision: number;
+  readonly requestId: string;
+  readonly question: string;
+}
+
+export interface UndoTurnRequest {
+  readonly expectedGameRevision: number;
+  readonly targetMoveCount?: number;
+  readonly targetRevision?: number;
+}
+
+export type ScoringRequest =
+  | { readonly expectedGameRevision: number; readonly action: 'propose' }
+  | {
+      readonly expectedGameRevision: number;
+      readonly action: 'set_dead';
+      readonly deadVertices?: readonly BoardVertex[];
+      readonly deadCoords?: readonly string[];
+    }
+  | { readonly expectedGameRevision: number; readonly action: 'dispute' }
+  | { readonly expectedGameRevision: number; readonly action: 'finalize' };
+
+export interface UpdateSettingsRequest {
+  readonly expectedGameRevision: number;
+  readonly personaId?: string;
+  readonly explicitRankOverride?: HumanSLProfile | null;
+  readonly humanSLProfile?: HumanSLProfile;
+  readonly engineMode?: EngineMode;
+  readonly theme?: ThemeMode;
+  readonly spoilerSettings?: SpoilerSettings;
+  readonly aiConfig?: AiProviderConfig;
+  readonly coachingFrequency?: CoachingFrequency;
+}
+
+export interface PlayTurnResponse {
+  readonly snapshot: GameSnapshot;
+  readonly turn: TurnRecord;
+  readonly idempotentHit: boolean;
+}
+
+export interface AskQuestionResponse {
+  readonly snapshot: GameSnapshot;
+  readonly result: AiProviderExecutionResult;
+  readonly idempotentHit: boolean;
+}
+
+export interface ScoringResponse {
+  readonly snapshot: GameSnapshot;
+  readonly proposal?: DeadGroupProposal;
+}
+
+export interface ProvidersListResponse {
+  readonly kataGoAvailable: boolean;
+  readonly providers: readonly AiProviderStatus[];
+}
+
+export interface PublicPersonaSummary {
+  readonly id: string;
+  readonly role: CuratedPersona['role'];
+  readonly isDefault: boolean;
+  readonly selectionTier: CuratedPersona['selectionTier'];
+  readonly name: string;
+  readonly title: string;
+  readonly bio: string;
+  readonly humanSLProfile: HumanSLProfile;
+  readonly playstyleBias: CuratedPersona['playstyleBias'];
+  readonly recommendedBackdrop: CuratedPersona['recommendedBackdrop'];
+  readonly hasReminiscenceAvailable: boolean;
+}
+
+export interface PublicRosterSummary {
+  readonly mentors: readonly PublicPersonaSummary[];
+  readonly opponents: readonly PublicPersonaSummary[];
+}
+
+export interface ApiErrorResponse {
+  readonly error: string;
+  readonly code?: string;
+  readonly snapshot?: GameSnapshot | null;
+}
+
+export interface GamesListResponse {
+  readonly games: readonly GameListSummary[];
+}
+
+export interface SnapshotResponse {
+  readonly snapshot: GameSnapshot;
+}
+
+export interface ProbesListResponse {
+  readonly probes: readonly HarnessProbeResult[];
+}
+
+export interface HealthResponse {
+  readonly ok: true;
+  readonly runtime: 'node';
+  readonly nodeVersion: string;
+  readonly kataGoAvailable: boolean;
 }

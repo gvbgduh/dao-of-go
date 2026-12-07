@@ -4,19 +4,18 @@ import type {
   BoardVertex,
   CandidateMove,
   ChineseAreaScoreBreakdown,
-  EngineMode,
-  FlowId,
+  GameListSummary,
   GamePhase,
   GameSettings,
-  HumanSLProfile,
   PlayedMove,
   RulesConfig,
   StoneColor,
   StoredGame,
-  ThemeMode,
   TurnAssessment,
   TurnRecord,
 } from '@dao-of-go/shared';
+
+export type { GameListStatus, GameListSummary } from '@dao-of-go/shared';
 
 export class GameNotFoundError extends Error {
   constructor(gameId: string) {
@@ -74,27 +73,6 @@ export interface CreateGameInput {
   readonly gameId: string;
   readonly rules: RulesConfig;
   readonly settings: GameSettings;
-}
-
-export type GameListStatus = 'playing' | 'scoring' | 'won' | 'lost' | 'draw';
-
-export interface GameListSummary {
-  readonly gameId: string;
-  readonly gameRevision: number;
-  readonly phase: GamePhase;
-  readonly status: GameListStatus;
-  readonly flow: FlowId;
-  readonly theme: ThemeMode;
-  readonly humanSLProfile: HumanSLProfile;
-  readonly engineMode: EngineMode;
-  readonly boardSize: number;
-  readonly moveCount: number;
-  readonly personaId: string;
-  readonly winner: StoneColor | 'Draw' | null;
-  readonly margin: number | null;
-  readonly resultLabel: string | null;
-  readonly createdAt: string;
-  readonly updatedAt: string;
 }
 
 export interface CreateOrResumeTurnInput {

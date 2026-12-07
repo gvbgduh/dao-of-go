@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { GameSnapshot, TurnRecord } from '@dao-of-go/shared';
+import type { ApiErrorResponse, GameSnapshot, PublicRosterSummary, TurnRecord } from '@dao-of-go/shared';
 import { loadCuratedRosterFromDisk } from '../src/ai/fellow-daoists-bridge.js';
 import { AiOrchestrator } from '../src/ai/orchestrator.js';
 import type { AiProvider } from '../src/ai/types.js';
@@ -143,6 +143,59 @@ describe('Backend HTTP & Resumable SSE API', () => {
       dataDir: dir,
     };
   }
+
+  it.each(['theme=classic', 'theme=classic&spoilers=true'])(
+    'returns Classic counterparts with reminiscence disabled for %s',
+    async (query) => {
+      const { baseUrl, app } = await startTestServer();
+      const response = await fetch(`${baseUrl}/api/roster?${query}`);
+      expect(response.status).toBe(200);
+      const roster = (await response.json()) as PublicRosterSummary;
+      const { mentors, opponents } = app.gameService.catalog;
+      for (const [actual, personas] of [
+        [roster.mentors, mentors],
+        [roster.opponents, opponents],
+      ] as const) {
+        expect(actual.map(({ id, name, title, bio, hasReminiscenceAvailable }) => ({
+          id, name, title, bio, hasReminiscenceAvailable,
+        }))).toEqual(personas.map((persona) => ({
+          id: persona.id,
+          name: persona.classicCounterpartName,
+          title: 'Go Mentor / Opponent',
+          bio: persona.classicCounterpartBio,
+          hasReminiscenceAvailable: false,
+        })));
+      }
+    },
+  );
+
+  it.each([false, true])('honors Xianxia spoiler setting %s', async (spoilersEnabled) => {
+    const { baseUrl, app } = await startTestServer();
+    const response = await fetch(`${baseUrl}/api/roster?theme=xianxia&spoilers=${spoilersEnabled}`);
+    expect(response.status).toBe(200);
+    const roster = (await response.json()) as PublicRosterSummary;
+    const { mentors, opponents } = app.gameService.catalog;
+    const personas = [...mentors, ...opponents];
+    expect(personas.some((persona) => persona.reminiscencePack !== null)).toBe(true);
+    expect([...roster.mentors, ...roster.opponents].map((persona) => ({
+      id: persona.id,
+      hasReminiscenceAvailable: persona.hasReminiscenceAvailable,
+    }))).toEqual(personas.map((persona) => ({
+      id: persona.id,
+      hasReminiscenceAvailable: spoilersEnabled && persona.reminiscencePack !== null,
+    })));
+  });
+
+  it.each(['theme=invalid', 'theme=', 'spoilers=invalid', 'spoilers='])(
+    'rejects invalid roster query %s',
+    async (query) => {
+      const { baseUrl } = await startTestServer();
+      const response = await fetch(`${baseUrl}/api/roster?${query}`);
+      expect(response.status).toBe(400);
+      const error = (await response.json()) as ApiErrorResponse;
+      expect(error.code).toBe('HttpValidationError');
+    },
+  );
 
   it('serves health, spoiler-free roster, providers, full turn lifecycle, SGF export, Ask without moving, and idempotency/CAS', async () => {
     const { baseUrl, app } = await startTestServer();
