@@ -18,13 +18,18 @@ Every flow in **Dao of Go** supports all three official board sizes from Day 1:
 
 ## 2. The Three Flows
 
-### Flow 1 — Interactive Codex *(Rules, Tactics & Concepts)*
-An optional, always-accessible visual reference and playground for learning Go without reading dry walls of text:
+### Flow 1 — Interactive Codex *(Rules, Tactics & Scriptures Pavilion)*
+An optional, always-accessible visual reference, playground, and library for learning Go without slogging through dry walls of text:
 - **Interactive Micro-Lessons:** Tap directly on glowing glass mini-boards and full `9×9` / `13×13` / `19×19` boards to test moves and see immediate visual consequences.
 - **Curriculum Tiers:**
   - *Foundation Scrolls (Rules):* Alternating turns, intersections (not squares), liberties, capture, atari, forbidden suicide, ko rule, pass & Chinese area scoring.
   - *Sect Basics (Tactics & Shape):* Two eyes (life & death), false eyes, ladders, nets (geta), snapbacks, cutting vs. connecting, tiger's mouth, bamboo joint, empty triangle (and why elders groan at it).
   - *Elder Mysteries (Strategy):* Corners → sides → center priority, base & eye space, sente vs. gote (initiative), thick vs. thin shape, influence vs. territory, basic invasion/reduction thinking.
+- **Scriptures Pavilion (藏经阁 · *Go Library & Compendium* in Classic):**
+  - **Dual-Depth Reading (`Simple` ↔ `Comprehensive`):** Every rule, tactic, and strategic principle offers a quick beginner plain-English summary alongside an expandable comprehensive technical breakdown.
+  - **Slang & Terminology Glossary with Chinese Characters (中文) + Pinyin & Japanese/English:** Covers living Go vocabulary with original hanzi for quick lookup—e.g. **围棋** (*Wéiqí*), **气** (*qì*, liberties), **打吃** (*dǎchī* / *atari*), **劫** (*jié* / ko), **两眼活棋** (*liǎngyǎn*, two-eye life), **征子** (*zhēngzǐ*, ladder), **枷吃** (*jiāchī*, net / *geta*), **倒扑** (*dàopū*, snapback), **虎口** (*hǔkǒu*, tiger's mouth), **空三角** (*kōngsānjiǎo*, empty triangle), **手筋** (*shǒujīn* / *tesuji*), **先手 / 后手** (*xiānshǒu* / *hòushǒu*, *sente*/*gote*), **官子** (*guānzǐ*, endgame), and **脱先** (*tuōxiān* / *tenuki*).
+  - **History of Weiqi (围棋史):** From ancient Chinese origins and the Four Scholarly Arts (**琴棋书画**) through classical Tang/Song/Edo masters to modern neural engines (`AlphaGo`, `KataGo`).
+  - **Master Wisdom, Proverbs & Classic Humor (棋谚与趣闻):** Timeless sayings from renowned masters (*"Haste loses stones"*, *"The enemy's key point is my key point"*, famous Go proverbs) paired with classic Weiqi wit and anecdotes—also available as an **optional situational pool** so Flow 2 mentors and Flow 3 opponents can naturally drop apt proverbs or dry Go humor during live matches.
 - **Atmosphere Adaptation:** Written with wry cultivation analogies in Xianxia mode (*"A group without two eyes is merely a wandering rogue cultivator waiting for a tribulation"*), or crisp Go terminology in Classic mode.
 
 ### Flow 2 — Guided Cultivation *(Interactive AI Tutor)*
@@ -60,7 +65,7 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
 
 ## 3. Entry Screen, Flow Setup & Saved Games Hub
 
-When opening **Dao of Go**, players land on a calm, spoiler-free Sanctuary Hall serving both **new journeys across the 3 flows** and their **Saved Games / Match Ledger**:
+When opening **Dao of Go**, players land on a calm, spoiler-free Sanctuary Hall styled in a **board-aligned Azure Glass palette** with two switchable appearance modes (**Azure Dark Pavilion** default and **Azure Light Pavilion**, orthogonal to the Xianxia/Classic copy toggle), serving both **new journeys across the 3 flows** and their **Saved Games / Match Ledger**:
 
 ### A. Entry Hub & Saved Games Ledger (`GET /api/games`)
 - **Three Distinct Flow Portals** at the top/left:
@@ -70,8 +75,8 @@ When opening **Dao of Go**, players land on a calm, spoiler-free Sanctuary Hall 
 - **Saved Games / Match Ledger:** Displays started & finished matches (`Playing`, `Scoring`, `Won · B+6.5`, `Lost · W+2.5`, `Draw`) with Flow badge, opponent/mentor name, board size (`9×9`/`13×13`/`19×19`), move count, and quick actions (**Continue**, **Review SGF / Board Replay**, **Export `.sgf`**).
 
 ### B. Flow-Distinct Pre-Game & Trial Setup
-- **Flow 1 (`Interactive Codex`) — *Jade Slip Trial Pavilion* (Zero Match Setup Friction):**
-  - Instead of a match-configuration form, opens directly into a curated visual gallery of **micro-trials & interactive concepts** (opening with the `9×9` 1-liberty capture puzzle), a quick **Size Filter (`9×9` / `13×13` / `19×19`)**, a **Xianxia / Classic** terminology toggle, lesson completion badges, and a **"Take This Into Guided Training →"** bridge into Flow 2.
+- **Flow 1 (`Interactive Codex`) — *Jade Slip Trial & Scriptures Pavilion* (Zero Match Setup Friction):**
+  - Instead of a match-configuration form, opens directly into interactive **micro-trials** (opening with the `9×9` 1-liberty capture puzzle) paired with a tab for the **Scriptures Pavilion (藏经阁)**—featuring `Simple` / `Comprehensive` reading guides, Chinese-character (中文) slang glossary, Weiqi history, and master wisdom/humor—plus a quick **Size Filter (`9×9` / `13×13` / `19×19`)**, **Xianxia / Classic** toggle, mastery badges, and a **"Take This Into Guided Training →"** bridge into Flow 2.
 - **Flow 2 (`Guided Cultivation` / `Guided Tutor`) — *Warm Courtyard Training Setup*:**
   - Emphasizes safety, patience, and experimentation: Mentor selector (default **Seventh-Peak Dry Master**, or Classic coach), recommended **`9×9`** default (`13×13` / `19×19` selectable), **Difficulty / Rank Override** (supporting `"Please go easy on me"` gentle handicaps & reverse komi), **Coaching Frequency** (default `Active`), **Atmosphere (`Xianxia` / `Classic`)**, **Spoiler / Novel Lore Toggle** (OFF by default), and **AI Provider / Model / Thinking (`agy`, `codex`, Ollama, BYOK, or Offline Demo)**.
 - **Flow 3 (`Daoist Duel` / `Focused Sparring`) — *Challenge Hall Arena Setup*:**
@@ -132,7 +137,10 @@ When Xianxia mode is toggled **OFF**, personas map seamlessly to relatable Go ar
 
 ## 6. Visual Backdrops & Glass Aesthetic
 
-- **Board & Stones:** High-gloss smoked obsidian/frost glass board slab with subtly luminous etched grid lines and glowing star points (`hoshi`), topped with specular biconvex glossy black and milky-white glass stones (`InstancedMesh` clearcoat with crisp rim contrast against the dark void).
+- **Board & Stones:** High-gloss smoked obsidian/frost glass board slab (`#080b10` clearcoat field) wrapped in chamfered crystal glass with crisp silver grid lines, glowing star points (`hoshi`), and cool azure-glass specular highlights, topped with biconvex glossy black and milky-white crystal stones (`InstancedMesh` Fresnel crystal).
+- **UI Appearance Themes (Aligned to the 3D Glass Board Palette):**
+  - **Azure Dark Pavilion** *(Default dark theme)* — Translucent smoked-obsidian & deep charcoal-slate glass surfaces (`#080b10` / `#10141b`), hairline silver borders, cool cyan/azure crystal highlights, and high-contrast porcelain text.
+  - **Azure Light Pavilion** *(Light theme)* — Translucent mist-azure / frosted glacier-porcelain cards with deep slate-ink typography, delicate silver-blue dividers, and cool crystal-azure accents harmonizing with the 3D glass goban without harsh stark white glare.
 - **Selectable Backdrops:**
   1. **Astral Starry Void** — Deep space darkness with slowly drifting starlight and faint cosmic nebula depth.
   2. **Dark Void Minimal** — Ultra-clean near-black void spotlighting pure glass reflections.
