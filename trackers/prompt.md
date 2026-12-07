@@ -37,31 +37,32 @@
 
 ---
 
-## Best Next Steps — Playable-First `M3 (3D glass board & responsive shell)` & Quota-Balanced Dispatch
+### Completed in Phase `M3 (3D glass board & responsive shell)` — Playable Vertical Slice (`2026-12-07`)
+1. **`M3-0 (Entry screen, flow setup & saved games hub)` — Done (`Astra 6.2`, `Opus 5.5`, `Sol 6.2`):**
+   - Built Sanctuary Hall in `apps/web/src/components/` (`EntryHub.tsx`, `Flow1PreviewPanel.tsx`, `Flow2TutorSetup.tsx`, `Flow3DuelSetup.tsx`, `SavedGamesLedger.tsx`) styled in switchable **`Azure Dark Pavilion`** (default) and **`Azure Light Pavilion`** themes (`apps/web/src/styles/theme.css`).
+   - Wired shared browser-safe API DTOs (`packages/shared/src/types.ts`), `GET /api/roster?theme=xianxia|classic&spoilers=true|false`, `GET /api/games` (`Won · B+…` / `Lost · W+…` / `Playing` / `Scoring` -> `Continue` / `Review` / `Export .sgf`), `POST /api/games`, and `Probe CLIs` (`agy` & `codex` `passed`; `claude` & `kimi` fail-closed/disabled; `D8 (Spoiler Mode toggle)` OFF by default).
+2. **`M3-1 (3D glossy glass goban & stones)` & `M3-4 (Turn timeline, Ask vs Place, & model switcher)` — Done (`Astra 6.2`, `Opus 5.5`, `Sol 6.2` audit & fixes):**
+   - Fast-ported `spikes/m1-3-3d-glass/` into `apps/web/src/components/board/` (`GlassGobanScene.tsx`, `ClarityBoard2D.tsx`, `crystalSurfaces.ts`, `boardTypes.ts`) with dead-stone & coaching-highlight overlays, wired via `apps/web/src/api/{client,sse}.ts`, `go/boardState.ts`, and `hooks/useGameController.ts`.
+   - Built `MatchView.tsx`, `TurnTimelinePanel.tsx` (`(gameRevision, branch, turnNumber)`-keyed stream + move scrubbing), `ScoringOverlay.tsx` (Chinese Area dead-group proposal/tap/dispute/finalize), and `MatchSettingsDrawer.tsx` (live provider/model/thinking, persona + rank-override retention, engine, coaching, Classic/Xianxia, and default-OFF `D8 (Spoiler Mode toggle)`).
+   - **Verified:** `11/11` Vitest test files (`62/62` tests incl. `29/29` web unit tests & `13/13` server HTTP/SSE tests), `npm run verify:roster`, `@dao-of-go/web` Vite build, and headless Chromium Playwright E2E across `1440×900`, `820×1180`, and `430×932` (`0` console/page errors, `0` horizontal overflow; `127.0.0.1:5179` / `:8445` preview HTTP `200` untouched).
 
-Keep `:8445` (`127.0.0.1:5179`) running untouched unless requested otherwise (never touch `:8443`, `:8444`, `:8787`, or `:9119`).
+---
 
-### Playable-First Execution Order (Get Playing Immediately, Polish & Automate Concurrently)
-Because the 3D crystal-glass goban, stones, camera flip, top-down loupe, nudge, and 2D Clarity are **already built and verified in `spikes/m1-3-3d-glass/` (`M1-3b (3D glass material & proportion rework)`)**, do **NOT** rebuild `M3` from scratch—fast-port the validated spike into `apps/web` and wire it directly to `apps/server` (`M2-5 (Backend HTTP & resumable SSE API)`):
+## Best Next Steps — Remaining `M3 (3D glass board & responsive shell)` through `M6 (Tailscale & OSS launch)` Work
 
-1. **`M3-0 (Entry screen, flow setup & saved games hub)`:** Build the Sanctuary Hall landing screen in `apps/web` backed by enriched `GET /api/games` (`status: playing | scoring | won | lost | draw`, `resultLabel`, `flow`, `boardSize`, `personaId`) and `POST /api/games`:
-   - **Visual Themes Aligned to the 3D Glass Board:** Dual **`Azure Dark Pavilion`** (default dark `#080b10` / `#10141b` smoked-glass + silver + azure accents) and **`Azure Light Pavilion`** (frosted porcelain/mist-azure light mode with deep ink text) appearance toggle orthogonal to Xianxia/Classic prose.
-   - 3 distinct Flow portals: **Flow 1** (*Jade Slip Trial & Scriptures Pavilion* preview — zero match-form friction), **Flow 2** (*Guided Courtyard Setup* — mentor, `9×9` default, rank override / `"Please go easy"`, handicap/reverse komi, coaching freq, theme, Spoiler toggle `OFF` default, AI provider), and **Flow 3** (*Challenge Hall Arena Setup* — opponent carousel / generator, arena size & backdrop, banter-first coaching cap, theme, Spoiler toggle, AI provider/model/thinking).
-   - **Saved Games / Match Ledger:** Shows started & finished matches with **Continue**, **Review**, and **Export `.sgf`**.
-2. **`M3-1 (3D glossy glass goban & stones)` + `M3-4 (Turn timeline, Ask vs Place, & model switcher)` *(Playable Vertical Slice)*:**
-   - Fast-port `spikes/m1-3-3d-glass/` board, chamfered bezel, crystal stones, gestures, WebGL recovery, and 2D Clarity into `apps/web` wired cleanly to `POST /api/games/:id/turns`, `/ask`, `/undo`, `/scoring`, `/settings`, `/sgf`, and `GET /api/games/:id/events` (resumable SSE w/ `Last-Event-ID`).
-   - Expose separate **`Ask`** vs **`Place <coord>`**, live **`agy` / `codex` / `Offline Demo` / Ollama / BYOK** switching, persona + rank override, Classic/Spoiler toggle, and end-game Chinese Area scoring confirmation so full matches are playable end-to-end immediately.
-3. **Ongoing Polish, Content & Automation (`M3-2`/`M3-3`/`M3-5` -> `M4` -> `M5` incl. `M5-2b (Scriptures Pavilion: reading, slang, history & wisdom)` -> `M6`):**
-   - Layer visual backdrop switcher, opponent mood presence, and iPad/iPhone frame-time QA (`M3-2`/`M3-3`/`M3-5`).
-   - Build **`M5-2b (Scriptures Pavilion: reading, slang, history & wisdom)`** (`Simple` ↔ `Comprehensive` reading guides, Chinese-character `中文` glossary + pinyin, Weiqi history, master wisdom & classic Go humor—with the situational proverb/humor pool wired into `M4-2 (Flow 3 Daoist Duel banter)`).
-   - Productionize `M6 (Tailscale & OSS launch)` (automated `KataGo + Human-SL` setup script, systemd/Tailscale `:8445` integration, `better-sqlite3` optional swap).
+Keep `:8445` (`127.0.0.1:5179`) running untouched unless the user requests switching `:8445` to the new full-stack app (never touch `:8443`, `:8444`, `:8787`, or `:9119`).
 
-### Quota-Balanced Multi-Model Workload Dispatch (Conserve Weekly Gemini Budget!)
-- **Weekly Gemini Quota Alert:** Only ~40% weekly Gemini quota remains for >5 days! Act as a **lean orchestrator**—avoid burning Gemini output tokens on long raw boilerplate generation or multi-file ports. Actively share implementation & review burden across authenticated local CLI quotas:
-  - **Use `Codex CLI` (`codex exec -m gpt-6.2-astra -C /home/gvbgduh/dao-of-go -s workspace-write ...`)** for **`Astra 6.2`**: visual UI/UX design & implementation (`M3-0 (Entry screen, flow setup & saved games hub)`, porting `spikes/m1-3-3d-glass/`, backdrops, opponent mood presence, responsive iPad/iPhone CSS).
-  - **Use `Codex CLI` (`codex exec -m gpt-6.2-sol -C /home/gvbgduh/dao-of-go -s workspace-write` / `-s read-only`)** for **`Sol 6.2`**: heavy TypeScript client state/SSE/CAS/idempotency/scoring plumbing (`apps/web/src/api/`), backend/automation scripts (`M6-3 (OSS contributor onboarding)`), and strict post-edit code verification.
-  - **Use `AGY CLI` (`agy -p "..." --model claude-opus-5-5-medium` or `-high`)** for **`Opus 5.5`**: critical cross-family code/architecture reviews, curating `M5-2` & `M5-2b (Scriptures Pavilion: reading, slang, history & wisdom)` bilingual EN/中文 content + proverbs/humor, and checking banter/spoiler tone quality. *(Run `agy` inside clean prompts; prefer `codex exec` for bulk TypeScript edits to offload Gemini quota most effectively.)*
-  - *Keep Gemini (`Neon`/`Hydrogen`) focused on:* orchestrating steps, stitching/reviewing small diffs, running `npm run build` / `vitest` / Playwright checks, git commits/pushes, and summarizing cleanly. Remember **never use Fable**, and keep `claude` / `kimi` off (`unsubscribed`).
+1. **Finish `M3 (3D glass board & responsive shell)` Polish + Independent `Opus 5.5` Cross-Family Check:**
+   - Run the deferred `Opus 5.5` (`agy --model claude-opus-5-5-medium`) read-only critique on `apps/web/src/` once the 5-hour third-party quota resets.
+   - Complete `M3-2 (Selectable backdrops & opponent presence)` (richer backdrop shaders/mood presence refinement), `M3-3 (Camera presets, Top-Down flip & 2D Clarity)` (align Top-Down vs `2D Clarity` pan/zoom limits + mobile keyboard nudge clearance), and `M3-5 (Responsive polish & mobile frame-time QA)` (physical iPad/iPhone `p95 <= 33 ms` verification on `19×19`).
+2. **Build `M4 (Flow 2 Tutor & Flow 3 Duel)` (`M4-1 (Flow 2 Guided Cultivation tutor)` through `M4-4 (Atmosphere & spoiler toggles)`) & `M5 (Flow 1 Interactive Codex & polish)`:**
+   - Wire `M4-1 (Flow 2 Guided Cultivation tutor)` visual liberty/atari highlights & prevention tips, `M4-2 (Flow 3 Daoist Duel banter)` turn-quality-aware banter + optional proverb/humor hooks, `M4-3 (Curated roster & cultivator generator)`, and `M4-4 (Atmosphere & spoiler toggles)` runtime leakage tests.
+   - Build full `M5-1 (Interactive curriculum engine)`, `M5-2 (Rules, tactics & strategy lessons)`, **`M5-2b (Scriptures Pavilion: reading, slang, history & wisdom)`** (`Simple` ↔ `Comprehensive`, `中文` glossary + pinyin, Weiqi history, master wisdom & situational humor pool), and `M5-3 (Lossless Codex ↔ Live Game deep links)`.
+3. **Productionize `M6 (Tailscale & OSS launch)`:**
+   - Automated SHA256-verified `KataGo + Human-SL` setup script (`M6-3 (OSS contributor onboarding)`), systemd + Tailscale Serve `:8445` deployment (`M6-1 (Tailscale Serve deployment)`), optional `better-sqlite3` adapter (`M6-2 (SQLite upgrade & SGF polish)`), and `M6-4 (Additional Go rulesets: AGA & Japanese)`.
+
+### Multi-Model Workload Dispatch (Preserve Gemini Quota)
+- **Use `Codex CLI` (`codex exec -m gpt-6.2-astra` / `gpt-6.2-sol`)** and **`AGY CLI` (`agy -p ... --model claude-opus-5-5-medium`)** in parallel on disjoint files (`entryTypes.ts`/`matchTypes.ts`-style prop contracts) so Gemini (`Neon`) stays a lean orchestrator running builds, tests, Playwright checks, and git checkpoints. Always keep `claude` / `kimi` disabled (`unsubscribed`) and never use `Fable`.
 
 ---
 
