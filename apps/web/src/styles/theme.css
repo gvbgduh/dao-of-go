@@ -1,0 +1,49 @@
+:root, [data-appearance="azure-dark"] {
+  color-scheme: dark;
+  --bg-canvas: #080b10;
+  --bg-surface: rgba(16, 20, 27, 0.78);
+  --bg-surface-strong: rgba(12, 16, 23, 0.92);
+  --bg-elevated: rgba(24, 32, 44, 0.85);
+  --border-glass: rgba(186, 230, 253, 0.16);
+  --border-strong: rgba(125, 211, 252, 0.34);
+  --text-primary: #edf4ff;
+  --text-secondary: #c5d6ea;
+  --text-muted: #8ca3bd;
+  --accent-azure: #38bdf8;
+  --accent-azure-soft: rgba(56, 189, 248, 0.14);
+  --accent-cyan: #67e8f9;
+  --accent-emerald: #34d399;
+  --accent-amber: #fbbf24;
+  --accent-rose: #fb7185;
+  --shadow-glass: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+
+[data-appearance="azure-light"] {
+  color-scheme: light;
+  --bg-canvas: #eaf2fa;
+  --bg-surface: rgba(255, 255, 255, 0.78);
+  --bg-surface-strong: rgba(247, 251, 255, 0.94);
+  --bg-elevated: rgba(226, 238, 250, 0.9);
+  --border-glass: rgba(14, 116, 144, 0.16);
+  --border-strong: rgba(2, 132, 199, 0.36);
+  --text-primary: #0f1d2e;
+  --text-secondary: #2b425b;
+  --text-muted: #5b728a;
+  --accent-azure: #0284c7;
+  --accent-azure-soft: rgba(2, 132, 199, 0.12);
+  --accent-cyan: #0891b2;
+  --accent-emerald: #059669;
+  --accent-amber: #d97706;
+  --accent-rose: #e11d48;
+  --shadow-glass: 0 14px 36px rgba(15, 29, 46, 0.10);
+}
+
+.glass-panel, .glass-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-glass);
+  border-radius: 1rem;
+  backdrop-filter: blur(14px);
+}
+.glass-panel { box-shadow: var(--shadow-glass); }
+.glass-card { background: var(--bg-elevated); border-radius: .75rem; }
+* { scrollbar-width: thin; scrollbar-color: var(--border-strong) var(--bg-canvas); }
