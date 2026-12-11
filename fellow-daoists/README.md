@@ -57,5 +57,11 @@ rm -rf "$check_dir"
 
 ## 4. Scope Boundaries (`M1-4 (Curated Xianxia roster)`)
 
-- **Design & Data Package Only:** Runtime LLM dialogue orchestration, live board-assessment wiring, and prompt leakage checks remain tracked for `M4-3 (Curated roster & cultivator generator)` and `M4-4 (Atmosphere & spoiler toggles)`.
+- **Runtime integration:** The server projects curated and procedural personas into prompts and applies theme and spoiler settings to match dialogue and replay.
 - **Tracked Expansion (`source_review_required`):** Additional immortal ensemble members from *Who Let Him Cultivate* are recorded in `expansionRequests` (`who-let-him-cultivate-immortal-ensemble`) pending spoiler-safe source review.
+
+### Ensemble review disposition
+
+The catalog retains `who-let-him-cultivate-immortal-ensemble` at `status: source_review_required`.
+The expansion request supplies no default dialogue or reminiscence content. Review the primary
+novel before promoting any ensemble voice to an `active` persona.

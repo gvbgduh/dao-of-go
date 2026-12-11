@@ -3,6 +3,7 @@ import {
   resolvePersonaPromptContext,
   resolveReactionContext,
 } from '../fellow-daoists-bridge.js';
+import { shouldCoach } from '../prompt-builder.js';
 import type { AiProvider, AiProviderRequest, AiProviderStatus, AiValidatedOutput } from '../types.js';
 
 export class OfflineDemoAiProvider implements AiProvider {
@@ -36,13 +37,13 @@ export class OfflineDemoAiProvider implements AiProvider {
     const ctx = resolvePersonaPromptContext({
       catalog: this.catalog,
       personaId: settings.personaId,
+      proceduralPersona: settings.proceduralPersona,
       effectiveRank: settings.humanSLProfile,
       theme: settings.theme,
       spoilerSettings: settings.spoilerSettings,
     });
 
-    const speakerName =
-      settings.theme === 'classic' ? ctx.persona.classicCounterpartName : ctx.persona.name;
+    const speakerName = ctx.narrationPersona.name;
 
     if (request.kind === 'ask') {
       const lastTurn = game.turns[game.turns.length - 1];
@@ -70,7 +71,7 @@ export class OfflineDemoAiProvider implements AiProvider {
     }
 
     const lastTurn = game.turns[game.turns.length - 1];
-    const activeAssessment = request.latestPlayerAssessment ?? lastTurn?.playerAssessment ?? null;
+    const activeAssessment = request.latestPlayerAssessment === undefined ? lastTurn?.playerAssessment : request.latestPlayerAssessment;
     const activeCapturedCount = request.latestCapturedCount ?? lastTurn?.playerCapturedCount ?? 0;
     const reaction = resolveReactionContext({
       moveQuality: activeAssessment?.moveQuality ?? null,
@@ -93,16 +94,7 @@ export class OfflineDemoAiProvider implements AiProvider {
         ? `${speakerName} plays ${coordText}. Watch the balance of liberties and steady influence across the board.`
         : `${speakerName} sets down ${coordText}. Steady breath, clear eyes—let the board answer for itself.`;
 
-    const isMistakeOrWorse =
-      reaction.quality === 'inaccuracy' ||
-      reaction.quality === 'mistake' ||
-      reaction.quality === 'blunder';
-
-    const shouldIncludeCoaching =
-      settings.coachingFrequency === 'active' ||
-      (settings.coachingFrequency === 'mistakes_only' && isMistakeOrWorse);
-
-    const coaching = !shouldIncludeCoaching
+    const coaching = !shouldCoach('turn', settings.coachingFrequency, activeAssessment)
       ? null
       : activeAssessment?.tacticalFacts.summary ??
         (ctx.rankFraming.uiLabel ? `Pacing note: ${ctx.rankFraming.uiLabel}.` : 'Keep your shapes connected.');

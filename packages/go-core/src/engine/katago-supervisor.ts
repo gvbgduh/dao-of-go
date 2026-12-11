@@ -702,14 +702,12 @@ export class KataGoSupervisor {
     humanSLProfile: HumanSLProfile,
     maxVisits: number,
   ): string {
-    const rules = session.rules;
     return [
       this.lastConfigFingerprint,
-      session.getHistoryHash(),
+      session.getHistoryHash(), // Includes the rules, komi, setup, and moves.
       mover,
       engineMode,
       engineMode === 'katago_human_sl' ? humanSLProfile : 'std',
-      rules.komi,
       maxVisits,
     ].join('|');
   }

@@ -55,6 +55,13 @@ export function computeHistoryHash(rules: RulesConfig, moves: readonly PlayedMov
   const payload = JSON.stringify({
     boardSize: rules.boardSize,
     komi: rules.komi,
+    rulesetPreset: rules.rulesetPreset ?? 'chinese',
+    koRule: rules.koRule,
+    scoring: rules.scoring,
+    suicideAllowed: rules.suicideAllowed,
+    tax: rules.tax,
+    hasButton: rules.hasButton,
+    friendlyPassOk: rules.friendlyPassOk,
     handicap: rules.handicap,
     whiteHandicapBonus: rules.whiteHandicapBonus,
     initialPlayer: rules.initialPlayer,
@@ -105,7 +112,8 @@ export class GoGameSession {
   readonly rules: RulesConfig;
   private board: SabakiGoBoard;
   private moves: PlayedMove[] = [];
-  private pskHistory: Set<string>;
+  private readonly pskHistory: Set<string>;
+  private readonly situationalHistory: Set<string>;
   private currentTurn: StoneColor;
   private phase: GamePhase = 'playing';
   private consecutivePasses = 0;
@@ -113,7 +121,9 @@ export class GoGameSession {
   private constructor(rules: RulesConfig) {
     this.rules = rules;
     this.board = buildSetupBoard(rules);
-    this.pskHistory = new Set([computePositionHash(this.board.signMap)]);
+    const setupHash = computePositionHash(this.board.signMap);
+    this.pskHistory = new Set([setupHash]);
+    this.situationalHistory = new Set([`${rules.initialPlayer}:${setupHash}`]);
     this.currentTurn = rules.initialPlayer;
   }
 
@@ -198,7 +208,7 @@ export class GoGameSession {
   }
 
   /**
-   * Checks whether placing a stone (or passing) is legal under Chinese Area + PSK (skipping PASS) + no suicide.
+   * Checks whether placing a stone or passing is legal under the game rules.
    */
   validateVertex(color: StoneColor, vertex: BoardVertex | null): MoveRejectionReason | null {
     if (this.phase !== 'playing') {
@@ -219,20 +229,27 @@ export class GoGameSession {
     if (analysis.overwrite) {
       return 'occupied';
     }
-    if (analysis.suicide) {
+    if (analysis.suicide && !this.rules.suicideAllowed) {
       return 'suicide';
     }
-    if (analysis.ko) {
+    // Sabaki carries the previous ko marker through a pass. Only a stone
+    // placement on the immediately preceding ply can trigger simple ko.
+    if (analysis.ko && !this.moves.at(-1)?.isPass) {
       return 'ko';
     }
 
+    if (this.rules.koRule === 'SIMPLE') return null;
+
     const nextBoard = this.board.makeMove(sign, v, {
       preventOverwrite: true,
-      preventSuicide: true,
-      preventKo: true,
+      preventSuicide: !this.rules.suicideAllowed,
+      preventKo: false,
     });
     const nextHash = computePositionHash(nextBoard.signMap);
-    if (this.pskHistory.has(nextHash)) {
+    const repeated = this.rules.koRule === 'POSITIONAL'
+      ? this.pskHistory.has(nextHash)
+      : this.situationalHistory.has(`${oppositeColor(color)}:${nextHash}`);
+    if (repeated) {
       return 'superko';
     }
     return null;
@@ -282,20 +299,21 @@ export class GoGameSession {
     if (vertex === null) {
       nextBoard = prevBoard.makeMove(prevSign, [-1, -1], {
         preventOverwrite: true,
-        preventSuicide: true,
-        preventKo: true,
+        preventSuicide: !this.rules.suicideAllowed,
+        preventKo: false,
       });
       this.consecutivePasses += 1;
     } else {
       const v: Vertex = [vertex[0], vertex[1]];
       nextBoard = prevBoard.makeMove(prevSign, v, {
         preventOverwrite: true,
-        preventSuicide: true,
-        preventKo: true,
+        preventSuicide: !this.rules.suicideAllowed,
+        preventKo: false,
       });
       const nextHash = computePositionHash(nextBoard.signMap);
       // Positional Superko excludes PASS.
       this.pskHistory.add(nextHash);
+      this.situationalHistory.add(`${oppositeColor(color)}:${nextHash}`);
       this.consecutivePasses = 0;
     }
 
@@ -361,7 +379,7 @@ export class GoGameSession {
     }
 
     const v: Vertex = [move.vertex[0], move.vertex[1]];
-    const placedLibs = this.board.getLiberties(v).length;
+    const placedLibs = this.board.get(v) === 0 ? 0 : this.board.getLiberties(v).length;
     const isSelfAtari = placedLibs === 1;
 
     const enemySign = colorToSign(oppositeColor(move.color));

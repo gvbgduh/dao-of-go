@@ -4,6 +4,7 @@ import type {
   BoardSize,
   PlayedMove,
   RulesConfig,
+  RulesetPreset,
   SetupStone,
   StoneColor,
 } from '@dao-of-go/shared';
@@ -15,6 +16,21 @@ const sgf =
   typeof (rawSgf as unknown as { readonly parse?: unknown }).parse === 'function'
     ? rawSgf
     : (rawSgf as unknown as { readonly default: typeof rawSgf }).default;
+
+const sgfRulesetNames: Record<RulesetPreset, string> = {
+  chinese: 'Chinese',
+  aga: 'AGA',
+  japanese: 'Japanese',
+  new_zealand: 'NZ',
+  tromp_taylor: 'Tromp-Taylor',
+};
+
+function parseRuleset(value: string | undefined): RulesetPreset | undefined {
+  const normalized = value?.trim().toLowerCase();
+  if (normalized === 'new zealand') return 'new_zealand';
+  return (Object.keys(sgfRulesetNames) as RulesetPreset[])
+    .find((preset) => sgfRulesetNames[preset].toLowerCase() === normalized);
+}
 
 export interface SgfExportOptions {
   readonly rules: RulesConfig;
@@ -32,7 +48,7 @@ export function exportGameToSgf(options: SgfExportOptions): string {
     GM: ['1'],
     SZ: [String(rules.boardSize)],
     KM: [String(rules.komi)],
-    RU: ['Chinese'],
+    RU: [sgfRulesetNames[rules.rulesetPreset ?? 'chinese']],
   };
   if (rules.handicap >= 2) {
     rootData.HA = [String(rules.handicap)];
@@ -105,7 +121,7 @@ export function parseSgfToGame(sgfText: string): ParsedSgfGame {
   assertValidBoardSize(rawSize);
   const boardSize: BoardSize = rawSize;
 
-  const komi = root.data.KM?.[0] !== undefined ? Number(root.data.KM[0]) : 7.5;
+  const komi = root.data.KM?.[0] !== undefined ? Number(root.data.KM[0]) : undefined;
   const handicap = root.data.HA?.[0] !== undefined ? Number(root.data.HA[0]) : 0;
 
   if (root.data.AE && root.data.AE.length > 0) {
@@ -125,13 +141,13 @@ export function parseSgfToGame(sgfText: string): ParsedSgfGame {
   }
 
   const gc = root.data.GC?.[0] ?? '';
-  const bonusMatch = /whiteHandicapBonus=(N|0)/.exec(gc);
-  const whiteHandicapBonus: 'N' | '0' | undefined =
-    bonusMatch?.[1] === '0' ? '0' : bonusMatch?.[1] === 'N' ? 'N' : undefined;
+  const whiteHandicapBonus = /\bwhiteHandicapBonus=(N-1|N|0)(?![\w-])/.exec(gc)?.[1] as
+    RulesConfig['whiteHandicapBonus'] | undefined;
 
   const rules = createRulesConfig({
     boardSize,
-    komi: Number.isFinite(komi) ? komi : 7.5,
+    rulesetPreset: parseRuleset(root.data.RU?.[0]),
+    komi: Number.isFinite(komi) ? komi : undefined,
     handicap: Number.isInteger(handicap) ? handicap : 0,
     ...(initialStones.length > 0 ? { initialStones } : {}),
     ...(initialPlayer ? { initialPlayer } : {}),
@@ -150,6 +166,7 @@ export function parseSgfToGame(sgfText: string): ParsedSgfGame {
     if (color !== null) {
       const rawCoord = node.data[color]?.[0] ?? '';
       const vertex = sgfToVertex(rawCoord, boardSize);
+      if (session.getPhase() === 'scoring') session.disputeScoring();
       const res = session.playVertex(color, vertex);
       if (!res.ok) {
         throw new Error(`Illegal SGF move (${color} ${rawCoord || 'pass'}): ${res.reason}`);

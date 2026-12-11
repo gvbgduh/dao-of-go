@@ -63,158 +63,19 @@ function appendCheckpoint(
   return [...existing, { gameRevision, moveCount, phase }];
 }
 
-export class JsonFileGameRepository implements GameRepository {
-  readonly dataDir: string;
-  private readonly locks = new Map<string, Promise<void>>();
-  private initPromise: Promise<void> | null = null;
-  private initialized = false;
-  private readonly renameFn: (oldPath: string, newPath: string) => Promise<void>;
-  private readonly syncDirFn: (dirPath: string) => Promise<void>;
-
-  constructor(dataDir: string, fsHooks?: RepositoryFsHooks) {
-    this.dataDir = path.resolve(dataDir);
-    this.renameFn = fsHooks?.rename ?? fs.rename;
-    this.syncDirFn = fsHooks?.syncDir ?? defaultFsyncDirectory;
-  }
-
-  async init(): Promise<void> {
-    if (this.initialized) return;
-    if (this.initPromise) return this.initPromise;
-
-    this.initPromise = (async () => {
-      await fs.mkdir(this.dataDir, { recursive: true });
-      await this.syncDirFn(path.dirname(this.dataDir)).catch(() => {
-        // Parent directory (e.g. /tmp or repo root) may not be owned/syncable; dataDir itself MUST sync.
-      });
-      await this.syncDirFn(this.dataDir);
-
-      // Clean up orphaned temporary files from prior crashed runs only once before accepting writes.
-      const entries = await fs.readdir(this.dataDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (entry.isFile() && entry.name.startsWith(REPO_TMP_PREFIX) && entry.name.endsWith('.tmp')) {
-          await fs.rm(path.join(this.dataDir, entry.name), { force: true });
-        }
-      }
-      this.initialized = true;
-    })();
-
-    try {
-      await this.initPromise;
-    } catch (err) {
-      this.initPromise = null;
-      throw err;
-    }
-  }
-
-  private async ensureReady(): Promise<void> {
-    if (!this.initialized) {
-      await this.init();
-    }
-  }
-
-  private gameFilePath(gameId: string): string {
-    assertValidGameId(gameId);
-    return path.join(this.dataDir, `${gameId}.json`);
-  }
-
-  private async atomicWriteJson(targetPath: string, data: unknown): Promise<void> {
-    const dir = path.dirname(targetPath);
-    const base = path.basename(targetPath);
-    const tmpPath = path.join(dir, `${REPO_TMP_PREFIX}${base}.${process.pid}.${crypto.randomUUID()}.tmp`);
-    const serialized = `${JSON.stringify(data, null, 2)}\n`;
-
-    const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL;
-    let fh: fs.FileHandle | null = null;
-    let renamed = false;
-
-    try {
-      fh = await fs.open(tmpPath, flags, 0o600);
-      await fh.writeFile(serialized, 'utf8');
-      await fh.sync();
-      await fh.close();
-      fh = null;
-      await this.renameFn(tmpPath, targetPath);
-      renamed = true;
-      await this.syncDirFn(dir);
-    } catch (err) {
-      if (fh) {
-        await fh.close().catch(() => {});
-      }
-      if (!renamed) {
-        await fs.rm(tmpPath, { force: true }).catch(() => {});
-      }
-      throw err;
-    }
-  }
-
-  private async withGameLock<T>(gameId: string, fn: () => Promise<T>): Promise<T> {
-    assertValidGameId(gameId);
-    await this.ensureReady();
-    const prev = this.locks.get(gameId) ?? Promise.resolve();
-    let release!: () => void;
-    const current = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const tail = prev.then(() => current);
-    this.locks.set(gameId, tail);
-
-    await prev;
-    try {
-      return await fn();
-    } finally {
-      release();
-      if (this.locks.get(gameId) === tail) {
-        this.locks.delete(gameId);
-      }
-    }
-  }
-
-  private async readGameUnsafe(gameId: string): Promise<StoredGame> {
-    const filePath = this.gameFilePath(gameId);
-    let stat;
-    try {
-      stat = await fs.lstat(filePath);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code;
-      if (code === 'ENOENT') {
-        throw new GameNotFoundError(gameId);
-      }
-      throw err;
-    }
-
-    if (stat.isSymbolicLink() || !stat.isFile()) {
-      throw new Error(`Game file for "${gameId}" is not a regular non-symlink file`);
-    }
-
-    const fh = await fs.open(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-    let raw: string;
-    try {
-      raw = await fh.readFile('utf8');
-    } finally {
-      await fh.close();
-    }
-    const parsed = JSON.parse(raw) as StoredGame;
-    if (parsed.gameId !== gameId) {
-      throw new Error(`Embedded gameId "${parsed.gameId}" does not match filename "${gameId}"`);
-    }
-    return parsed;
-  }
-
-  private async writeGameUnsafe(game: StoredGame): Promise<void> {
-    const filePath = this.gameFilePath(game.gameId);
-    await this.atomicWriteJson(filePath, game);
-  }
+/** Shared game mutations. Backends hold the lock or transaction across the entire callback. */
+export abstract class GameRepositoryBase implements GameRepository {
+  abstract init(): Promise<void>;
+  protected abstract withGameLock<T>(gameId: string, fn: () => Promise<T>): Promise<T>;
+  protected abstract readGameUnsafe(gameId: string): Promise<StoredGame>;
+  protected abstract writeGameUnsafe(game: StoredGame): Promise<void>;
+  protected abstract gameExistsUnsafe(gameId: string): Promise<boolean>;
+  protected abstract listGameIds(): Promise<readonly string[]>;
 
   async createGame(input: CreateGameInput): Promise<StoredGame> {
     return this.withGameLock(input.gameId, async () => {
-      const filePath = this.gameFilePath(input.gameId);
-      try {
-        await fs.lstat(filePath);
+      if (await this.gameExistsUnsafe(input.gameId)) {
         throw new Error(`Game "${input.gameId}" already exists`);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-          throw err;
-        }
       }
 
       const now = new Date().toISOString();
@@ -248,17 +109,10 @@ export class JsonFileGameRepository implements GameRepository {
   }
 
   async listGames(): Promise<readonly GameListSummary[]> {
-    await this.ensureReady();
-    const entries = await fs.readdir(this.dataDir, { withFileTypes: true });
     const summaries: GameListSummary[] = [];
-    for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name.startsWith('.')) {
-        continue;
-      }
-      const gameId = entry.name.slice(0, -'.json'.length);
-      if (!VALID_GAME_ID_PATTERN.test(gameId)) continue;
+    for (const gameId of await this.listGameIds()) {
       try {
-        const g = await this.readGameUnsafe(gameId);
+        const g = await this.loadGame(gameId);
         const playerColor = g.turns[0]?.playerColor ?? g.rules.initialPlayer;
         const winner = g.finalScore?.winner ?? null;
         const margin = g.finalScore?.margin ?? null;
@@ -828,6 +682,7 @@ export class JsonFileGameRepository implements GameRepository {
       const updated: StoredGame = {
         ...game,
         gameRevision: nextRevision,
+        rules: input.rules ?? game.rules,
         settings: { ...game.settings, ...input.patch },
         revisionCheckpoints: appendCheckpoint(
           game.revisionCheckpoints,
@@ -948,5 +803,173 @@ export class JsonFileGameRepository implements GameRepository {
       playerWhite: game.settings.personaId,
       result,
     });
+  }
+}
+
+export class JsonFileGameRepository extends GameRepositoryBase {
+  readonly dataDir: string;
+  private readonly locks = new Map<string, Promise<void>>();
+  private initPromise: Promise<void> | null = null;
+  private initialized = false;
+  private readonly renameFn: (oldPath: string, newPath: string) => Promise<void>;
+  private readonly syncDirFn: (dirPath: string) => Promise<void>;
+
+  constructor(dataDir: string, fsHooks?: RepositoryFsHooks) {
+    super();
+    this.dataDir = path.resolve(dataDir);
+    this.renameFn = fsHooks?.rename ?? fs.rename;
+    this.syncDirFn = fsHooks?.syncDir ?? defaultFsyncDirectory;
+  }
+
+  async init(): Promise<void> {
+    if (this.initialized) return;
+    if (this.initPromise) return this.initPromise;
+
+    this.initPromise = (async () => {
+      await fs.mkdir(this.dataDir, { recursive: true });
+      await this.syncDirFn(path.dirname(this.dataDir)).catch(() => {
+        // Parent directory (e.g. /tmp or repo root) may not be owned/syncable; dataDir itself MUST sync.
+      });
+      await this.syncDirFn(this.dataDir);
+
+      // Clean up orphaned temporary files from prior crashed runs only once before accepting writes.
+      const entries = await fs.readdir(this.dataDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isFile() && entry.name.startsWith(REPO_TMP_PREFIX) && entry.name.endsWith('.tmp')) {
+          await fs.rm(path.join(this.dataDir, entry.name), { force: true });
+        }
+      }
+      this.initialized = true;
+    })();
+
+    try {
+      await this.initPromise;
+    } catch (err) {
+      this.initPromise = null;
+      throw err;
+    }
+  }
+
+  private async ensureReady(): Promise<void> {
+    if (!this.initialized) {
+      await this.init();
+    }
+  }
+
+  private gameFilePath(gameId: string): string {
+    assertValidGameId(gameId);
+    return path.join(this.dataDir, `${gameId}.json`);
+  }
+
+  private async atomicWriteJson(targetPath: string, data: unknown): Promise<void> {
+    const dir = path.dirname(targetPath);
+    const base = path.basename(targetPath);
+    const tmpPath = path.join(dir, `${REPO_TMP_PREFIX}${base}.${process.pid}.${crypto.randomUUID()}.tmp`);
+    const serialized = `${JSON.stringify(data, null, 2)}\n`;
+
+    const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL;
+    let fh: fs.FileHandle | null = null;
+    let renamed = false;
+
+    try {
+      fh = await fs.open(tmpPath, flags, 0o600);
+      await fh.writeFile(serialized, 'utf8');
+      await fh.sync();
+      await fh.close();
+      fh = null;
+      await this.renameFn(tmpPath, targetPath);
+      renamed = true;
+      await this.syncDirFn(dir);
+    } catch (err) {
+      if (fh) {
+        await fh.close().catch(() => {});
+      }
+      if (!renamed) {
+        await fs.rm(tmpPath, { force: true }).catch(() => {});
+      }
+      throw err;
+    }
+  }
+
+  protected async withGameLock<T>(gameId: string, fn: () => Promise<T>): Promise<T> {
+    assertValidGameId(gameId);
+    await this.ensureReady();
+    const prev = this.locks.get(gameId) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = prev.then(() => current);
+    this.locks.set(gameId, tail);
+
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.locks.get(gameId) === tail) {
+        this.locks.delete(gameId);
+      }
+    }
+  }
+
+  protected readGameUnsafe(gameId: string): Promise<StoredGame> {
+    return this.readPersistedGame(gameId);
+  }
+
+  /** Reads one atomically published game file without initializing or mutating the directory. */
+  async readPersistedGame(gameId: string): Promise<StoredGame> {
+    const filePath = this.gameFilePath(gameId);
+    let stat;
+    try {
+      stat = await fs.lstat(filePath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT') {
+        throw new GameNotFoundError(gameId);
+      }
+      throw err;
+    }
+
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new Error(`Game file for "${gameId}" is not a regular non-symlink file`);
+    }
+
+    const fh = await fs.open(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    let raw: string;
+    try {
+      raw = await fh.readFile('utf8');
+    } finally {
+      await fh.close();
+    }
+    const parsed = JSON.parse(raw) as StoredGame;
+    if (parsed.gameId !== gameId) {
+      throw new Error(`Embedded gameId "${parsed.gameId}" does not match filename "${gameId}"`);
+    }
+    return parsed;
+  }
+
+  protected async writeGameUnsafe(game: StoredGame): Promise<void> {
+    const filePath = this.gameFilePath(game.gameId);
+    await this.atomicWriteJson(filePath, game);
+  }
+
+  protected async gameExistsUnsafe(gameId: string): Promise<boolean> {
+    try {
+      await fs.lstat(this.gameFilePath(gameId));
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return false;
+      throw err;
+    }
+  }
+
+  protected async listGameIds(): Promise<readonly string[]> {
+    await this.ensureReady();
+    const entries = await fs.readdir(this.dataDir, { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+      .map((entry) => entry.name.slice(0, -'.json'.length))
+      .filter((id) => VALID_GAME_ID_PATTERN.test(id));
   }
 }

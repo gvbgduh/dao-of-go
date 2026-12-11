@@ -3,6 +3,7 @@ import type {
   BoardVertex,
   PlayedMove,
   RulesConfig,
+  RulesetPreset,
   SetupStone,
   StoneColor,
 } from '@dao-of-go/shared';
@@ -25,18 +26,27 @@ export interface CreateRulesConfigInput {
   readonly handicap?: number;
   readonly initialStones?: readonly SetupStone[];
   readonly initialPlayer?: StoneColor;
-  readonly whiteHandicapBonus?: 'N' | '0';
+  readonly whiteHandicapBonus?: RulesConfig['whiteHandicapBonus'];
+  readonly rulesetPreset?: RulesetPreset;
 }
 
 export interface KataGoExplicitRules {
-  readonly ko: 'POSITIONAL';
-  readonly scoring: 'AREA';
-  readonly suicide: false;
-  readonly tax: 'NONE';
+  readonly ko: RulesConfig['koRule'];
+  readonly scoring: RulesConfig['scoring'];
+  readonly suicide: RulesConfig['suicideAllowed'];
+  readonly tax: RulesConfig['tax'];
   readonly hasButton: false;
   readonly friendlyPassOk: true;
-  readonly whiteHandicapBonus: 'N' | '0';
+  readonly whiteHandicapBonus: RulesConfig['whiteHandicapBonus'];
 }
+
+const presets = {
+  chinese: { koRule: 'POSITIONAL', scoring: 'AREA', suicideAllowed: false, tax: 'NONE' },
+  aga: { koRule: 'SITUATIONAL', scoring: 'AREA', suicideAllowed: false, tax: 'NONE' },
+  japanese: { koRule: 'SIMPLE', scoring: 'TERRITORY', suicideAllowed: false, tax: 'SEKI' },
+  new_zealand: { koRule: 'SITUATIONAL', scoring: 'AREA', suicideAllowed: true, tax: 'NONE' },
+  tromp_taylor: { koRule: 'POSITIONAL', scoring: 'AREA', suicideAllowed: true, tax: 'NONE' },
+} as const satisfies Record<RulesetPreset, Pick<RulesConfig, 'koRule' | 'scoring' | 'suicideAllowed' | 'tax'>>;
 
 export function getHandicapVertices(boardSize: BoardSize, handicap: number): readonly BoardVertex[] {
   assertValidBoardSize(boardSize);
@@ -58,7 +68,12 @@ export function createRulesConfig(input: CreateRulesConfigInput): RulesConfig {
     throw new RangeError(`Handicap must be an integer between 0 and 9 (got ${handicap})`);
   }
 
-  const komi = input.komi ?? (handicap >= 2 ? 0.5 : 7.5);
+  const preset = input.rulesetPreset === undefined ? 'chinese' : input.rulesetPreset;
+  if (!Object.hasOwn(presets, preset)) {
+    throw new RangeError(`Unknown ruleset preset "${String(preset)}"`);
+  }
+  const defaultKomi = preset === 'japanese' ? 6.5 : 7.5;
+  const komi = input.komi ?? (handicap >= 2 && preset !== 'tromp_taylor' ? 0.5 : defaultKomi);
   // KataGo analysis engine accepts only half-integer komi within [-150, 150].
   if (
     !Number.isFinite(komi) ||
@@ -98,7 +113,8 @@ export function createRulesConfig(input: CreateRulesConfigInput): RulesConfig {
   }
 
   const initialPlayer: StoneColor = input.initialPlayer ?? (handicap >= 2 ? 'W' : 'B');
-  const whiteHandicapBonus = input.whiteHandicapBonus ?? (handicap >= 2 ? 'N' : '0');
+  const defaultBonus = handicap < 2 ? '0' : preset === 'chinese' ? 'N' : preset === 'aga' ? 'N-1' : '0';
+  const whiteHandicapBonus = input.whiteHandicapBonus ?? defaultBonus;
 
   return {
     schemaVersion: 1,
@@ -108,10 +124,8 @@ export function createRulesConfig(input: CreateRulesConfigInput): RulesConfig {
       vertex: [s.vertex[0], s.vertex[1]] as const,
     })),
     initialPlayer,
-    koRule: 'POSITIONAL',
-    scoring: 'AREA',
-    suicideAllowed: false,
-    tax: 'NONE',
+    ...(input.rulesetPreset === undefined ? {} : { rulesetPreset: preset }),
+    ...presets[preset],
     hasButton: false,
     friendlyPassOk: true,
     komi,

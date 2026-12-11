@@ -12,6 +12,7 @@ import {
   getPersonaById,
   type HumanSLProfile,
   type NarrationPersona,
+  type ProceduralPersona,
   parseRosterCatalog,
   type RankOverrideFraming,
   type ReactionContext,
@@ -37,7 +38,7 @@ export async function loadCuratedRosterFromDisk(
 }
 
 export interface PersonaPromptContext {
-  readonly persona: CuratedPersona;
+  readonly persona: CuratedPersona | ProceduralPersona;
   readonly narrationPersona: NarrationPersona;
   readonly rankFraming: RankOverrideFraming;
   readonly reminiscenceDirective: ReminiscencePack | null;
@@ -50,11 +51,38 @@ export function resolvePersonaPromptContext(input: {
   readonly theme: ThemeMode;
   readonly spoilerSettings: SpoilerSettings;
   readonly playerName?: string;
+  readonly proceduralPersona?: ProceduralPersona | null;
 }): PersonaPromptContext {
+  const procedural = input.proceduralPersona;
+  if (procedural) {
+    const classic = input.theme === 'classic';
+    return {
+      persona: procedural,
+      narrationPersona: {
+        name: classic ? procedural.classicCounterpartName : procedural.name,
+        bio: classic ? procedural.classicCounterpartBio : procedural.bio,
+        role: 'flow3_opponent',
+        instructions: classic
+          ? 'Speak like a Go club rival. Use plain Go language and verified board facts.'
+          : `${procedural.voiceDirective} Your playstyle is ${procedural.playstyleBias}. Use "${procedural.signatureLine}" as a cadence example for fresh dialogue. Ground any tactical claims in verified board facts.`,
+        ...(!classic ? { title: procedural.title } : {}),
+      },
+      rankFraming: buildRankOverrideFraming(
+        { ...getDefaultMentor(input.catalog), humanSLProfile: procedural.humanSLProfile },
+        input.effectiveRank,
+        input,
+      ),
+      reminiscenceDirective: null,
+    };
+  }
+
   const persona =
     getPersonaById(input.catalog, input.personaId) ?? getDefaultMentor(input.catalog);
 
-  const narrationPersona = buildNarrationPersona(persona, input.theme);
+  const projected = buildNarrationPersona(persona, input.theme);
+  const narrationPersona = input.theme === 'classic'
+    ? { ...projected, instructions: 'Generate fresh dialogue using plain Go language, verified board facts, and eligible match history.' }
+    : projected;
   const rankFraming = buildRankOverrideFraming(persona, input.effectiveRank, {
     playerName: input.playerName,
     theme: input.theme,
@@ -114,6 +142,8 @@ const CLASSIC_XIANXIA_LEAK_PATTERNS = [
   /\bSenior\s+(Brother|Sister)\b/i,
   /\bSeventh-Peak\b/i,
   /\bSoul-Sealing\b/i,
+  /\b(?:Xianxia|cultivators?|Foundation Establishment|Core Formation|Dao Ancestor|Spirit[- ]Stones?)\b/i,
+  /\b(?:Pill Pavilion|Sword Valley|Ghost Market|Forgotten Peak|Azure Cloud Cloister|Bamboo Rain Courtyard|Tide-Watching Hall|Star-Chart Observatory)\b/i,
 ];
 
 function findMatchedCallbackTheme(

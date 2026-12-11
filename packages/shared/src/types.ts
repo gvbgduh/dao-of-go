@@ -47,20 +47,42 @@ export interface SetupStone {
   readonly vertex: BoardVertex;
 }
 
+export type RulesetPreset = 'chinese' | 'aga' | 'japanese' | 'new_zealand' | 'tromp_taylor';
+
+export interface ProceduralPersona {
+  readonly id: string;
+  readonly name: string;
+  readonly title: string;
+  readonly bio: string;
+  readonly classicCounterpartName: string;
+  readonly classicCounterpartBio: string;
+  readonly realm: string;
+  readonly sect: string;
+  readonly quirk: string;
+  readonly playstyleBias: 'territorial' | 'influence' | 'tactical' | 'balanced' | 'trickster' | 'aggressive';
+  readonly humanSLProfile: HumanSLProfile;
+  readonly voiceDirective: string;
+  readonly signatureLine: string;
+  readonly seed: number;
+}
+
+export { rollProceduralCultivator } from './cultivator-generator.js';
+
 export interface RulesConfig {
   readonly schemaVersion: 1;
   readonly boardSize: BoardSize;
   readonly initialStones: readonly SetupStone[];
   readonly initialPlayer: StoneColor;
-  readonly koRule: 'POSITIONAL';
-  readonly scoring: 'AREA';
-  readonly suicideAllowed: false;
-  readonly tax: 'NONE';
+  readonly rulesetPreset?: RulesetPreset;
+  readonly koRule: 'POSITIONAL' | 'SITUATIONAL' | 'SIMPLE';
+  readonly scoring: 'AREA' | 'TERRITORY';
+  readonly suicideAllowed: boolean;
+  readonly tax: 'NONE' | 'SEKI';
   readonly hasButton: false;
   readonly friendlyPassOk: true;
   readonly komi: number;
   readonly handicap: number;
-  readonly whiteHandicapBonus: 'N' | '0';
+  readonly whiteHandicapBonus: 'N' | 'N-1' | '0';
 }
 
 export interface PlayedMove {
@@ -135,6 +157,9 @@ export interface DeadGroupProposal {
 }
 
 export interface ChineseAreaScoreBreakdown {
+  readonly scoringSystem?: RulesConfig['scoring'];
+  readonly blackCapturesApplied?: number;
+  readonly whiteCapturesApplied?: number;
   readonly rules: RulesConfig;
   readonly blackStonesOnBoard: number;
   readonly whiteStonesOnBoard: number;
@@ -219,6 +244,8 @@ export interface TurnRecord {
 }
 
 export interface GameSettings {
+  readonly rulesetPreset?: RulesetPreset;
+  readonly proceduralPersona?: ProceduralPersona | null;
   readonly flow: FlowId;
   readonly engineMode: EngineMode;
   readonly personaId: string;
@@ -373,6 +400,8 @@ export interface HarnessProbeResult {
 }
 
 export interface CreateGameRequest {
+  readonly rulesetPreset?: RulesetPreset;
+  readonly proceduralPersona?: ProceduralPersona | null;
   readonly gameId?: string;
   readonly boardSize?: BoardSize;
   readonly komi?: number;
@@ -420,6 +449,8 @@ export type ScoringRequest =
   | { readonly expectedGameRevision: number; readonly action: 'finalize' };
 
 export interface UpdateSettingsRequest {
+  readonly rulesetPreset?: RulesetPreset;
+  readonly proceduralPersona?: ProceduralPersona | null;
   readonly expectedGameRevision: number;
   readonly personaId?: string;
   readonly explicitRankOverride?: HumanSLProfile | null;

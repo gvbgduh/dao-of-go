@@ -5,10 +5,12 @@ import {
   type CuratedRosterCatalog,
   type FlowId,
   getPersonaById,
+  selectSituationalWisdom,
   type StoredGame,
   type ThemeMode,
   type TurnAssessment,
   type TurnRecord,
+  type WisdomTrigger,
 } from '@dao-of-go/shared';
 import type { GoGameSession } from '@dao-of-go/go-core';
 import {
@@ -19,6 +21,18 @@ import {
   resolveReactionContext,
   textContainsXianxiaTerms,
 } from './fellow-daoists-bridge.js';
+
+export function shouldCoach(
+  mode: 'turn' | 'ask',
+  frequency: CoachingFrequency,
+  assessment: TurnAssessment | null | undefined,
+): boolean {
+  if (mode === 'ask' || frequency === 'active') return true;
+  if (frequency === 'on_demand') return false;
+  const quality = assessment?.moveQuality;
+  return quality === 'inaccuracy' || quality === 'mistake' || quality === 'blunder' ||
+    assessment?.tacticalFacts.isSelfAtari === true;
+}
 
 export class ContextBudgetExceededError extends Error {
   readonly details: Record<string, unknown>;
@@ -81,12 +95,15 @@ function buildStaticPrefix(input: {
   readonly catalog: CuratedRosterCatalog;
   readonly mode: 'turn' | 'ask';
   readonly reactionContext: ReactionContext | null;
+  readonly coachingAllowed: boolean;
+  readonly wisdomHint?: { readonly title: string; readonly quote: string };
 }): string {
   const { game, catalog, mode, reactionContext } = input;
   const { settings } = game;
   const personaCtx = resolvePersonaPromptContext({
     catalog,
     personaId: settings.personaId,
+    proceduralPersona: settings.proceduralPersona,
     effectiveRank: settings.humanSLProfile,
     theme: settings.theme,
     spoilerSettings: settings.spoilerSettings,
@@ -98,28 +115,17 @@ function buildStaticPrefix(input: {
         codex: 'Flow 1 (Interactive Codex): concise rules and tactical clarity.',
         tutor:
           'Flow 2 (Guided Tutor): patient teaching throughout the game, gentle prevention tips, and board-linked explanations.',
-        duel:
-          settings.coachingFrequency === 'on_demand'
-            ? 'Flow 3 (Focused Sparring): concise match commentary only; omit unprompted coaching unless asked.'
-            : settings.coachingFrequency === 'mistakes_only'
-              ? 'Flow 3 (Focused Sparring): concise commentary; add coaching field only on clear mistakes/blunders.'
-              : 'Flow 3 (Focused Sparring): crisp turn-quality-aware commentary with focused coaching notes.',
+        duel: 'Flow 3 (Focused Sparring): concise match commentary grounded in the position.',
       }
     : {
         codex: 'Flow 1 (Interactive Codex): concise rules/tactics clarity.',
-        tutor:
-          'Flow 2 (Guided Cultivation): patient teaching throughout the game, gentle prevention tips, and board-linked explanations.',
-        duel:
-          settings.coachingFrequency === 'on_demand'
-            ? 'Flow 3 (Daoist Duel): lively in-character banter only; omit unprompted coaching unless asked.'
-            : settings.coachingFrequency === 'mistakes_only'
-              ? 'Flow 3 (Daoist Duel): lively banter; add coaching field only on clear mistakes/blunders.'
-              : 'Flow 3 (Daoist Duel): lively turn-quality-aware banter with crisp coaching observations.',
+        tutor: 'Flow 2 (Guided Cultivation): patient, board-linked explanations.',
+        duel: 'Flow 3 (Daoist Duel): lively, turn-quality-aware banter grounded in the position.',
       };
 
   const lines: string[] = [
     '=== SYSTEM & PERSONA CONTRACT ===',
-    `Theme: ${settings.theme} | SpoilersEnabled: ${settings.spoilerSettings.spoilersEnabled} | Board: ${game.rules.boardSize}x${game.rules.boardSize} | Komi: ${game.rules.komi} | Rules: Chinese Area + Positional Superko`,
+    `Theme: ${settings.theme} | SpoilersEnabled: ${settings.spoilerSettings.spoilersEnabled} | Board: ${game.rules.boardSize}x${game.rules.boardSize} | Komi: ${game.rules.komi} | Rules: ${game.rules.rulesetPreset ?? 'chinese'} (${game.rules.scoring}, ${game.rules.koRule} ko)`,
     flowNote[settings.flow],
     `Persona JSON: ${JSON.stringify(personaCtx.narrationPersona)}`,
   ];
@@ -138,6 +144,13 @@ function buildStaticPrefix(input: {
     );
   }
 
+  lines.push(input.coachingAllowed
+    ? 'Include a helpful, concise coaching note grounded in the supplied board facts.'
+    : 'Set "coaching": null. Keep the message to match commentary without unsolicited instruction.');
+  if (input.coachingAllowed && input.wisdomHint) {
+    lines.push(`Optional situational proverb / Go humor hook (use only if natural, never force it): ${JSON.stringify(input.wisdomHint)}`);
+  }
+
   lines.push(
     mode === 'turn'
       ? 'Output strictly valid JSON matching { selectedCandidateId, mood, message, coaching }. Choose selectedCandidateId ONLY from the immutable shortlist below; NEVER invent coordinates outside the shortlist.'
@@ -145,31 +158,6 @@ function buildStaticPrefix(input: {
   );
 
   return lines.join('\n');
-}
-
-function filterHistoryForPromptTheme(
-  eligibleBanter: readonly BanterEntry[],
-  catalog: CuratedRosterCatalog,
-  theme: ThemeMode,
-): readonly BanterEntry[] {
-  if (theme !== 'classic') {
-    return eligibleBanter;
-  }
-  return eligibleBanter.filter((entry) => {
-    if (entry.theme === 'xianxia') {
-      return false;
-    }
-    const coachingText = entry.coaching ?? '';
-    if (
-      textContainsXianxiaTerms(entry.message) ||
-      textContainsXianxiaTerms(coachingText) ||
-      containsSpoilerOrLoreTerms(entry.message, catalog) ||
-      containsSpoilerOrLoreTerms(coachingText, catalog)
-    ) {
-      return false;
-    }
-    return true;
-  });
 }
 
 function formatBanterLine(
@@ -182,7 +170,7 @@ function formatBanterLine(
   if (theme === 'classic' && entry.speakerRole === 'ai') {
     const entryPersona = entry.personaId ? getPersonaById(catalog, entry.personaId) : null;
     displaySpeaker =
-      entryPersona?.classicCounterpartName ?? fallbackClassicSpeaker ?? entry.speakerName;
+      entryPersona?.classicCounterpartName ?? (entry.theme === 'classic' ? entry.speakerName : fallbackClassicSpeaker) ?? entry.speakerName;
   }
   const coachingSuffix = entry.coaching ? ` [Coaching: ${entry.coaching}]` : '';
   return `T${entry.turnNumber}(${entry.turnId}) [${displaySpeaker}]: ${entry.message}${coachingSuffix}`;
@@ -227,9 +215,8 @@ function buildTurnSlices(
   fallbackClassicSpeaker: string | null,
   theme: ThemeMode,
 ): readonly PromptTurnSlice[] {
-  const themeSafeBanter = filterHistoryForPromptTheme(eligibleBanter, catalog, theme);
   const banterByTurn = new Map<number, BanterEntry[]>();
-  for (const entry of themeSafeBanter) {
+  for (const entry of eligibleBanter) {
     const arr = banterByTurn.get(entry.turnNumber) ?? [];
     arr.push(entry);
     banterByTurn.set(entry.turnNumber, arr);
@@ -285,7 +272,7 @@ function buildTurnSlices(
   }
 
   const maxCoveredTurn = turns.length > 0 ? turns[turns.length - 1]!.turnNumber : 0;
-  const postTurnAsks = themeSafeBanter.filter((e) => e.turnNumber > maxCoveredTurn);
+  const postTurnAsks = eligibleBanter.filter((e) => e.turnNumber > maxCoveredTurn);
   if (postTurnAsks.length > 0) {
     slices.push(...buildAskSlices(postTurnAsks, catalog, fallbackClassicSpeaker, theme));
   }
@@ -364,6 +351,7 @@ export function buildMaxContextPrompt(input: {
   readonly latestPlayerAssessment?: TurnAssessment | null;
   readonly latestCapturedCount?: number;
   readonly playerQuestion?: string | null;
+  readonly wisdomHint?: { readonly title: string; readonly quote: string };
   readonly contextWindowTokens?: number;
   readonly reservedOutputTokens?: number;
   readonly harnessOverheadTokens?: number;
@@ -409,25 +397,57 @@ export function buildMaxContextPrompt(input: {
     input.game.settings.theme,
   );
 
+  const { settings } = input.game;
+  const spoilersAllowed = settings.theme === 'xianxia' && settings.spoilerSettings.spoilersEnabled;
+  const textAllowed = (text: string) =>
+    (spoilersAllowed || !containsSpoilerOrLoreTerms(text, input.catalog)) &&
+    (settings.theme !== 'classic' || !textContainsXianxiaTerms(text));
+  const latestAssessment = input.latestPlayerAssessment === undefined
+    ? input.game.turns.at(-1)?.playerAssessment
+    : input.latestPlayerAssessment;
+
   const reactionContext =
     input.mode === 'turn'
       ? resolveReactionContext({
-          moveQuality: input.latestPlayerAssessment?.moveQuality ?? null,
+          moveQuality: latestAssessment?.moveQuality ?? null,
           capturedCount: input.latestCapturedCount ?? 0,
-          isKoFight: input.latestPlayerAssessment?.tacticalFacts.isKoCapture ?? false,
+          isKoFight: latestAssessment?.tacticalFacts.isKoCapture ?? false,
         })
       : null;
+
+  const moveCount = input.session.getMoves().length;
+  let autoTrigger: WisdomTrigger = 'general';
+  if (latestAssessment?.tacticalFacts.isKoCapture) autoTrigger = 'ko';
+  else if (latestAssessment?.moveQuality === 'blunder' || latestAssessment?.moveQuality === 'mistake') autoTrigger = 'blunder';
+  else if (latestAssessment?.moveQuality === 'brilliant') autoTrigger = 'brilliant';
+  else if (latestAssessment?.tacticalFacts.isSelfAtari || (latestAssessment?.tacticalFacts.adjacentAtariCount ?? 0) > 0) autoTrigger = 'atari';
+  else if (moveCount <= 8) autoTrigger = 'opening';
+  else if (input.session.getPhase() === 'scoring' || moveCount >= (input.game.rules.boardSize === 9 ? 50 : 120)) autoTrigger = 'endgame';
+
+  const chosenWisdom = input.wisdomHint ?? (() => {
+    const entry = selectSituationalWisdom({
+      trigger: autoTrigger,
+      theme: settings.theme,
+      turnNumber: input.game.turns.length,
+    });
+    return { title: entry.title[settings.theme], quote: entry.quote[settings.theme] };
+  })();
 
   const staticPrefix = buildStaticPrefix({
     game: input.game,
     catalog: input.catalog,
     mode: input.mode,
     reactionContext,
+    coachingAllowed: shouldCoach(input.mode, settings.coachingFrequency, latestAssessment),
+    wisdomHint: [chosenWisdom.title, chosenWisdom.quote].every(textAllowed)
+      ? chosenWisdom
+      : undefined,
   });
 
   const personaCtx = resolvePersonaPromptContext({
     catalog: input.catalog,
     personaId: input.game.settings.personaId,
+    proceduralPersona: settings.proceduralPersona,
     effectiveRank: input.game.settings.humanSLProfile,
     theme: input.game.settings.theme,
     spoilerSettings: input.game.settings.spoilerSettings,
@@ -437,7 +457,10 @@ export function buildMaxContextPrompt(input: {
 
   const slices = buildTurnSlices(
     input.game.turns,
-    eligibleEntries,
+    eligibleEntries.filter((entry) =>
+      (settings.theme !== 'classic' || entry.theme !== 'xianxia') &&
+      [entry.speakerName, entry.message, entry.coaching ?? ''].every(textAllowed),
+    ),
     input.catalog,
     classicAiSpeakerName,
     input.game.settings.theme,
@@ -469,7 +492,10 @@ export function buildMaxContextPrompt(input: {
     }
   }
   if (input.playerQuestion) {
-    suffixParts.push('', `Player Message / Question: ${input.playerQuestion}`);
+    const question = textAllowed(input.playerQuestion)
+      ? input.playerQuestion
+      : '[Content hidden under current Spoiler/Theme settings]';
+    suffixParts.push('', `Player Message / Question: ${question}`);
   }
   const dynamicSuffix = suffixParts.join('\n');
 

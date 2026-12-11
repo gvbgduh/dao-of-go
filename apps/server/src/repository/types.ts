@@ -158,6 +158,7 @@ export interface UpdateSettingsInput {
   readonly gameId: string;
   readonly expectedGameRevision: number;
   readonly patch: Partial<GameSettings>;
+  readonly rules?: RulesConfig;
 }
 
 export interface UpdateScoringInput {

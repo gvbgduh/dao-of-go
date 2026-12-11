@@ -21,6 +21,7 @@ import {
   type HumanSLProfile,
   type PlayTurnRequest,
   type PlayTurnResponse,
+  type ProceduralPersona,
   type ProvidersListResponse,
   type ScoringRequest,
   type ScoringResponse,
@@ -36,7 +37,7 @@ import {
   HUMAN_SL_PROFILES,
   getDefaultMentor,
   getPersonaById,
-  resolvePersonaRankOnSwitch,
+  rollProceduralCultivator,
 } from '@dao-of-go/shared';
 import {
   assertVertexInBounds,
@@ -54,9 +55,9 @@ import {
   containsSpoilerOrLoreTerms,
   filterEligibleHistory,
   resolvePersonaPromptContext,
-  switchPersonaKeepingRankOverride,
   textContainsXianxiaTerms,
 } from '../ai/fellow-daoists-bridge.js';
+import { shouldCoach } from '../ai/prompt-builder.js';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
 import type { GameRepository } from '../repository/types.js';
 import {
@@ -100,6 +101,15 @@ const VALID_ENGINE_MODES: readonly EngineMode[] = [
 ];
 const VALID_COACHING_FREQ: readonly CoachingFrequency[] = ['active', 'mistakes_only', 'on_demand'];
 
+function canonicalProceduralPersona(value: ProceduralPersona | null | undefined): ProceduralPersona | null {
+  if (value == null) return null;
+  if (!Number.isSafeInteger(value.seed)) {
+    throw new HttpValidationError('proceduralPersona.seed must be a safe integer');
+  }
+  // Persist the generator's fields so caller-provided prose cannot bypass theme or lore gates.
+  return rollProceduralCultivator(value.seed);
+}
+
 export class GameService {
   readonly repo: GameRepository;
   readonly orchestrator: AiOrchestrator;
@@ -129,8 +139,10 @@ export class GameService {
     personaId: string | undefined,
     fallbackName: string,
     theme: ThemeMode,
+    proceduralPersona?: ProceduralPersona | null,
   ): string {
-    if (theme !== 'classic') return fallbackName;
+    if (theme !== 'classic') return proceduralPersona?.name ?? fallbackName;
+    if (proceduralPersona) return proceduralPersona.classicCounterpartName;
     const p =
       (personaId ? getPersonaById(this.catalog, personaId) : null) ??
       getDefaultMentor(this.catalog);
@@ -138,20 +150,18 @@ export class GameService {
   }
 
   private isBanterEntryHiddenBySettings(entry: BanterEntry, settings: GameSettings): boolean {
-    if (settings.theme === 'classic') {
-      if (entry.theme === 'xianxia') return true;
-      if (
-        textContainsXianxiaTerms(entry.message) ||
-        textContainsXianxiaTerms(entry.coaching ?? '') ||
-        containsSpoilerOrLoreTerms(entry.message, this.catalog) ||
-        containsSpoilerOrLoreTerms(entry.coaching ?? '', this.catalog)
-      ) {
-        return true;
-      }
-      if (entry.containsReminiscenceLore) return true;
-      return false;
+    const fields = [entry.speakerName, entry.message, entry.coaching ?? ''];
+    if (settings.theme === 'classic' && (entry.theme === 'xianxia' || fields.some(textContainsXianxiaTerms))) {
+      return true;
     }
-    return settings.spoilerSettings.spoilersEnabled !== true && entry.containsReminiscenceLore;
+    return (settings.theme === 'classic' || settings.spoilerSettings.spoilersEnabled !== true) &&
+      (entry.containsReminiscenceLore || fields.some((text) => containsSpoilerOrLoreTerms(text, this.catalog)));
+  }
+
+  private projectSettings(settings: GameSettings): GameSettings {
+    if (settings.theme !== 'classic' || !settings.proceduralPersona) return settings;
+    const { proceduralPersona: _proceduralPersona, ...projected } = settings;
+    return projected;
   }
 
   private projectEligibleBanter(game: StoredGame): readonly BanterEntry[] {
@@ -166,14 +176,16 @@ export class GameService {
       const { id: _id, ...entry } = raw;
       if (this.isBanterEntryHiddenBySettings(entry, game.settings)) continue;
       if (game.settings.theme === 'classic' && entry.speakerRole === 'ai') {
-        const entryPersona =
-          (entry.personaId ? getPersonaById(this.catalog, entry.personaId) : null) ??
-          getPersonaById(this.catalog, game.settings.personaId) ??
-          getDefaultMentor(this.catalog);
-        projected.push({
-          ...entry,
-          speakerName: entryPersona.classicCounterpartName,
-        });
+        const procedural = game.settings.proceduralPersona;
+        const speakerName = entry.theme === 'classic' && entry.personaId?.startsWith('procedural-')
+          ? entry.speakerName
+          : this.resolveDisplaySpeakerName(
+            entry.personaId ?? game.settings.personaId,
+            entry.speakerName,
+            'classic',
+            procedural?.id === (entry.personaId ?? game.settings.personaId) ? procedural : null,
+          );
+        projected.push({ ...entry, speakerName });
       } else {
         projected.push(entry);
       }
@@ -219,7 +231,11 @@ export class GameService {
     const isPlayerLore = payload.playerContainsReminiscenceLore === true;
     const eventTheme = payload.theme as ThemeMode | undefined;
     const inClassicFromXianxia = currentGame.settings.theme === 'classic' && eventTheme === 'xianxia';
-    const spoilersOff = currentGame.settings.spoilerSettings.spoilersEnabled !== true;
+    const spoilersOff = currentGame.settings.theme === 'classic' ||
+      currentGame.settings.spoilerSettings.spoilersEnabled !== true;
+    if (event.type === 'game_updated' && payload.action === 'settings' && currentGame.settings.theme === 'classic') {
+      return { ...event, payload: { ...payload, settings: this.projectSettings(currentGame.settings) } };
+    }
 
     if (event.type === 'narration_delta') {
       const text = typeof payload.text === 'string' ? payload.text : '';
@@ -295,7 +311,7 @@ export class GameService {
       currentTurn: session.getCurrentTurn(),
       moves: game.moves,
       captures: session.getCaptures(),
-      settings: game.settings,
+      settings: this.projectSettings(game.settings),
       boardAscii: session.renderAsciiBoard(),
       turns: game.turns.map((t) => this.projectTurnRecord(t, game)),
       eligibleBanterHistory: this.projectEligibleBanter(game),
@@ -359,11 +375,11 @@ export class GameService {
       throw new HttpValidationError(`Unsupported boardSize: ${String(boardSize)}`);
     }
 
-    const komi = body.komi ?? 7.5;
+    const komi = body.komi;
     const handicap = body.handicap ?? 0;
     let rules;
     try {
-      rules = createRulesConfig({ boardSize, komi, handicap });
+      rules = createRulesConfig({ boardSize, komi, handicap, rulesetPreset: body.rulesetPreset });
     } catch (err) {
       throw new HttpValidationError(err instanceof Error ? err.message : 'Invalid rules config');
     }
@@ -383,8 +399,9 @@ export class GameService {
       throw new HttpValidationError(`Invalid engineMode "${String(engineMode)}"`);
     }
 
-    const personaId = body.personaId ?? getDefaultMentor(this.catalog).id;
-    const persona = getPersonaById(this.catalog, personaId);
+    const proceduralPersona = canonicalProceduralPersona(body.proceduralPersona);
+    const personaId = proceduralPersona?.id ?? body.personaId ?? getDefaultMentor(this.catalog).id;
+    const persona = proceduralPersona ?? getPersonaById(this.catalog, personaId);
     if (!persona) {
       throw new HttpValidationError(`Unknown personaId "${personaId}"`);
     }
@@ -405,7 +422,6 @@ export class GameService {
       // Always preserve an explicit caller-selected rank across persona switches.
       explicitRankOverride = body.humanSLProfile;
     }
-    const rankRes = resolvePersonaRankOnSwitch(persona, explicitRankOverride);
 
     const spoilerSettings: SpoilerSettings = {
       spoilersEnabled: body.spoilerSettings?.spoilersEnabled === true,
@@ -435,8 +451,10 @@ export class GameService {
         flow,
         engineMode,
         personaId: persona.id,
-        humanSLProfile: rankRes.effectiveRank,
-        explicitRankOverride: rankRes.explicitOverride,
+        humanSLProfile: explicitRankOverride ?? persona.humanSLProfile,
+        explicitRankOverride,
+        ...(body.proceduralPersona !== undefined ? { proceduralPersona } : {}),
+        ...(rules.rulesetPreset !== undefined ? { rulesetPreset: rules.rulesetPreset } : {}),
         theme,
         spoilerSettings,
         aiConfig,
@@ -683,6 +701,7 @@ export class GameService {
     const personaCtx = resolvePersonaPromptContext({
       catalog: this.catalog,
       personaId: begin.game.settings.personaId,
+      proceduralPersona: begin.game.settings.proceduralPersona,
       effectiveRank: begin.game.settings.humanSLProfile,
       theme: begin.game.settings.theme,
       spoilerSettings: begin.game.settings.spoilerSettings,
@@ -691,6 +710,7 @@ export class GameService {
       personaCtx.persona.id,
       personaCtx.persona.name,
       begin.game.settings.theme,
+      begin.game.settings.proceduralPersona,
     );
 
     const runNarrationStage = async (
@@ -778,7 +798,10 @@ export class GameService {
         playerMessage,
       });
 
-      const combined = `${aiResult.output.message}\n${aiResult.output.coaching ?? ''}`;
+      const coaching = shouldCoach('turn', gameInNarrationPending.settings.coachingFrequency, committedTurn.playerAssessment)
+        ? aiResult.output.coaching
+        : null;
+      const combined = `${aiResult.output.message}\n${coaching ?? ''}`;
       const containsLore =
         (gameInNarrationPending.settings.theme === 'xianxia' &&
           gameInNarrationPending.settings.spoilerSettings.spoilersEnabled &&
@@ -802,7 +825,7 @@ export class GameService {
         selectedCandidateId: aiResult.output.selectedCandidateId,
         aiMessage: aiResult.output.message,
         aiMood: aiResult.output.mood,
-        aiCoaching: aiResult.output.coaching,
+        aiCoaching: coaching,
         speakerName,
         playerSpeakerName: 'Player',
         containsReminiscenceLore: containsLore,
@@ -822,7 +845,7 @@ export class GameService {
           turnId: committedTurn.turnId,
           text: safeText,
           mood: aiResult.output.mood,
-          coaching: containsLore ? null : aiResult.output.coaching,
+          coaching: containsLore && !gameInNarrationPending.settings.spoilerSettings.spoilersEnabled ? null : coaching,
           containsReminiscenceLore: containsLore,
           theme: gameInNarrationPending.settings.theme,
         });
@@ -1028,6 +1051,7 @@ export class GameService {
     const personaCtx = resolvePersonaPromptContext({
       catalog: this.catalog,
       personaId: game.settings.personaId,
+      proceduralPersona: game.settings.proceduralPersona,
       effectiveRank: game.settings.humanSLProfile,
       theme: game.settings.theme,
       spoilerSettings: game.settings.spoilerSettings,
@@ -1036,6 +1060,7 @@ export class GameService {
       personaCtx.persona.id,
       personaCtx.persona.name,
       game.settings.theme,
+      game.settings.proceduralPersona,
     );
     const answerCombined = `${answer.output.message}\n${answer.output.coaching ?? ''}`;
     const aiContainsLore =
@@ -1045,6 +1070,7 @@ export class GameService {
       containsSpoilerOrLoreTerms(answerCombined, this.catalog);
     const playerContainsLore =
       aiContainsLore || containsSpoilerOrLoreTerms(question, this.catalog);
+    const playerQuestionHidden = game.settings.theme === 'classic' && textContainsXianxiaTerms(question);
 
     const askEvId = await this.reservePersistedEventId(gameId, game.latestEventId);
     const updated = await this.repo.appendAskBanter({
@@ -1077,16 +1103,17 @@ export class GameService {
       };
     }
 
+    const canBroadcastLore = game.settings.theme === 'xianxia' && game.settings.spoilerSettings.spoilersEnabled;
     const rawSsePayload: Record<string, unknown> =
-      aiContainsLore || playerContainsLore
+      aiContainsLore || playerContainsLore || playerQuestionHidden
         ? {
             turnId: askTurnId,
             containsReminiscenceLore: aiContainsLore,
             playerContainsReminiscenceLore: playerContainsLore,
             theme: game.settings.theme,
-            redacted: game.settings.spoilerSettings.spoilersEnabled !== true,
+            redacted: !canBroadcastLore,
             answer:
-              game.settings.spoilerSettings.spoilersEnabled === true
+              canBroadcastLore
                 ? answer.output
                 : {
                     selectedCandidateId: null,
@@ -1108,9 +1135,13 @@ export class GameService {
 
     this.sseHub.dispatchReservedEvent(askEvId, gameId, updated.gameRevision, 'ask_completed', rawSsePayload);
 
+    const latest = await this.repo.loadGame(gameId);
+    const storedAnswer = latest.banterHistory.find((entry) => entry.turnId === askTurnId && entry.speakerRole === 'ai');
     return {
-      snapshot: this.buildSnapshot(await this.repo.loadGame(gameId)),
-      result: answer,
+      snapshot: this.buildSnapshot(latest),
+      result: storedAnswer && this.isBanterEntryHiddenBySettings(storedAnswer, latest.settings)
+        ? { ...answer, output: this.buildProjectedAskResult(latest, askTurnId, storedAnswer).output }
+        : answer,
       idempotentHit: false,
     };
   }
@@ -1358,8 +1389,16 @@ export class GameService {
       throw new RevisionConflictError(expectedGameRevision, current.gameRevision);
     }
 
-    let nextPersonaId = current.settings.personaId;
-    let nextHumanSL = current.settings.humanSLProfile;
+    const proceduralPersona = body.proceduralPersona !== undefined
+      ? canonicalProceduralPersona(body.proceduralPersona)
+      : body.personaId !== undefined && body.personaId !== current.settings.proceduralPersona?.id
+        ? null
+        : current.settings.proceduralPersona;
+    const curatedId = body.personaId ?? (current.settings.proceduralPersona ? undefined : current.settings.personaId);
+    const persona = proceduralPersona ?? (curatedId
+      ? getPersonaById(this.catalog, curatedId)
+      : getDefaultMentor(this.catalog));
+    if (!persona) throw new HttpValidationError(`Unknown personaId "${curatedId}"`);
     let nextOverride = current.settings.explicitRankOverride;
 
     if (body.explicitRankOverride !== undefined) {
@@ -1377,30 +1416,41 @@ export class GameService {
       nextOverride = body.humanSLProfile;
     }
 
-    if (body.personaId !== undefined) {
-      let switched;
-      try {
-        switched = switchPersonaKeepingRankOverride(this.catalog, body.personaId, nextOverride);
-      } catch (err) {
-        throw new HttpValidationError(
-          err instanceof Error ? err.message : `Unknown personaId "${body.personaId}"`,
-        );
+    const presetChanged = body.rulesetPreset !== undefined &&
+      body.rulesetPreset !== (current.rules.rulesetPreset ?? 'chinese');
+    let rules: StoredGame['rules'] | undefined;
+    if (presetChanged) {
+      if (current.moves.length > 0 || current.phase !== 'playing') {
+        throw new HttpValidationError('Ruleset can only be changed before the first move');
       }
-      nextPersonaId = switched.persona.id;
-      nextHumanSL = switched.effectiveRank;
-      nextOverride = switched.explicitOverride;
-    } else if (body.explicitRankOverride !== undefined || body.humanSLProfile !== undefined) {
-      const curPersona =
-        getPersonaById(this.catalog, current.settings.personaId) ?? getDefaultMentor(this.catalog);
-      const res = resolvePersonaRankOnSwitch(curPersona, nextOverride);
-      nextHumanSL = res.effectiveRank;
-      nextOverride = res.explicitOverride;
+      try {
+        const oldDefaults = createRulesConfig({
+          boardSize: current.rules.boardSize,
+          handicap: current.rules.handicap,
+          rulesetPreset: current.rules.rulesetPreset,
+        });
+        rules = createRulesConfig({
+          boardSize: current.rules.boardSize,
+          handicap: current.rules.handicap,
+          initialStones: current.rules.initialStones,
+          initialPlayer: current.rules.initialPlayer,
+          rulesetPreset: body.rulesetPreset,
+          komi: current.rules.komi === oldDefaults.komi ? undefined : current.rules.komi,
+        });
+      } catch (error) {
+        throw new HttpValidationError(error instanceof Error ? error.message : 'Invalid rules config');
+      }
     }
 
     const patch: Partial<StoredGame['settings']> = {
-      personaId: nextPersonaId,
-      humanSLProfile: nextHumanSL,
+      personaId: persona.id,
+      humanSLProfile: body.personaId !== undefined || body.proceduralPersona !== undefined ||
+        body.explicitRankOverride !== undefined || body.humanSLProfile !== undefined
+        ? nextOverride ?? persona.humanSLProfile
+        : current.settings.humanSLProfile,
       explicitRankOverride: nextOverride,
+      ...(proceduralPersona !== undefined ? { proceduralPersona } : {}),
+      ...(rules ? { rulesetPreset: rules.rulesetPreset } : {}),
     };
 
     if (body.engineMode !== undefined) {
@@ -1454,10 +1504,11 @@ export class GameService {
       gameId,
       expectedGameRevision,
       patch,
+      rules,
     });
     this.sseHub.dispatchReservedEvent(evId, gameId, updated.gameRevision, 'game_updated', {
       action: 'settings',
-      settings: updated.settings,
+      settings: this.projectSettings(updated.settings),
     });
     return this.buildSnapshot(await this.repo.loadGame(gameId));
   }

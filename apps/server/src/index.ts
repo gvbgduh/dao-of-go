@@ -16,6 +16,7 @@ import {
   type AppServerInstance,
 } from './http/index.js';
 import { JsonFileGameRepository } from './repository/json-file-repository.js';
+import { SqliteGameRepository } from './repository/sqlite-repository.js';
 
 export const SERVER_PACKAGE = '@dao-of-go/server';
 
@@ -87,7 +88,13 @@ export async function createConfiguredServer(
     process.env.DAO_OF_GO_DATA_DIR ??
     path.resolve(process.cwd(), 'data/games');
 
-  const repo = new JsonFileGameRepository(dataDir);
+  const storage = process.env.DAO_OF_GO_STORAGE ?? 'json';
+  if (storage !== 'json' && storage !== 'sqlite') {
+    throw new Error(`Invalid DAO_OF_GO_STORAGE "${storage}"`);
+  }
+  const repo = storage === 'sqlite'
+    ? new SqliteGameRepository(process.env.DAO_OF_GO_SQLITE_PATH ?? path.resolve(dataDir, '..', 'dao-of-go.sqlite'))
+    : new JsonFileGameRepository(dataDir);
   await repo.init();
 
   const kataGo =
@@ -142,6 +149,15 @@ export async function createConfiguredServer(
         .then(() => persistProbes?.())
         .catch((err: unknown) => console.warn('Could not auto-probe CLI providers:', err));
     });
+  }
+  if (repo instanceof SqliteGameRepository) {
+    return {
+      ...app,
+      async close() {
+        await app.close();
+        await repo.close();
+      },
+    };
   }
   return app;
 }
