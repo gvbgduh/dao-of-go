@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BoardSize, ThemeMode } from '@dao-of-go/shared';
 import { MatchView } from './components/MatchView';
 import { EntryHub } from './components/EntryHub';
@@ -9,6 +9,15 @@ import type { AppearanceTheme, BackdropId } from './components/entryTypes';
 interface CodexTarget {
   readonly section?: 'lessons' | 'pavilion';
   readonly lessonId?: string;
+  readonly themeMode?: ThemeMode;
+}
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter((el) => el.offsetParent !== null || el === document.activeElement);
 }
 
 function preference(key: string) {
@@ -37,6 +46,46 @@ export function App() {
     key: 0,
   });
   const [matchCodex, setMatchCodex] = useState<CodexTarget | null>(null);
+  const codexDialogRef = useRef<HTMLDivElement | null>(null);
+  const codexReturnFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!matchCodex) {
+      const previous = codexReturnFocusRef.current;
+      codexReturnFocusRef.current = null;
+      if (previous?.isConnected) previous.focus();
+      return;
+    }
+    codexDialogRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMatchCodex(null);
+        return;
+      }
+      if (event.key !== 'Tab' || !codexDialogRef.current) return;
+      const focusables = getFocusableElements(codexDialogRef.current);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        codexDialogRef.current.focus();
+        return;
+      }
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || active === codexDialogRef.current || !codexDialogRef.current.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !codexDialogRef.current.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [Boolean(matchCodex)]);
 
   useLayoutEffect(() => {
     document.documentElement.dataset.appearance = appearance;
@@ -93,32 +142,43 @@ export function App() {
   if (route.id) {
     return (
       <>
-        <MatchView
-          key={route.id + '/' + route.review}
-          gameId={route.id}
-          initialReviewMode={route.review}
-          appearance={appearance}
-          onAppearanceChange={setAppearance}
-          backdrop={backdrop}
-          onBackdropChange={setBackdrop}
-          onBackToSanctuary={() => {
-            setHubPreset((prev) => ({ flow: null, key: prev.key + 1 }));
-            navigate({ id: null, view: null });
-          }}
-          onOpenCodex={(target) => setMatchCodex(target ?? { section: 'lessons' })}
-        />
+        <div inert={Boolean(matchCodex) || undefined} className="h-dvh w-full min-w-0">
+          <MatchView
+            key={route.id + '/' + route.review}
+            gameId={route.id}
+            initialReviewMode={route.review}
+            appearance={appearance}
+            onAppearanceChange={setAppearance}
+            backdrop={backdrop}
+            onBackdropChange={setBackdrop}
+            paused={Boolean(matchCodex)}
+            onBackToSanctuary={() => {
+              setHubPreset((prev) => ({ flow: null, key: prev.key + 1 }));
+              navigate({ id: null, view: null });
+            }}
+            onOpenCodex={(target) => {
+              if (!matchCodex && document.activeElement instanceof HTMLElement) {
+                codexReturnFocusRef.current = document.activeElement;
+              }
+              setMatchCodex(target ?? { section: 'lessons' });
+            }}
+          />
+        </div>
         {matchCodex && (
           <div
+            ref={codexDialogRef}
+            tabIndex={-1}
+            data-codex-scroller="true"
             role="dialog"
             aria-modal="true"
             aria-label="Interactive Codex"
-            className="fixed inset-0 z-[80] overflow-y-auto bg-[var(--bg-canvas)]"
+            className="fixed inset-0 z-[80] overflow-y-auto bg-[var(--bg-canvas)] outline-none"
           >
             <CodexView
               appearance={appearance}
               onAppearanceChange={setAppearance}
-              themeMode={themeMode}
-              onThemeModeChange={setThemeMode}
+              themeMode={matchCodex.themeMode ?? themeMode}
+              onThemeModeChange={(next) => setMatchCodex((curr) => (curr ? { ...curr, themeMode: next } : curr))}
               initialSection={matchCodex.section}
               initialLessonId={matchCodex.lessonId}
               returnLabel="← Return to Match"
@@ -154,6 +214,8 @@ export function App() {
       key={hubPreset.key}
       initialSetupFlow={hubPreset.flow}
       initialBoardSize={hubPreset.boardSize}
+      themeMode={themeMode}
+      onThemeModeChange={setThemeMode}
       appearance={appearance}
       onAppearanceChange={setAppearance}
       backdrop={backdrop}

@@ -139,8 +139,12 @@ function LessonBoard({ lesson, themeMode, depth, reducedMotion, onMastered, onNe
     <p>{solved ? lesson.takeaway[themeMode][depth] : step.prompt[themeMode][depth]}</p>
     <div className="codex-board-scroll" style={{ maxWidth: '100%', overflow: 'auto', maxHeight: '65svh' }}>
       <svg role="grid" aria-label={size + ' by ' + size + ' Go board'} aria-rowcount={size} aria-colcount={size}
-        viewBox={`0 0 ${extent} ${extent}`} width={extent} height={extent}
-        style={{ display: 'block', minWidth: extent, marginInline: 'auto', color: 'var(--text-muted)' }}>
+        viewBox={`0 0 ${extent} ${extent}`}
+        width={size === 9 ? '100%' : extent}
+        height={size === 9 ? undefined : extent}
+        style={size === 9
+          ? { display: 'block', width: '100%', maxWidth: extent, height: 'auto', marginInline: 'auto', color: 'var(--text-muted)' }
+          : { display: 'block', minWidth: extent, marginInline: 'auto', color: 'var(--text-muted)' }}>
         <defs>
           <radialGradient id={id + '-black'} cx=".32" cy=".24" r=".8">
             <stop stopColor="#718697"/><stop offset=".44" stopColor="#233546"/><stop offset="1" stopColor="#060b12"/>

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { ChineseAreaScoreBreakdown, RulesConfig, RulesetPreset, StoneColor } from '@dao-of-go/shared';
 import { getSgfDownloadUrl } from '../api/client';
@@ -13,8 +13,8 @@ const glass: CSSProperties = {
 };
 
 const buttonBase: CSSProperties = {
-  minHeight: 40,
-  minWidth: 40,
+  minHeight: 44,
+  minWidth: 44,
   padding: '.45rem .85rem',
   borderRadius: '.65rem',
   border: '1px solid var(--border-glass)',
@@ -170,13 +170,51 @@ function ScoringBar(props: ScoringOverlayProps) {
 function FinishedModal(props: ScoringOverlayProps) {
   const { snapshot, roster, onDismissFinishedModal, onReturnToSanctuary } = props;
   const finalScore = snapshot.finalScore;
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      previousFocusRef.current = document.activeElement;
+    }
+    dialogRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onDismissFinishedModal();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onDismissFinishedModal();
+        return;
+      }
+      if (event.key !== 'Tab' || !dialogRef.current) return;
+      const focusables = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter(el => el.offsetParent !== null || el === document.activeElement);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        dialogRef.current.focus();
+        return;
+      }
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || active === dialogRef.current || !dialogRef.current.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !dialogRef.current.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      const previous = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (previous?.isConnected) previous.focus();
+    };
   }, [onDismissFinishedModal]);
 
   const headline = finalScore?.winner === 'Draw'
@@ -184,7 +222,7 @@ function FinishedModal(props: ScoringOverlayProps) {
     : `${finalScore?.winner === 'B' ? 'Black' : 'White'} wins by ${finalScore?.margin ?? 0}`;
 
   const personaName = props.personaName ?? getMatchPersonaName(snapshot, roster);
-  const playerColor = snapshot.turns[0]?.playerColor ?? null;
+  const playerColor = snapshot.settings.playerColor ?? snapshot.turns[0]?.playerColor ?? 'B';
   let subline = `vs ${personaName}`;
   if (finalScore && playerColor) {
     if (finalScore.winner === 'Draw') subline = `A perfectly balanced game with ${personaName}.`;
@@ -213,6 +251,8 @@ function FinishedModal(props: ScoringOverlayProps) {
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="scoring-result-headline"
@@ -226,6 +266,7 @@ function FinishedModal(props: ScoringOverlayProps) {
           display: 'flex',
           flexDirection: 'column',
           gap: '.9rem',
+          outline: 'none',
         }}
       >
         <div style={{ textAlign: 'center' }}>

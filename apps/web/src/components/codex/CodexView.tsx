@@ -45,6 +45,7 @@ export function CodexView(props: CodexViewProps) {
     setLessonId(id);
     setSection('lessons');
     window.scrollTo(0, 0);
+    document.querySelector('[data-codex-scroller="true"]')?.scrollTo(0, 0);
   }
   function markMastered() {
     const next = new Set([...readMastery(), ...mastered, lesson.id]);

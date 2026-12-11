@@ -38,6 +38,7 @@ interface GlassGobanSceneProps extends BoardOverlays {
   quality: QualityTier;
   xianxiaTheme: boolean;
   reducedMotion: boolean;
+  paused?: boolean;
   onSelectCoord: (coord: Coord) => void;
   onHoverCoord: (coord: Coord | null) => void;
   onFps: (metrics: Metrics) => void;
@@ -250,6 +251,7 @@ function BoardPointerInput({
     const pointers = new Set<number>();
     let startX = 0;
     let startY = 0;
+    let downCoord: Coord | null = null;
 
     function pick(event: PointerEvent): Coord | null {
       const { size } = handlers.current;
@@ -275,6 +277,7 @@ function BoardPointerInput({
 
     function abortTap() {
       activePointerId.current = null;
+      downCoord = null;
       handlers.current.onHoverCoord(null);
     }
 
@@ -285,8 +288,10 @@ function BoardPointerInput({
         abortTap();
         return;
       }
-      if (event.target !== canvas || !event.isPrimary || event.button !== 0 || !pick(event)) return;
+      const initialCoord = pick(event);
+      if (event.target !== canvas || !event.isPrimary || event.button !== 0 || !initialCoord) return;
       activePointerId.current = event.pointerId;
+      downCoord = initialCoord;
       startX = event.clientX;
       startY = event.clientY;
     }
@@ -313,9 +318,11 @@ function BoardPointerInput({
       const coord = activePointerId.current === event.pointerId && !movedPastThreshold(event)
         && canvas.ownerDocument.elementFromPoint(event.clientX, event.clientY) === canvas
         ? pick(event) : null;
+      const matched = coord && downCoord && coord.col === downCoord.col && coord.row === downCoord.row
+        ? coord : null;
       if (activePointerId.current === event.pointerId) abortTap();
       pointers.delete(event.pointerId);
-      if (coord) handlers.current.onSelectCoord(coord);
+      if (matched) handlers.current.onSelectCoord(matched);
     }
 
     function handlePointerCancel(event: PointerEvent) {
@@ -911,13 +918,14 @@ function GobanCanvas(props: GlassGobanSceneProps) {
   return (
     <Canvas
       key={props.canvasRetryKey}
+      frameloop={props.paused ? 'never' : 'always'}
       dpr={props.quality === 'high' ? HIGH_DPR_TIERS[dprTier]! : [1, 1.5]}
       camera={{ position: [-4.8, 5.4, 8.9], fov: 44, near: 0.1, far: 100 }}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
       style={{ touchAction: 'none', width: '100%', height: '100%' }}
     >
       <ContextLossListener onError={props.onWebglError} />
-      {props.interactive !== false && <BoardPointerInput {...props} />}
+      {props.interactive !== false && !props.paused && <BoardPointerInput {...props} />}
       <fog attach="fog" args={[theme.bg, 30, 70]} />
 
       <ambientLight intensity={0.4} />

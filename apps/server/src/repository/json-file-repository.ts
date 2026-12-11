@@ -14,6 +14,7 @@ import {
   type AppendAskBanterInput,
   type CommitEngineTurnInput,
   type CompleteTurnNarrationInput,
+  type CompleteTurnNarrationResult,
   type CreateGameInput,
   type CreateOrResumeTurnInput,
   type CreateOrResumeTurnResult,
@@ -79,19 +80,21 @@ export abstract class GameRepositoryBase implements GameRepository {
       }
 
       const now = new Date().toISOString();
+      const initialMoves = input.initialMoves ? [...input.initialMoves] : [];
+      const initialBanterHistory = input.initialBanterHistory ? [...input.initialBanterHistory] : [];
       const game: StoredGame = {
         schemaVersion: 1,
         gameId: input.gameId,
         gameRevision: 1,
         phase: 'playing',
         rules: input.rules,
-        moves: [],
+        moves: initialMoves,
         settings: input.settings,
         turns: [],
-        banterHistory: [],
+        banterHistory: initialBanterHistory,
         deadStoneVertices: [],
         finalScore: null,
-        revisionCheckpoints: [{ gameRevision: 1, moveCount: 0, phase: 'playing' }],
+        revisionCheckpoints: [{ gameRevision: 1, moveCount: initialMoves.length, phase: 'playing' }],
         latestEventId: 0,
         createdAt: now,
         updatedAt: now,
@@ -113,7 +116,7 @@ export abstract class GameRepositoryBase implements GameRepository {
     for (const gameId of await this.listGameIds()) {
       try {
         const g = await this.loadGame(gameId);
-        const playerColor = g.turns[0]?.playerColor ?? g.rules.initialPlayer;
+        const playerColor = g.settings.playerColor ?? g.turns[0]?.playerColor ?? 'B';
         const winner = g.finalScore?.winner ?? null;
         const margin = g.finalScore?.margin ?? null;
         const status: GameListSummary['status'] =
@@ -371,7 +374,7 @@ export abstract class GameRepositoryBase implements GameRepository {
     });
   }
 
-  async completeTurnNarration(input: CompleteTurnNarrationInput): Promise<StoredGame> {
+  async completeTurnNarration(input: CompleteTurnNarrationInput): Promise<CompleteTurnNarrationResult> {
     return this.withGameLock(input.gameId, async () => {
       const game = await this.readGameUnsafe(input.gameId);
       const turnIdx = game.turns.findIndex((t) => t.turnId === input.turnId);
@@ -385,7 +388,10 @@ export abstract class GameRepositoryBase implements GameRepository {
       }
 
       if (turn.phase === 'complete') {
-        return structuredClone(game);
+        return {
+          game: structuredClone(game),
+          committed: false,
+        };
       }
       if (game.gameRevision !== input.expectedGameRevision) {
         throw new RevisionConflictError(input.expectedGameRevision, game.gameRevision);
@@ -463,7 +469,10 @@ export abstract class GameRepositoryBase implements GameRepository {
         updatedAt: now,
       };
       await this.writeGameUnsafe(updated);
-      return structuredClone(updated);
+      return {
+        game: structuredClone(updated),
+        committed: true,
+      };
     });
   }
 
@@ -585,6 +594,9 @@ export abstract class GameRepositoryBase implements GameRepository {
     const keptBanter = game.banterHistory.filter((b) => {
       if (maxKeptRevision !== null && b.gameRevision > maxKeptRevision) {
         return false;
+      }
+      if (b.turnId === 'opening_ai_move') {
+        return targetMoveCount >= 1;
       }
       if (b.turnId.startsWith('ask_')) {
         if (b.turnNumber > keptTurns.length) return false;
@@ -796,11 +808,12 @@ export abstract class GameRepositoryBase implements GameRepository {
         : game.finalScore?.winner === 'Draw'
           ? '0'
           : undefined;
+    const humanColor = game.settings.playerColor ?? 'B';
     return exportGameToSgf({
       rules: game.rules,
       moves: game.moves,
-      playerBlack: 'Player',
-      playerWhite: game.settings.personaId,
+      playerBlack: humanColor === 'B' ? 'Player' : game.settings.personaId,
+      playerWhite: humanColor === 'W' ? 'Player' : game.settings.personaId,
       result,
     });
   }

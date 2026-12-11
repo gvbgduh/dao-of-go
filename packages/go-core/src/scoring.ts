@@ -152,7 +152,14 @@ function findSekiChains(
     };
     const firstEyes = privateEyes(first, second, a[0]);
     const secondEyes = privateEyes(second, first, b[0]);
-    if (firstEyes === 1 && secondEyes === 1 && shared.length > 0) {
+    if (
+      firstEyes >= 0 &&
+      secondEyes >= 0 &&
+      firstEyes <= 1 &&
+      secondEyes <= 1 &&
+      shared.length > 0 &&
+      shared.length + Math.min(firstEyes, secondEyes) >= 2
+    ) {
       seki.add(a[0]);
       seki.add(b[0]);
     }

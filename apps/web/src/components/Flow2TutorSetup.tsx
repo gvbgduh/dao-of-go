@@ -41,8 +41,17 @@ export function MatchSetup(props: Setup) {
   const [handicap, setHandicap] = useState(0);
   const [rulesetPreset, setRuleset] = useState<RulesetPreset>('chinese');
   const [manualKomi, setManualKomi] = useState<string | null>(null);
-  const defaultKomi = handicap >= 2 ? '0.5' : rulesetPreset === 'japanese' ? '6.5' : '7.5';
+  const [formError, setFormError] = useState('');
+  const defaultKomi = rulesetPreset === 'tromp_taylor'
+    ? '7.5'
+    : handicap >= 2
+      ? '0.5'
+      : rulesetPreset === 'japanese'
+        ? '6.5'
+        : '7.5';
   const komi = manualKomi ?? defaultKomi;
+  const parsedKomi = Number(komi);
+  const validKomi = Number.isFinite(parsedKomi) && Math.abs(parsedKomi * 2 - Math.round(parsedKomi * 2)) < 1e-9;
   const [frequency, setFrequency] = useState<CoachingFrequency>(duel ? 'mistakes_only' : 'active');
   const [engine, setEngine] = useState<EngineMode | null>(null);
   const [providerId, setProvider] = useState('');
@@ -61,8 +70,13 @@ export function MatchSetup(props: Setup) {
   const heading = duel ? (classic ? 'Match setup' : 'Challenge Hall Arena') : (classic ? 'Guided training' : 'Warm Courtyard Training');
   return <form className={'glass-panel match-setup ' + (duel ? 'arena' : 'courtyard')} onSubmit={e => {
     e.preventDefault();
+    if (!validKomi) {
+      setFormError('Komi must be a whole or half number (e.g. 7.5, 6.5, 0.5, -7.5).');
+      return;
+    }
+    setFormError('');
     if (!selectedPersona || !provider || settings.creating) return;
-    settings.onCreateGame({ boardSize, handicap, rulesetPreset, proceduralPersona, komi: Number(komi), personaId: selectedPersona.id,
+    settings.onCreateGame({ boardSize, handicap, rulesetPreset, proceduralPersona, komi: parsedKomi, personaId: selectedPersona.id,
       explicitRankOverride: override || null, humanSLProfile: override || selectedPersona.humanSLProfile,
       engineMode, coachingFrequency: frequency, aiConfig: { providerId: provider.providerId,
         model: model.trim() || null, thinkingLevel: provider.supportsThinkingLevel ? thinking || null : null } });
@@ -95,8 +109,10 @@ export function MatchSetup(props: Setup) {
       <label>Ruleset<select value={rulesetPreset} onChange={e => setRuleset(e.target.value as RulesetPreset)}>
         {Object.entries(rulesets).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label>Handicap<select value={handicap} onChange={e => setHandicap(Number(e.target.value))}>{[0,2,3,4].map(n => <option key={n}>{n}</option>)}</select></label>
-      <label>Komi<input required type="number" step="any" list="komi-presets" value={komi} onChange={e => setManualKomi(e.target.value)}/>
+      <label>Komi<input required type="number" step="0.5" min="-99.5" max="99.5" list="komi-presets" value={komi} onChange={e => { setFormError(''); setManualKomi(e.target.value); }}/>
         <datalist id="komi-presets">{['7.5','6.5','0.5','-7.5'].map(n => <option key={n} value={n}/>)}</datalist></label>
+      {handicap >= 2 && <p className="full-field" role="note">You play Black with {handicap} handicap stones; the AI plays White&apos;s opening move.</p>}
+      {formError && <p className="full-field" role="alert">{formError}</p>}
       <label>{duel ? 'Coaching cap' : 'Coaching frequency'}<select value={frequency} onChange={e => setFrequency(e.target.value as CoachingFrequency)}>
         <option value="active">Active</option><option value="mistakes_only">Mistakes only</option><option value="on_demand">On demand</option></select></label>
       {props.duel && <label>Arena backdrop<select value={props.settings.selectedBackdrop} onChange={e => props.settings.onBackdropChange(e.target.value as BackdropId)}>

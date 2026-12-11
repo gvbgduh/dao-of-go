@@ -246,6 +246,7 @@ export interface TurnRecord {
 export interface GameSettings {
   readonly rulesetPreset?: RulesetPreset;
   readonly proceduralPersona?: ProceduralPersona | null;
+  readonly playerColor?: StoneColor;
   readonly flow: FlowId;
   readonly engineMode: EngineMode;
   readonly personaId: string;
@@ -402,6 +403,7 @@ export interface HarnessProbeResult {
 export interface CreateGameRequest {
   readonly rulesetPreset?: RulesetPreset;
   readonly proceduralPersona?: ProceduralPersona | null;
+  readonly playerColor?: StoneColor;
   readonly gameId?: string;
   readonly boardSize?: BoardSize;
   readonly komi?: number;

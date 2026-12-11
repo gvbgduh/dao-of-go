@@ -77,10 +77,57 @@ describe('Go rulesets', () => {
     expect(session.playVertex('W', [2, 1])).toMatchObject({ ok: false, reason: 'ko' });
     expect(session.playVertex('W', null).ok).toBe(true);
     expect(session.playVertex('B', null).ok).toBe(true);
-    session.disputeScoring();
+    if (rulesetPreset === 'aga') {
+      expect(session.getPhase()).toBe('playing');
+    } else {
+      expect(session.getPhase()).toBe('scoring');
+      session.disputeScoring();
+    }
     const recapture = session.playVertex('W', [2, 1]);
     if (rulesetPreset === 'japanese') expect(recapture.ok).toBe(true);
     else expect(recapture).toMatchObject({ ok: false, reason: 'superko' });
+  });
+
+  it('enforces AGA pass stones, White final pass, dispute preservation, and SGF round-trip', () => {
+    const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'aga' });
+    const session = GoGameSession.create(rules);
+
+    expect(session.playGtp('B', 'D4')).toMatchObject({ ok: true, enteredScoring: false });
+    expect(session.playGtp('W', 'pass')).toMatchObject({ ok: true, enteredScoring: false });
+    expect(session.getCaptures()).toEqual({ B: 1, W: 0 });
+
+    // Black passing after White does NOT end an AGA game; White must make the final pass.
+    expect(session.playGtp('B', 'pass')).toMatchObject({ ok: true, enteredScoring: false });
+    expect(session.getPhase()).toBe('playing');
+    expect(session.getCaptures()).toEqual({ B: 1, W: 1 });
+
+    expect(session.playGtp('W', 'pass')).toMatchObject({ ok: true, enteredScoring: true });
+    expect(session.getPhase()).toBe('scoring');
+    expect(session.getCaptures()).toEqual({ B: 2, W: 1 });
+    expect(session.getPassStones()).toEqual({ B: 2, W: 1 });
+
+    // Dispute resets pass streak while preserving awarded pass stones.
+    session.disputeScoring();
+    expect(session.getPhase()).toBe('playing');
+    expect(session.getCaptures()).toEqual({ B: 2, W: 1 });
+    expect(session.playGtp('B', 'pass')).toMatchObject({ ok: true, enteredScoring: false });
+    expect(session.playGtp('W', 'pass')).toMatchObject({ ok: true, enteredScoring: true });
+    expect(session.getCaptures()).toEqual({ B: 3, W: 2 });
+
+    // SGF round-trip preserves AGA ruleset and pass-stone state across replay.
+    const sgf = exportGameToSgf({ rules, moves: session.getMoves() });
+    expect(sgf).toContain('RU[AGA]');
+    const parsed = parseSgfToGame(sgf);
+    expect(parsed.rules).toEqual(rules);
+    const replayed = GoGameSession.replayFromPrefix(parsed.rules, parsed.moves);
+    expect(replayed.getPhase()).toBe('scoring');
+    expect(replayed.getCaptures()).toEqual({ B: 3, W: 2 });
+
+    // Area scoring matches territory + captures + pass stones under White final pass.
+    const areaScore = scoreGame(replayed.getBoard(), [], rules);
+    expect(areaScore.blackTotal - areaScore.whiteTotal).toBe(
+      (80 + 3) - (0 + 2 + 7.5),
+    );
   });
 
   it('counts Japanese territory and prisoners and excludes private eyes in enclosed seki', () => {
@@ -101,6 +148,44 @@ describe('Go rulesets', () => {
     expect(scoreGame(board, [[8, 8], [8, 8]], { ...rules, tax: 'NONE' })).toMatchObject({
       blackTerritoryPoints: 1, whiteTerritoryPoints: 2,
       blackCapturesApplied: 3, whiteCapturesApplied: 3, blackTotal: 4, whiteTotal: 11.5,
+    });
+  });
+
+  it('recognizes 0+0+2 shared-eye seki and excludes 2+2+1 two-eyed groups under Japanese rules', () => {
+    // 0+0+2 enclosed seki: Black (top/left) and White (bottom/right) share two liberties [4,4] and [5,4], 0 private eyes.
+    const zeroEyeStones: SetupStone[] = [];
+    for (let y = 0; y < 9; y++) {
+      for (let x = 0; x < 9; x++) {
+        if ((x === 4 && y === 4) || (x === 5 && y === 4)) continue;
+        zeroEyeStones.push({ color: y < 4 || (y === 4 && x < 4) ? 'B' : 'W', vertex: [x, y] });
+      }
+    }
+    const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'japanese', initialStones: zeroEyeStones });
+    const zeroEyeBoard = GoGameSession.create(rules).getBoard();
+    expect(scoreGame(zeroEyeBoard, [], rules)).toMatchObject({
+      blackTerritoryPoints: 0,
+      whiteTerritoryPoints: 0,
+      neutralDamePoints: 2,
+    });
+
+    // 2+2+1: each chain has 2 independent private eyes plus 1 shared dame -> alive with territory, not seki.
+    const twoEyeStones: SetupStone[] = [];
+    for (let y = 0; y < 9; y++) {
+      for (let x = 0; x < 9; x++) {
+        const isBlackEye = (x === 1 && y === 1) || (x === 2 && y === 2);
+        const isWhiteEye = (x === 6 && y === 6) || (x === 7 && y === 7);
+        const isDame = x === 4 && y === 4;
+        if (isBlackEye || isWhiteEye || isDame) continue;
+        twoEyeStones.push({ color: x < 4 || (x === 4 && y < 4) ? 'B' : 'W', vertex: [x, y] });
+      }
+    }
+    const twoEyeBoard = GoGameSession.create(
+      createRulesConfig({ boardSize: 9, rulesetPreset: 'japanese', initialStones: twoEyeStones }),
+    ).getBoard();
+    expect(scoreGame(twoEyeBoard, [], rules)).toMatchObject({
+      blackTerritoryPoints: 2,
+      whiteTerritoryPoints: 2,
+      neutralDamePoints: 1,
     });
   });
 });

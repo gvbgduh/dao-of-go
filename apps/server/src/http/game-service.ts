@@ -27,6 +27,7 @@ import {
   type ScoringResponse,
   type SpoilerSettings,
   type SseEvent,
+  type SseEventType,
   type StoneColor,
   type StoredGame,
   type ThemeMode,
@@ -48,6 +49,7 @@ import {
   OfflineDemoEngineAdapter,
   oppositeColor,
   proposeDeadGroupsFromOwnership,
+  sampleHumanSLMove,
   vertexToGtp,
 } from '@dao-of-go/go-core';
 import type { KataGoSupervisor } from '@dao-of-go/go-core/katago';
@@ -322,10 +324,21 @@ export class GameService {
     };
   }
 
-  private async reservePersistedEventId(gameId: string, knownMinEventId: number): Promise<number> {
-    const id = this.sseHub.reserveEventId(gameId, knownMinEventId);
-    await this.repo.recordLatestEventId(gameId, id);
-    return id;
+  private async commitAndPublishEvents(
+    gameId: string,
+    events: ReadonlyArray<{
+      readonly eventId: number;
+      readonly gameRevision: number;
+      readonly type: SseEventType;
+      readonly payload: Record<string, unknown>;
+    }>,
+  ): Promise<void> {
+    if (events.length === 0) return;
+    const maxEventId = events.reduce((max, ev) => Math.max(max, ev.eventId), 0);
+    await this.repo.recordLatestEventId(gameId, maxEventId);
+    for (const ev of events) {
+      this.sseHub.dispatchReservedEvent(ev.eventId, gameId, ev.gameRevision, ev.type, ev.payload);
+    }
   }
 
   async loadGameForStream(gameId: string): Promise<StoredGame> {
@@ -377,6 +390,10 @@ export class GameService {
 
     const komi = body.komi;
     const handicap = body.handicap ?? 0;
+    const playerColor: StoneColor = body.playerColor ?? 'B';
+    if (playerColor !== 'B' && playerColor !== 'W') {
+      throw new HttpValidationError(`Invalid playerColor "${String(body.playerColor)}"`);
+    }
     let rules;
     try {
       rules = createRulesConfig({ boardSize, komi, handicap, rulesetPreset: body.rulesetPreset });
@@ -444,15 +461,89 @@ export class GameService {
       throw new HttpValidationError('aiConfig.providerId must be a non-empty string');
     }
 
+    const effectiveRank = explicitRankOverride ?? persona.humanSLProfile;
+    let initialMoves: StoredGame['moves'] = [];
+    let initialBanterHistory: StoredGame['banterHistory'] = [];
+
+    if (rules.initialPlayer !== playerColor) {
+      const aiColor = rules.initialPlayer;
+      const openingSession = GoGameSession.create(rules);
+      let chosenOpening: CandidateMove | null = null;
+      if (engineMode !== 'offline_demo' && this.kataGo) {
+        try {
+          const analysis = await this.kataGo.analyzePosition(
+            openingSession,
+            aiColor,
+            engineMode,
+            effectiveRank,
+          );
+          const sampled = sampleHumanSLMove({
+            session: openingSession,
+            mover: aiColor,
+            gameRevision: 1,
+            humanPolicy: engineMode === 'katago_human_sl' ? analysis.humanPolicy : undefined,
+            standardPolicy: analysis.policy,
+            moveInfos: analysis.moveInfos,
+            requireHumanPolicy: engineMode === 'katago_human_sl',
+          });
+          chosenOpening = sampled.chosenMove;
+        } catch {
+          // Fall back to zero-binary OfflineDemoEngineAdapter when KataGo is unavailable.
+        }
+      }
+      if (!chosenOpening) {
+        chosenOpening = this.offlineAdapter.selectCandidateShortlist(
+          openingSession,
+          aiColor,
+          1,
+        ).chosenMove;
+      }
+      const openingPlay = openingSession.playGtp(aiColor, chosenOpening.gtpCoord);
+      if (!openingPlay.ok) {
+        throw new Error(
+          `Engine selected illegal opening move ${chosenOpening.gtpCoord}: ${openingPlay.message}`,
+        );
+      }
+      const speakerName = this.resolveDisplaySpeakerName(
+        persona.id,
+        persona.name,
+        theme,
+        proceduralPersona,
+      );
+      initialMoves = [openingPlay.move];
+      initialBanterHistory = [
+        {
+          entryId: `banter_${crypto.randomUUID()}`,
+          turnNumber: 0,
+          turnId: 'opening_ai_move',
+          gameRevision: 1,
+          speakerRole: 'ai',
+          speakerName,
+          message: `Opening move at ${openingPlay.move.gtpCoord}. Your turn!`,
+          mood: 'calm',
+          coaching: null,
+          theme,
+          personaId: persona.id,
+          containsReminiscenceLore: false,
+          providerId: 'offline_demo',
+          model: null,
+          createdAt: new Date().toISOString(),
+        },
+      ];
+    }
+
     const created = await this.repo.createGame({
       gameId,
       rules,
+      initialMoves,
+      initialBanterHistory,
       settings: {
         flow,
         engineMode,
         personaId: persona.id,
-        humanSLProfile: explicitRankOverride ?? persona.humanSLProfile,
+        humanSLProfile: effectiveRank,
         explicitRankOverride,
+        playerColor,
         ...(body.proceduralPersona !== undefined ? { proceduralPersona } : {}),
         ...(rules.rulesetPreset !== undefined ? { rulesetPreset: rules.rulesetPreset } : {}),
         theme,
@@ -619,6 +710,7 @@ export class GameService {
       const parentSession = GoGameSession.replayFromPrefix(
         preGame.rules,
         preGame.moves.slice(0, existingTurn.playerMoveNumber - 1),
+        { targetPhase: 'playing' },
       );
       const replayPlay = parentSession.playGtp(savedMove.color, savedMove.gtpCoord);
       if (!replayPlay.ok) {
@@ -661,10 +753,10 @@ export class GameService {
 
     const turnStartEventId = existingTurn
       ? null
-      : await this.reservePersistedEventId(gameId, preGame.latestEventId);
+      : this.sseHub.reserveEventId(gameId, preGame.latestEventId);
     const playerMoveEventId = existingTurn
       ? null
-      : await this.reservePersistedEventId(gameId, turnStartEventId ?? preGame.latestEventId);
+      : this.sseHub.reserveEventId(gameId, turnStartEventId ?? preGame.latestEventId);
 
     const begin = await this.repo.createOrResumeTurn({
       gameId,
@@ -686,16 +778,28 @@ export class GameService {
     }
 
     if (!begin.idempotentHit && turnStartEventId !== null && playerMoveEventId !== null) {
-      this.sseHub.dispatchReservedEvent(turnStartEventId, gameId, begin.game.gameRevision, 'turn_started', {
-        turnId: begin.turn.turnId,
-        turnNumber: begin.turn.turnNumber,
-        requestId,
-      });
-      this.sseHub.dispatchReservedEvent(playerMoveEventId, gameId, begin.game.gameRevision, 'move_committed', {
-        turnId: begin.turn.turnId,
-        side: 'player',
-        move: playerMove,
-      });
+      await this.commitAndPublishEvents(gameId, [
+        {
+          eventId: turnStartEventId,
+          gameRevision: begin.game.gameRevision,
+          type: 'turn_started',
+          payload: {
+            turnId: begin.turn.turnId,
+            turnNumber: begin.turn.turnNumber,
+            requestId,
+          },
+        },
+        {
+          eventId: playerMoveEventId,
+          gameRevision: begin.game.gameRevision,
+          type: 'move_committed',
+          payload: {
+            turnId: begin.turn.turnId,
+            side: 'player',
+            move: playerMove,
+          },
+        },
+      ]);
     }
 
     const personaCtx = resolvePersonaPromptContext({
@@ -723,11 +827,7 @@ export class GameService {
       readonly idempotentHit: boolean;
     }> => {
       if (committedTurn.aiMoveGtp === null) {
-        const completeEvId = await this.reservePersistedEventId(
-          gameId,
-          gameInNarrationPending.latestEventId,
-        );
-        const finalGame = await this.repo.completeTurnNarration({
+        const narrationCommit = await this.repo.completeTurnNarration({
           gameId,
           turnId: committedTurn.turnId,
           attemptId: effectiveAttemptId,
@@ -745,19 +845,30 @@ export class GameService {
           theme: gameInNarrationPending.settings.theme,
           personaId: gameInNarrationPending.settings.personaId,
         });
-        if (finalGame.gameRevision > gameInNarrationPending.gameRevision) {
-          this.sseHub.dispatchReservedEvent(completeEvId, gameId, finalGame.gameRevision, 'game_updated', {
-            action: 'turn_scoring',
-            phase: finalGame.phase,
-            turnId: committedTurn.turnId,
-          });
+        if (narrationCommit.committed) {
+          const completeEvId = this.sseHub.reserveEventId(
+            gameId,
+            narrationCommit.game.latestEventId,
+          );
+          await this.commitAndPublishEvents(gameId, [
+            {
+              eventId: completeEvId,
+              gameRevision: narrationCommit.game.gameRevision,
+              type: 'game_updated',
+              payload: {
+                action: 'turn_scoring',
+                phase: narrationCommit.game.phase,
+                turnId: committedTurn.turnId,
+              },
+            },
+          ]);
         }
         const reloaded = await this.repo.loadGame(gameId);
         const doneTurn = reloaded.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
         return {
           snapshot: this.buildSnapshot(reloaded),
           turn: this.projectTurnRecord(doneTurn, reloaded),
-          idempotentHit: begin.idempotentHit,
+          idempotentHit: begin.idempotentHit || !narrationCommit.committed,
         };
       }
 
@@ -811,13 +922,7 @@ export class GameService {
         ? containsLore || containsSpoilerOrLoreTerms(playerMessage, this.catalog)
         : false;
 
-      const deltaEvId = await this.reservePersistedEventId(
-        gameId,
-        gameInNarrationPending.latestEventId,
-      );
-      const completeEvId = await this.reservePersistedEventId(gameId, deltaEvId);
-
-      const finalGame = await this.repo.completeTurnNarration({
+      const narrationCommit = await this.repo.completeTurnNarration({
         gameId,
         turnId: committedTurn.turnId,
         attemptId: effectiveAttemptId,
@@ -835,29 +940,61 @@ export class GameService {
         providerId: aiResult.providerId,
         model: aiResult.model,
       });
+      const finalGame = narrationCommit.game;
 
-      // Only broadcast SSE events if THIS call actually completed the transition cleanly.
-      if (finalGame.gameRevision > gameInNarrationPending.gameRevision) {
-        const safeText = containsLore && gameInNarrationPending.settings.spoilerSettings.spoilersEnabled !== true
-          ? '[Hidden under Spoiler Mode]'
+      // Only broadcast SSE events if THIS call actually completed the transition cleanly,
+      // and project against finalGame.settings so concurrent theme/spoiler switches never leak.
+      if (narrationCommit.committed) {
+        const committedAiBanter = finalGame.banterHistory.find(
+          (b) => b.turnId === committedTurn.turnId && b.speakerRole === 'ai',
+        );
+        const rawCombined = `${aiResult.output.message}\n${coaching ?? ''}`;
+        const hideUnderFinalSettings =
+          (committedAiBanter !== undefined &&
+            this.isBanterEntryHiddenBySettings(committedAiBanter, finalGame.settings)) ||
+          (finalGame.settings.theme === 'classic' &&
+            (gameInNarrationPending.settings.theme === 'xianxia' ||
+              textContainsXianxiaTerms(rawCombined) ||
+              containsSpoilerOrLoreTerms(rawCombined, this.catalog))) ||
+          (finalGame.settings.spoilerSettings.spoilersEnabled !== true &&
+            (containsLore || containsSpoilerOrLoreTerms(rawCombined, this.catalog)));
+        const safeText = hideUnderFinalSettings
+          ? '[Content hidden under current Spoiler/Theme settings]'
           : aiResult.output.message;
-        this.sseHub.dispatchReservedEvent(deltaEvId, gameId, finalGame.gameRevision, 'narration_delta', {
-          turnId: committedTurn.turnId,
-          text: safeText,
-          mood: aiResult.output.mood,
-          coaching: containsLore && !gameInNarrationPending.settings.spoilerSettings.spoilersEnabled ? null : coaching,
-          containsReminiscenceLore: containsLore,
-          theme: gameInNarrationPending.settings.theme,
-        });
+        const safeCoaching = hideUnderFinalSettings ? null : coaching;
         const doneTurn = finalGame.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
-        this.sseHub.dispatchReservedEvent(completeEvId, gameId, finalGame.gameRevision, 'turn_completed', {
-          turnId: doneTurn.turnId,
-          turnNumber: doneTurn.turnNumber,
-          phase: finalGame.phase,
-          selectedCandidateId: doneTurn.selectedCandidateId,
-          aiMove: doneTurn.aiMoveGtp,
-          fallbackUsed: aiResult.fallbackUsed,
-        });
+
+        const deltaEvId = this.sseHub.reserveEventId(gameId, finalGame.latestEventId);
+        const completeEvId = this.sseHub.reserveEventId(gameId, deltaEvId);
+        await this.commitAndPublishEvents(gameId, [
+          {
+            eventId: deltaEvId,
+            gameRevision: finalGame.gameRevision,
+            type: 'narration_delta',
+            payload: {
+              turnId: committedTurn.turnId,
+              text: safeText,
+              mood: aiResult.output.mood,
+              coaching: safeCoaching,
+              containsReminiscenceLore: containsLore,
+              theme: finalGame.settings.theme,
+              ...(hideUnderFinalSettings ? { redacted: true } : {}),
+            },
+          },
+          {
+            eventId: completeEvId,
+            gameRevision: finalGame.gameRevision,
+            type: 'turn_completed',
+            payload: {
+              turnId: doneTurn.turnId,
+              turnNumber: doneTurn.turnNumber,
+              phase: finalGame.phase,
+              selectedCandidateId: doneTurn.selectedCandidateId,
+              aiMove: doneTurn.aiMoveGtp,
+              fallbackUsed: aiResult.fallbackUsed,
+            },
+          },
+        ]);
       }
 
       const reloaded = await this.repo.loadGame(gameId);
@@ -865,8 +1002,7 @@ export class GameService {
       return {
         snapshot: this.buildSnapshot(reloaded),
         turn: this.projectTurnRecord(doneTurn, reloaded),
-        idempotentHit:
-          begin.idempotentHit || finalGame.gameRevision === gameInNarrationPending.gameRevision,
+        idempotentHit: begin.idempotentHit || !narrationCommit.committed,
       };
     };
 
@@ -927,7 +1063,7 @@ export class GameService {
       aiPlay.tacticalFacts,
     );
 
-    const aiMoveEvId = await this.reservePersistedEventId(gameId, begin.game.latestEventId);
+    const aiMoveEvId = this.sseHub.reserveEventId(gameId, begin.game.latestEventId);
     const afterEngine = await this.repo.commitEngineTurnResult({
       gameId,
       turnId: begin.turn.turnId,
@@ -942,11 +1078,18 @@ export class GameService {
     });
 
     if (afterEngine.gameRevision > begin.game.gameRevision) {
-      this.sseHub.dispatchReservedEvent(aiMoveEvId, gameId, afterEngine.gameRevision, 'move_committed', {
-        turnId: begin.turn.turnId,
-        side: 'ai',
-        move: aiPlay.move,
-      });
+      await this.commitAndPublishEvents(gameId, [
+        {
+          eventId: aiMoveEvId,
+          gameRevision: afterEngine.gameRevision,
+          type: 'move_committed',
+          payload: {
+            turnId: begin.turn.turnId,
+            side: 'ai',
+            move: aiPlay.move,
+          },
+        },
+      ]);
     }
 
     const committedTurn =
@@ -1072,7 +1215,7 @@ export class GameService {
       aiContainsLore || containsSpoilerOrLoreTerms(question, this.catalog);
     const playerQuestionHidden = game.settings.theme === 'classic' && textContainsXianxiaTerms(question);
 
-    const askEvId = await this.reservePersistedEventId(gameId, game.latestEventId);
+    const askEvId = this.sseHub.reserveEventId(gameId, game.latestEventId);
     const updated = await this.repo.appendAskBanter({
       gameId,
       expectedGameRevision,
@@ -1103,37 +1246,52 @@ export class GameService {
       };
     }
 
-    const canBroadcastLore = game.settings.theme === 'xianxia' && game.settings.spoilerSettings.spoilersEnabled;
-    const rawSsePayload: Record<string, unknown> =
-      aiContainsLore || playerContainsLore || playerQuestionHidden
-        ? {
-            turnId: askTurnId,
-            containsReminiscenceLore: aiContainsLore,
-            playerContainsReminiscenceLore: playerContainsLore,
-            theme: game.settings.theme,
-            redacted: !canBroadcastLore,
-            answer:
-              canBroadcastLore
-                ? answer.output
-                : {
-                    selectedCandidateId: null,
-                    mood: answer.output.mood,
-                    message: '[Ask entry hidden under current Spoiler/Theme settings]',
-                    coaching: null,
-                  },
-            fallbackUsed: answer.fallbackUsed,
-          }
-        : {
-            turnId: askTurnId,
-            containsReminiscenceLore: false,
-            playerContainsReminiscenceLore: false,
-            theme: game.settings.theme,
-            question,
-            answer: answer.output,
-            fallbackUsed: answer.fallbackUsed,
-          };
+    const canBroadcastLore =
+      updated.settings.theme === 'xianxia' && updated.settings.spoilerSettings.spoilersEnabled;
+    const hideAskUnderUpdatedSettings =
+      aiContainsLore ||
+      playerContainsLore ||
+      playerQuestionHidden ||
+      (updated.settings.theme === 'classic' &&
+        (textContainsXianxiaTerms(question) ||
+          textContainsXianxiaTerms(answerCombined) ||
+          containsSpoilerOrLoreTerms(question, this.catalog) ||
+          containsSpoilerOrLoreTerms(answerCombined, this.catalog)));
+    const rawSsePayload: Record<string, unknown> = hideAskUnderUpdatedSettings
+      ? {
+          turnId: askTurnId,
+          containsReminiscenceLore: aiContainsLore,
+          playerContainsReminiscenceLore: playerContainsLore,
+          theme: updated.settings.theme,
+          redacted: !canBroadcastLore,
+          answer: canBroadcastLore
+            ? answer.output
+            : {
+                selectedCandidateId: null,
+                mood: answer.output.mood,
+                message: '[Ask entry hidden under current Spoiler/Theme settings]',
+                coaching: null,
+              },
+          fallbackUsed: answer.fallbackUsed,
+        }
+      : {
+          turnId: askTurnId,
+          containsReminiscenceLore: false,
+          playerContainsReminiscenceLore: false,
+          theme: updated.settings.theme,
+          question,
+          answer: answer.output,
+          fallbackUsed: answer.fallbackUsed,
+        };
 
-    this.sseHub.dispatchReservedEvent(askEvId, gameId, updated.gameRevision, 'ask_completed', rawSsePayload);
+    await this.commitAndPublishEvents(gameId, [
+      {
+        eventId: askEvId,
+        gameRevision: updated.gameRevision,
+        type: 'ask_completed',
+        payload: rawSsePayload,
+      },
+    ]);
 
     const latest = await this.repo.loadGame(gameId);
     const storedAnswer = latest.banterHistory.find((entry) => entry.turnId === askTurnId && entry.speakerRole === 'ai');
@@ -1165,7 +1323,19 @@ export class GameService {
       await this.kataGo.invalidateActiveWork();
     }
 
-    const evId = await this.reservePersistedEventId(gameId, current.latestEventId);
+    const playerColor = current.settings.playerColor ?? 'B';
+    // When AI opened first (e.g. handicap >= 2 with human Black), move #1 belongs to AI so undo stops at move 1.
+    const minPlayerStartMoveCount =
+      current.rules.initialPlayer !== playerColor &&
+      current.moves[0]?.color === current.rules.initialPlayer
+        ? 1
+        : 0;
+    const effectiveTargetMoveCount =
+      body.targetMoveCount !== undefined && body.targetMoveCount < minPlayerStartMoveCount
+        ? minPlayerStartMoveCount
+        : body.targetMoveCount;
+
+    const evId = this.sseHub.reserveEventId(gameId, current.latestEventId);
     let updated: StoredGame;
     if (body.targetRevision !== undefined) {
       updated = await this.repo.undoToRevision({
@@ -1177,15 +1347,22 @@ export class GameService {
       updated = await this.repo.undoToMoveCount({
         gameId,
         expectedGameRevision,
-        targetMoveCount: body.targetMoveCount!,
+        targetMoveCount: effectiveTargetMoveCount!,
       });
     }
 
-    this.sseHub.dispatchReservedEvent(evId, gameId, updated.gameRevision, 'game_updated', {
-      action: 'undo',
-      moveCount: updated.moves.length,
-      phase: updated.phase,
-    });
+    await this.commitAndPublishEvents(gameId, [
+      {
+        eventId: evId,
+        gameRevision: updated.gameRevision,
+        type: 'game_updated',
+        payload: {
+          action: 'undo',
+          moveCount: updated.moves.length,
+          phase: updated.phase,
+        },
+      },
+    ]);
     return this.buildSnapshot(await this.repo.loadGame(gameId));
   }
 
@@ -1311,17 +1488,24 @@ export class GameService {
       }
 
       const vertices = Array.from(vertexMap.values());
-      const evId = await this.reservePersistedEventId(gameId, game.latestEventId);
+      const evId = this.sseHub.reserveEventId(gameId, game.latestEventId);
       const updated = await this.repo.updateScoring({
         gameId,
         expectedGameRevision,
         action: 'set_dead_stones',
         deadStoneVertices: vertices,
       });
-      this.sseHub.dispatchReservedEvent(evId, gameId, updated.gameRevision, 'game_updated', {
-        action: 'set_dead',
-        deadStoneVertices: updated.deadStoneVertices,
-      });
+      await this.commitAndPublishEvents(gameId, [
+        {
+          eventId: evId,
+          gameRevision: updated.gameRevision,
+          type: 'game_updated',
+          payload: {
+            action: 'set_dead',
+            deadStoneVertices: updated.deadStoneVertices,
+          },
+        },
+      ]);
       return { snapshot: this.buildSnapshot(await this.repo.loadGame(gameId)) };
     }
 
@@ -1329,16 +1513,23 @@ export class GameService {
       if (game.gameRevision !== expectedGameRevision) {
         throw new RevisionConflictError(expectedGameRevision, game.gameRevision);
       }
-      const evId = await this.reservePersistedEventId(gameId, game.latestEventId);
+      const evId = this.sseHub.reserveEventId(gameId, game.latestEventId);
       const updated = await this.repo.updateScoring({
         gameId,
         expectedGameRevision,
         action: 'dispute',
       });
-      this.sseHub.dispatchReservedEvent(evId, gameId, updated.gameRevision, 'game_updated', {
-        action: 'dispute',
-        phase: updated.phase,
-      });
+      await this.commitAndPublishEvents(gameId, [
+        {
+          eventId: evId,
+          gameRevision: updated.gameRevision,
+          type: 'game_updated',
+          payload: {
+            action: 'dispute',
+            phase: updated.phase,
+          },
+        },
+      ]);
       return { snapshot: this.buildSnapshot(await this.repo.loadGame(gameId)) };
     }
 
@@ -1363,7 +1554,7 @@ export class GameService {
         game.gameRevision,
         game.rules,
       );
-      const evId = await this.reservePersistedEventId(gameId, game.latestEventId);
+      const evId = this.sseHub.reserveEventId(gameId, game.latestEventId);
       const updated = await this.repo.updateScoring({
         gameId,
         expectedGameRevision,
@@ -1371,11 +1562,18 @@ export class GameService {
         deadStoneVertices: game.deadStoneVertices,
         finalScore,
       });
-      this.sseHub.dispatchReservedEvent(evId, gameId, updated.gameRevision, 'game_updated', {
-        action: 'finalize',
-        phase: updated.phase,
-        finalScore: updated.finalScore,
-      });
+      await this.commitAndPublishEvents(gameId, [
+        {
+          eventId: evId,
+          gameRevision: updated.gameRevision,
+          type: 'game_updated',
+          payload: {
+            action: 'finalize',
+            phase: updated.phase,
+            finalScore: updated.finalScore,
+          },
+        },
+      ]);
       return { snapshot: this.buildSnapshot(await this.repo.loadGame(gameId)) };
     }
 
@@ -1499,17 +1697,24 @@ export class GameService {
       };
     }
 
-    const evId = await this.reservePersistedEventId(gameId, current.latestEventId);
+    const evId = this.sseHub.reserveEventId(gameId, current.latestEventId);
     const updated = await this.repo.updateSettings({
       gameId,
       expectedGameRevision,
       patch,
       rules,
     });
-    this.sseHub.dispatchReservedEvent(evId, gameId, updated.gameRevision, 'game_updated', {
-      action: 'settings',
-      settings: this.projectSettings(updated.settings),
-    });
+    await this.commitAndPublishEvents(gameId, [
+      {
+        eventId: evId,
+        gameRevision: updated.gameRevision,
+        type: 'game_updated',
+        payload: {
+          action: 'settings',
+          settings: this.projectSettings(updated.settings),
+        },
+      },
+    ]);
     return this.buildSnapshot(await this.repo.loadGame(gameId));
   }
 }

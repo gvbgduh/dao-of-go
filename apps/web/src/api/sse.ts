@@ -25,6 +25,7 @@ export function subscribeGameEvents(gameId: string, options: GameEventsOptions) 
   let failures = 0;
   let attempts = 0;
   let status: SseStatus | undefined;
+  let needsReconcile = false;
   const abort = new AbortController();
 
   function setStatus(next: SseStatus) {
@@ -38,6 +39,7 @@ export function subscribeGameEvents(gameId: string, options: GameEventsOptions) 
     source = null;
     previous?.close();
     if (closed) return;
+    if (!resync) needsReconcile = true;
     setStatus('reconnecting');
     if (closed) return;
     const delay = Math.min(30_000, 500 * 2 ** Math.min(attempts++, 6));
@@ -57,6 +59,7 @@ export function subscribeGameEvents(gameId: string, options: GameEventsOptions) 
       return;
     }
     if (closed) return;
+    needsReconcile = false;
     // The server can reject a cursor ahead of its current history.
     cursor = snapshot.latestEventId;
     failures = 0;
@@ -72,9 +75,11 @@ export function subscribeGameEvents(gameId: string, options: GameEventsOptions) 
     connection.onopen = () => {
       if (source !== connection) return;
       const wasReconnecting = status === 'reconnecting';
+      const shouldReconcile = wasReconnecting && needsReconcile;
+      needsReconcile = false;
       openedAt = Date.now();
       setStatus('open');
-      if (wasReconnecting && source === connection) options.onReconnectOpen?.();
+      if (shouldReconcile && source === connection) options.onReconnectOpen?.();
     };
     connection.onerror = () => {
       if (source !== connection) return;

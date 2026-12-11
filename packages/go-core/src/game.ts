@@ -117,6 +117,7 @@ export class GoGameSession {
   private currentTurn: StoneColor;
   private phase: GamePhase = 'playing';
   private consecutivePasses = 0;
+  private passStones: { B: number; W: number } = { B: 0, W: 0 };
 
   private constructor(rules: RulesConfig) {
     this.rules = rules;
@@ -194,8 +195,15 @@ export class GoGameSession {
 
   getCaptures(): { readonly B: number; readonly W: number } {
     return {
-      B: this.board.getCaptures(1),
-      W: this.board.getCaptures(-1),
+      B: this.board.getCaptures(1) + this.passStones.B,
+      W: this.board.getCaptures(-1) + this.passStones.W,
+    };
+  }
+
+  getPassStones(): { readonly B: number; readonly W: number } {
+    return {
+      B: this.passStones.B,
+      W: this.passStones.W,
     };
   }
 
@@ -303,6 +311,9 @@ export class GoGameSession {
         preventKo: false,
       });
       this.consecutivePasses += 1;
+      if (this.rules.rulesetPreset === 'aga') {
+        this.passStones[oppositeColor(color)] += 1;
+      }
     } else {
       const v: Vertex = [vertex[0], vertex[1]];
       nextBoard = prevBoard.makeMove(prevSign, v, {
@@ -339,14 +350,16 @@ export class GoGameSession {
     this.moves.push(move);
     this.currentTurn = oppositeColor(color);
 
-    const enteredScoring = this.consecutivePasses >= 2;
+    const enteredScoring =
+      this.consecutivePasses >= 2 &&
+      (this.rules.rulesetPreset !== 'aga' || color === 'W');
     if (enteredScoring) {
       this.phase = 'scoring';
     }
 
     const tacticalFacts = this.computeTacticalFacts(move, isKoCapture);
     const transitionSummary = move.isPass
-      ? `T${move.moveNumber}: ${color} PASS${enteredScoring ? ' (2 consecutive passes -> scoring)' : ''}`
+      ? `T${move.moveNumber}: ${color} PASS${enteredScoring ? ` (${this.consecutivePasses} consecutive passes -> scoring)` : ''}`
       : `T${move.moveNumber}: ${color} ${gtpCoord}${capturedCount > 0 ? ` (captured ${capturedCount})` : ''}`;
 
     return {

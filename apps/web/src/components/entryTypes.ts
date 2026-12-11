@@ -23,11 +23,6 @@ export type BackdropId =
   | 'jade-pavilion'
   | 'obsidian-zen';
 
-export interface Flow1PreviewPanelProps {
-  readonly themeMode: ThemeMode;
-  readonly onStartGuidedTraining: (options?: { readonly boardSize?: BoardSize }) => void;
-}
-
 export interface SavedGamesLedgerProps {
   readonly games: readonly GameListSummary[];
   readonly loading: boolean;

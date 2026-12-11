@@ -51,7 +51,7 @@ export function ClarityBoard2D({
   onSelectRef.current = onSelectCoord;
 
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
-  const tapRef = useRef<{ id: number; startX: number; startY: number; aborted: boolean } | null>(null);
+  const tapRef = useRef<{ id: number; startX: number; startY: number; downCoord: Coord | null; aborted: boolean } | null>(null);
   const pinchRef = useRef<{
     dist: number;
     midX: number;
@@ -164,7 +164,13 @@ export function ClarityBoard2D({
       // Synthetic or unsupported pointers may lack capture.
     }
     if (pointers.size === 1 && event.isPrimary && event.button === 0) {
-      tapRef.current = { id: event.pointerId, startX: event.clientX, startY: event.clientY, aborted: false };
+      tapRef.current = {
+        id: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        downCoord: clientToGridCoord(event.clientX, event.clientY),
+        aborted: false,
+      };
     } else if (pointers.size === 2) {
       if (tapRef.current) tapRef.current.aborted = true;
       const pts = Array.from(pointers.values());
@@ -245,7 +251,10 @@ export function ClarityBoard2D({
       const dist = Math.hypot(event.clientX - tap.startX, event.clientY - tap.startY);
       if (dist <= 8) {
         const coord = clientToGridCoord(event.clientX, event.clientY);
-        if (interactive && coord) onSelectRef.current(coord);
+        if (interactive && coord && tap.downCoord &&
+            coord.col === tap.downCoord.col && coord.row === tap.downCoord.row) {
+          onSelectRef.current(coord);
+        }
       }
     }
 

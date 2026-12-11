@@ -73,6 +73,8 @@ export interface CreateGameInput {
   readonly gameId: string;
   readonly rules: RulesConfig;
   readonly settings: GameSettings;
+  readonly initialMoves?: readonly PlayedMove[];
+  readonly initialBanterHistory?: readonly BanterEntry[];
 }
 
 export interface CreateOrResumeTurnInput {
@@ -122,6 +124,11 @@ export interface CompleteTurnNarrationInput {
   readonly personaId?: string;
   readonly providerId?: BanterEntry['providerId'];
   readonly model?: string | null;
+}
+
+export interface CompleteTurnNarrationResult {
+  readonly game: StoredGame;
+  readonly committed: boolean;
 }
 
 export interface AppendAskBanterInput {
@@ -177,7 +184,7 @@ export interface GameRepository {
   saveGame(game: StoredGame, expectedGameRevision: number): Promise<StoredGame>;
   createOrResumeTurn(input: CreateOrResumeTurnInput): Promise<CreateOrResumeTurnResult>;
   commitEngineTurnResult(input: CommitEngineTurnInput): Promise<StoredGame>;
-  completeTurnNarration(input: CompleteTurnNarrationInput): Promise<StoredGame>;
+  completeTurnNarration(input: CompleteTurnNarrationInput): Promise<CompleteTurnNarrationResult>;
   appendAskBanter(input: AppendAskBanterInput): Promise<StoredGame>;
   undoToMoveCount(input: UndoToMoveCountInput): Promise<StoredGame>;
   undoToRevision(input: UndoToRevisionInput): Promise<StoredGame>;

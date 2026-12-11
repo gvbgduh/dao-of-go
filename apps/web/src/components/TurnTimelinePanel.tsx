@@ -95,8 +95,8 @@ const pillBase: CSSProperties = {
 };
 
 const buttonBase: CSSProperties = {
-  minHeight: 40,
-  minWidth: 40,
+  minHeight: 44,
+  minWidth: 44,
   padding: '.4rem .75rem',
   borderRadius: '.6rem',
   border: '1px solid var(--border-glass)',
@@ -442,7 +442,7 @@ function GameTimeline(props: TurnTimelinePanelProps) {
             type="button"
             aria-pressed={bookmarkedOnly}
             onClick={() => setBookmarkedOnly(value => !value)}
-            style={{ ...(bookmarkedOnly ? pill('var(--accent-amber)') : pillBase), minHeight: 40, cursor: 'pointer' }}
+            style={{ ...(bookmarkedOnly ? pill('var(--accent-amber)') : pillBase), minHeight: 44, cursor: 'pointer' }}
           >
             ★ Bookmarked ({bookmarkedTurns.length})
           </button>
@@ -665,7 +665,7 @@ function TurnCard(props: {
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: '.5rem',
-            minHeight: 40,
+            minHeight: 44,
             padding: 0,
             border: 'none',
             background: 'transparent',

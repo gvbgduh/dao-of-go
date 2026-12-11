@@ -140,7 +140,7 @@ describe('JsonFileGameRepository (WSL ext4 atomic JSON + CAS)', () => {
       }),
     ).rejects.toBeInstanceOf(IdempotencyMismatchError);
 
-    const completed = await reopened.completeTurnNarration({
+    const completedResult = await reopened.completeTurnNarration({
       gameId: 'game-1',
       turnId: started.turn.turnId,
       attemptId: 'att-2',
@@ -153,8 +153,26 @@ describe('JsonFileGameRepository (WSL ext4 atomic JSON + CAS)', () => {
       playerSpeakerName: 'Player',
       containsReminiscenceLore: false,
     });
+    expect(completedResult.committed).toBe(true);
+    const completed = completedResult.game;
     expect(completed.gameRevision).toBe(4);
     expect(completed.moves.length).toBe(2);
+
+    const completedReplay = await reopened.completeTurnNarration({
+      gameId: 'game-1',
+      turnId: started.turn.turnId,
+      attemptId: 'att-2',
+      expectedGameRevision: 3,
+      selectedCandidateId: null,
+      aiMessage: 'Solid star point.',
+      aiMood: 'calm',
+      aiCoaching: 'Develop toward the center.',
+      speakerName: 'Seventh-Peak Dry Master',
+      playerSpeakerName: 'Player',
+      containsReminiscenceLore: false,
+    });
+    expect(completedReplay.committed).toBe(false);
+    expect(completedReplay.game).toEqual(completed);
 
     // Ask idempotency & mismatch check + saveGame monotonic cursor preservation.
     const afterAsk = await reopened.appendAskBanter({
@@ -247,7 +265,7 @@ describe('JsonFileGameRepository (WSL ext4 atomic JSON + CAS)', () => {
       aiAssessment: null,
       candidateShortlist: [],
     });
-    const rev4 = await repo.completeTurnNarration({
+    const rev4Result = await repo.completeTurnNarration({
       gameId: 'undo-game',
       turnId: t1.turn.turnId,
       attemptId: 'a1',
@@ -260,6 +278,8 @@ describe('JsonFileGameRepository (WSL ext4 atomic JSON + CAS)', () => {
       playerSpeakerName: 'Player',
       containsReminiscenceLore: false,
     });
+    expect(rev4Result.committed).toBe(true);
+    const rev4 = rev4Result.game;
     expect(rev4.gameRevision).toBe(4);
 
     // Ask at turn 1 (rev 5)
@@ -300,7 +320,7 @@ describe('JsonFileGameRepository (WSL ext4 atomic JSON + CAS)', () => {
       aiAssessment: null,
       candidateShortlist: [],
     });
-    const rev8 = await repo.completeTurnNarration({
+    const rev8Result = await repo.completeTurnNarration({
       gameId: 'undo-game',
       turnId: t2.turn.turnId,
       attemptId: 'a2',
@@ -313,6 +333,8 @@ describe('JsonFileGameRepository (WSL ext4 atomic JSON + CAS)', () => {
       playerSpeakerName: 'Player',
       containsReminiscenceLore: false,
     });
+    expect(rev8Result.committed).toBe(true);
+    const rev8 = rev8Result.game;
     expect(rev8.phase).toBe('scoring');
 
     // Rename failure must clean up .tmp file and leave repository healthy at rev 8!

@@ -7,9 +7,11 @@ import type {
   EngineMode,
   GameSettings,
   HumanSLProfile,
+  PublicRosterSummary,
   ThemeMode,
   UpdateSettingsRequest,
 } from '@dao-of-go/shared';
+import { fetchRoster } from '../api/client';
 import type { AppearanceTheme, BackdropId } from './entryTypes';
 import { backdrops, classicBackdrops } from './Flow2TutorSetup';
 import type { MatchSettingsDrawerProps, QualityTier } from './matchTypes';
@@ -107,7 +109,7 @@ const fieldStyle: CSSProperties = {
 };
 
 const controlStyle: CSSProperties = {
-  minHeight: 40,
+  minHeight: 44,
   padding: '.4rem .6rem',
   borderRadius: '.6rem',
   border: '1px solid var(--border-glass)',
@@ -120,8 +122,8 @@ const controlStyle: CSSProperties = {
 };
 
 const buttonBase: CSSProperties = {
-  minHeight: 40,
-  minWidth: 40,
+  minHeight: 44,
+  minWidth: 44,
   padding: '.4rem .8rem',
   borderRadius: '.6rem',
   border: '1px solid var(--border-glass)',
@@ -229,20 +231,74 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      previousFocusRef.current = document.activeElement;
+    }
     panelRef.current?.focus();
+    return () => {
+      const previous = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (previous?.isConnected) previous.focus();
+    };
   }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab' || !panelRef.current) return;
+      const focusables = Array.from(
+        panelRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter(el => el.offsetParent !== null || el === document.activeElement);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        panelRef.current.focus();
+        return;
+      }
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || active === panelRef.current || !panelRef.current.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !panelRef.current.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  const needsDraftRoster = draft.theme !== settings.theme || draft.spoilersEnabled !== settings.spoilerSettings.spoilersEnabled;
+  const draftRosterKey = `${draft.theme}/${draft.spoilersEnabled}`;
+  const [draftProjection, setDraftProjection] = useState<{ key: string; roster: PublicRosterSummary } | null>(null);
+  useEffect(() => {
+    if (!needsDraftRoster) return;
+    const controller = new AbortController();
+    fetchRoster({ theme: draft.theme, spoilersEnabled: draft.spoilersEnabled, signal: controller.signal })
+      .then(projected => {
+        if (!controller.signal.aborted) setDraftProjection({ key: draftRosterKey, roster: projected });
+      })
+      .catch(() => { /* Fall back to current roster until applied or retried. */ });
+    return () => controller.abort();
+  }, [needsDraftRoster, draft.theme, draft.spoilersEnabled, draftRosterKey]);
+
+  const activeRoster = needsDraftRoster
+    ? (draftProjection?.key === draftRosterKey ? draftProjection.roster : roster)
+    : roster;
+
   const personas = useMemo(
-    () => [...(roster?.mentors ?? []), ...(roster?.opponents ?? [])],
-    [roster],
+    () => [...(activeRoster?.mentors ?? []), ...(activeRoster?.opponents ?? [])],
+    [activeRoster],
   );
   const providers = providersInfo?.providers ?? [];
   const selectedProvider = providers.find(p => p.providerId === draft.providerId) ?? null;
@@ -344,7 +400,7 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
       >
         <header style={{ display: 'flex', alignItems: 'center', gap: '.5rem', padding: '.85rem 1rem', borderBottom: '1px solid var(--border-glass)' }}>
           <h2 id="match-settings-title" style={{ margin: 0, fontSize: '1.05rem', flex: 1 }}>Match settings</h2>
-          <button type="button" onClick={onClose} aria-label="Close settings" style={{ ...buttonBase, padding: 0, width: 40 }}>✕</button>
+          <button type="button" onClick={onClose} aria-label="Close settings" style={{ ...buttonBase, padding: 0, width: 44 }}>✕</button>
         </header>
 
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '1rem', display: 'flex', flexDirection: 'column', gap: '.9rem' }}>
@@ -445,16 +501,16 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
               Mentor / Opponent
               <select value={draft.personaId} onChange={event => update({ personaId: event.target.value })} style={controlStyle}>
                 {currentPersonaMissing && <option value={draft.personaId}>{draft.theme === 'classic' ? (snapshot.settings.flow === 'duel' ? 'Opponent' : 'Mentor') : draft.personaId}</option>}
-                {(roster?.mentors.length ?? 0) > 0 && (
+                {(activeRoster?.mentors.length ?? 0) > 0 && (
                   <optgroup label="Mentors">
-                    {roster?.mentors.map(p => (
+                    {activeRoster?.mentors.map(p => (
                       <option key={p.id} value={p.id}>{p.name} · {rankLabel(p.humanSLProfile)}</option>
                     ))}
                   </optgroup>
                 )}
-                {(roster?.opponents.length ?? 0) > 0 && (
+                {(activeRoster?.opponents.length ?? 0) > 0 && (
                   <optgroup label="Opponents">
-                    {roster?.opponents.map(p => (
+                    {activeRoster?.opponents.map(p => (
                       <option key={p.id} value={p.id}>{p.name} · {rankLabel(p.humanSLProfile)}</option>
                     ))}
                   </optgroup>
@@ -524,7 +580,7 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
               ]}
               onChange={value => update({ theme: value })}
             />
-            <label style={{ display: 'flex', alignItems: 'center', gap: '.6rem', minHeight: 40, cursor: 'pointer', fontSize: '.9rem' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '.6rem', minHeight: 44, cursor: 'pointer', fontSize: '.9rem' }}>
               <input
                 type="checkbox"
                 checked={draft.spoilersEnabled}

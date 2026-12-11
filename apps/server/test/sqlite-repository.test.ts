@@ -77,9 +77,11 @@ it('persists staged turns, fences superseded workers and protects revisions acro
   } as const;
   await expect(other.completeTurnNarration({ ...narration, attemptId: 'first' }))
     .rejects.toBeInstanceOf(SupersededAttemptError);
-  const completed = await other.completeTurnNarration(narration);
+  const completedResult = await other.completeTurnNarration(narration);
+  expect(completedResult.committed).toBe(true);
+  const completed = completedResult.game;
   expect(completed).toMatchObject({ gameRevision: 4, moves: [player.move, ai.move] });
-  expect(await other.completeTurnNarration(narration)).toEqual(completed);
+  expect(await other.completeTurnNarration(narration)).toEqual({ game: completed, committed: false });
 
   const ask = {
     gameId, expectedGameRevision: 4, requestId: 'ask-1', playerSpeakerName: 'Player',
@@ -139,6 +141,23 @@ it('migrates complete JSON game state, verifies reruns, and preserves scoring an
   });
   expect(final).toMatchObject({ phase: 'finished', finalScore, latestEventId: 9 });
   expect(await repo.exportSgf(gameId)).toContain('RE[W+7.5]');
+  expect((await repo.listGames()).find((g) => g.gameId === gameId)?.status).toBe('lost');
+
+  const whitePlayerRules = createRulesConfig({ boardSize: 9, handicap: 3, rulesetPreset: 'japanese' });
+  const whiteWon = await repo.createGame({
+    gameId: 'white-won',
+    rules: whitePlayerRules,
+    settings: { ...settings, playerColor: 'W' },
+  });
+  await repo.saveGame({ ...whiteWon, phase: 'scoring' }, whiteWon.gameRevision);
+  await repo.updateScoring({
+    gameId: 'white-won',
+    expectedGameRevision: whiteWon.gameRevision + 1,
+    action: 'finalize',
+    finalScore: { ...finalScore, rules: whitePlayerRules, winner: 'W' },
+  });
+  expect((await repo.listGames()).find((g) => g.gameId === 'white-won')?.status).toBe('won');
+  expect(await repo.exportSgf('white-won')).toContain('PW[Player]');
   await expect(migrateJsonGamesToSqlite(input)).rejects.toThrow('different data');
   expect(await repo.loadGame(gameId)).toEqual(final);
 });

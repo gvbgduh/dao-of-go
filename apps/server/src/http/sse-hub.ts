@@ -12,6 +12,7 @@ export class InvalidSseCursorError extends Error {
 
 interface GameStreamState {
   nextEventId: number;
+  committedEventId: number;
   buffer: SseEvent[];
   readonly clients: Set<ServerResponse>;
 }
@@ -89,6 +90,7 @@ export class SseHub {
     if (!state) {
       state = {
         nextEventId: 0,
+        committedEventId: 0,
         buffer: [],
         clients: new Set(),
       };
@@ -102,11 +104,14 @@ export class SseHub {
     if (storedLatestEventId > state.nextEventId) {
       state.nextEventId = storedLatestEventId;
     }
-    return state.nextEventId;
+    if (storedLatestEventId > state.committedEventId) {
+      state.committedEventId = storedLatestEventId;
+    }
+    return state.committedEventId;
   }
 
   getLatestEventId(gameId: string): number {
-    return this.streams.get(gameId)?.nextEventId ?? 0;
+    return this.streams.get(gameId)?.committedEventId ?? 0;
   }
 
   reserveEventId(gameId: string, knownMinEventId = 0): number {
@@ -127,6 +132,9 @@ export class SseHub {
     const state = this.getOrCreateState(gameId);
     if (eventId > state.nextEventId) {
       state.nextEventId = eventId;
+    }
+    if (eventId > state.committedEventId) {
+      state.committedEventId = eventId;
     }
     const event: SseEvent = {
       id: eventId,
@@ -175,7 +183,7 @@ export class SseHub {
   }): void {
     const cursor = resolveReconnectCursor(input.afterEventIdQuery, input.req.headers['last-event-id']);
     const state = this.getOrCreateState(input.gameId);
-    this.syncLatestEventId(input.gameId, input.storedLatestEventId);
+    const committedEventId = this.syncLatestEventId(input.gameId, input.storedLatestEventId);
 
     const { res, req } = input;
     res.writeHead(200, {
@@ -188,9 +196,9 @@ export class SseHub {
     writeRawFrame(res, 'retry: 3000\n\n');
 
     if (cursor !== null) {
-      if (cursor > state.nextEventId) {
+      if (cursor > committedEventId) {
         const resyncPayload: Record<string, unknown> = {
-          latestEventId: state.nextEventId,
+          latestEventId: committedEventId,
           gameRevision: input.currentGameRevision,
           reason: 'cursor_ahead_of_server',
         };
@@ -199,11 +207,11 @@ export class SseHub {
         return;
       }
 
-      if (cursor < state.nextEventId) {
+      if (cursor < committedEventId) {
         const firstBufferedId = state.buffer.length > 0 ? state.buffer[0]!.id : null;
         if (firstBufferedId === null || firstBufferedId > cursor + 1) {
           const resyncPayload: Record<string, unknown> = {
-            latestEventId: state.nextEventId,
+            latestEventId: committedEventId,
             gameRevision: input.currentGameRevision,
             reason: firstBufferedId === null ? 'history_unavailable' : 'buffer_evicted',
           };
@@ -221,7 +229,7 @@ export class SseHub {
     res.once('close', cleanup);
     req.once('aborted', cleanup);
 
-    if (cursor !== null && cursor < state.nextEventId) {
+    if (cursor !== null && cursor < committedEventId) {
       for (const buffered of state.buffer) {
         if (buffered.id > cursor) {
           const projected = input.projectBufferedEvent ? input.projectBufferedEvent(buffered) : buffered;
@@ -233,7 +241,7 @@ export class SseHub {
       return;
     }
 
-    writeRawFrame(res, `: connected game=${input.gameId} latestEventId=${state.nextEventId}\n\n`);
+    writeRawFrame(res, `: connected game=${input.gameId} latestEventId=${committedEventId}\n\n`);
   }
 
   private broadcastKeepalive(): void {

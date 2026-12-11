@@ -15,6 +15,8 @@ export interface EntryHubProps {
   readonly initialSetupFlow?: SetupFlow | null;
   readonly initialBoardSize?: BoardSize;
   readonly onOpenCodex?: (target?: CodexTarget) => void;
+  readonly themeMode?: ThemeMode;
+  readonly onThemeModeChange?: (theme: ThemeMode) => void;
   appearance: AppearanceTheme;
   onAppearanceChange: (value: AppearanceTheme) => void;
   backdrop: BackdropId;
@@ -42,7 +44,9 @@ export function EntryHub(props: EntryHubProps) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [activeSetup]);
-  const [theme, setTheme] = useState<ThemeMode>('xianxia');
+  const [localTheme, setLocalTheme] = useState<ThemeMode>('xianxia');
+  const theme = props.themeMode ?? localTheme;
+  const setTheme = props.onThemeModeChange ?? setLocalTheme;
   const [spoilers, setSpoilers] = useState(false);
   const [size, setSize] = useState<BoardSize | undefined>(props.initialBoardSize);
   const [games, setGames] = useState<readonly GameListSummary[]>([]);
@@ -58,6 +62,13 @@ export function EntryHub(props: EntryHubProps) {
   const [rosterError, setRosterError] = useState('');
   const [retry, setRetry] = useState(0);
   const createLock = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const rosterKey = theme + String(spoilers);
   const roster = rosterResult?.key === rosterKey ? rosterResult.roster : null;
   useEffect(() => {
@@ -95,9 +106,14 @@ export function EntryHub(props: EntryHubProps) {
     setCreating(true); setError('');
     try {
       const game = await createGame({ ...options, flow, theme, spoilerSettings: { spoilersEnabled: spoilers } });
+      if (!mountedRef.current) return;
       props.onOpenGame(game.gameId, false);
-    } catch (e) { setError(message(e)); }
-    finally { createLock.current = false; setCreating(false); }
+    } catch (e) {
+      if (mountedRef.current) setError(message(e));
+    } finally {
+      createLock.current = false;
+      if (mountedRef.current) setCreating(false);
+    }
   }
   const shared = { onClose: closeSetup, roster, providersInfo: providers, probingProviders: probing, onProbeProviders: probe,
     themeMode: theme, spoilersEnabled: spoilers, onThemeModeChange: setTheme, onSpoilersEnabledChange: setSpoilers, creating };

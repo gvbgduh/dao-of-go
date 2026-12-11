@@ -8,7 +8,7 @@ const glassCard =
   'shadow-[var(--shadow-glass)] backdrop-blur-xl';
 
 const secondaryButton =
-  'inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border ' +
+  'inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border ' +
   'border-[color:var(--border-glass)] bg-[color:var(--bg-surface-strong)] px-4 text-sm font-semibold ' +
   'text-[color:var(--text-primary)] transition hover:border-[color:var(--border-strong)] ' +
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--accent-cyan)] ' +
@@ -111,7 +111,7 @@ function LedgerRow({
           <button
             type="button"
             onClick={() => onContinueGame(game.gameId)}
-            className="inline-flex min-h-[40px] items-center justify-center rounded-xl border px-4 text-sm font-bold transition hover:brightness-110"
+            className="inline-flex min-h-[44px] items-center justify-center rounded-xl border px-4 text-sm font-bold transition hover:brightness-110"
             style={toneStyle('--accent-azure', 24)}
           >
             Continue

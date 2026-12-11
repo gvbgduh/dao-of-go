@@ -1043,4 +1043,264 @@ describe('Backend HTTP & Resumable SSE API', () => {
     });
     expect(hugeResp.status).toBe(413);
   });
+
+  it('does not advertise reserved uncommitted SSE event IDs on in-flight snapshots and projects SSE against committed settings', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-inflight-sse-'));
+    cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
+
+    let holdAskResolve: (() => void) | null = null;
+    let enteredAskCommit!: () => void;
+    const askCommitEntered = new Promise<void>((resolve) => {
+      enteredAskCommit = resolve;
+    });
+
+    class HoldingAskRepo extends JsonFileGameRepository {
+      override async appendAskBanter(input: Parameters<JsonFileGameRepository['appendAskBanter']>[0]) {
+        enteredAskCommit();
+        await new Promise<void>((resolve) => {
+          holdAskResolve = resolve;
+        });
+        return super.appendAskBanter(input);
+      }
+    }
+
+    const repo = new HoldingAskRepo(dir);
+    await repo.init();
+    const catalog = await loadCuratedRosterFromDisk();
+    const orchestrator = new AiOrchestrator({ catalog });
+    const sseHub = new SseHub({ keepaliveIntervalMs: 10_000 });
+    const gameService = new GameService({ repo, orchestrator, catalog, sseHub });
+    const app = createAppServer({ gameService, sseHub });
+    const bound = await app.listen(0, '127.0.0.1');
+    cleanups.push(() => app.close());
+    const baseUrl = `http://127.0.0.1:${bound.port}`;
+
+    const initial = await gameService.createGame({ gameId: 'inflight-sse', boardSize: 9 });
+    expect(initial.latestEventId).toBe(0);
+
+    // Start an Ask request that reserves an in-memory event ID and pauses inside the CAS write.
+    const inflightAskPromise = gameService.askQuestion('inflight-sse', {
+      expectedGameRevision: initial.gameRevision,
+      requestId: 'inflight_req_1',
+      question: 'What is a star point?',
+    });
+    await askCommitEntered;
+
+    // In-flight snapshot MUST still report committed latestEventId=0 (never the reserved ID 1).
+    const inflightSnapResp = await fetch(`${baseUrl}/api/games/inflight-sse/snapshot`);
+    expect(inflightSnapResp.status).toBe(200);
+    const inflightSnap = ((await inflightSnapResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(inflightSnap.latestEventId).toBe(0);
+
+    // Subscribing with cursor=0 does NOT fail with cursor_ahead_of_server, and receives event 1 once committed!
+    const liveStreamPromise = readSseFrames(
+      `${baseUrl}/api/games/inflight-sse/events?afterEventId=${inflightSnap.latestEventId}`,
+      { stopAfterCount: 1, timeoutMs: 2_000 },
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    holdAskResolve!();
+
+    const [askDone, liveFrames] = await Promise.all([inflightAskPromise, liveStreamPromise]);
+    expect(askDone.snapshot.latestEventId).toBe(1);
+    expect(liveFrames).toHaveLength(1);
+    expect(liveFrames[0]?.id).toBe('1');
+    expect(liveFrames[0]?.event).toBe('ask_completed');
+
+    // Classic-theme narration_delta must never leak Xianxia/lore text even if AI output contained it.
+    const dispatched: Array<{ event: string; payload: Record<string, unknown> }> = [];
+    const origDispatch = sseHub.dispatchReservedEvent.bind(sseHub);
+    sseHub.dispatchReservedEvent = (id, gId, rev, type, payload) => {
+      dispatched.push({ event: type, payload });
+      return origDispatch(id, gId, rev, type, payload);
+    };
+
+    const classicOrch = new AiOrchestrator({ catalog });
+    classicOrch.narrateTurn = async (input) => ({
+      providerId: 'openai_api',
+      model: 'mock',
+      output: {
+        selectedCandidateId: input.candidateShortlist[0]?.candidateId ?? null,
+        mood: 'calm',
+        message: 'Master Seventh ponders Qi cultivation here.',
+        coaching: null,
+      },
+      fallbackUsed: false,
+      fallbackReason: null,
+      latencyMs: 1,
+    });
+    const classicService = new GameService({ repo, orchestrator: classicOrch, catalog, sseHub });
+    const classicGame = await classicService.createGame({
+      gameId: 'classic-sse-projection',
+      theme: 'classic',
+      aiConfig: { providerId: 'openai_api', model: null, thinkingLevel: null },
+    });
+    const classicTurn = await classicService.playTurn('classic-sse-projection', {
+      expectedGameRevision: classicGame.gameRevision,
+      requestId: 'classic_turn_1',
+      move: 'D4',
+    });
+    expect(classicTurn.turn.aiMessage).toBeNull();
+    const deltaEv = dispatched.find((d) => d.event === 'narration_delta');
+    expect(deltaEv?.payload.redacted).toBe(true);
+    expect(String(deltaEv?.payload.text)).not.toContain('Master Seventh');
+    expect(String(deltaEv?.payload.text)).not.toContain('Qi');
+
+    // Replaying an already-completed turn must NOT emit duplicate narration_delta / turn_completed SSE events.
+    const countBeforeReplay = dispatched.length;
+    const replayTurn = await classicService.playTurn('classic-sse-projection', {
+      expectedGameRevision: classicGame.gameRevision,
+      requestId: 'classic_turn_1',
+      move: 'D4',
+    });
+    expect(replayTurn.idempotentHit).toBe(true);
+    expect(dispatched.length).toBe(countBeforeReplay);
+  });
+
+  it('gives handicap stones to the human player, lets AI open as White, supports handicap undo, SGF labels, and post-dispute turn resume', async () => {
+    const { baseUrl, app } = await startTestServer();
+
+    // 1. Handicap game (3 stones): Black has 3 handicap stones; AI plays White opening move #1 immediately!
+    const hcapCreateResp = await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gameId: 'handicap-human-black',
+        boardSize: 9,
+        handicap: 3,
+        personaId: 'mentor-seventh-peak-master',
+      }),
+    });
+    expect(hcapCreateResp.status).toBe(201);
+    const hcapSnap = ((await hcapCreateResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(hcapSnap.rules.handicap).toBe(3);
+    expect(hcapSnap.rules.initialStones.every((s) => s.color === 'B')).toBe(true);
+    expect(hcapSnap.rules.initialStones).toHaveLength(3);
+    expect(hcapSnap.settings.playerColor).toBe('B');
+    expect(hcapSnap.moves).toHaveLength(1);
+    expect(hcapSnap.moves[0]?.color).toBe('W');
+    expect(hcapSnap.currentTurn).toBe('B');
+    expect(hcapSnap.eligibleBanterHistory.some((b) => b.turnId === 'opening_ai_move')).toBe(true);
+
+    // Human plays first Black move cleanly!
+    const { GoGameSession } = await import('@dao-of-go/go-core');
+    const legalBlack = GoGameSession.replayFromPrefix(hcapSnap.rules, hcapSnap.moves).validateVertex('B', [4, 4]) === null
+      ? 'E5'
+      : 'A1';
+    const bTurnResp = await fetch(`${baseUrl}/api/games/handicap-human-black/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: hcapSnap.gameRevision,
+        requestId: 'hcap_b1',
+        move: legalBlack,
+      }),
+    });
+    expect(bTurnResp.status).toBe(200);
+    const afterBTurn = ((await bTurnResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(afterBTurn.moves).toHaveLength(3);
+    expect(afterBTurn.moves[1]?.color).toBe('B');
+    expect(afterBTurn.moves[2]?.color).toBe('W');
+    expect(afterBTurn.currentTurn).toBe('B');
+
+    // Undoing to targetMoveCount=0 clamps cleanly to move #1 so AI's opening White move & Black turn stay intact!
+    const hcapUndoResp = await fetch(`${baseUrl}/api/games/handicap-human-black/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: afterBTurn.gameRevision,
+        targetMoveCount: 0,
+      }),
+    });
+    expect(hcapUndoResp.status).toBe(200);
+    const hcapUndone = ((await hcapUndoResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(hcapUndone.moves).toHaveLength(1);
+    expect(hcapUndone.moves[0]?.color).toBe('W');
+    expect(hcapUndone.currentTurn).toBe('B');
+    expect(hcapUndone.eligibleBanterHistory.some((b) => b.turnId === 'opening_ai_move')).toBe(true);
+
+    // SGF labels match playerColor='B' -> PB[Player], PW[personaId]; and playerColor='W' reverses PB/PW!
+    const hcapSgf = await (await fetch(`${baseUrl}/api/games/handicap-human-black/sgf`)).text();
+    expect(hcapSgf).toContain('PB[Player]');
+    expect(hcapSgf).toContain('PW[mentor-seventh-peak-master]');
+
+    const whiteHumanResp = await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gameId: 'human-white-even',
+        boardSize: 9,
+        playerColor: 'W',
+        personaId: 'mentor-seventh-peak-master',
+      }),
+    });
+    expect(whiteHumanResp.status).toBe(201);
+    const whiteSnap = ((await whiteHumanResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(whiteSnap.moves).toHaveLength(1);
+    expect(whiteSnap.moves[0]?.color).toBe('B');
+    expect(whiteSnap.currentTurn).toBe('W');
+    const whiteSgf = await (await fetch(`${baseUrl}/api/games/human-white-even/sgf`)).text();
+    expect(whiteSgf).toContain('PB[mentor-seventh-peak-master]');
+    expect(whiteSgf).toContain('PW[Player]');
+
+    // 2. Post-dispute turn resume: double-pass -> scoring -> dispute -> interrupted engine_pending turn -> resume!
+    const dispCreate = await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gameId: 'post-dispute-resume', boardSize: 9 }),
+    });
+    const dispInit = ((await dispCreate.json()) as { snapshot: GameSnapshot }).snapshot;
+    const s = GoGameSession.create(dispInit.rules);
+    const p1 = s.playGtp('B', 'pass');
+    const p2 = s.playGtp('W', 'pass');
+    if (!p1.ok || !p2.ok) throw new Error('expected legal passes');
+
+    const storedPre = await app.gameService.repo.loadGame('post-dispute-resume');
+    const storedScoring = await app.gameService.repo.saveGame(
+      { ...storedPre, moves: [p1.move, p2.move], phase: 'scoring' },
+      storedPre.gameRevision,
+    );
+    const disputeResp = await fetch(`${baseUrl}/api/games/post-dispute-resume/scoring`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: storedScoring.gameRevision,
+        action: 'dispute',
+      }),
+    });
+    expect(disputeResp.status).toBe(200);
+    const disputedSnap = ((await disputeResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(disputedSnap.phase).toBe('playing');
+
+    const postDisputeSession = GoGameSession.replayFromPrefix(disputedSnap.rules, disputedSnap.moves, {
+      targetPhase: 'playing',
+    });
+    const postDisputeMove = postDisputeSession.playGtp('B', 'D4');
+    if (!postDisputeMove.ok) throw new Error('expected D4 legal after dispute');
+
+    await app.gameService.repo.createOrResumeTurn({
+      gameId: 'post-dispute-resume',
+      expectedGameRevision: disputedSnap.gameRevision,
+      requestId: 'resume_after_dispute',
+      attemptId: 'att_interrupted',
+      playerColor: 'B',
+      playerMove: postDisputeMove.move,
+      nextPhaseAfterPlayer: 'playing',
+      playerMessage: null,
+    });
+
+    const resumedResp = await fetch(`${baseUrl}/api/games/post-dispute-resume/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: disputedSnap.gameRevision,
+        requestId: 'resume_after_dispute',
+        move: 'D4',
+        resume: true,
+      }),
+    });
+    expect(resumedResp.status).toBe(200);
+    const resumedTurn = (await resumedResp.json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    expect(resumedTurn.turn.phase).toBe('complete');
+    expect(resumedTurn.snapshot.moves).toHaveLength(4);
+  });
 });
