@@ -128,6 +128,8 @@ export interface Surroundings {
   tableTint: string;
   starTint: string;
   starCount: number;
+  wisp?: string;
+  lantern?: string;
 }
 
 export function skyTexture(theme: Surroundings) {
@@ -156,6 +158,23 @@ export function skyTexture(theme: Surroundings) {
     }
   }
 
+  for (const offset of [-1, 0, 1]) {
+    for (let i = 0; i < 5; i++) {
+      const color = theme.wisp ?? theme.lantern;
+      if (!color) break;
+      ctx.save();
+      ctx.translate((offset + i / 5 + .08) * width, (.45 + .11 * Math.sin(i * 2)) * height);
+      ctx.rotate(theme.wisp ? .22 * Math.cos(i) : 0);
+      ctx.scale(theme.wisp ? 175 : 23, theme.wisp ? 11 : 33);
+      const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      halo.addColorStop(0, color + (theme.wisp ? '88' : 'dd'));
+      halo.addColorStop(.35, color + '55');
+      halo.addColorStop(1, color + '00');
+      ctx.fillStyle = halo;
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
+    }
+  }
   const map = texture(ctx);
   map.mapping = THREE.EquirectangularReflectionMapping;
   map.wrapS = THREE.RepeatWrapping;

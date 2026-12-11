@@ -8,7 +8,7 @@ import type { BoardCellValue as CellValue, BoardCoord as Coord, BoardStoneSign a
 import { coordKey } from '../../go/boardState';
 import type { BackdropId } from '../entryTypes';
 import type { QualityTier } from '../matchTypes';
-import { isBoardCoord, isBoardSize, type CameraPreset, type BoardOverlays } from './boardTypes';
+import { MIN_ZOOM, MAX_ZOOM, ZOOM_PRESETS, clampZoom, panLimit, isBoardCoord, isBoardSize, type CameraPreset, type BoardOverlays } from './boardTypes';
 
 import { crystalFrame, fieldTexture, tableGrain, plinthMask, contactShadow, reflection, skyTexture, type Surroundings,
   FIELD as BOARD_INNER, SPAN as BOARD_SPAN, TOP } from './crystalSurfaces';
@@ -56,16 +56,16 @@ const BACKDROP_CONFIG: Record<BackdropId, Surroundings> = {
     tableTint: '#0e1218', starTint: '#b8c9d5', starCount: 0,
   },
   'nine-serenities': {
-    bg: '#100923', aura: '#59356b', accent: '#cf9aff',
+    bg: '#100923', aura: '#382052', wisp: '#286253', accent: '#cf9aff',
     tableTint: '#261a2e', starTint: '#f3c9ff', starCount: 1200,
   },
   'jade-pavilion': {
-    bg: '#03201c', aura: '#27634e', accent: '#ffd09a',
+    bg: '#03201c', aura: '#20524e', lantern: '#b88352', accent: '#ffd09a',
     tableTint: '#132e25', starTint: '#ffe1a5', starCount: 290,
   },
   'obsidian-zen': {
-    bg: '#121519', aura: '#454b54', accent: '#c3cad2',
-    tableTint: '#26282b', starTint: '#ecdbc5', starCount: 30,
+    bg: '#121519', aura: '#363e47', accent: '#c3cad2',
+    tableTint: '#26282b', starTint: '#ecdbc5', starCount: 0,
   },
 };
 
@@ -118,6 +118,7 @@ const StudioEnvironment = memo(function StudioEnvironment({ accent }: { accent: 
   );
 });
 
+const MOOD_SPEED: Record<MoodId, number> = { calm: 1, amused: 2, startled: 3, deadpan: .65 };
 const MOOD_COLORS: Record<MoodId, string> = {
   calm: '#2dd4bf',
   amused: '#f59e0b',
@@ -390,7 +391,6 @@ const whiteCrystalStone: THREE.MeshPhysicalMaterial['onBeforeCompile'] = shader 
   `);
 };
 
-const ZOOM_PRESETS = [1, 1.8, 2.6];
 const TOPDOWN_MOUSE = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
 const ORBIT_MOUSE = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
 const TOPDOWN_TOUCH = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
@@ -408,6 +408,7 @@ function CameraRig({
   const previous = useRef<{ preset: CameraPreset; revision: number; zoomRevision: number; scale: number; height: number } | null>(null);
   const gliding = useRef(false);
   const reportedZoom = useRef<number | null>(topdownZoom);
+  const overhead = useRef({ zoom: clampZoom(topdownZoom), x: 0, z: 0 });
   const focus = useRef<[number, number] | null>(null);
   const aspect = Math.max(1, viewport.width) / Math.max(1, viewport.height);
   // At 44° FOV the near bezel corner limits height and the far-right corner limits width.
@@ -445,12 +446,16 @@ function CameraRig({
       if (prev && prev.preset !== 'topdown') {
         saved3DPose.current = { position: camera.position.clone(), target: controls.target.clone() };
       }
-      target.set(0, 0, 0);
-      if (topdownZoom > 1) {
-        const [x, z] = focus.current ?? [controls.target.x, controls.target.z];
-        target.set(x, 0, z);
-      }
-      position.set(0, fullHeight / topdownZoom, 0.00001).add(target);
+      const saved = overhead.current;
+      const command = !prev || prev.zoomRevision !== zoomRevision;
+      const zoom = command ? clampZoom(topdownZoom) : saved.zoom;
+      const limit = panLimit(BOARD_INNER, zoom);
+      const [x, z] = (command && focus.current) || [saved.x, saved.z];
+      target.set(THREE.MathUtils.clamp(x, -limit, limit), 0, THREE.MathUtils.clamp(z, -limit, limit));
+      saved.zoom = zoom;
+      saved.x = target.x;
+      saved.z = target.z;
+      position.set(0, fullHeight / zoom, 0.00001).add(target);
     } else if (prev?.preset === 'topdown' && restore3DPose && saved3DPose.current) {
       position.copy(saved3DPose.current.position);
       target.copy(saved3DPose.current.target);
@@ -486,11 +491,12 @@ function CameraRig({
 
   function clampTopdown(controls: OrbitControlsImpl) {
     const { target } = controls;
-    const distance = THREE.MathUtils.clamp(camera.position.distanceTo(target), fullHeight / 2.6, fullHeight);
+    const distance = THREE.MathUtils.clamp(camera.position.distanceTo(target), fullHeight / MAX_ZOOM, fullHeight / MIN_ZOOM);
+    const limit = panLimit(BOARD_INNER, fullHeight / distance);
     target.set(
-      THREE.MathUtils.clamp(target.x, -BOARD_SPAN / 2, BOARD_SPAN / 2),
+      THREE.MathUtils.clamp(target.x, -limit, limit),
       0,
-      THREE.MathUtils.clamp(target.z, -BOARD_SPAN / 2, BOARD_SPAN / 2),
+      THREE.MathUtils.clamp(target.z, -limit, limit),
     );
     // The tiny positive Z component keeps the overhead orientation upright.
     camera.position.set(0, distance, .00001).setLength(distance).add(target);
@@ -502,7 +508,7 @@ function CameraRig({
     const controls = controlsRef.current;
     if (!controls || !gliding.current) return;
     gliding.current = false;
-    controls.minDistance = topdown ? fullHeight / 2.6 : 5;
+    controls.minDistance = topdown ? fullHeight / MAX_ZOOM : 5;
     controls.maxDistance = topdown ? fullHeight : Math.max(24, 24 * portraitScale);
     controls.minPolarAngle = topdown ? 0 : 0.000001;
     controls.maxPolarAngle = topdown ? 0 : Math.PI / 2.08;
@@ -525,6 +531,9 @@ function CameraRig({
       controls.update();
     } else if (topdown) {
       const zoom = fullHeight / clampTopdown(controls);
+      overhead.current.zoom = zoom;
+      overhead.current.x = controls.target.x;
+      overhead.current.z = controls.target.z;
       const selection = ZOOM_PRESETS.find(preset => Math.abs(zoom - preset) <= .001) ?? null;
       if (reportedZoom.current !== selection) {
         reportedZoom.current = selection;
@@ -554,11 +563,27 @@ function OpponentPresence({
 }) {
   const ringRef = useRef<THREE.Mesh>(null);
   const coreRef = useRef<THREE.Mesh>(null);
-  const color = MOOD_COLORS[mood];
+  const coreMaterial = useRef<THREE.MeshPhysicalMaterial>(null);
+  const ringMaterial = useRef<THREE.MeshStandardMaterial>(null);
+  const color = useMemo(() => new THREE.Color(MOOD_COLORS[mood]), [mood]);
+  const phase = useRef(0);
 
-  useFrame((state) => {
+  useFrame((_, delta) => {
+    if (!visible) return;
+    if (!reducedMotion) phase.current += delta;
+    const t = phase.current;
+    const alpha = reducedMotion ? 1 : -Math.expm1(-6 * delta);
+    const pulse = reducedMotion ? 0 : .07 * Math.sin(t * MOOD_SPEED[mood]);
+    if (coreMaterial.current) {
+      coreMaterial.current.emissive.lerp(color, alpha);
+      coreMaterial.current.emissiveIntensity = THREE.MathUtils.lerp(coreMaterial.current.emissiveIntensity, (xianxiaTheme ? .95 : .45) + pulse, alpha);
+    }
+    if (ringMaterial.current) {
+      ringMaterial.current.color.lerp(color, alpha);
+      ringMaterial.current.emissive.lerp(color, alpha);
+      ringMaterial.current.emissiveIntensity = THREE.MathUtils.lerp(ringMaterial.current.emissiveIntensity, 1.35 + pulse, alpha);
+    }
     if (reducedMotion) return;
-    const t = state.clock.elapsedTime;
     if (ringRef.current) {
       ringRef.current.rotation.z = t * 0.4;
       ringRef.current.position.y = 1.65 + Math.sin(t * 1.4) * 0.08;
@@ -587,7 +612,7 @@ function OpponentPresence({
         <octahedronGeometry args={[0.58, 0]} />
         <meshPhysicalMaterial
           color="#091522"
-          emissive={color}
+          ref={coreMaterial}
           emissiveIntensity={xianxiaTheme ? 0.95 : 0.45}
           roughness={0.06}
           metalness={0.22}
@@ -597,7 +622,7 @@ function OpponentPresence({
       {xianxiaTheme && (
         <mesh ref={ringRef} position={[0, 1.65, 0]} rotation={[Math.PI / 2.4, 0, 0]}>
           <torusGeometry args={[1.02, 0.03, 12, 48]} />
-          <meshStandardMaterial color={color} emissive={color} emissiveIntensity={1.35} />
+          <meshStandardMaterial ref={ringMaterial} emissiveIntensity={1.35} />
         </mesh>
       )}
     </group>
@@ -605,7 +630,7 @@ function OpponentPresence({
 }
 
 function GobanBoardAndStones({
-  deadStoneKeys, highlightCoords,
+  deadStoneKeys, highlightCoords, libertyCoords, atariCoords,
   size,
   board,
   lastMove,
@@ -794,6 +819,22 @@ function GobanBoardAndStones({
           </mesh>)}
         </group>;
       })}
+      {libertyCoords?.map(point => {
+        if (!isBoardCoord(point, size) || board[point.row * size + point.col] !== 0) return null;
+        const [x, z] = coordToWorld(point, size);
+        return <mesh key={coordKey(point)} position={[x, BOARD_TOP_Y + .008, z]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[cellStep * .09, cellStep * .15, 32]} />
+          <meshBasicMaterial color="#67ffda" toneMapped={false} />
+        </mesh>;
+      })}
+      {atariCoords?.map(point => {
+        if (!isBoardCoord(point, size) || Math.abs(board[point.row * size + point.col] ?? 0) !== 1) return null;
+        const [x, z] = coordToWorld(point, size);
+        return <mesh key={coordKey(point)} position={[x, BOARD_TOP_Y + cellStep * .26, z]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[cellStep * .36, cellStep * .43, 48]} />
+          <meshBasicMaterial color="#ff936d" toneMapped={false} />
+        </mesh>;
+      })}
       {/* Last Move Highlight Ring */}
       {lastMovePos && (
         <mesh position={[lastMovePos[0], BOARD_TOP_Y + stoneScale * .301, lastMovePos[1]]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -882,7 +923,7 @@ function GobanCanvas(props: GlassGobanSceneProps) {
       <ambientLight intensity={0.4} />
       <directionalLight position={[6, 12, 6]} intensity={0.75} color="#cbd5e1" />
       <StudioEnvironment key={props.backdrop} accent={theme.accent} />
-      <Atmosphere theme={theme} drift={props.backdrop === 'starry-void' && !props.reducedMotion} />
+      <Atmosphere theme={theme} drift={(props.backdrop === 'starry-void' || props.backdrop === 'nine-serenities') && !props.reducedMotion} />
 
       {theme.starCount > 0 && (
         <Stars
@@ -898,6 +939,7 @@ function GobanCanvas(props: GlassGobanSceneProps) {
 
       <GobanBoardAndStones
         deadStoneKeys={props.deadStoneKeys} highlightCoords={props.highlightCoords}
+        libertyCoords={props.libertyCoords} atariCoords={props.atariCoords}
         size={props.size}
         board={props.board}
         lastMove={props.lastMove}

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BoardSize } from '@dao-of-go/shared';
 import type { BoardCellValue as CellValue, BoardCoord as Coord, BoardStoneSign as StoneColor } from '../../go/boardState';
 import { getGtpColumns, getHoshiPoints, coordKey } from '../../go/boardState';
-import { isBoardCoord, isBoardSize, type BoardOverlays } from './boardTypes';
+import { clampZoom, panLimit, ZOOM_PRESETS, isBoardCoord, isBoardSize, type BoardOverlays } from './boardTypes';
 
 interface ClarityBoard2DProps extends BoardOverlays {
   tapResetKey?: string | number;
@@ -16,15 +16,8 @@ interface ClarityBoard2DProps extends BoardOverlays {
 }
 
 const VIEW_SIZE = 520;
-const ZOOM_PRESETS = [1, 1.8, 2.6];
-
-function clampZoom(value: number): number {
-  return Math.max(1, Math.min(3, value));
-}
-
 function clampPan(nextPan: { x: number; y: number }, zoom: number): { x: number; y: number } {
-  if (zoom <= 1.001) return { x: 0, y: 0 };
-  const maxPan = (VIEW_SIZE / 2) * (1 - 1 / zoom) + 24;
+  const maxPan = panLimit(VIEW_SIZE, zoom);
   return {
     x: Math.max(-maxPan, Math.min(maxPan, nextPan.x)),
     y: Math.max(-maxPan, Math.min(maxPan, nextPan.y)),
@@ -36,7 +29,7 @@ function matchZoomPreset(zoom: number): number | null {
 }
 
 export function ClarityBoard2D({
-  deadStoneKeys, highlightCoords, interactive = true,
+  deadStoneKeys, highlightCoords, libertyCoords, atariCoords, interactive = true,
   tapResetKey,
   size,
   board,
@@ -78,7 +71,19 @@ export function ClarityBoard2D({
 
   useLayoutEffect(() => {
     tapRef.current = null;
-  }, [tapResetKey, interactive]);
+    const pointers = pointersRef.current;
+    function cancelGesture() {
+      pointers.clear();
+      tapRef.current = null;
+      pinchRef.current = null;
+      onHoverCoord?.(null);
+    }
+    window.addEventListener('blur', cancelGesture);
+    return () => {
+      window.removeEventListener('blur', cancelGesture);
+      cancelGesture();
+    };
+  }, [tapResetKey, interactive, onHoverCoord, size]);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -152,13 +157,14 @@ export function ClarityBoard2D({
     const pointers = pointersRef.current;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
 
+    onHoverCoord?.(null);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic or unsupported pointers may lack capture.
+    }
     if (pointers.size === 1 && event.isPrimary && event.button === 0) {
       tapRef.current = { id: event.pointerId, startX: event.clientX, startY: event.clientY, aborted: false };
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // Ignore capture failure on synthetic or unsupported pointers.
-      }
     } else if (pointers.size === 2) {
       if (tapRef.current) tapRef.current.aborted = true;
       const pts = Array.from(pointers.values());
@@ -243,6 +249,7 @@ export function ClarityBoard2D({
       }
     }
 
+    onHoverCoord?.(null);
     pointers.delete(event.pointerId);
     try {
       if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
@@ -359,6 +366,12 @@ export function ClarityBoard2D({
 
           {highlightCoords?.map(point => <circle key={coordKey(point)} cx={pad + point.col * step} cy={pad + point.row * step}
             r={step * .46} fill="none" stroke="#67e8f9" opacity={.75} strokeWidth={2} />)}
+          {libertyCoords?.map(point => isBoardCoord(point, size) && board[point.row * size + point.col] === 0 &&
+            <circle key={coordKey(point)} cx={pad + point.col * step} cy={pad + point.row * step}
+              r={step * .12} fill="#12453f" stroke="#67ffda" strokeWidth={step * .045} />)}
+          {atariCoords?.map(point => isBoardCoord(point, size) && Math.abs(board[point.row * size + point.col] ?? 0) === 1 &&
+            <circle key={coordKey(point)} cx={pad + point.col * step} cy={pad + point.row * step}
+              r={step * .38} fill="none" stroke="#ff936d" strokeWidth={step * .07} />)}
           {/* Ghost Preview */}
           {ghostValid && (
             <g>

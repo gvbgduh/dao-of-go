@@ -20,8 +20,22 @@ export function isBoardCoord(coord: BoardCoord, size: number): boolean {
     && Number.isInteger(coord.row) && coord.row >= 0 && coord.row < size;
 }
 
+export const MIN_ZOOM = 1;
+export const MAX_ZOOM = 2.6;
+export const ZOOM_PRESETS = [MIN_ZOOM, 1.8, MAX_ZOOM];
+
+export function clampZoom(value: number) {
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, value));
+}
+
+export function panLimit(span: number, zoom: number) {
+  return span / 2 * (1 - 1 / clampZoom(zoom));
+}
+
 export interface BoardOverlays {
   deadStoneKeys?: ReadonlySet<string>;
   highlightCoords?: readonly BoardCoord[];
+  libertyCoords?: readonly BoardCoord[];
+  atariCoords?: readonly BoardCoord[];
   interactive?: boolean;
 }
