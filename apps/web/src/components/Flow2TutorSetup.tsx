@@ -1,9 +1,21 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { BOARD_SIZES, HUMAN_SL_PROFILES } from '@dao-of-go/shared';
-import type { BoardSize, CoachingFrequency, EngineMode, HumanSLProfile } from '@dao-of-go/shared';
+import type { BoardSize, CoachingFrequency, EngineMode, HumanSLProfile, ProceduralPersona, RulesetPreset } from '@dao-of-go/shared';
 import type { Flow2TutorSetupProps, Flow3DuelSetupProps, BackdropId } from './entryTypes';
 
-type Setup = { duel: false; settings: Flow2TutorSetupProps } | { duel: true; settings: Flow3DuelSetupProps };
+type Setup = { duel: false; settings: Flow2TutorSetupProps } | {
+  duel: true;
+  settings: Flow3DuelSetupProps;
+  proceduralPersona: ProceduralPersona | null;
+  opponentControls: ReactNode;
+};
+const rulesets: Record<RulesetPreset, string> = {
+  chinese: 'Chinese Area (Default)',
+  aga: 'AGA',
+  japanese: 'Japanese Territory',
+  new_zealand: 'New Zealand',
+  tromp_taylor: 'Tromp-Taylor',
+};
 const rank = (profile: HumanSLProfile) => profile.replace('rank_', '');
 export const backdrops = {
   'starry-void': 'Astral Starry Void', 'dark-void': 'Dark Void Minimal',
@@ -22,12 +34,15 @@ export const classicBackdrops: Record<BackdropId, string> = {
 export function MatchSetup(props: Setup) {
   const { duel, settings } = props;
   const classic = settings.themeMode === 'classic';
-  const [boardSize, setSize] = useState<BoardSize>(props.duel ? 13 : props.settings.defaultBoardSize);
+  const [boardSize, setSize] = useState<BoardSize>(settings.defaultBoardSize ?? 13);
   const [all, setAll] = useState(false);
   const [personaId, setPersona] = useState('');
   const [override, setOverride] = useState<HumanSLProfile | ''>('');
   const [handicap, setHandicap] = useState(0);
-  const [komi, setKomi] = useState('7.5');
+  const [rulesetPreset, setRuleset] = useState<RulesetPreset>('chinese');
+  const [manualKomi, setManualKomi] = useState<string | null>(null);
+  const defaultKomi = handicap >= 2 ? '0.5' : rulesetPreset === 'japanese' ? '6.5' : '7.5';
+  const komi = manualKomi ?? defaultKomi;
   const [frequency, setFrequency] = useState<CoachingFrequency>(duel ? 'mistakes_only' : 'active');
   const [engine, setEngine] = useState<EngineMode | null>(null);
   const [providerId, setProvider] = useState('');
@@ -35,32 +50,40 @@ export function MatchSetup(props: Setup) {
   const [thinking, setThinking] = useState('');
   const providers = settings.providersInfo?.providers ?? [];
   const provider = providers.find(p => p.enabled && p.providerId === providerId)
-    ?? providers.find(p => p.enabled && ['agy', 'codex'].includes(p.providerId) && ['ready', 'passed'].includes(p.status))
+    ?? providers.find(p => p.enabled && ['agy', 'codex'].includes(p.providerId))
     ?? providers.find(p => p.enabled && p.providerId === 'offline_demo');
   const engineMode = engine ?? (settings.providersInfo?.kataGoAvailable ? 'katago_human_sl' : 'offline_demo');
   const personas = duel ? settings.roster?.opponents.filter(p => all || p.selectionTier === 'core') : settings.roster?.mentors;
   const persona = personas?.find(p => p.id === personaId) ?? personas?.find(p => p.isDefault) ?? personas?.[0];
+  const proceduralPersona = props.duel ? props.proceduralPersona : null;
+  const selectedPersona = proceduralPersona ?? persona;
   const role = duel ? 'Opponent' : 'Mentor';
   const heading = duel ? (classic ? 'Match setup' : 'Challenge Hall Arena') : (classic ? 'Guided training' : 'Warm Courtyard Training');
   return <form className={'glass-panel match-setup ' + (duel ? 'arena' : 'courtyard')} onSubmit={e => {
     e.preventDefault();
-    if (!persona || !provider || settings.creating) return;
-    settings.onCreateGame({ boardSize, handicap, komi: Number(komi), personaId: persona.id,
-      explicitRankOverride: override || null, humanSLProfile: override || persona.humanSLProfile,
+    if (!selectedPersona || !provider || settings.creating) return;
+    settings.onCreateGame({ boardSize, handicap, rulesetPreset, proceduralPersona, komi: Number(komi), personaId: selectedPersona.id,
+      explicitRankOverride: override || null, humanSLProfile: override || selectedPersona.humanSLProfile,
       engineMode, coachingFrequency: frequency, aiConfig: { providerId: provider.providerId,
         model: model.trim() || null, thinkingLevel: provider.supportsThinkingLevel ? thinking || null : null } });
   }}>
-    <h2>{heading}</h2>
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <h2>{heading}</h2>
+      <button type="button" className="min-h-[44px]" onClick={settings.onClose}>✕ Close</button>
+    </header>
     <fieldset><legend>{duel ? 'Choose your opponent' : 'Choose your mentor'}</legend>
-      {duel && <label>Opponent pool<select value={all ? 'all' : 'core'} onChange={e => setAll(e.target.value === 'all')}>
-        <option value="core">Core opponents</option><option value="all">All opponents</option></select></label>}
-      <label>{role}<select value={persona?.id ?? ''} onChange={e => setPersona(e.target.value)}>
-        {!persona && <option value=''>{classic ? role : 'Loading roster…'}</option>}
-        {personas?.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-      {persona && <article className="glass-card persona">
-        <small>{duel ? 'Opponent' : 'Teaching mentor'} · {rank(persona.humanSLProfile)} · {persona.playstyleBias.replaceAll('_', ' ')}</small>
-        <h3>{duel && <span className="versus">You <i>vs.</i> </span>}{persona.name}</h3><p>{persona.title}</p><p>{persona.bio}</p>
-      </article>}
+      {props.duel && props.opponentControls}
+      {!proceduralPersona && <>
+        {duel && <label>Opponent pool<select value={all ? 'all' : 'core'} onChange={e => setAll(e.target.value === 'all')}>
+          <option value="core">Core opponents</option><option value="all">All opponents</option></select></label>}
+        <label>{role}<select value={persona?.id ?? ''} onChange={e => setPersona(e.target.value)}>
+          {!persona && <option value=''>{classic ? role : 'Loading roster…'}</option>}
+          {personas?.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        {persona && <article className="glass-card persona">
+          <small>{duel ? 'Opponent' : 'Teaching mentor'} · {rank(persona.humanSLProfile)} · {persona.playstyleBias.replaceAll('_', ' ')}</small>
+          <h3>{duel && <span className="versus">You <i>vs.</i> </span>}{persona.name}</h3><p>{persona.title}</p><p>{persona.bio}</p>
+        </article>}
+      </>}
     </fieldset>
     <fieldset><legend>Match settings</legend><div className="field-grid">
       <label>{duel ? 'Arena board size' : 'Board size'}<select value={boardSize} onChange={e => setSize(Number(e.target.value) as BoardSize)}>
@@ -68,10 +91,12 @@ export function MatchSetup(props: Setup) {
       <label>{duel ? 'Challenge rank override' : 'Rank override'}<select value={override} onChange={e => setOverride(e.target.value as typeof override)}>
         <option value="">{role} Default</option>{HUMAN_SL_PROFILES.map(r => <option key={r} value={r}>{rank(r)}</option>)}</select></label>
       {!duel && persona && override && HUMAN_SL_PROFILES.indexOf(override) < HUMAN_SL_PROFILES.indexOf(persona.humanSLProfile) &&
-        <p className="full-field">“Please go easy.” Your mentor agrees to leave the thunderbolts at home.</p>}
-      {!duel && <><label>Handicap<select value={handicap} onChange={e => setHandicap(Number(e.target.value))}>{[0,2,3,4].map(n => <option key={n}>{n}</option>)}</select></label>
-        <label>Komi<input required type="number" step="any" list="komi-presets" value={komi} onChange={e => setKomi(e.target.value)}/>
-          <datalist id="komi-presets">{['7.5','0.5','-7.5'].map(n => <option key={n} value={n}/>)}</datalist></label></>}
+        <p className="full-field">{classic ? 'Your mentor will play at the selected rank.' : '“Please go easy.” Your mentor agrees to leave the thunderbolts at home.'}</p>}
+      <label>Ruleset<select value={rulesetPreset} onChange={e => setRuleset(e.target.value as RulesetPreset)}>
+        {Object.entries(rulesets).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <label>Handicap<select value={handicap} onChange={e => setHandicap(Number(e.target.value))}>{[0,2,3,4].map(n => <option key={n}>{n}</option>)}</select></label>
+      <label>Komi<input required type="number" step="any" list="komi-presets" value={komi} onChange={e => setManualKomi(e.target.value)}/>
+        <datalist id="komi-presets">{['7.5','6.5','0.5','-7.5'].map(n => <option key={n} value={n}/>)}</datalist></label>
       <label>{duel ? 'Coaching cap' : 'Coaching frequency'}<select value={frequency} onChange={e => setFrequency(e.target.value as CoachingFrequency)}>
         <option value="active">Active</option><option value="mistakes_only">Mistakes only</option><option value="on_demand">On demand</option></select></label>
       {props.duel && <label>Arena backdrop<select value={props.settings.selectedBackdrop} onChange={e => props.settings.onBackdropChange(e.target.value as BackdropId)}>
@@ -80,7 +105,7 @@ export function MatchSetup(props: Setup) {
     <fieldset><legend>Engine &amp; narration</legend><div className="field-grid">
       <label>Engine mode<select value={engineMode} onChange={e => setEngine(e.target.value as EngineMode)}>
         <option value="katago_human_sl">KataGo + Human-SL</option><option value="katago_standard">KataGo Standard</option><option value="offline_demo">Offline Demo</option></select></label>
-      {settings.providersInfo?.kataGoAvailable === false && <p>Local KataGo weights can be configured later in M6-3 (local KataGo setup).</p>}
+      {settings.providersInfo?.kataGoAvailable === false && <p>Install local KataGo weights with <code>npm run setup:katago</code>.</p>}
       <label>AI provider<select value={provider?.providerId ?? ''} onChange={e => { setProvider(e.target.value); setModel(''); setThinking(''); }}>
         {!provider && <option value="">Choose an available provider</option>}
         {providers.map(p => <option key={p.providerId} value={p.providerId} disabled={!p.enabled}>{p.providerId} · {p.status.replaceAll('_', ' ')}</option>)}</select></label>
@@ -93,8 +118,11 @@ export function MatchSetup(props: Setup) {
       <option value="xianxia">Xianxia</option><option value="classic">Classic</option></select></label>
       <label className="spoiler"><input type="checkbox" checked={settings.spoilersEnabled} onChange={e => settings.onSpoilersEnabledChange(e.target.checked)}/> Spoiler Mode</label>
       <p>Off by default for zero spoilers. Turn on for lore reminiscences without reading-log locks.</p></fieldset>
-    <button className="primary-action" disabled={settings.creating || !persona || !provider}>{settings.creating ? 'Opening match…' :
-      duel ? (classic ? 'Start Match' : 'Enter Challenge Arena') : (classic ? 'Start Guided Match' : 'Begin Guided Cultivation')}</button>
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" className="min-h-[44px]" onClick={settings.onClose}>Cancel</button>
+      <button className="primary-action min-h-[44px]" disabled={settings.creating || !selectedPersona || !provider}>{settings.creating ? 'Opening match…' :
+        duel ? (classic ? 'Start Match' : 'Enter Challenge Arena') : (classic ? 'Start Guided Match' : 'Begin Guided Cultivation')}</button>
+    </div>
   </form>;
 }
 

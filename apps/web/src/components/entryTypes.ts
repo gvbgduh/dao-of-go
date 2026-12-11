@@ -5,8 +5,10 @@ import type {
   EngineMode,
   GameListSummary,
   HumanSLProfile,
+  ProceduralPersona,
   ProvidersListResponse,
   PublicRosterSummary,
+  RulesetPreset,
   ThemeMode,
 } from '@dao-of-go/shared';
 
@@ -37,7 +39,7 @@ export interface SavedGamesLedgerProps {
   readonly onReviewGame: (gameId: string) => void;
 }
 
-export interface Flow2TutorSetupProps {
+interface MatchSetupProps {
   readonly roster: PublicRosterSummary | null;
   readonly providersInfo: ProvidersListResponse | null;
   readonly probingProviders: boolean;
@@ -46,10 +48,12 @@ export interface Flow2TutorSetupProps {
   readonly spoilersEnabled: boolean;
   readonly onThemeModeChange: (theme: ThemeMode) => void;
   readonly onSpoilersEnabledChange: (enabled: boolean) => void;
-  readonly defaultBoardSize: BoardSize;
+  readonly onClose?: () => void;
   readonly creating: boolean;
   readonly onCreateGame: (options: {
     readonly boardSize: BoardSize;
+    readonly rulesetPreset?: RulesetPreset;
+    readonly proceduralPersona?: ProceduralPersona | null;
     readonly komi: number;
     readonly handicap: number;
     readonly personaId: string;
@@ -61,27 +65,12 @@ export interface Flow2TutorSetupProps {
   }) => void;
 }
 
-export interface Flow3DuelSetupProps {
-  readonly roster: PublicRosterSummary | null;
-  readonly providersInfo: ProvidersListResponse | null;
-  readonly probingProviders: boolean;
-  readonly onProbeProviders: () => void;
-  readonly themeMode: ThemeMode;
-  readonly spoilersEnabled: boolean;
-  readonly onThemeModeChange: (theme: ThemeMode) => void;
-  readonly onSpoilersEnabledChange: (enabled: boolean) => void;
+export interface Flow2TutorSetupProps extends MatchSetupProps {
+  readonly defaultBoardSize: BoardSize;
+}
+
+export interface Flow3DuelSetupProps extends MatchSetupProps {
+  readonly defaultBoardSize?: BoardSize;
   readonly selectedBackdrop: BackdropId;
   readonly onBackdropChange: (backdrop: BackdropId) => void;
-  readonly creating: boolean;
-  readonly onCreateGame: (options: {
-    readonly boardSize: BoardSize;
-    readonly komi: number;
-    readonly handicap: number;
-    readonly personaId: string;
-    readonly humanSLProfile: HumanSLProfile;
-    readonly explicitRankOverride: HumanSLProfile | null;
-    readonly engineMode: EngineMode;
-    readonly coachingFrequency: CoachingFrequency;
-    readonly aiConfig: AiProviderConfig;
-  }) => void;
 }

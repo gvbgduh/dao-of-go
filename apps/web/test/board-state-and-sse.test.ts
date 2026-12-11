@@ -5,9 +5,9 @@ import { ApiClientError, fetchRoster, getSgfDownloadUrl, playTurn } from '../src
 import { subscribeGameEvents } from '../src/api/sse';
 import { useGameController } from '../src/hooks/useGameController';
 import {
-  boardCoordToGtp, deadVerticesToCoordSet, deriveBoardView, extractHighlightCoords,
+  boardCoordToGtp, computeBoardTacticalOverlays, deadVerticesToCoordSet, deriveBoardView, extractHighlightCoords,
   getGtpColumns, getHoshiPoints, gtpCoordToBoardCoord, mapAiMoodToVisualMood,
-  toggleDeadGroup, validateLocalMove,
+  recommendCodexLessonId, toggleDeadGroup, validateLocalMove,
 } from '../src/go/boardState';
 import type { VisualMoodId } from '../src/go/boardState';
 
@@ -110,6 +110,85 @@ describe('browser board adapter', () => {
     expect(toggleDeadGroup(rules, moves, marked, { col: 4, row: 4 })).toBe(marked);
     expect(deadVerticesToCoordSet(toggleDeadGroup(rules, moves, [[1, 1]], { col: 1, row: 0 })))
       .toEqual(new Set(['1,0', '1,1', '2,1']));
+  });
+
+  it('marks every stone in a chain in atari and removes the markers after capture', () => {
+    const config = createRulesConfig({
+      boardSize: 9,
+      initialStones: [
+        { color: 'W', vertex: [0, 0] }, { color: 'W', vertex: [1, 0] },
+        { color: 'B', vertex: [2, 0] }, { color: 'B', vertex: [1, 1] },
+      ],
+    });
+    const atari = [{ col: 0, row: 0 }, { col: 1, row: 0 }];
+    const breath = [{ col: 0, row: 1 }];
+    expect(computeBoardTacticalOverlays(config, [], null)).toEqual({
+      atariCoords: atari, libertyCoords: breath,
+    });
+    expect(computeBoardTacticalOverlays(config, [], breath[0])).toEqual({
+      atariCoords: atari, libertyCoords: breath,
+    });
+    expect(computeBoardTacticalOverlays(config, replay(config, 'A8'), null)).toEqual({
+      atariCoords: [], libertyCoords: [],
+    });
+  });
+
+  it('shows each liberty once for a connected chain or for adjacent chains sharing a liberty', () => {
+    const connected = createRulesConfig({
+      boardSize: 9,
+      initialStones: [
+        { color: 'B', vertex: [0, 0] }, { color: 'B', vertex: [0, 1] },
+        { color: 'B', vertex: [1, 0] },
+      ],
+    });
+    const focus = { col: 0, row: 0 };
+    const sharedLiberty = { col: 1, row: 1 };
+    expect(computeBoardTacticalOverlays(connected, [], focus).libertyCoords)
+      .toEqual(expect.arrayContaining([sharedLiberty, { col: 2, row: 0 }, { col: 0, row: 2 }]));
+    expect(computeBoardTacticalOverlays(connected, [], focus).libertyCoords).toHaveLength(3);
+    expect(computeBoardTacticalOverlays(connected, [], sharedLiberty).libertyCoords).toEqual([]);
+
+    const adjacent = createRulesConfig({
+      boardSize: 9,
+      initialStones: [
+        { color: 'B', vertex: [0, 0] }, { color: 'B', vertex: [1, 1] },
+        { color: 'W', vertex: [2, 1] },
+      ],
+    });
+    const twoLibertyMoves = replay(adjacent, 'pass', 'B7');
+    const overlay = computeBoardTacticalOverlays(adjacent, twoLibertyMoves, { col: 1, row: 0 });
+    expect(overlay).toEqual({
+      atariCoords: [],
+      libertyCoords: [{ col: 1, row: 0 }, { col: 0, row: 1 }],
+    });
+  });
+
+  it('returns empty tactical overlays on an empty board', () => {
+    const empty = createRulesConfig({ boardSize: 9 });
+    expect(computeBoardTacticalOverlays(empty, [], null)).toEqual({ atariCoords: [], libertyCoords: [] });
+    expect(computeBoardTacticalOverlays(empty, [], { col: 4, row: 4 })).toEqual({
+      atariCoords: [], libertyCoords: [],
+    });
+  });
+
+  it('recommends lessons in scoring, ko, atari, and move-quality priority order', () => {
+    const turn = (moveQuality: TurnAssessment['moveQuality'], isKoCapture = false, isSelfAtari = false) =>
+      ({ playerAssessment: { moveQuality, tacticalFacts: { isKoCapture, isSelfAtari } } }) as TurnRecord;
+    const playing = { phase: 'playing', atariCount: 0 } as const;
+    const koTurn = turn('blunder', true, true);
+    expect(recommendCodexLessonId({ phase: 'scoring', latestTurn: koTurn, atariCount: 1 }))
+      .toEqual({ lessonId: 'area-scoring', label: 'Scoring Guide' });
+    expect(recommendCodexLessonId({ ...playing, latestTurn: koTurn, atariCount: 1 }))
+      .toEqual({ lessonId: 'ko-rule', label: 'Ko Rule' });
+    for (const input of [{ ...playing, atariCount: 1, latestTurn: turn('mistake') },
+      { ...playing, latestTurn: turn('blunder', false, true) }]) {
+      expect(recommendCodexLessonId(input)).toEqual({ lessonId: 'save-atari-stone', label: 'Escaping Atari' });
+    }
+    for (const quality of ['mistake', 'blunder'] as const) {
+      expect(recommendCodexLessonId({ ...playing, latestTurn: turn(quality) }))
+        .toEqual({ lessonId: 'two-eyes-life', label: 'Two Eyes & Shape' });
+    }
+    expect(recommendCodexLessonId(playing)).toEqual({ lessonId: 'capture-opener', label: 'Codex Basics' });
   });
 
   const moods: [AiMood | null | undefined, VisualMoodId][] = [

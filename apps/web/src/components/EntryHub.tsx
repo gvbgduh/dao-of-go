@@ -2,13 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Gem, Swords, Sprout } from 'lucide-react';
 import type { BoardSize, GameListSummary, ProvidersListResponse, PublicRosterSummary, ThemeMode } from '@dao-of-go/shared';
 import { createGame, fetchGames, fetchHealth, fetchProviders, fetchRoster, probeProviders } from '../api/client';
-import type { AppearanceTheme, BackdropId, EntryTab, Flow2TutorSetupProps } from './entryTypes';
-import { Flow1PreviewPanel } from './Flow1PreviewPanel';
+import type { AppearanceTheme, BackdropId, Flow2TutorSetupProps } from './entryTypes';
+import { CodexView } from './codex/CodexView';
 import { SavedGamesLedger } from './SavedGamesLedger';
 import { Flow2TutorSetup } from './Flow2TutorSetup';
 import { Flow3DuelSetup } from './Flow3DuelSetup';
 
-interface HubProps {
+type SetupFlow = 'flow2' | 'flow3';
+type CodexTarget = { readonly section?: 'lessons' | 'pavilion'; readonly lessonId?: string };
+
+export interface EntryHubProps {
+  readonly initialSetupFlow?: SetupFlow | null;
+  readonly initialBoardSize?: BoardSize;
+  readonly onOpenCodex?: (target?: CodexTarget) => void;
   appearance: AppearanceTheme;
   onAppearanceChange: (value: AppearanceTheme) => void;
   backdrop: BackdropId;
@@ -20,11 +26,25 @@ function message(error: unknown) {
   return error instanceof Error ? error.message : 'Request failed. Please try again.';
 }
 
-export function EntryHub(props: HubProps) {
-  const [tab, setTab] = useState<EntryTab>('flow1');
+export function EntryHub(props: EntryHubProps) {
+  const [activeSetup, setActiveSetup] = useState<SetupFlow | null>(props.initialSetupFlow ?? null);
+  const [localCodex, setLocalCodex] = useState<CodexTarget | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  function closeSetup() {
+    setActiveSetup(null);
+    trigger.current?.focus();
+  }
+  useEffect(() => {
+    if (!activeSetup) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !event.defaultPrevented) closeSetup();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeSetup]);
   const [theme, setTheme] = useState<ThemeMode>('xianxia');
   const [spoilers, setSpoilers] = useState(false);
-  const [size, setSize] = useState<BoardSize>(9);
+  const [size, setSize] = useState<BoardSize | undefined>(props.initialBoardSize);
   const [games, setGames] = useState<readonly GameListSummary[]>([]);
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -79,7 +99,7 @@ export function EntryHub(props: HubProps) {
     } catch (e) { setError(message(e)); }
     finally { createLock.current = false; setCreating(false); }
   }
-  const shared = { roster, providersInfo: providers, probingProviders: probing, onProbeProviders: probe,
+  const shared = { onClose: closeSetup, roster, providersInfo: providers, probingProviders: probing, onProbeProviders: probe,
     themeMode: theme, spoilersEnabled: spoilers, onThemeModeChange: setTheme, onSpoilersEnabledChange: setSpoilers, creating };
   const classic = theme === 'classic';
   const portals = [
@@ -89,6 +109,12 @@ export function EntryHub(props: HubProps) {
   ] as const;
   const kata = providers?.kataGoAvailable ?? health;
   const cliCount = providers?.providers.filter(p => p.enabled && p.tier === 'cli').length;
+  const openCodex = props.onOpenCodex ?? setLocalCodex;
+  if (localCodex) return <CodexView appearance={props.appearance} onAppearanceChange={props.onAppearanceChange}
+    themeMode={theme} onThemeModeChange={setTheme} initialSection={localCodex.section} initialLessonId={localCodex.lessonId}
+    onBack={() => setLocalCodex(null)} onStartGuidedTraining={options => {
+      setSize(options?.boardSize); setLocalCodex(null); setActiveSetup('flow2');
+    }}/>;
   return <main className="sanctuary max-w-7xl mx-auto px-4 py-5 sm:px-6">
     <header className="hall-bar"><strong className="hall-brand"><Gem aria-hidden="true"/> Dao of Go</strong>
       <div className="hall-controls"><button onClick={() => props.onAppearanceChange(props.appearance === 'azure-dark' ? 'azure-light' : 'azure-dark')}>
@@ -97,14 +123,18 @@ export function EntryHub(props: HubProps) {
         <span className="readiness">KataGo {kata === null ? 'unknown' : kata ? 'ready' : 'offline'} · {cliCount === undefined ? 'CLI unknown' : cliCount + ' CLI ready'}</span></div></header>
     <h1>{classic ? 'Go study hall' : 'Sanctuary Hall'}</h1>
     <nav className="portal-grid" aria-label="Choose a flow">{portals.map(({ id, title, hint, Icon }, i) =>
-      <button key={id} className="glass-card portal" aria-pressed={tab === id} onClick={() => setTab(id)}>
-        <Icon aria-hidden="true"/><small>Flow {i + 1}</small><strong>{title}</strong><span>{hint}</span></button>)}</nav>
+      <div key={id} className="glass-card portal-shell"><button className="portal" aria-expanded={id === 'flow1' ? undefined : activeSetup === id} onClick={event => {
+        if (id === 'flow1') openCodex({ section: 'lessons' });
+        else { trigger.current = event.currentTarget; setActiveSetup(id); }
+      }}>
+        <Icon aria-hidden="true"/><small>Flow {i + 1}</small><strong>{title}</strong><span>{hint}</span></button>
+      {id === 'flow1' && <button className="library-link" onClick={() => openCodex({ section: 'pavilion' })}>
+        {classic ? 'Open Go Library' : 'Open Scriptures Pavilion'} →</button>}</div>)}</nav>
     {(error || rosterError) && <div role="alert" className="glass-card">{[error, rosterError].filter(Boolean).join(' · ')} <button onClick={() => { setError(''); setRetry(n => n + 1); }}>Refresh setup</button></div>}
-    <div className="hall-columns"><section key={tab} className="flow-content">
-      {tab === 'flow1' && <Flow1PreviewPanel themeMode={theme} onStartGuidedTraining={(options?: { readonly boardSize?: BoardSize }) => { setSize(options?.boardSize ?? 9); setTab('flow2'); }}/>}
-      {tab === 'flow2' && <Flow2TutorSetup {...shared} defaultBoardSize={size} onCreateGame={options => start('tutor', options)}/>}
-      {tab === 'flow3' && <Flow3DuelSetup {...shared} selectedBackdrop={props.backdrop} onBackdropChange={props.onBackdropChange} onCreateGame={options => start('duel', options)}/>}
-    </section><aside><SavedGamesLedger games={games} loading={loading} error={gamesError} roster={roster} themeMode={theme}
+    <div className={activeSetup ? 'hall-columns' : 'hall-overview'}>{activeSetup && <section key={activeSetup} className="flow-content">
+      {activeSetup === 'flow2' ? <Flow2TutorSetup {...shared} defaultBoardSize={size ?? 9} onCreateGame={options => start('tutor', options)}/>
+        : <Flow3DuelSetup {...shared} defaultBoardSize={props.initialBoardSize} selectedBackdrop={props.backdrop} onBackdropChange={props.onBackdropChange} onCreateGame={options => start('duel', options)}/>}
+    </section>}<aside><SavedGamesLedger games={games} loading={loading} error={gamesError} roster={roster} themeMode={theme}
       onRefresh={() => setRefresh(n => n + 1)} onContinueGame={(id: string) => props.onOpenGame(id, false)} onReviewGame={(id: string) => props.onOpenGame(id, true)}/></aside></div>
   </main>;
 }

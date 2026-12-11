@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProvidersListResponse, PublicRosterSummary } from '@dao-of-go/shared';
 import { fetchProviders, fetchRoster, getSgfDownloadUrl, probeProviders } from '../api/client';
-import { boardCoordToGtp, validateLocalMove, type BoardCoord } from '../go/boardState';
+import { boardCoordToGtp, computeBoardTacticalOverlays, recommendCodexLessonId, validateLocalMove, type BoardCoord } from '../go/boardState';
 import { useGameController } from '../hooks/useGameController';
 import { ClarityBoard2D } from './board/ClarityBoard2D';
 import { GlassGobanScene, type CameraPose, type Metrics } from './board/GlassGobanScene';
 import { THREE_D_ANGLES, type CameraPreset, type ThreeDAnglePreset } from './board/boardTypes';
 import { backdrops, classicBackdrops } from './Flow2TutorSetup';
 import type { AppearanceTheme, BackdropId } from './entryTypes';
-import type { MatchSettingsDrawerProps, QualityTier } from './matchTypes';
+import { getMatchPersonaName, type MatchSettingsDrawerProps, type QualityTier } from './matchTypes';
 import { MatchSettingsDrawer } from './MatchSettingsDrawer';
 import { ScoringOverlay } from './ScoringOverlay';
 import { TurnTimelinePanel } from './TurnTimelinePanel';
@@ -21,6 +21,7 @@ export interface MatchViewProps {
   backdrop: BackdropId;
   onBackdropChange: (backdrop: BackdropId) => void;
   onBackToSanctuary: () => void;
+  onOpenCodex?: (target?: { readonly section?: 'lessons' | 'pavilion'; readonly lessonId?: string }) => void;
 }
 
 const control = 'inline-flex min-h-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-3 text-sm hover:border-[var(--border-strong)] disabled:opacity-45';
@@ -32,6 +33,22 @@ export function MatchView(props: MatchViewProps) {
   const game = useGameController(props.gameId);
   const { snapshot, boardView, previewMoveCount, pendingStage } = game;
   const theme = snapshot?.settings.theme;
+  const tutorMode = snapshot?.settings.flow === 'tutor';
+  const [libertyPreference, setLibertyPreference] = useState<boolean | null>(null);
+  const showLiberties = libertyPreference ?? tutorMode;
+  const [keyboardInset, setKeyboardInset] = useState(0);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const syncInset = () => setKeyboardInset(Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop));
+    syncInset();
+    viewport.addEventListener('resize', syncInset);
+    viewport.addEventListener('scroll', syncInset);
+    return () => {
+      viewport.removeEventListener('resize', syncInset);
+      viewport.removeEventListener('scroll', syncInset);
+    };
+  }, []);
   const spoilersEnabled = snapshot?.settings.spoilerSettings.spoilersEnabled;
   const rosterKey = theme + '/' + spoilersEnabled;
   const [projection, setProjection] = useState<{ key: string; roster: PublicRosterSummary } | null>(null);
@@ -92,6 +109,9 @@ export function MatchView(props: MatchViewProps) {
     return () => media.removeEventListener('change', update);
   }, []);
   const [hover, setHover] = useState<BoardCoord | null>(null);
+  const hoverCoord = useCallback((coord: BoardCoord | null) => {
+    setHover(current => current?.col === coord?.col && current?.row === coord?.row ? current : coord);
+  }, []);
   const [ghost, setGhost] = useState<BoardCoord | null>(null);
   const [message, setMessage] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -122,22 +142,36 @@ export function MatchView(props: MatchViewProps) {
   const legality = useMemo(() => ghost && snapshot?.phase === 'playing' && previewMoveCount === null
     ? validateLocalMove(snapshot.rules, snapshot.moves, ghost) : null, [ghost, snapshot, previewMoveCount]);
 
-  const back = <button className={control} onClick={props.onBackToSanctuary}>← Sanctuary</button>;
+  const live = previewMoveCount === null;
+  const playing = live && snapshot?.phase === 'playing';
+  const ghostCoord = playing ? ghost : null;
+  const selected = ghostCoord ?? hover;
+  const rules = snapshot?.rules;
+  const moves = snapshot?.moves;
+  const tactical = useMemo(() => {
+    if (!rules || !moves || (!showLiberties && !tutorMode)) return null;
+    const prefix = previewMoveCount === null ? moves : moves.slice(0, previewMoveCount);
+    return computeBoardTacticalOverlays(rules, prefix, showLiberties ? selected : null);
+  }, [rules, moves, previewMoveCount, selected, showLiberties, tutorMode]);
+
+  const back = <button className={control} onClick={props.onBackToSanctuary}>← {theme === 'classic' ? 'Home' : 'Sanctuary'}</button>;
   if (!snapshot || !boardView) return <main className="p-4">{back}<p role="status">{game.error || 'Loading match…'}</p>
     {game.error && <button className={control} onClick={() => void game.refreshSnapshot()}>Retry</button>}</main>;
 
   const { size, board, currentTurn } = boardView;
-  const live = previewMoveCount === null;
   const idle = pendingStage === 'idle' && !updating;
   const canRecover = game.localStage === 'idle' &&
     (pendingStage === 'engine_pending' || pendingStage === 'narration_pending');
-  const playing = live && snapshot.phase === 'playing';
-  const ghostCoord = playing ? ghost : null;
-  const selected = ghostCoord ?? hover;
   const label = selected ? boardCoordToGtp(selected, size) : '';
   const trimmed = message.trim();
   const canPlace = playing && idle && legality?.ok;
-  const persona = [...roster?.mentors ?? [], ...roster?.opponents ?? []].find(p => p.id === snapshot.settings.personaId);
+  const personaName = getMatchPersonaName(snapshot, roster);
+  const lastTurn = snapshot.turns.at(-1);
+  const recommended = recommendCodexLessonId({
+    phase: snapshot.phase, latestTurn: lastTurn, atariCount: tactical?.atariCoords.length ?? 0,
+  });
+  const visibleTactics = showLiberties && boardView.moveCount === (previewMoveCount ?? snapshot.moves.length)
+    ? tactical : null;
   function preview(count: number | null) {
     setGhost(null); setHover(null); setDrawer(false); game.setPreviewMoveCount(count);
   }
@@ -159,13 +193,16 @@ export function MatchView(props: MatchViewProps) {
   }
   const boardProps = { boardRevision: size, board, size, lastMove: boardView.lastMove, ghostCoord,
     playerTurnColor: currentTurn === 'B' ? 1 as const : -1 as const, onSelectCoord: select,
+    libertyCoords: visibleTactics?.libertyCoords, atariCoords: visibleTactics?.atariCoords,
     interactive: live && idle && snapshot.phase !== 'finished', deadStoneKeys: game.deadStoneKeys, highlightCoords: game.highlightCoords };
-  const timelineProps = { snapshot, roster, previewMoveCount, onSelectPreviewMoveCount: preview,
+  const timelineProps = { snapshot, roster, personaName, previewMoveCount, onSelectPreviewMoveCount: preview,
     streamingNarration: game.streamingNarration, pendingStage, sseStatus: game.sseStatus, visualMood: game.latestVisualMood };
-  return <main className="flex h-dvh w-full min-w-0 flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+  return <main className="flex h-dvh w-full min-w-0 flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+    style={keyboardInset > 0 ? { paddingBottom: keyboardInset + 44, overflowY: 'auto' } : undefined}>
     <header className={panel + ' relative z-20 border-b px-2 py-1.5 sm:px-4'}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        {back}<strong>{persona?.name ?? (theme === 'classic' ? (snapshot.settings.flow === 'duel' ? 'Opponent' : 'Mentor') : snapshot.settings.personaId)}</strong>
+        {back}<strong>{personaName}</strong>
+        {props.onOpenCodex && <button className={control} onClick={() => props.onOpenCodex?.({ section: 'lessons' })}>Codex</button>}
         <span>{snapshot.settings.humanSLProfile.replace('rank_', '')}</span>
         <span className="rounded-full bg-[var(--accent-azure-soft)] px-2 capitalize">{snapshot.settings.flow}</span>
         <span>Captures B {boardView.captures.B} / W {boardView.captures.W}</span><span>Move {boardView.moveCount}</span>
@@ -180,6 +217,9 @@ export function MatchView(props: MatchViewProps) {
         <button className={control} onClick={() => props.onAppearanceChange(props.appearance === 'azure-dark' ? 'azure-light' : 'azure-dark')}>
           Azure {props.appearance === 'azure-dark' ? 'Dark' : 'Light'}</button>
         <button className={control} onClick={() => setSettingsOpen(true)}>Settings</button>
+        {!tutorMode && <button className={control} aria-pressed={showLiberties} onClick={() => setLibertyPreference(!showLiberties)}>
+          {showLiberties ? 'Hide Liberties' : 'Show Liberties'}
+        </button>}
         <a className={control} href={getSgfDownloadUrl(props.gameId)} download>Export .sgf</a>
         {snapshot.phase === 'finished' && dismissed && <button className={control} onClick={() => setDismissed(false)}>Score Summary</button>}
       </div>
@@ -199,11 +239,11 @@ export function MatchView(props: MatchViewProps) {
     {lost && <div role="status">WebGL unavailable · Showing 2D Clarity <button className={control} onClick={toggleRenderer}>Retry 3D</button></div>}
     <div className="relative flex min-h-0 min-w-0 flex-1">
       <section aria-label="Go board" className="relative min-h-0 min-w-0 flex-1 [container-type:size]">
-        {clarity ? <ClarityBoard2D {...boardProps} tapResetKey={`${snapshot.gameRevision}:${boardView.moveCount}:${snapshot.phase}`} onHoverCoord={setHover}/> : <GlassGobanScene {...boardProps} canvasRetryKey={retryKey}
+        {clarity ? <ClarityBoard2D {...boardProps} tapResetKey={`${snapshot.gameRevision}:${boardView.moveCount}:${snapshot.phase}`} onHoverCoord={hoverCoord}/> : <GlassGobanScene {...boardProps} canvasRetryKey={retryKey}
           cameraPreset={camera} cameraRevision={cameraRevision} restore3DPose={restorePose} saved3DPose={savedPose}
           topdownZoom={zoom} zoomRevision={zoomRevision} onTopdownZoomChange={setDisplayZoom} backdrop={props.backdrop}
           mood={game.latestVisualMood} quality={quality} reducedMotion={reducedMotion} xianxiaTheme={theme === 'xianxia'}
-          onHoverCoord={setHover} onWebglError={loseContext} onFps={setMetrics}/>}
+          onHoverCoord={hoverCoord} onWebglError={loseContext} onFps={setMetrics}/>}
         <button className={control + ' absolute left-2 lg:!hidden ' + (snapshot.phase === 'scoring' ? 'bottom-2' : 'top-2')} onClick={() => setDrawer(true)}>☰ Conversation</button>
         <button className={control + ' absolute right-2 top-2 max-lg:!hidden'} onClick={() => setRail(!rail)}>{rail ? 'Hide' : 'Show'} timeline</button>
         <div className="absolute bottom-2 right-2 z-10 flex items-center gap-1">
@@ -224,7 +264,7 @@ export function MatchView(props: MatchViewProps) {
         </div>
         {latest && hiddenToast !== latest.entryId && !drawer && live && <button className={panel + ' absolute left-2 right-2 top-14 line-clamp-2 rounded-xl border p-2 text-left text-sm lg:hidden'}
           onClick={() => setDrawer(true)}>{latest.message}</button>}
-        {snapshot.phase !== 'playing' && <ScoringOverlay snapshot={snapshot} roster={roster} busy={!idle || !live} proposal={game.proposal}
+        {snapshot.phase !== 'playing' && <ScoringOverlay snapshot={snapshot} roster={roster} personaName={personaName} busy={!idle || !live} proposal={game.proposal}
           dismissedFinishedModal={dismissed} onDismissFinishedModal={() => setDismissed(true)} onProposeDeadStones={() => update(game.proposeDeadStones)}
           onApplyDeadStones={proposal => update(() => game.applyDeadStones(proposal))} onDisputeScoring={() => update(game.disputeScoring)} onFinalizeScoring={() => update(game.finalizeScoring)} onReturnToSanctuary={props.onBackToSanctuary}/>}
       </section>
@@ -232,7 +272,24 @@ export function MatchView(props: MatchViewProps) {
       {drawer && <aside role="dialog" aria-label="Conversation and timeline" className={panel + ' absolute inset-y-0 left-0 z-30 w-[min(100%,25rem)] overflow-y-auto border-r shadow-xl lg:hidden'}>
         <TurnTimelinePanel {...timelineProps} onClose={() => setDrawer(false)}/></aside>}
     </div>
-    <footer className={panel + ' space-y-1 border-t px-2 py-2 sm:px-4'}>
+    <footer className={panel + ' shrink-0 space-y-1 border-t px-2 py-2 sm:px-4'}>
+      {tutorMode && <div role="group" aria-label="Tutor actions" className="flex items-center gap-1 overflow-x-auto sm:flex-wrap">
+        <button className={control} aria-pressed={showLiberties} onClick={() => setLibertyPreference(!showLiberties)}>
+          {showLiberties ? 'Hide Liberties' : 'Show Liberties'}
+        </button>
+        <button className={control} disabled={!playing || !idle || !live} onClick={() => void game.askQuestion(
+          'Please give me a gentle strategic nudge for my next move without spoiling a single coordinate right away.',
+        )}>{theme === 'classic' ? 'Hint' : 'Consult Elder'}</button>
+        {snapshot.moves.length >= 2 && playing && idle && <button className={control} onClick={async () => {
+          if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); }
+        }}>Try Again</button>}
+        {lastTurn && <button className={control} disabled={!idle || !live} onClick={() => void game.askQuestion(
+          `Please explain the tactical reason behind the assessment for Turn ${lastTurn.turnNumber}: ${lastTurn.playerMoveGtp}.`,
+        )}>Ask Why</button>}
+        {props.onOpenCodex && <button className={control} onClick={() =>
+          props.onOpenCodex?.({ section: 'lessons', lessonId: recommended.lessonId })
+        }>Learn: {recommended.label}</button>}
+      </div>}
       <div className="flex flex-wrap items-center gap-1">
         <span className="mr-auto text-sm" role="status">{stageLabel[pendingStage] || (label ? label + (legality && !legality.ok ? ' · ' + legality.message : '') :
           snapshot.phase === 'scoring' ? 'Tap a group to mark it dead' : 'Select an intersection')}</span>
@@ -244,11 +301,11 @@ export function MatchView(props: MatchViewProps) {
       </div>
       <div className="flex min-w-0 gap-1">
         <input aria-label="Message or question for AI" placeholder="Message or question for AI" value={message} onChange={e => setMessage(e.target.value)}
-          className="min-w-0 flex-1 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-3"/>
-        <button className={control} disabled={!trimmed || !idle || !live} title={!live ? 'Return to the live board to ask a question.' : undefined} onClick={async () => {
+          className="min-h-11 min-w-0 flex-1 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-3 text-base"/>
+        <button className={control + ' min-h-11'} disabled={!trimmed || !idle || !live} title={!live ? 'Return to the live board to ask a question.' : undefined} onClick={async () => {
           if (await game.askQuestion(trimmed)) setMessage(value => value === message ? '' : value);
         }}>{pendingStage === 'asking' ? 'Asking…' : 'Ask'}</button>
-        <button className={control + ' border-[var(--accent-azure)]'} disabled={!canPlace} onClick={async () => {
+        <button className={control + ' min-h-11 border-[var(--accent-azure)]'} disabled={!canPlace} onClick={async () => {
           if (ghostCoord && await game.placeMove(ghostCoord, trimmed || null)) { setGhost(null); setMessage(value => value === message ? '' : value); }
         }}>{pendingStage === 'submitting' ? 'Placing…' : 'Place' + (ghostCoord ? ' ' + label : '')}</button>
       </div>

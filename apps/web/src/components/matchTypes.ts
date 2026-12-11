@@ -11,6 +11,22 @@ import type { VisualMoodId } from '../go/boardState';
 import type { PendingTurnStage } from '../hooks/useGameController';
 import type { AppearanceTheme, BackdropId } from './entryTypes';
 
+export function getMatchPersonaName(snapshot: GameSnapshot, roster: PublicRosterSummary | null): string {
+  const { personaId, proceduralPersona, theme, flow } = snapshot.settings;
+  if (proceduralPersona) {
+    return theme === 'classic' ? proceduralPersona.classicCounterpartName : proceduralPersona.name;
+  }
+  const persona = [...roster?.mentors ?? [], ...roster?.opponents ?? []].find(entry => entry.id === personaId);
+  if (persona) return persona.name;
+  // Classic snapshots can omit the procedural persona and only expose its projected banter name.
+  if (personaId.startsWith('procedural-')) {
+    const speaker = snapshot.eligibleBanterHistory.findLast(entry =>
+      entry.speakerRole === 'ai' && entry.personaId === personaId && entry.speakerName !== personaId);
+    if (speaker?.speakerName) return speaker.speakerName;
+  }
+  return flow === 'duel' ? 'Opponent' : 'Mentor';
+}
+
 export type QualityTier = 'high' | 'mobile';
 
 export interface StreamingNarrationView {
@@ -23,6 +39,7 @@ export interface StreamingNarrationView {
 export interface TurnTimelinePanelProps {
   readonly snapshot: GameSnapshot;
   readonly roster: PublicRosterSummary | null;
+  readonly personaName?: string;
   readonly previewMoveCount: number | null;
   readonly onSelectPreviewMoveCount: (moveCount: number | null) => void;
   readonly streamingNarration: StreamingNarrationView | null;
@@ -38,6 +55,7 @@ export interface ScoringOverlayProps {
   readonly proposal: DeadGroupProposal | null;
   readonly busy: boolean;
   readonly roster: PublicRosterSummary | null;
+  readonly personaName?: string;
   readonly dismissedFinishedModal: boolean;
   readonly onDismissFinishedModal: () => void;
   readonly onProposeDeadStones: () => Promise<DeadGroupProposal | null>;

@@ -1,8 +1,8 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import type { ChineseAreaScoreBreakdown, StoneColor } from '@dao-of-go/shared';
+import type { ChineseAreaScoreBreakdown, RulesConfig, RulesetPreset, StoneColor } from '@dao-of-go/shared';
 import { getSgfDownloadUrl } from '../api/client';
-import type { ScoringOverlayProps } from './matchTypes';
+import { getMatchPersonaName, type ScoringOverlayProps } from './matchTypes';
 
 const glass: CSSProperties = {
   background: 'var(--bg-surface-strong)',
@@ -46,6 +46,26 @@ function accentButton(color: string, disabled: boolean): CSSProperties {
 }
 
 const colorName = (color: StoneColor): string => (color === 'B' ? 'Black' : 'White');
+
+const rulesetNames: Record<RulesetPreset, string> = {
+  chinese: 'Chinese Area',
+  aga: 'AGA',
+  japanese: 'Japanese Territory',
+  new_zealand: 'New Zealand',
+  tromp_taylor: 'Tromp-Taylor',
+};
+
+function ScoringFormula({ rules }: { readonly rules: RulesConfig }) {
+  const ruleset = rules.rulesetPreset ?? (rules.scoring === 'TERRITORY' ? 'japanese' : 'chinese');
+  return (
+    <p style={{ margin: '.25rem 0 0', fontSize: '.78rem', color: 'var(--text-secondary)' }}>
+      <strong>{rulesetNames[ruleset]}</strong> · {rules.scoring === 'TERRITORY'
+        ? 'Territory score = surrounded empty points + captured/dead enemy stones + komi'
+        : 'Area score = living stones on board + surrounded empty points + komi'}
+      {rules.handicap >= 2 && rules.whiteHandicapBonus !== '0' && ' + White handicap bonus'}
+    </p>
+  );
+}
 
 export function ScoringOverlay(props: ScoringOverlayProps) {
   const { snapshot } = props;
@@ -107,6 +127,7 @@ function ScoringBar(props: ScoringOverlayProps) {
         <p style={{ margin: '.15rem 0 0', fontSize: '.78rem', color: 'var(--text-secondary)' }}>
           Tap any stone on the board to toggle its connected group dead/alive.
         </p>
+        <ScoringFormula rules={snapshot.rules} />
         {proposal && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '.5rem', marginTop: '.35rem', flexWrap: 'wrap' }}>
             <span style={{ fontSize: '.78rem', color: 'var(--accent-cyan)' }}>
@@ -162,15 +183,9 @@ function FinishedModal(props: ScoringOverlayProps) {
     ? 'Draw'
     : `${finalScore?.winner === 'B' ? 'Black' : 'White'} wins by ${finalScore?.margin ?? 0}`;
 
-  const personaId = snapshot.settings.personaId;
-  const fallbackName = snapshot.settings.theme === 'classic'
-    ? (snapshot.settings.flow === 'duel' ? 'Opponent' : 'Mentor') : personaId;
-  const personaName = useMemo(
-    () => [...(roster?.mentors ?? []), ...(roster?.opponents ?? [])].find(p => p.id === personaId)?.name ?? fallbackName,
-    [roster, personaId, fallbackName],
-  );
+  const personaName = props.personaName ?? getMatchPersonaName(snapshot, roster);
   const playerColor = snapshot.turns[0]?.playerColor ?? null;
-  let subline = `Chinese area scoring · vs ${personaName}`;
+  let subline = `vs ${personaName}`;
   if (finalScore && playerColor) {
     if (finalScore.winner === 'Draw') subline = `A perfectly balanced game with ${personaName}.`;
     else if (finalScore.winner === playerColor) subline = `You (${colorName(playerColor)}) prevailed over ${personaName}.`;
@@ -219,6 +234,7 @@ function FinishedModal(props: ScoringOverlayProps) {
             {headline}
           </h2>
           <p style={{ margin: 0, fontSize: '.85rem', color: 'var(--text-secondary)' }}>{subline}</p>
+          <ScoringFormula rules={snapshot.rules} />
         </div>
 
         {finalScore ? <ScoreTable score={finalScore} /> : (
@@ -233,7 +249,7 @@ function FinishedModal(props: ScoringOverlayProps) {
             Export .sgf
           </a>
           <button type="button" onClick={onReturnToSanctuary} style={accentButton('var(--accent-emerald)', false)}>
-            Return to Sanctuary
+            {snapshot.settings.theme === 'classic' ? 'Return Home' : 'Return to Sanctuary'}
           </button>
         </div>
       </div>
@@ -258,7 +274,7 @@ function ScoreTable({ score }: { readonly score: ChineseAreaScoreBreakdown }) {
     <div style={{ border: '1px solid var(--border-glass)', borderRadius: '.85rem', overflow: 'hidden' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '.85rem' }}>
         <caption style={{ captionSide: 'top', textAlign: 'left', padding: '.5rem .5rem .25rem', fontSize: '.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em' }}>
-          Chinese area score
+          Score breakdown
         </caption>
         <thead>
           <tr>
@@ -270,6 +286,8 @@ function ScoreTable({ score }: { readonly score: ChineseAreaScoreBreakdown }) {
         <tbody>
           {row('Stones on board', fmt(score.blackStonesOnBoard), fmt(score.whiteStonesOnBoard))}
           {row('Territory', fmt(score.blackTerritoryPoints), fmt(score.whiteTerritoryPoints))}
+          {score.scoringSystem === 'TERRITORY' && row('Captures applied',
+            fmt(score.blackCapturesApplied ?? 0), fmt(score.whiteCapturesApplied ?? 0))}
           {row('Komi', dash, fmt(score.komiApplied))}
           {row('Handicap bonus', dash, fmt(score.whiteHandicapBonusPoints))}
           {row('Total', fmt(score.blackTotal), fmt(score.whiteTotal), true)}

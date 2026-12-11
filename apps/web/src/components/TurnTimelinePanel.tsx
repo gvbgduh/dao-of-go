@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type {
   BanterEntry,
@@ -11,7 +11,7 @@ import type {
 import type { SseStatus } from '../api/sse';
 import type { VisualMoodId } from '../go/boardState';
 import type { PendingTurnStage } from '../hooks/useGameController';
-import type { TurnTimelinePanelProps } from './matchTypes';
+import { getMatchPersonaName, type TurnTimelinePanelProps } from './matchTypes';
 
 // ---------------------------------------------------------------------------
 // Labels & palettes (theme-token driven so Azure Dark & Azure Light both work)
@@ -302,7 +302,20 @@ function CoachingTip({ text }: { readonly text: string }) {
 // Main component
 // ---------------------------------------------------------------------------
 
+function readBookmarks(storageKey: string): readonly string[] {
+  try {
+    const saved: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? '[]');
+    return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 export function TurnTimelinePanel(props: TurnTimelinePanelProps) {
+  return <GameTimeline key={props.snapshot.gameId} {...props} />;
+}
+
+function GameTimeline(props: TurnTimelinePanelProps) {
   const {
     snapshot,
     roster,
@@ -321,8 +334,38 @@ export function TurnTimelinePanel(props: TurnTimelinePanelProps) {
     () => [...(roster?.mentors ?? []), ...(roster?.opponents ?? [])].find(p => p.id === personaId) ?? null,
     [roster, personaId],
   );
-  const personaName = persona?.name ?? (snapshot.settings.theme === 'classic'
-    ? (snapshot.settings.flow === 'duel' ? 'Opponent' : 'Mentor') : personaId);
+  const personaName = props.personaName ?? getMatchPersonaName(snapshot, roster);
+  const storageKey = `dao-of-go:bookmarks:${snapshot.gameId}`;
+  const [bookmarks, setBookmarks] = useState(() => readBookmarks(storageKey));
+  const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
+
+  useEffect(() => {
+    // The desktop rail and mobile drawer can both be mounted in the same window.
+    function syncBookmarks(event: Event) {
+      setBookmarks((event as CustomEvent<readonly string[]>).detail);
+    }
+    function syncStorage(event: StorageEvent) {
+      if (event.key === storageKey || event.key === null) setBookmarks(readBookmarks(storageKey));
+    }
+    window.addEventListener(storageKey, syncBookmarks);
+    window.addEventListener('storage', syncStorage);
+    return () => {
+      window.removeEventListener(storageKey, syncBookmarks);
+      window.removeEventListener('storage', syncStorage);
+    };
+  }, [storageKey]);
+
+  function toggleBookmark(turnId: string) {
+    const next = bookmarks.includes(turnId)
+      ? bookmarks.filter(id => id !== turnId) : [...bookmarks, turnId];
+    setBookmarks(next);
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      // The filter still works during this match when storage is unavailable.
+    }
+    window.dispatchEvent(new CustomEvent(storageKey, { detail: next }));
+  }
   const roleLabel = snapshot.settings.flow === 'duel' ? 'Opponent' : 'Mentor';
   const totalMoves = snapshot.moves.length;
 
@@ -331,21 +374,24 @@ export function TurnTimelinePanel(props: TurnTimelinePanelProps) {
     [snapshot.turns, snapshot.eligibleBanterHistory],
   );
 
+  const bookmarkedTurns = feed.filter(item => item.kind === 'turn' && bookmarks.includes(item.turn.turnId));
+  const visibleFeed = bookmarkedOnly ? bookmarkedTurns : feed;
+
   // Hide the streaming card once the matching turn has fully landed its narration.
   const streamingTurn = streamingNarration
     ? snapshot.turns.find(t => t.turnId === streamingNarration.turnId) ?? null
     : null;
   const streamingSettled = streamingTurn !== null && streamingTurn.phase === 'complete' && streamingTurn.aiMessage !== null;
-  const showLive = (streamingNarration !== null && !streamingSettled) || pendingStage !== 'idle';
+  const showLive = !bookmarkedOnly && ((streamingNarration !== null && !streamingSettled) || pendingStage !== 'idle');
 
   // Auto-scroll feed to the newest entry while following live play.
   const feedRef = useRef<HTMLDivElement | null>(null);
   const streamingLength = streamingNarration?.text.length ?? 0;
   useEffect(() => {
-    if (previewMoveCount !== null) return;
+    if (previewMoveCount !== null || bookmarkedOnly) return;
     const el = feedRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [feed.length, streamingLength, pendingStage, previewMoveCount]);
+  }, [feed.length, streamingLength, pendingStage, previewMoveCount, bookmarkedOnly]);
 
   // Keep the active scrub chip in view.
   const scrubRef = useRef<HTMLDivElement | null>(null);
@@ -392,6 +438,14 @@ export function TurnTimelinePanel(props: TurnTimelinePanelProps) {
             <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: sse.color }} />
             {sse.label}
           </span>
+          <button
+            type="button"
+            aria-pressed={bookmarkedOnly}
+            onClick={() => setBookmarkedOnly(value => !value)}
+            style={{ ...(bookmarkedOnly ? pill('var(--accent-amber)') : pillBase), minHeight: 40, cursor: 'pointer' }}
+          >
+            ★ Bookmarked ({bookmarkedTurns.length})
+          </button>
           {onCycleMood ? (
             <button
               type="button"
@@ -480,16 +534,16 @@ export function TurnTimelinePanel(props: TurnTimelinePanelProps) {
         aria-live="polite"
         style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '.75rem .875rem', display: 'flex', flexDirection: 'column', gap: '.6rem' }}
       >
-        {feed.length === 0 && !showLive && (
+        {visibleFeed.length === 0 && !showLive && (
           <div style={{ ...cardBase, alignItems: 'center', textAlign: 'center', padding: '1.25rem 1rem', borderStyle: 'dashed' }}>
             <div style={{ fontSize: '1.5rem' }} aria-hidden="true">◎</div>
             <p style={{ ...secondaryText, maxWidth: '26ch' }}>
-              Board is set. Tap an intersection to aim, Ask a question anytime, or Place your opening stone.
+              {bookmarkedOnly ? 'No bookmarked turns yet.' : 'Board is set. Tap an intersection to aim, Ask a question anytime, or Place your opening stone.'}
             </p>
           </div>
         )}
 
-        {feed.map(item =>
+        {visibleFeed.map(item =>
           item.kind === 'turn' ? (
             <TurnCard
               key={item.key}
@@ -497,6 +551,8 @@ export function TurnTimelinePanel(props: TurnTimelinePanelProps) {
               personaName={personaName}
               previewMoveCount={previewMoveCount}
               onSelect={selectMove}
+              isBookmarked={bookmarks.includes(item.turn.turnId)}
+              onToggleBookmark={toggleBookmark}
             />
           ) : (
             <AskCard key={item.key} entries={item.entries} personaName={personaName} />
@@ -579,8 +635,10 @@ function TurnCard(props: {
   readonly personaName: string;
   readonly previewMoveCount: number | null;
   readonly onSelect: (moveCount: number) => void;
+  readonly isBookmarked: boolean;
+  readonly onToggleBookmark: (turnId: string) => void;
 }) {
-  const { turn, personaName, previewMoveCount, onSelect } = props;
+  const { turn, personaName, previewMoveCount, onSelect, isBookmarked, onToggleBookmark } = props;
   const targetMove = turn.aiMoveNumber ?? turn.playerMoveNumber;
   const isPreviewed = previewMoveCount !== null && (previewMoveCount === targetMove || previewMoveCount === turn.playerMoveNumber);
   const failed = turn.phase === 'failed';
@@ -594,33 +652,46 @@ function TurnCard(props: {
         background: isPreviewed ? tint('var(--accent-amber)', 8) : 'transparent',
       }}
     >
-      <button
-        type="button"
-        onClick={() => onSelect(targetMove)}
-        aria-pressed={isPreviewed}
-        title={isPreviewed ? 'Return to live board' : `Preview board after move ${targetMove}`}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '.5rem',
-          minHeight: 40,
-          padding: 0,
-          border: 'none',
-          background: 'transparent',
-          color: 'inherit',
-          font: 'inherit',
-          cursor: 'pointer',
-          textAlign: 'left',
-        }}
-      >
-        <span style={{ ...mutedText, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase' }}>
-          Turn {turn.turnNumber}
-        </span>
-        <span style={{ ...mutedText, color: isPreviewed ? 'var(--accent-amber)' : 'var(--text-muted)' }}>
-          {isPreviewed ? 'Viewing ◂ tap for live' : `Move ${targetMove} ▸`}
-        </span>
-      </button>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '.5rem' }}>
+        <button
+          type="button"
+          onClick={() => onSelect(targetMove)}
+          aria-pressed={isPreviewed}
+          title={isPreviewed ? 'Return to live board' : `Preview board after move ${targetMove}`}
+          style={{
+            display: 'flex',
+            flex: 1,
+            minWidth: 0,
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '.5rem',
+            minHeight: 40,
+            padding: 0,
+            border: 'none',
+            background: 'transparent',
+            color: 'inherit',
+            font: 'inherit',
+            cursor: 'pointer',
+            textAlign: 'left',
+          }}
+        >
+          <span style={{ ...mutedText, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase' }}>
+            Turn {turn.turnNumber}
+          </span>
+          <span style={{ ...mutedText, color: isPreviewed ? 'var(--accent-amber)' : 'var(--text-muted)' }}>
+            {isPreviewed ? 'Viewing ◂ tap for live' : `Move ${targetMove} ▸`}
+          </span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={isBookmarked}
+          aria-label={`Bookmark turn ${turn.turnNumber}`}
+          onClick={() => onToggleBookmark(turn.turnId)}
+          style={{ ...buttonBase, padding: 0, color: isBookmarked ? 'var(--accent-amber)' : 'inherit' }}
+        >
+          {isBookmarked ? '★' : '☆'}
+        </button>
+      </div>
 
       <MoveLine
         who="You"

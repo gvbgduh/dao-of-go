@@ -136,3 +136,54 @@ export function extractHighlightCoords(
     return coord ? [coord] : [];
   });
 }
+
+export function computeBoardTacticalOverlays(
+  rules: RulesConfig, moves: readonly PlayedMove[], focusCoord: BoardCoord | null,
+): { readonly atariCoords: readonly BoardCoord[]; readonly libertyCoords: readonly BoardCoord[] } {
+  const board = GoGameSession.replayFromPrefix(rules, moves).getBoard();
+  const focus: [number, number] | null = focusCoord && [focusCoord.col, focusCoord.row];
+  const focusedStones = new Set<string>();
+  const focusOccupied = focus !== null && isVertexInBounds(focus, rules.boardSize) && Boolean(board.get(focus));
+  if (focus && isVertexInBounds(focus, rules.boardSize)) {
+    for (const [col, row] of focusOccupied ? [focus] : board.getNeighbors(focus)) {
+      focusedStones.add(coordKey({ col, row }));
+    }
+  }
+
+  const visited = new Set<string>();
+  const atariCoords: BoardCoord[] = [];
+  const liberties = new Map<string, BoardCoord>();
+  for (let row = 0; row < rules.boardSize; row++) {
+    for (let col = 0; col < rules.boardSize; col++) {
+      if (visited.has(coordKey({ col, row })) || !board.get([col, row])) continue;
+      const chain = board.getChain([col, row]).map(([col, row]) => ({ col, row }));
+      const chainLiberties = board.getLiberties([col, row]);
+      for (const stone of chain) visited.add(coordKey(stone));
+      const inAtari = chainLiberties.length === 1;
+      if (inAtari) atariCoords.push(...chain);
+      const showLiberties = focus === null ? inAtari
+        : (focusOccupied || chainLiberties.length <= 2) && chain.some(stone => focusedStones.has(coordKey(stone)));
+      if (showLiberties) {
+        for (const [col, row] of chainLiberties) liberties.set(coordKey({ col, row }), { col, row });
+      }
+    }
+  }
+  return { atariCoords, libertyCoords: [...liberties.values()] };
+}
+
+export function recommendCodexLessonId(input: {
+  readonly phase: GamePhase;
+  readonly latestTurn?: TurnRecord | null;
+  readonly atariCount: number;
+}): { readonly lessonId: string; readonly label: string } {
+  const assessment = input.latestTurn?.playerAssessment;
+  if (input.phase === 'scoring') return { lessonId: 'area-scoring', label: 'Scoring Guide' };
+  if (assessment?.tacticalFacts.isKoCapture) return { lessonId: 'ko-rule', label: 'Ko Rule' };
+  if (assessment?.tacticalFacts.isSelfAtari || input.atariCount > 0) {
+    return { lessonId: 'save-atari-stone', label: 'Escaping Atari' };
+  }
+  if (assessment?.moveQuality === 'blunder' || assessment?.moveQuality === 'mistake') {
+    return { lessonId: 'two-eyes-life', label: 'Two Eyes & Shape' };
+  }
+  return { lessonId: 'capture-opener', label: 'Codex Basics' };
+}
