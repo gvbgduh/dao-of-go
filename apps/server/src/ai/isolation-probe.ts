@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -728,6 +729,71 @@ function extractRawJsonObjectProperty(rawJson: string, propertyName: string): st
   return null;
 }
 
+export async function loadProbeCache(
+  cacheFile: string,
+  descriptors: readonly CliHarnessDescriptor[],
+  ttlMs = 24 * 60 * 60 * 1000,
+): Promise<readonly HarnessProbeResult[]> {
+  let entries: unknown;
+  try {
+    entries = JSON.parse(await fs.readFile(cacheFile, 'utf8'));
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(entries)) return [];
+
+  const now = Date.now();
+  const results = await Promise.all(descriptors.map(async (desc) => {
+    if (!desc.verifiedSandboxFlags || !desc.usesStdinPrompt) return null;
+    const entry = entries.find((value: unknown) =>
+      value !== null && typeof value === 'object' && 'id' in value && value.id === desc.id,
+    ) as Partial<HarnessProbeResult> | undefined;
+    if (!entry || entry.status !== 'passed' || entry.enabled !== true ||
+        entry.isolationNotes !== desc.isolationNotes ||
+        entry.probedModel !== (desc.defaultModel ?? null) ||
+        entry.probedThinkingLevel !== null || typeof entry.probedAt !== 'string') {
+      return null;
+    }
+    const age = now - Date.parse(entry.probedAt);
+    if (!Number.isFinite(age) || age < 0 || age >= ttlMs) return null;
+
+    const identity = await resolveExecutableIdentity(desc.binaryNames, desc.extraDirs ?? []);
+    if (!identity || entry.binaryRealPath !== identity.realPath ||
+        entry.binaryFingerprint !== identity.fingerprint) return null;
+    return {
+      id: desc.id,
+      status: 'passed',
+      enabled: true,
+      binaryPath: identity.binaryPath,
+      binaryRealPath: identity.realPath,
+      binaryFingerprint: identity.fingerprint,
+      probedModel: entry.probedModel,
+      probedThinkingLevel: null,
+      reason: null,
+      isolationNotes: desc.isolationNotes,
+      probedAt: entry.probedAt,
+    } satisfies HarnessProbeResult;
+  }));
+  return results.filter((result) => result !== null);
+}
+
+export async function saveProbeCache(
+  cacheFile: string,
+  results: readonly HarnessProbeResult[],
+): Promise<void> {
+  await fs.mkdir(path.dirname(cacheFile), { recursive: true });
+  const tempFile = `${cacheFile}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(tempFile, JSON.stringify(results, null, 2) + '\n', {
+      flag: 'wx',
+      mode: 0o600,
+    });
+    await fs.rename(tempFile, cacheFile);
+  } finally {
+    await fs.rm(tempFile, { force: true });
+  }
+}
+
 export class HarnessRegistry {
   private readonly descriptors = new Map<string, CliHarnessDescriptor>();
   private readonly probeResults = new Map<string, HarnessProbeResult>();
@@ -780,10 +846,21 @@ export class HarnessRegistry {
   }
 
   async probeAll(): Promise<readonly HarnessProbeResult[]> {
-    const results: HarnessProbeResult[] = [];
-    for (const desc of this.descriptors.values()) {
-      results.push(await this.probeOne(desc.id));
-    }
-    return results;
+    return Promise.all(this.listDescriptors().map(({ id }) => this.probeOne(id)));
+  }
+
+  async probeInstalledVerified(
+    excludeIds: readonly string[] = ['claude', 'kimi', 'pi'],
+  ): Promise<readonly HarnessProbeResult[]> {
+    const eligible = this.listDescriptors().filter((desc) =>
+      !excludeIds.includes(desc.id) && desc.verifiedSandboxFlags && desc.usesStdinPrompt,
+    );
+    const results = await Promise.all(eligible.map(async (desc) => {
+      const generation = this.descriptorGenerations.get(desc.id);
+      const identity = await resolveExecutableIdentity(desc.binaryNames, desc.extraDirs ?? []);
+      if (!identity || this.descriptorGenerations.get(desc.id) !== generation) return null;
+      return this.probeOne(desc.id);
+    }));
+    return results.filter((result) => result !== null);
   }
 }

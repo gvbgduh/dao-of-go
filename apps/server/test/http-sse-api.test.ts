@@ -1,12 +1,15 @@
 import fs from 'node:fs/promises';
+import { get } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ApiErrorResponse, GameSnapshot, PublicRosterSummary, TurnRecord } from '@dao-of-go/shared';
+import { resolveExecutableIdentity } from '../src/ai/cli-runner.js';
+import { BUILTIN_CLI_HARNESSES, loadProbeCache, saveProbeCache } from '../src/ai/isolation-probe.js';
 import { loadCuratedRosterFromDisk } from '../src/ai/fellow-daoists-bridge.js';
 import { AiOrchestrator } from '../src/ai/orchestrator.js';
-import type { AiProvider } from '../src/ai/types.js';
-import { createAppServer, GameService, SseHub, type AppServerInstance } from '../src/http/index.js';
+import type { AiProvider, HarnessProbeResult } from '../src/ai/types.js';
+import { createAppServer, GameService, SseHub, RESERVED_SERVER_PORTS, type AppServerInstance } from '../src/http/index.js';
 import { JsonFileGameRepository } from '../src/repository/json-file-repository.js';
 
 interface ParsedSseFrame {
@@ -102,6 +105,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
 
   async function startTestServer(opts?: {
     readonly dataDir?: string;
+    readonly staticDir?: string;
     readonly keepDataDir?: boolean;
     readonly maxBufferSize?: number;
     readonly allowedTailscaleUsers?: readonly string[];
@@ -129,6 +133,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
       gameService,
       sseHub,
       allowedTailscaleUsers: opts?.allowedTailscaleUsers,
+      staticDir: opts?.staticDir,
     });
     const bound = await app.listen(0, '127.0.0.1');
     cleanups.push(async () => {
@@ -239,13 +244,109 @@ describe('Backend HTTP & Resumable SSE API', () => {
     },
   );
 
+  it('restores only fresh passing probes matching the live binary and default isolation profile', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-probe-cache-test-'));
+    cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const descriptor = BUILTIN_CLI_HARNESSES.find(({ id }) => id === 'codex')!;
+    const descriptors = [{ ...descriptor, binaryNames: [process.execPath], extraDirs: [] }];
+    const identity = (await resolveExecutableIdentity([process.execPath]))!;
+    const file = path.join(dir, 'cli-probes.json');
+    const valid: HarnessProbeResult = {
+      id: descriptor.id,
+      status: 'passed',
+      enabled: true,
+      binaryPath: identity.binaryPath,
+      binaryRealPath: identity.realPath,
+      binaryFingerprint: identity.fingerprint,
+      probedModel: descriptor.defaultModel ?? null,
+      probedThinkingLevel: null,
+      isolationNotes: descriptor.isolationNotes,
+      probedAt: new Date().toISOString(),
+      reason: null,
+    };
+    await saveProbeCache(file, [valid]);
+    await expect(loadProbeCache(file, descriptors)).resolves.toEqual([valid]);
+
+    const invalid: readonly Partial<HarnessProbeResult>[] = [
+      { id: 'another-provider' },
+      { binaryRealPath: '/elsewhere' },
+      { binaryFingerprint: 'changed' },
+      { probedModel: 'other-model' },
+      { probedThinkingLevel: 'high' },
+      { isolationNotes: 'changed' },
+      { status: 'isolation_failed' },
+      { probedAt: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString() },
+    ];
+    for (const mismatch of invalid) {
+      await saveProbeCache(file, [{ ...valid, ...mismatch }]);
+      await expect(loadProbeCache(file, descriptors)).resolves.toEqual([]);
+    }
+  });
+
+  it('serves static assets and SPA navigation while keeping API routes separate', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-static-test-'));
+    cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const staticDir = path.join(dir, 'dist');
+    const assets = path.join(staticDir, 'assets');
+    await fs.mkdir(assets, { recursive: true });
+    const html = '<html>Dao of Go</html>';
+    const js = 'export default 1;';
+    await fs.writeFile(path.join(staticDir, 'index.html'), html);
+    await fs.writeFile(path.join(assets, 'app-123.js'), js);
+    const outside = path.join(dir, 'outside.txt');
+    await fs.writeFile(outside, 'private');
+    await fs.symlink(outside, path.join(assets, 'outside.txt'));
+    const { baseUrl } = await startTestServer({ staticDir });
+
+    const asset = await fetch(`${baseUrl}/assets/app-123.js?v=1`);
+    expect(asset.status).toBe(200);
+    expect(asset.headers.get('content-type')).toMatch(/^text\/javascript/);
+    expect(asset.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(await asset.text()).toBe(js);
+
+    for (const route of ['/', '/play/saved']) {
+      const page = await fetch(baseUrl + route);
+      expect(page.status).toBe(200);
+      expect(page.headers.get('content-type')).toMatch(/^text\/html/);
+      expect(page.headers.get('cache-control')).toBe('no-cache');
+      expect(await page.text()).toBe(html);
+    }
+
+    const head = await fetch(`${baseUrl}/assets/app-123.js`, { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-length')).toBe(String(Buffer.byteLength(js)));
+    expect(head.headers.get('content-type')).toBe(asset.headers.get('content-type'));
+    expect(await head.text()).toBe('');
+
+    for (const route of ['/missing.png', '/assets/missing.js', '/api/missing', '/api']) {
+      const missing = await fetch(baseUrl + route);
+      expect(missing.status).toBe(404);
+      await missing.body?.cancel();
+    }
+
+    // Use the raw HTTP request path so the client cannot normalize dot segments.
+    for (const route of ['/../outside.txt', '/%2e%2e/outside.txt', '/assets%2f..%2findex.html',
+      '/%00', '/assets/outside.txt']) {
+      const status = await new Promise<number | undefined>((resolve, reject) => {
+        get(baseUrl, { path: route }, (res) => {
+          res.resume();
+          res.once('end', () => resolve(res.statusCode));
+          res.once('error', reject);
+        }).once('error', reject);
+      });
+      expect(status).toBe(400);
+    }
+  });
+
   it('serves health, spoiler-free roster, providers, full turn lifecycle, SGF export, Ask without moving, and idempotency/CAS', async () => {
     const { baseUrl, app } = await startTestServer();
 
     // Enforces loopback-only binding and blocks reserved ports.
     await expect(app.listen(0, '0.0.0.0')).rejects.toThrow(/non-loopback/i);
-    await expect(app.listen(5179, '127.0.0.1')).rejects.toThrow(/reserved/i);
-    await expect(app.listen(8445, '127.0.0.1')).rejects.toThrow(/reserved/i);
+    for (const port of [8443, 8444, 8445, 8787, 9119]) {
+      await expect(app.listen(port, '127.0.0.1')).rejects.toThrow(/reserved/i);
+    }
+    expect(RESERVED_SERVER_PORTS.has(5179)).toBe(false);
 
     const health = await fetch(`${baseUrl}/api/health`);
     expect(health.status).toBe(200);

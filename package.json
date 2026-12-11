@@ -17,7 +17,9 @@
     "test": "vitest run",
     "verify:roster": "node scripts/run-verify-roster.mjs",
     "dev:server": "npm --workspace=@dao-of-go/server run dev",
-    "dev:web": "npm --workspace=@dao-of-go/web run dev"
+    "dev:web": "npm --workspace=@dao-of-go/web run dev",
+    "setup:katago": "node scripts/setup-katago.mjs",
+    "doctor": "node scripts/doctor.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

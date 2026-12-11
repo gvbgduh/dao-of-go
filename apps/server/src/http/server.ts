@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import {
   projectPublicRosterSummary,
@@ -27,7 +29,7 @@ import { GameService, HttpValidationError } from './game-service.js';
 import { InvalidSseCursorError, type SseHub } from './sse-hub.js';
 
 const MAX_JSON_BODY_BYTES = 256 * 1024;
-export const RESERVED_SERVER_PORTS = new Set([5179, 8443, 8444, 8445, 8787, 9119]);
+export const RESERVED_SERVER_PORTS = new Set([8443, 8444, 8445, 8787, 9119]);
 
 export function isLoopbackHost(host: string): boolean {
   const normalized = host.trim().toLowerCase();
@@ -49,6 +51,8 @@ class InvalidJsonError extends Error {
 }
 
 export interface CreateAppServerOptions {
+  readonly staticDir?: string | null;
+  readonly onProvidersProbed?: () => Promise<void>;
   readonly gameService: GameService;
   readonly sseHub: SseHub;
   readonly kataGo?: KataGoSupervisor | null;
@@ -127,6 +131,89 @@ function extractTailscaleLogin(req: IncomingMessage): string | null {
   return typeof val === 'string' && val.trim() ? val.trim().toLowerCase() : null;
 }
 
+const STATIC_MIME_TYPES = new Map([
+  ['.html', 'text/html; charset=utf-8'],
+  ['.js', 'text/javascript; charset=utf-8'],
+  ['.mjs', 'text/javascript; charset=utf-8'],
+  ['.css', 'text/css; charset=utf-8'],
+  ['.json', 'application/json'],
+  ['.webmanifest', 'application/manifest+json'],
+  ['.svg', 'image/svg+xml'],
+  ['.png', 'image/png'],
+  ['.ico', 'image/x-icon'],
+  ['.woff2', 'font/woff2'],
+  ['.txt', 'text/plain; charset=utf-8'],
+]);
+
+function decodeStaticPath(url: string): string {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(url.split('?', 1)[0] ?? '');
+  } catch {
+    throw new HttpValidationError('Malformed request path');
+  }
+  if (!decoded.startsWith('/') || decoded.startsWith('//') || decoded.includes('\0') ||
+      decoded.includes('\\') || decoded.split('/').includes('..')) {
+    throw new HttpValidationError('Invalid static path');
+  }
+  return decoded;
+}
+
+function assertInside(root: string, file: string): void {
+  const relative = path.relative(root, file);
+  if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)) {
+    throw new HttpValidationError('Invalid static path');
+  }
+}
+
+async function findStaticFile(root: string, pathname: string) {
+  const file = path.resolve(root, `.${pathname}`);
+  if (file === root) return null;
+  assertInside(root, file);
+  try {
+    const realFile = await fs.realpath(file);
+    assertInside(root, realFile);
+    const stat = await fs.stat(realFile);
+    return stat.isFile() ? { file: realFile, size: stat.size } : null;
+  } catch (err) {
+    if (['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '')) return null;
+    throw err;
+  }
+}
+
+async function serveStatic(
+  res: ServerResponse,
+  staticDir: string,
+  pathname: string,
+  method: string,
+): Promise<void> {
+  const root = await fs.realpath(staticDir).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
+  let servedPath = pathname;
+  let asset = root ? await findStaticFile(root, servedPath) : null;
+  if (!asset && root && !path.extname(pathname) && !pathname.startsWith('/assets/')) {
+    servedPath = '/index.html';
+    asset = await findStaticFile(root, servedPath);
+  }
+  if (!asset) {
+    sendJson(res, 404, { error: 'Not found' });
+    return;
+  }
+
+  const body = method === 'HEAD' ? undefined : await fs.readFile(asset.file);
+  const extension = path.extname(servedPath).toLowerCase();
+  res.writeHead(200, {
+    'Content-Type': STATIC_MIME_TYPES.get(extension) ?? 'application/octet-stream',
+    'Content-Length': body?.length ?? asset.size,
+    'Cache-Control': servedPath === '/index.html' ? 'no-cache' :
+      servedPath.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+  });
+  res.end(body);
+}
+
 export function createAppServer(options: CreateAppServerOptions): AppServerInstance {
   const { gameService, sseHub, kataGo = null } = options;
   const allowlist = new Set(
@@ -153,6 +240,10 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
         const pathname = parsedUrl.pathname;
         const method = (req.method ?? 'GET').toUpperCase();
 
+        const staticPath = options.staticDir && (method === 'GET' || method === 'HEAD')
+          ? decodeStaticPath(req.url ?? '/')
+          : null;
+
         if (pathname === '/api/health') {
           if (method !== 'GET') {
             sendJson(res, 405, { error: 'Method not allowed' });
@@ -175,6 +266,13 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
           }
         }
 
+        if (options.staticDir && staticPath !== null &&
+            pathname !== '/api' && !pathname.startsWith('/api/') &&
+            staticPath !== '/api' && !staticPath.startsWith('/api/')) {
+          await serveStatic(res, options.staticDir, staticPath, method);
+          return;
+        }
+
         if (pathname === '/api/providers') {
           if (method !== 'GET') {
             sendJson(res, 405, { error: 'Method not allowed' });
@@ -190,6 +288,7 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             return;
           }
           const probes = await gameService.probeProviders();
+          await options.onProvidersProbed?.();
           sendJson(res, 200, { probes } satisfies ProbesListResponse);
           return;
         }

@@ -1,0 +1,32 @@
+# Contributing to Dao of Go
+
+Use Linux or WSL with Node.js 26.13.1 or newer, npm, and Git. On WSL, keep the checkout on the Linux filesystem. The optional KataGo installer also needs `curl` and `unzip` on Linux x64.
+
+## Build and run locally
+
+Run these commands from the repository root.
+
+```sh
+npm ci
+cp -n .env.example .env.local
+npm run build
+npm --workspace=@dao-of-go/web run build
+npm run doctor
+npm test -- apps/server/test
+```
+
+For development, run `npm exec -- tsx watch apps/server/src/index.ts` and `npm run dev:web` in separate terminals. Use `node apps/server/dist/index.js` from the repo root to launch the built server. Set `DAO_OF_GO_STATIC_DIR=apps/web/dist` in `.env.local` to serve the UI and API together. The server binds to loopback and uses port `8788` by default. An available `5179` can also serve the combined app.
+
+For `M6-1 (Tailscale Serve deployment)`, point Tailscale Serve at the loopback listener on its own backend port. Use HTTPS port `:8445` for `D6 (Tailscale endpoint)` and set `TAILSCALE_ALLOWED_USERS` to the permitted comma-separated login names. Preserve existing mappings on `:8443`, `:8444`, `:8787`, and `:9119`.
+
+## Choose an engine and provider
+
+Offline Demo works immediately with deterministic Go rules and requires no models, CLI logins, or API keys. To enable KataGo + Human-SL, run `npm run setup:katago`. The installer checks pinned SHA256 hashes, tests a real Human-SL query, and writes `data/katago/install.json` for automatic discovery on server restart. Use `npm run setup:katago -- --help` for backend, install directory, and reinstall options. For a custom directory, point `KATAGO_INSTALL_MANIFEST` to its manifest.
+
+CLI providers require a local installation and an authenticated account. A CLI must pass the isolation probe for its binary and model before it can receive game prompts. Keep prompts on stdin, run in an empty temporary working directory with a minimal environment, and disable tools and shell or filesystem access through the harness's verified flags. When verification fails, the provider stays disabled. Startup probes installed, verified harnesses in the background and caches results under `data/` for up to 24 hours. Claude is opt-in via `DAO_OF_GO_AUTO_PROBE_CLAUDE=true`. Set `DAO_OF_GO_AUTO_PROBE_CLIS=false` to disable startup probing and cache use.
+
+## Repository rules
+
+- Keep `AGENTS.md` and `CLAUDE.md` byte-for-byte identical. Verify with `cmp -s AGENTS.md CLAUDE.md`.
+- Follow the **Task & Decision ID Disclosure Rule**. Pair each ID with a short parenthetical title, such as `M6-3 (OSS contributor onboarding)` or `D8 (Spoiler Mode toggle)`. A dedicated table ID cell may use a bare ID when the adjacent cell gives its title.
+- Keep game data, logs, SGF exports, credentials, and `.env.local` out of commits. Keep the default experience spoiler-free.
