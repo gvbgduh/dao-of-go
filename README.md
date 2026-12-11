@@ -9,7 +9,7 @@
 Learning Go takes serious time and mental investment. **Dao of Go** turns every move into an atmospheric, interactive, and genuinely funny duel—whether you are placing your very first stone on a `9×9` board or trading philosophical banter with an eccentric Nine Serenities elder across a `19×19` starry void.
 
 > [!NOTE]
-> **Project Status:** `M0 (Foundation & design)` and `M1-1 (Go rules & assessor analysis)` are **Complete / Locked**; `M1-3 (3D glass & camera-flip prototype)`, `M1-3b (3D glass material & proportion rework)`, and `M1-4 (Curated Xianxia roster)` are **Complete & Signed Off** (verified across Desktop, iPad, and iPhone on `GPU: High`, with an installable 3D crystal-glass PWA / Add-to-Home-Screen icon). Next up in `M1 (Validation & architecture spikes)`: `M1-2 (CLI harnesses & context strategy)` → `M2 (Core engine plumbing)`.
+> **Project Status:** All planned v1 milestones **`M0 (Foundation & design)` through `M6 (Tailscale & OSS launch)`** are **Complete & Live** on `https://darksteel.tailee1762.ts.net:8445/` (`dao-of-go.service` on `127.0.0.1:5179` serving `apps/web/dist` + live `KataGo v1.18.1 (eigenavx2)` + `Human-SL` + sandboxed `agy` CLI + SQLite/JSON storage + 19 Interactive Codex lessons + Scriptures Pavilion + 5 rulesets). Next session focus: UX/UI & content polish iteration and physical iPad/iPhone Safari pass.
 
 ---
 
@@ -47,12 +47,12 @@ Learning Go takes serious time and mental investment. **Dao of Go** turns every 
 ## Core Highlights
 
 - **Three Progressive Learning & Play Flows**
-  1. **Interactive Codex (Rules, Tactics & Concepts):** Optional, visual, hands-on reference lessons covering rules, basic strategies, and advanced shapes across `9×9`, `13×13`, and `19×19`.
-  2. **Guided Cultivation (Interactive AI Tutor):** Play live games (with optional handicap/reverse komi and takebacks) against an AI mentor (default: dry, wise *Sect Master*, plus selectable roles) who highlights errors directly on the board, explains prevention, and answers move-attached questions.
-  3. **Daoist Duel (Free Play & Turn-Aware Banter):** Every stone you and your opponent place is paired with dialogue—stories, dry remarks, philosophy, questions, or jokes. Opponent mood and banter react directly to deterministic engine move-quality signals.
-- **All Official Board Sizes Everywhere:** Supports **`9×9`**, **`13×13`**, and **`19×19`** across all three flows from Day 1 (`9×9` recommended default for beginners, `13×13` and `19×19` always one click away).
+  1. **Interactive Codex (Full-Page Rules, Tactics, Strategy & Scriptures Pavilion):** Dedicated `?view=codex` page featuring **19 hands-on lessons** across `9×9`, `13×13`, and `19×19` (`rules`, two eyes, ladders, nets, snapbacks, shape, opening/endgame) paired with the **Scriptures Pavilion** (`Simple` ↔ `Comprehensive` reading guides, **26-term `中文` glossary** with pinyin/EN/JP, Weiqi history, and master wisdom) plus lossless modal return during live matches.
+  2. **Guided Cultivation (Interactive AI Tutor):** Play live games (with optional human Black handicap stones / reverse komi, `Show Liberties`/atari overlays, `Consult Elder`, `Ask Why`, `Try Again` takebacks, and recommended Codex links) against a mentor who coaches without spoiling your flow.
+  3. **Daoist Duel (Free Play & Turn-Aware Banter):** Every stone and optional message pair together against curated rivals or rolled **procedural cultivators**; opponent mood, banter, situational proverbs, and turn bookmarks react to deterministic engine move-quality signals.
+- **Five Go Rulesets & All Official Board Sizes Everywhere:** Supports **`9×9`**, **`13×13`**, and **`19×19`** across all three flows alongside **Chinese Area** (default `7.5`), **AGA** (pass stones & White closing pass), **Japanese Territory** (seki detection & territory + capture scoring), **New Zealand**, and **Tromp-Taylor**.
 - **First-Class `KataGo + Human-SL` Engine & Assessor (No Custom Go Engine):**
-  - Pre-game selector supports **`KataGo + Human-SL`** (`20k` → `9d` authentic human-like difficulty calibration + full standard KataGo evaluation), **`KataGo Standard`**, and **`Offline / Rules-Only Demo`** (zero external binaries), backed by `@sabaki/go-board` + `@sabaki/sgf` deterministic rules and Chinese area scoring.
+  - Pre-game selector supports **`KataGo + Human-SL`** (`20k` → `9d` authentic human-like difficulty calibration + full standard KataGo evaluation; automated SHA256 install via `npm run setup:katago`), **`KataGo Standard`**, and **`Offline / Rules-Only Demo`** (zero external binaries), backed by `@sabaki/go-board` + `@sabaki/sgf`.
   - Moves come from the Go engine so opponent strength is consistent and moves land instantly while banter streams.
 - **Max-Context-First Conversational Richness:** Built for thoughtful daily play (~1 game/day)—every AI turn receives **full verbatim banter history**, **turn-by-turn engine annotations**, and **board transitions** so your opponent remembers jokes and blunders from dozens of turns ago.
 - **Cultivation Atmosphere + Classic & Spoiler Toggles:** Prioritizes Xianxia humor, curated novel-inspired character archetypes, and procedural cultivators—while offering a first-class **Classic / Minimalist** toggle and a **Settings Spoiler / Novel Lore Toggle** (**OFF by default**; switch ON once you finish a series to unlock nostalgic reminiscence).
@@ -60,7 +60,7 @@ Learning Go takes serious time and mental investment. **Dao of Go** turns every 
   - Chamfered translucent crystal-glass bezel (`GPU: High` default across desktop, iPad, and iPhone), `#080b10` clearcoat playing field with silver grid and optional Xianxia corner filigree, and single-pass Fresnel biconvex crystal stones across selectable 360° backdrops (`Starry Void`, `Dark Void`, `Nine Serenities`, `Moonlit Jade Pavilion`, `Obsidian Zen`), with a floating opponent presence across the board.
   - **Orbit Default + 1-Tap Top-Down + Zoom/Pan `2D Clarity` + Installable App Icon:** Movable 3D camera presets, 1-tap upright Top-Down flip & pinch/dropdown zoom, pan/zoomable **2D Clarity** mode, always-accessible `← ↑ ↓ →` stone arrows, auto-collapsing chat toast + two-party conversation drawer, unified **Send / Place `<coord>`** controls, and a full 3D crystal-glass PWA / **Add to Home Screen** icon set (`assets/icons/`).
 - **Pluggable, CLI-First AI Layer (Latest Node.js `v26.13.1`+ TypeScript):** Select your **Provider**, **Model**, and **Thinking Level** per game or mid-game. Targets **local CLI harnesses first** (`claude`, `codex`, `agy`, `kimi`, and optionally `pi`, sandboxed safely without tools) alongside Ollama, BYOK HTTP APIs, and Demo mode.
-- **Local-First Persistence & Privacy:** Every game's moves, engine annotations, and turn-by-turn messages are stored locally (atomic JSON first, SQLite-ready) inside `.gitignore`d `data/`.
+- **Local-First Persistence & Privacy (`node:sqlite` or Atomic JSON):** Every game's moves, engine annotations, and turn-by-turn messages persist locally under `.gitignore`d `data/` via either atomic temp+`fsync` JSON (default) or Node's built-in **`node:sqlite`** (`DAO_OF_GO_STORAGE=sqlite`), with full `.sgf` export.
 
 ---
 
@@ -103,9 +103,10 @@ Learning Go takes serious time and mental investment. **Dao of Go** turns every 
 
 ## Quick Orientation for Contributors
 
-1. Read [AGENTS.md](AGENTS.md) and [trackers/prompt.md](trackers/prompt.md) first.
-2. Check [trackers/status.md](trackers/status.md) and [trackers/tasks.md](trackers/tasks.md) for active `M1 (Validation & architecture spikes)` work.
-3. Keep personal game data under `data/` (already `.gitignore`d) and keep default docs/prompts strictly spoiler-free.
+1. Read [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [trackers/prompt.md](trackers/prompt.md) first (`cp -n .env.example .env.local && npm ci && npm run build && npm --workspace=@dao-of-go/web run build`).
+2. Run `npm run setup:katago` (optional for `KataGo + Human-SL`; `Offline Demo` works out of the box), `npm run doctor`, and `npm test`.
+3. Check [trackers/status.md](trackers/status.md) and [trackers/tasks.md](trackers/tasks.md) for current milestone verification and next UX iteration items.
+4. Keep personal game data, `KataGo` weights, logs, `.env.local`, and SGF exports under `.gitignore`d `data/` and keep default docs/prompts strictly spoiler-free (`D8 (Spoiler Mode toggle)` OFF by default).
 
 ---
 
