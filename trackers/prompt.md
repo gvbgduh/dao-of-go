@@ -35,10 +35,10 @@
 2. **Physical iPad & iPhone Safari Check:** Validate the full-stack UI (`Flow 1`, `Flow 2`, `Flow 3`, `19×19` 3D FPS/keyboard clearance, PWA *Add to Home Screen*) directly on physical Apple hardware via `https://darksteel.tailee1762.ts.net:8445/`.
 3. **Optional `D8 (Spoiler Mode toggle)` & Source Follow-Up:** Keep `codex` (`passed`, `11` models) and `agy` (`passed`, default `gemini-4-neon-medium`, `17` models) synced via `Probe CLIs` or service restarts as CLI model catalogs evolve; keep `claude` and `kimi` disabled (`unsubscribed`), `D8 (Spoiler Mode toggle)` OFF by default, and `who-let-him-cultivate-immortal-ensemble` at `status: source_review_required` until primary novel review.
 
-### Verification Baseline (`2026-12-12`)
+### Verification Baseline (`2026-12-13`)
 - `npm run build`, `npm --workspace=@dao-of-go/web run typecheck`, `npm --workspace=@dao-of-go/web run build`, `npm run verify:roster`, `npm run doctor`: all pass cleanly.
-- `npm test`: `15/15` Vitest files, `98/98` tests passing.
-- Playwright Chromium E2E across `1440×900` & `430×932` against `http://127.0.0.1:5179`: `0` console/page errors, `0` horizontal overflow, `"Senior, please go easy on me (18k)"`, dynamic `agy` & `codex` model dropdowns, live `agy` + `codex` turns (`fallbackUsed: false`), `Recommend Moves` + legend, `Review Game`, two-step ledger game deletion, full-height mobile chat drawer (`bottom >= 930`) with single-line header tags and dense timeline layout, and iPad 3D stone sharpness polish.
+- `npm test`: `15/15` Vitest files, `99/99` tests passing.
+- Playwright Chromium E2E across `1440×900` & `430×932` against `http://127.0.0.1:5179`: `0` console/page errors, `0` horizontal overflow, `"Senior, please go easy on me (18k)"`, dynamic `agy` & `codex` model dropdowns, live `agy` + `codex` turns (`fallbackUsed: false`), synchronized AI stone + reply reveal (`getVisibleMovesForDisplay`), instant input clear on `Ask`/`Place`, balanced Flow 2/3 setup spacing, `Recommend Moves` + legend, `Review Game`, two-step ledger game deletion, full-height mobile chat drawer (`bottom >= 930`) with single-line header tags and dense timeline layout, and iPad 3D stone sharpness polish.
 
 ---
 

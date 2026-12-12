@@ -21,7 +21,7 @@ export function Flow3DuelSetup(settings: Flow3DuelSetupProps) {
         <p>{rival.realm} · {rival.sect}</p>
         <p>{rival.quirk}</p>
       </>}
-      <button type="button" onClick={roll}>Reroll</button>
+      <button type="button" className="mt-3" onClick={roll}>Reroll</button>
     </article>}
   </>;
   return <MatchSetup duel settings={settings} proceduralPersona={rival} opponentControls={opponentControls}/>;

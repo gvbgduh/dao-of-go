@@ -6,7 +6,7 @@ import { subscribeGameEvents } from '../src/api/sse';
 import { useGameController } from '../src/hooks/useGameController';
 import {
   boardCoordToGtp, computeBoardTacticalOverlays, deadVerticesToCoordSet, deriveBoardView,
-  extractHighlightCoords, extractRecommendedNextMoves, getGtpColumns, getHoshiPoints,
+  extractHighlightCoords, extractRecommendedNextMoves, getGtpColumns, getHoshiPoints, getVisibleMovesForDisplay,
   gtpCoordToBoardCoord, mapAiMoodToVisualMood, recommendCodexLessonId, toggleDeadGroup, validateLocalMove,
 } from '../src/go/boardState';
 import type { VisualMoodId } from '../src/go/boardState';
@@ -553,5 +553,47 @@ describe('game controller', () => {
     expect(await rendered.passTurn()).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(renderController().notice).toBe('Board updated — please review before confirming.');
+  });
+
+  it('holds back pending AI reply moves during narration_pending and reveals once complete', () => {
+    const moves = replay(rules, 'C5', 'D5');
+    const makeTurn = (phase: TurnRecord['phase']): TurnRecord => ({
+      turnId: 'turn-1',
+      gameId: 'g-1',
+      gameRevision: 1,
+      preTurnGameRevision: 0,
+      turnNumber: 1,
+      phase,
+      requestId: 'req-1',
+      attemptId: 'att-1',
+      playerColor: 'B',
+      playerMoveNumber: 1,
+      playerMoveGtp: 'C5',
+      playerMessage: null,
+      playerCapturedCount: 0,
+      aiColor: 'W',
+      aiMoveNumber: 2,
+      aiMoveGtp: 'D5',
+      aiCapturedCount: 0,
+      aiMessage: phase === 'complete' ? 'Nice move' : null,
+      aiMood: null,
+      aiCoaching: null,
+      candidateShortlist: [],
+      playerAssessment: null,
+      spoilerTags: [],
+      createdAt: '',
+      completedAt: null,
+    });
+
+    const hidden = getVisibleMovesForDisplay(moves, [makeTurn('narration_pending')]);
+    expect(hidden).toHaveLength(1);
+    expect(hidden[0]?.gtpCoord).toBe('C5');
+
+    const revealed = getVisibleMovesForDisplay(moves, [makeTurn('complete')]);
+    expect(revealed).toHaveLength(2);
+    expect(revealed[1]?.gtpCoord).toBe('D5');
+
+    const noAiTurn = { ...makeTurn('narration_pending'), aiMoveNumber: null, aiMoveGtp: null, aiColor: null };
+    expect(getVisibleMovesForDisplay(moves, [noAiTurn])).toHaveLength(2);
   });
 });

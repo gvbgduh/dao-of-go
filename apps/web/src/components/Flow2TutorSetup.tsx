@@ -93,11 +93,12 @@ export function MatchSetup(props: Setup) {
       engineMode, coachingFrequency: frequency, aiConfig: { providerId: provider.providerId,
         model: model.trim() || null, thinkingLevel: effectiveThinking } });
   }}>
-    <header className="flex flex-wrap items-center justify-between gap-2">
-      <h2>{heading}</h2>
-      <button type="button" className="min-h-[44px]" onClick={settings.onClose}>✕ Close</button>
+    <header className="flex items-start justify-between gap-3">
+      <h2 className="min-w-0 flex-1">{heading}</h2>
+      <button type="button" className="min-h-[44px] shrink-0" onClick={settings.onClose}>✕ Close</button>
     </header>
     <fieldset><legend>{duel ? 'Choose your opponent' : 'Choose your mentor'}</legend>
+      <div className="fieldset-stack">
       {props.duel && props.opponentControls}
       {!proceduralPersona && <>
         {duel && <label>Opponent pool<select value={all ? 'all' : 'core'} onChange={e => setAll(e.target.value === 'all')}>
@@ -135,6 +136,7 @@ export function MatchSetup(props: Setup) {
           </div>
         )}
       </>}
+      </div>
     </fieldset>
     <fieldset><legend>Match settings</legend><div className="field-grid">
       <label>{duel ? 'Arena board size' : 'Board size'}<select value={boardSize} onChange={e => setSize(Number(e.target.value) as BoardSize)}>
@@ -199,10 +201,14 @@ export function MatchSetup(props: Setup) {
         </label>
       )}
     </div></fieldset>
-    <fieldset><legend>Atmosphere</legend><label>Prose<select value={settings.themeMode} onChange={e => settings.onThemeModeChange(e.target.value === 'classic' ? 'classic' : 'xianxia')}>
-      <option value="xianxia">Xianxia</option><option value="classic">Classic</option></select></label>
-      <label className="spoiler"><input type="checkbox" checked={settings.spoilersEnabled} onChange={e => settings.onSpoilersEnabledChange(e.target.checked)}/> Spoiler Mode</label>
-      <p>Off by default for zero spoilers. Turn on for lore reminiscences without reading-log locks.</p></fieldset>
+    <fieldset><legend>Atmosphere</legend>
+      <div className="fieldset-stack">
+        <label>Prose<select value={settings.themeMode} onChange={e => settings.onThemeModeChange(e.target.value === 'classic' ? 'classic' : 'xianxia')}>
+          <option value="xianxia">Xianxia</option><option value="classic">Classic</option></select></label>
+        <label className="spoiler"><input type="checkbox" checked={settings.spoilersEnabled} onChange={e => settings.onSpoilersEnabledChange(e.target.checked)}/> Spoiler Mode</label>
+        <p>Off by default for zero spoilers. Turn on for lore reminiscences without reading-log locks.</p>
+      </div>
+    </fieldset>
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" className="min-h-[44px]" onClick={settings.onClose}>Cancel</button>
       <button className="primary-action min-h-[44px]" disabled={settings.creating || !selectedPersona || !provider}>{settings.creating ? 'Opening match…' :

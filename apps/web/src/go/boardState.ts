@@ -90,6 +90,21 @@ export function deriveBoardView(input: {
   };
 }
 
+/**
+ * Holds back the AI's reply stone from board display until Stage 2 LLM narration
+ * finishes so the stone and its explanation appear together.
+ */
+export function getVisibleMovesForDisplay(
+  moves: readonly PlayedMove[],
+  turns: readonly TurnRecord[],
+): readonly PlayedMove[] {
+  const lastTurn = turns.at(-1);
+  if (lastTurn && lastTurn.phase === 'narration_pending' && lastTurn.aiMoveNumber !== null) {
+    return moves.slice(0, Math.max(0, Math.min(lastTurn.playerMoveNumber, moves.length)));
+  }
+  return moves;
+}
+
 export function validateLocalMove(
   rules: RulesConfig, moves: readonly PlayedMove[], coord: BoardCoord,
 ): { ok: true; gtpCoord: string } | { ok: false; reason: string; message: string } {

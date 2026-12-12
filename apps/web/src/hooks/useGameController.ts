@@ -8,7 +8,7 @@ import { subscribeGameEvents } from '../api/sse';
 import type { SseStatus } from '../api/sse';
 import {
   deadVerticesToCoordSet, deriveBoardView, extractHighlightCoords, extractRecommendedNextMoves,
-  mapAiMoodToVisualMood, toggleDeadGroup, validateLocalMove,
+  getVisibleMovesForDisplay, mapAiMoodToVisualMood, toggleDeadGroup, validateLocalMove,
 } from '../go/boardState';
 import type { BoardCoord } from '../go/boardState';
 
@@ -84,8 +84,12 @@ export function useGameController(gameId: string | null) {
   const [proposal, setProposal] = useState<DeadGroupProposal | null>(null);
   const [preview, setPreview] = useState<TimelinePreview | null>(null);
   const snapshot = loadedSnapshot?.gameId === gameId ? loadedSnapshot : null;
+  const visibleMoves = useMemo(
+    () => (snapshot ? getVisibleMovesForDisplay(snapshot.moves, snapshot.turns) : []),
+    [snapshot],
+  );
 
-  const previewMoveCount = preview && snapshot && previewMatches(preview, snapshot.moves) ? preview.count : null;
+  const previewMoveCount = preview && snapshot && previewMatches(preview, visibleMoves) ? preview.count : null;
 
   function currentSession() {
     return active.current?.gameId === gameId ? active.current : null;
@@ -417,18 +421,21 @@ export function useGameController(gameId: string | null) {
       setPreview(null);
       return;
     }
-    const moveCount = Math.max(0, Math.min(snapshot.moves.length, Math.trunc(count)));
-    const next = { count: moveCount, prefix: movePrefixHash(snapshot.moves, moveCount) };
-    const liveMoves = currentSession()?.snapshot?.moves;
-    setPreview(liveMoves && previewMatches(next, liveMoves) ? next : null);
+    const displayMoves = getVisibleMovesForDisplay(snapshot.moves, snapshot.turns);
+    const moveCount = Math.max(0, Math.min(displayMoves.length, Math.trunc(count)));
+    const next = { count: moveCount, prefix: movePrefixHash(displayMoves, moveCount) };
+    const liveSnap = currentSession()?.snapshot;
+    const liveDisplayMoves = liveSnap ? getVisibleMovesForDisplay(liveSnap.moves, liveSnap.turns) : null;
+    setPreview(liveDisplayMoves && previewMatches(next, liveDisplayMoves) ? next : null);
   };
 
   const boardView = useMemo(() => snapshot && deriveBoardView({
-    rules: snapshot.rules, moves: snapshot.moves, phase: snapshot.phase,
+    rules: snapshot.rules, moves: visibleMoves, phase: snapshot.phase,
     previewMoveCount, optimisticMove,
-  }), [snapshot, previewMoveCount, optimisticMove]);
+  }), [snapshot, visibleMoves, previewMoveCount, optimisticMove]);
 
   const { deadStoneKeys, highlightCoords, recommendedCoords, latestVisualMood } = useMemo(() => {
+    const pending = pendingTurnPhase(snapshot) !== null;
     const turn = snapshot?.turns.findLast((entry) => previewMoveCount === null ||
       (entry.aiMoveNumber ?? entry.playerMoveNumber) <= previewMoveCount);
     const liveMood = previewMoveCount === null
@@ -436,8 +443,8 @@ export function useGameController(gameId: string | null) {
         (entry) => entry.speakerRole === 'ai' && entry.mood !== undefined,
       )?.mood
       : null;
-    const recommended = snapshot && previewMoveCount === null && snapshot.phase === 'playing'
-      ? extractRecommendedNextMoves(snapshot.turns.at(-1), snapshot.rules, snapshot.moves)
+    const recommended = snapshot && previewMoveCount === null && snapshot.phase === 'playing' && !pending
+      ? extractRecommendedNextMoves(snapshot.turns.at(-1), snapshot.rules, visibleMoves)
       : [];
     return {
       deadStoneKeys: deadVerticesToCoordSet(previewMoveCount === null ? snapshot?.deadStoneVertices ?? [] : []),
@@ -445,12 +452,12 @@ export function useGameController(gameId: string | null) {
       recommendedCoords: recommended,
       latestVisualMood: mapAiMoodToVisualMood(liveMood ?? turn?.aiMood),
     };
-  }, [snapshot, previewMoveCount, streamingNarration]);
+  }, [snapshot, visibleMoves, previewMoveCount, streamingNarration]);
   const pendingStage = localStage === 'asking'
     ? localStage : pendingTurnPhase(snapshot) ?? localStage;
 
   return {
-    snapshot, loading, error, notice, sseStatus, pendingStage, localStage, streamingNarration, optimisticMove,
+    snapshot, visibleMoves, loading, error, notice, sseStatus, pendingStage, localStage, streamingNarration, optimisticMove,
     proposal, previewMoveCount, setPreviewMoveCount, boardView, deadStoneKeys, highlightCoords, recommendedCoords,
     latestVisualMood, refreshSnapshot,
     placeMove: (coord: BoardCoord, playerMessage?: string | null) => submitMove(coord, playerMessage),

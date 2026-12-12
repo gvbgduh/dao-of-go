@@ -9,7 +9,7 @@ import type {
   TurnRecord,
 } from '@dao-of-go/shared';
 import type { SseStatus } from '../api/sse';
-import type { VisualMoodId } from '../go/boardState';
+import { getVisibleMovesForDisplay, type VisualMoodId } from '../go/boardState';
 import type { PendingTurnStage } from '../hooks/useGameController';
 import { getMatchPersonaName, type TurnTimelinePanelProps } from './matchTypes';
 
@@ -368,7 +368,11 @@ function GameTimeline(props: TurnTimelinePanelProps) {
     window.dispatchEvent(new CustomEvent(storageKey, { detail: next }));
   }
   const roleLabel = snapshot.settings.flow === 'duel' ? 'Opponent' : 'Mentor';
-  const totalMoves = snapshot.moves.length;
+  const visibleMoves = useMemo(
+    () => getVisibleMovesForDisplay(snapshot.moves, snapshot.turns),
+    [snapshot.moves, snapshot.turns],
+  );
+  const totalMoves = visibleMoves.length;
 
   const feed = useMemo(
     () => buildFeed(snapshot.turns, snapshot.eligibleBanterHistory),
@@ -524,7 +528,7 @@ function GameTimeline(props: TurnTimelinePanelProps) {
           onClick={() => selectMove(0)}
           disabled={totalMoves === 0}
         />
-        {snapshot.moves.map((move, index) => {
+        {visibleMoves.map((move, index) => {
           const count = index + 1;
           const isLast = count === totalMoves;
           return (
@@ -659,7 +663,8 @@ function TurnCard(props: {
   readonly onToggleBookmark: (turnId: string) => void;
 }) {
   const { turn, personaName, previewMoveCount, onSelect, isBookmarked, onToggleBookmark } = props;
-  const targetMove = turn.aiMoveNumber ?? turn.playerMoveNumber;
+  const hidePendingAi = turn.phase === 'narration_pending';
+  const targetMove = hidePendingAi ? turn.playerMoveNumber : (turn.aiMoveNumber ?? turn.playerMoveNumber);
   const isPreviewed = previewMoveCount !== null && (previewMoveCount === targetMove || previewMoveCount === turn.playerMoveNumber);
   const failed = turn.phase === 'failed';
   const pending = turn.phase === 'engine_pending' || turn.phase === 'narration_pending';
@@ -726,7 +731,7 @@ function TurnCard(props: {
         </SpeechBubble>
       )}
 
-      {turn.aiColor && turn.aiMoveGtp && (
+      {!hidePendingAi && turn.aiColor && turn.aiMoveGtp && (
         <MoveLine who={personaName} color={turn.aiColor} gtp={turn.aiMoveGtp} captures={turn.aiCapturedCount} />
       )}
       {turn.aiMessage && (
@@ -742,7 +747,7 @@ function TurnCard(props: {
       )}
 
       {pending && !turn.aiMessage && (
-        <span style={mutedText}>{turn.phase === 'engine_pending' ? 'Evaluating position...' : 'Composing reply...'}</span>
+        <span style={mutedText}>{turn.phase === 'engine_pending' ? 'Evaluating position...' : 'Thinking & composing reply...'}</span>
       )}
       {failed && (
         <span style={{ ...mutedText, color: 'var(--accent-rose)' }}>This turn did not complete. The board stays authoritative.</span>

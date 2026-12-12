@@ -161,7 +161,7 @@ export function MatchView(props: MatchViewProps) {
   const ghostCoord = playing ? ghost : null;
   const selected = ghostCoord ?? hover;
   const rules = snapshot?.rules;
-  const moves = snapshot?.moves;
+  const moves = snapshot ? game.visibleMoves : undefined;
   const tactical = useMemo(() => {
     if (!rules || !moves || (!showLiberties && !tutorMode)) return null;
     const prefix = previewMoveCount === null ? moves : moves.slice(0, previewMoveCount);
@@ -184,7 +184,7 @@ export function MatchView(props: MatchViewProps) {
   const recommended = recommendCodexLessonId({
     phase: snapshot.phase, latestTurn: lastTurn, atariCount: tactical?.atariCoords.length ?? 0,
   });
-  const visibleTactics = showLiberties && boardView.moveCount === (previewMoveCount ?? snapshot.moves.length)
+  const visibleTactics = showLiberties && boardView.moveCount === (previewMoveCount ?? game.visibleMoves.length)
     ? tactical : null;
   function preview(count: number | null) {
     setGhost(null); setHover(null); setDrawer(false); game.setPreviewMoveCount(count);
@@ -254,7 +254,7 @@ export function MatchView(props: MatchViewProps) {
     </header>
     {(game.error || serviceError) && <div role="alert" inert={finishedModalOpen || undefined}>{game.error || serviceError} <button className={control} onClick={() => { game.clearError(); setServiceError(''); }}>Dismiss</button></div>}
     {game.notice && <p role="status" inert={finishedModalOpen || undefined}>{game.notice}</p>}
-    {!live && <button inert={finishedModalOpen || undefined} className={control} onClick={() => preview(null)}>Viewing Move {previewMoveCount} / {snapshot.moves.length} · Return to Live</button>}
+    {!live && <button inert={finishedModalOpen || undefined} className={control} onClick={() => preview(null)}>Viewing Move {previewMoveCount} / {game.visibleMoves.length} · Return to Live</button>}
     {canRecover && <div inert={finishedModalOpen || undefined} className={panel + ' flex flex-wrap items-center gap-2 border-b px-2 py-1'}>
       <span role="status">A saved turn is waiting to finish.</span>
       <button className={control} disabled={!live || updating} onClick={async () => {
@@ -348,10 +348,22 @@ export function MatchView(props: MatchViewProps) {
         <input aria-label="Message or question for AI" placeholder="Optional note sent with Place, or type a question & press Ask" value={message} onChange={e => setMessage(e.target.value)}
           className="min-h-11 min-w-0 flex-1 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-3 text-base"/>
         <button className={control + ' min-h-11'} disabled={!trimmed || !idle || !live} title={!live ? 'Return to the live board to ask a question.' : 'Ask a question mid-turn without placing a stone'} onClick={async () => {
-          if (await game.askQuestion(trimmed)) setMessage(value => value === message ? '' : value);
+          const outgoing = trimmed;
+          setMessage('');
+          const ok = await game.askQuestion(outgoing);
+          if (!ok) setMessage(current => current || outgoing);
         }}>{pendingStage === 'asking' ? 'Asking…' : 'Ask'}</button>
         <button className={control + ' min-h-11 border-[var(--accent-azure)]'} disabled={!canPlace} title="Place the selected stone (and send any typed note together)" onClick={async () => {
-          if (ghostCoord && await game.placeMove(ghostCoord, trimmed || null)) { setGhost(null); setMessage(value => value === message ? '' : value); }
+          if (!ghostCoord) return;
+          const coord = ghostCoord;
+          const outgoing = trimmed;
+          setGhost(null);
+          setMessage('');
+          const ok = await game.placeMove(coord, outgoing || null);
+          if (!ok) {
+            setGhost(current => current ?? coord);
+            setMessage(current => current || outgoing);
+          }
         }}>{pendingStage === 'submitting' ? 'Placing…' : 'Place' + (ghostCoord ? ' ' + label : '')}</button>
       </div>
     </footer>
