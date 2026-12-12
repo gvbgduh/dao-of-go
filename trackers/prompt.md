@@ -23,6 +23,11 @@
    - **`M6-3 (OSS contributor onboarding)`:** `.env.example`, `CONTRIBUTING.md`, `scripts/doctor.mjs`, concurrent startup CLI probing w/ 24h `data/cli-probes.json` cache, and SHA256-verified `scripts/setup-katago.mjs`; `KataGo v1.18.1` (`eigenavx2`) + `b18c384nbt` + `b18c384nbt-humanv0` installed and verified live (`npm run doctor` OK, live `KataGo + Human-SL` + `agy` turn tested).
    - **`M6-4 (Additional Go rulesets: AGA & Japanese)`:** `chinese`, `aga` (pass stones + White final pass), `japanese` (territory + seki detection), `new_zealand`, and `tromp_taylor`.
 
+### Latest UX & AI Polish Pass (`f61a51a` → `32b4eb2`)
+- **Live Codex & Dynamic CLI Models (`D3 (AI session vs context replay)`):** Hooked `codex` (`passed`, `11` models) alongside `agy` (`passed`, `17` models, default `gemini-4-neon-medium`, fixed `--effort` flag conflicts); added dynamic CLI model/thinking `<select>` dropdowns (`model-discovery.ts`) across setup and mid-game settings.
+- **Game Management & Coaching UX (`M3-0 (Entry screen, flow setup & saved games hub)`, `M4-1 (Flow 2 Guided Cultivation tutor)`):** Added `DELETE /api/games/:gameId` (JSON & SQLite) + two-step ledger confirmation, `"Senior, please go easy on me (18k)"` + quick beginner rank chips, Flow 2 `Recommend Moves` toggle + inline board legend + `Captures` tooltip, raised response caps (`1500`/`3500`), KataGo top-3 candidate coordinates, structured `Review Game` summaries, varied fallback prose, and visible fallback badges.
+- **Mobile Chat, Setup Margins, Synced Reveal & iPad Sharpness (`M3-1 (3D glossy glass goban & stones)`, `M3-4 (Turn timeline, Ask vs Place, & model switcher)`, `M3-5 (Responsive polish & mobile frame-time QA)`):** Extended mobile chat drawer to the viewport bottom over the footer, compacted header pills onto one line, improved iPad 3D stone sharpness (`gl.transmissionResolutionScale = 0.5`, sharper DPR tiers, `16×36` goishi geometry), synchronized pending AI stone reveal with finished LLM replies (`getVisibleMovesForDisplay`), cleared `Ask`/`Place` inputs immediately on click, and balanced Flow 2/3 setup spacing (`.fieldset-stack`, inline `Close`).
+
 ---
 
 ## Live Runtime & Next Session Focus (UX/UI & Content Iteration)
@@ -31,9 +36,9 @@
 - **WSL Project Workspace Tip:** Remember that mobile file previews require attaching `\\wsl.localhost\Ubuntu-24.04\home\gvbgduh\dao-of-go` as the active workspace in Antigravity.
 
 ### Recommended Next Steps
-1. **User UX/UI & Content Feedback Pass:** Review the dedicated Flow 1 Interactive Codex & Scriptures Pavilion depth/onboarding, Flow 2/3 setup forms, in-game board ergonomics, and dual-theme prose against detailed user feedback; iterate cleanly and restart `dao-of-go.service`.
-2. **Physical iPad & iPhone Safari Check:** Validate the full-stack UI (`Flow 1`, `Flow 2`, `Flow 3`, `19×19` 3D FPS/keyboard clearance, PWA *Add to Home Screen*) directly on physical Apple hardware via `https://darksteel.tailee1762.ts.net:8445/`.
-3. **Optional `D8 (Spoiler Mode toggle)` & Source Follow-Up:** Keep `codex` (`passed`, `11` models) and `agy` (`passed`, default `gemini-4-neon-medium`, `17` models) synced via `Probe CLIs` or service restarts as CLI model catalogs evolve; keep `claude` and `kimi` disabled (`unsubscribed`), `D8 (Spoiler Mode toggle)` OFF by default, and `who-let-him-cultivate-immortal-ensemble` at `status: source_review_required` until primary novel review.
+1. **Playtest & Iterate on Flow 1 Content & Pacing:** Review the dedicated Flow 1 Interactive Codex & Scriptures Pavilion depth/onboarding (`M5-1 (Interactive curriculum engine)`, `M5-2 (Rules, tactics & strategy lessons)`, `M5-2b (Scriptures Pavilion: reading, slang, history & wisdom)`) and any new Flow 2 / Flow 3 UI or prose feedback after live playtesting.
+2. **Physical iPad & iPhone Safari Verification:** Confirm on real Apple devices via `https://darksteel.tailee1762.ts.net:8445/` that the iPad 3D stone sharpness fix, full-height mobile chat drawer, synchronized AI stone + reply reveal, `19×19` 3D ergonomics, and PWA *Add to Home Screen* feel crisp and responsive.
+3. **Optional Polish & Launch Prep (`D8 (Spoiler Mode toggle)`, Bundle & Roster):** Add optional subtle stone-placement audio feedback or Vite code-splitting (`> 500 kB` client bundle chunk warning in `apps/web`), keep `codex` & `agy` model caches fresh (`Probe CLIs`), keep `claude` and `kimi` disabled (`unsubscribed`) and `D8 (Spoiler Mode toggle)` OFF by default, review `who-let-him-cultivate-immortal-ensemble` against primary novel sources, and add screenshots to `README.md` for OSS launch.
 
 ### Verification Baseline (`2026-12-13`)
 - `npm run build`, `npm --workspace=@dao-of-go/web run typecheck`, `npm --workspace=@dao-of-go/web run build`, `npm run verify:roster`, `npm run doctor`: all pass cleanly.
