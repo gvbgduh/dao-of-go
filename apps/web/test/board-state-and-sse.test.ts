@@ -5,9 +5,9 @@ import { ApiClientError, fetchRoster, getSgfDownloadUrl, playTurn } from '../src
 import { subscribeGameEvents } from '../src/api/sse';
 import { useGameController } from '../src/hooks/useGameController';
 import {
-  boardCoordToGtp, computeBoardTacticalOverlays, deadVerticesToCoordSet, deriveBoardView, extractHighlightCoords,
-  getGtpColumns, getHoshiPoints, gtpCoordToBoardCoord, mapAiMoodToVisualMood,
-  recommendCodexLessonId, toggleDeadGroup, validateLocalMove,
+  boardCoordToGtp, computeBoardTacticalOverlays, deadVerticesToCoordSet, deriveBoardView,
+  extractHighlightCoords, extractRecommendedNextMoves, getGtpColumns, getHoshiPoints,
+  gtpCoordToBoardCoord, mapAiMoodToVisualMood, recommendCodexLessonId, toggleDeadGroup, validateLocalMove,
 } from '../src/go/boardState';
 import type { VisualMoodId } from '../src/go/boardState';
 
@@ -208,6 +208,23 @@ describe('browser board adapter', () => {
     expect(extractHighlightCoords(turn, 9)).toEqual([{ col: 8, row: 2 }, { col: 0, row: 8 }]);
     expect(extractHighlightCoords(null, 9)).toEqual([]);
     expect(extractHighlightCoords({ ...turn, playerAssessment: null }, 9)).toEqual([]);
+  });
+
+  it('extracts legal recommended next moves from AI candidate PV continuations', () => {
+    const emptyRules = createRulesConfig({ boardSize: 9 });
+    const moves = replay(emptyRules, 'E5', 'C5');
+    const turn = {
+      aiMoveGtp: 'C5',
+      candidateShortlist: [
+        { candidateId: 'cand_1', gtpCoord: 'C5', sgfCoord: 'ce', vertex: [2, 4], isPass: false, gameRevision: 3, humanPolicy: 0.5, prior: 0.4, winrate: 0.5, scoreLead: 0, pv: ['C5', 'G5'], styleTag: 'human_sl_sampled' },
+        { candidateId: 'cand_2', gtpCoord: 'E5', sgfCoord: 'ee', vertex: [4, 4], isPass: false, gameRevision: 3, humanPolicy: 0.2, prior: 0.2, winrate: 0.5, scoreLead: 0, pv: ['E5'], styleTag: 'human_sl_alternative' },
+        { candidateId: 'cand_3', gtpCoord: 'F5', sgfCoord: 'fe', vertex: [5, 4], isPass: false, gameRevision: 3, humanPolicy: 0.1, prior: 0.1, winrate: 0.5, scoreLead: 0, pv: ['C5', 'C3'], styleTag: 'human_sl_alternative' },
+      ],
+    } as unknown as TurnRecord;
+    expect(extractRecommendedNextMoves(turn, emptyRules, moves)).toEqual([
+      { col: 6, row: 4 }, // G5
+      { col: 2, row: 6 }, // C3 (skipped occupied E5)
+    ]);
   });
 });
 

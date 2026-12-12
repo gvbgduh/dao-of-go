@@ -32,6 +32,9 @@ export function buildTurnOutputSchema(options: {
           type: 'null',
         };
 
+  const messageMaxLength = options.mode === 'ask' ? 3500 : 1500;
+  const coachingMaxLength = options.mode === 'ask' ? 2500 : 1500;
+
   return {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     type: 'object',
@@ -46,11 +49,11 @@ export function buildTurnOutputSchema(options: {
       message: {
         type: 'string',
         minLength: 1,
-        maxLength: 500,
+        maxLength: messageMaxLength,
       },
       coaching: {
         type: ['string', 'null'],
-        maxLength: 700,
+        maxLength: coachingMaxLength,
       },
     },
   };
@@ -240,13 +243,16 @@ export function validateAiOutput(
     return { ok: false, reason: 'invalid_mood' };
   }
 
-  if (typeof obj.message !== 'string' || !obj.message.trim() || obj.message.length > 500) {
+  const messageMaxLength = options.mode === 'ask' ? 3500 : 1500;
+  const coachingMaxLength = options.mode === 'ask' ? 2500 : 1500;
+
+  if (typeof obj.message !== 'string' || !obj.message.trim() || obj.message.length > messageMaxLength) {
     return { ok: false, reason: 'invalid_message' };
   }
 
   if (
     obj.coaching !== null &&
-    (typeof obj.coaching !== 'string' || obj.coaching.length > 700)
+    (typeof obj.coaching !== 'string' || obj.coaching.length > coachingMaxLength)
   ) {
     return { ok: false, reason: 'invalid_coaching' };
   }

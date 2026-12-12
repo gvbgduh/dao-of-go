@@ -70,8 +70,15 @@ export abstract class GameRepositoryBase implements GameRepository {
   protected abstract withGameLock<T>(gameId: string, fn: () => Promise<T>): Promise<T>;
   protected abstract readGameUnsafe(gameId: string): Promise<StoredGame>;
   protected abstract writeGameUnsafe(game: StoredGame): Promise<void>;
+  protected abstract deleteGameUnsafe(gameId: string): Promise<void>;
   protected abstract gameExistsUnsafe(gameId: string): Promise<boolean>;
   protected abstract listGameIds(): Promise<readonly string[]>;
+
+  async deleteGame(gameId: string): Promise<void> {
+    await this.withGameLock(gameId, async () => {
+      await this.deleteGameUnsafe(gameId);
+    });
+  }
 
   async createGame(input: CreateGameInput): Promise<StoredGame> {
     return this.withGameLock(input.gameId, async () => {
@@ -412,6 +419,8 @@ export abstract class GameRepositoryBase implements GameRepository {
         aiMessage: input.aiMessage,
         aiMood: input.aiMood,
         aiCoaching: input.aiCoaching,
+        ...(input.fallbackUsed !== undefined ? { fallbackUsed: input.fallbackUsed } : {}),
+        ...(input.fallbackReason !== undefined ? { fallbackReason: input.fallbackReason } : {}),
         updatedAt: now,
       };
 
@@ -452,6 +461,8 @@ export abstract class GameRepositoryBase implements GameRepository {
         containsReminiscenceLore: input.containsReminiscenceLore,
         providerId: input.providerId,
         model: input.model,
+        ...(input.fallbackUsed !== undefined ? { fallbackUsed: input.fallbackUsed } : {}),
+        ...(input.fallbackReason !== undefined ? { fallbackReason: input.fallbackReason } : {}),
         createdAt: now,
       });
 
@@ -534,6 +545,8 @@ export abstract class GameRepositoryBase implements GameRepository {
             containsReminiscenceLore: input.containsReminiscenceLore,
             providerId: input.providerId,
             model: input.model,
+            ...(input.fallbackUsed !== undefined ? { fallbackUsed: input.fallbackUsed } : {}),
+            ...(input.fallbackReason !== undefined ? { fallbackReason: input.fallbackReason } : {}),
             createdAt: now,
           },
         ],
@@ -965,6 +978,19 @@ export class JsonFileGameRepository extends GameRepositoryBase {
   protected async writeGameUnsafe(game: StoredGame): Promise<void> {
     const filePath = this.gameFilePath(game.gameId);
     await this.atomicWriteJson(filePath, game);
+  }
+
+  protected async deleteGameUnsafe(gameId: string): Promise<void> {
+    const filePath = this.gameFilePath(gameId);
+    try {
+      await fs.unlink(filePath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        throw new GameNotFoundError(gameId);
+      }
+      throw err;
+    }
+    await this.syncDirFn(this.dataDir);
   }
 
   protected async gameExistsUnsafe(gameId: string): Promise<boolean> {

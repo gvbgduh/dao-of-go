@@ -416,6 +416,40 @@ export async function runHarnessIsolationProbe(
   }
 }
 
+export function resolveAgyModelAndEffort(
+  model: string | null | undefined,
+  thinkingLevel: string | null | undefined,
+  defaultModel = 'gemini-4-neon-medium',
+): { readonly model: string; readonly effort: string | null } {
+  const cleanModel = model?.trim() || '';
+  const cleanThinking = thinkingLevel?.trim().toLowerCase() || '';
+  const effortSuffixPattern = /-(none|low|medium|high|xhigh|max)$/i;
+
+  if (!cleanModel) {
+    if (
+      cleanThinking &&
+      ['none', 'low', 'medium', 'high', 'xhigh', 'max'].includes(cleanThinking) &&
+      effortSuffixPattern.test(defaultModel)
+    ) {
+      return {
+        model: defaultModel.replace(effortSuffixPattern, `-${cleanThinking}`),
+        effort: null,
+      };
+    }
+    if (effortSuffixPattern.test(defaultModel)) {
+      return { model: defaultModel, effort: null };
+    }
+    return { model: defaultModel, effort: cleanThinking || null };
+  }
+
+  // Models enumerated by `agy models` embed the reasoning tier in their suffix and reject `--effort`.
+  if (effortSuffixPattern.test(cleanModel)) {
+    return { model: cleanModel, effort: null };
+  }
+
+  return { model: cleanModel, effort: cleanThinking || null };
+}
+
 export const BUILTIN_CLI_HARNESSES: readonly CliHarnessDescriptor[] = [
   {
     id: 'codex',
@@ -514,7 +548,7 @@ export const BUILTIN_CLI_HARNESSES: readonly CliHarnessDescriptor[] = [
     ],
     verifiedSandboxFlags: true,
     usesStdinPrompt: true,
-    defaultModel: 'gemini-4-hydrogen-low',
+    defaultModel: 'gemini-4-neon-medium',
     contextWindowTokens: 1_000_000,
     startupTimeoutMs: 25_000,
     idleTimeoutMs: 45_000,
@@ -522,6 +556,7 @@ export const BUILTIN_CLI_HARNESSES: readonly CliHarnessDescriptor[] = [
     isolationNotes:
       'Runs via stream-json stdin with --input-format stream-json --output-format stream-json --disable-slash-commands --sandbox --settings <deny-all> --json-schema <schemaFile>.',
     buildInvocation: ({ schemaFile, prompt, model, thinkingLevel }) => {
+      const resolved = resolveAgyModelAndEffort(model, thinkingLevel, 'gemini-4-neon-medium');
       const args = [
         '--input-format',
         'stream-json',
@@ -534,10 +569,10 @@ export const BUILTIN_CLI_HARNESSES: readonly CliHarnessDescriptor[] = [
         '--json-schema',
         schemaFile,
         '--model',
-        model || 'gemini-4-hydrogen-low',
+        resolved.model,
       ];
-      if (thinkingLevel) {
-        args.push('--effort', thinkingLevel);
+      if (resolved.effort) {
+        args.push('--effort', resolved.effort);
       }
       return {
         args,

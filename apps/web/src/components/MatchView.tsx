@@ -37,6 +37,7 @@ export function MatchView(props: MatchViewProps) {
   const tutorMode = snapshot?.settings.flow === 'tutor';
   const [libertyPreference, setLibertyPreference] = useState<boolean | null>(null);
   const showLiberties = libertyPreference ?? tutorMode;
+  const [showRecommended, setShowRecommended] = useState(false);
   const [keyboardInset, setKeyboardInset] = useState(0);
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -137,6 +138,18 @@ export function MatchView(props: MatchViewProps) {
     const timer = setTimeout(() => setHiddenToast(latest.entryId), 4500);
     return () => clearTimeout(timer);
   }, [latest?.entryId, drawer]);
+  const finishedModalOpen = snapshot?.phase === 'finished' && !dismissed;
+  useEffect(() => {
+    if (!drawer || settingsOpen || finishedModalOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setDrawer(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawer, settingsOpen, finishedModalOpen]);
   const loseContext = useCallback(() => {
     setLost(true); setClarity(true); setMetrics(null); setHover(null);
   }, []);
@@ -192,13 +205,23 @@ export function MatchView(props: MatchViewProps) {
     if (clarity) { setLost(false); setRetryKey(key => key + 1); }
     setClarity(!clarity); setMetrics(null); setHover(null);
   }
-  const finishedModalOpen = snapshot.phase === 'finished' && !dismissed;
+  function requestGameReview() {
+    if (!live || !idle) return;
+    setDismissed(true);
+    if (window.innerWidth < 1024) setDrawer(true);
+    void game.askQuestion(
+      'Please give me a structured review of this game: summarize the overall flow, highlight 2-3 pivotal turning points with better coordinates, explain one key habit I should practice next, and share a closing encouraging note.',
+    );
+  }
   const boardPaused = Boolean(props.paused) || settingsOpen || finishedModalOpen;
+  const activeHighlightCoords = tutorMode && showRecommended
+    ? (live ? game.recommendedCoords : game.highlightCoords)
+    : [];
   const boardProps = { boardRevision: size, board, size, lastMove: boardView.lastMove, ghostCoord,
     playerTurnColor: currentTurn === 'B' ? 1 as const : -1 as const, onSelectCoord: select,
     libertyCoords: visibleTactics?.libertyCoords, atariCoords: visibleTactics?.atariCoords,
     interactive: live && idle && snapshot.phase !== 'finished' && !settingsOpen && !props.paused,
-    deadStoneKeys: game.deadStoneKeys, highlightCoords: game.highlightCoords };
+    deadStoneKeys: game.deadStoneKeys, highlightCoords: activeHighlightCoords };
   const timelineProps = { snapshot, roster, personaName, previewMoveCount, onSelectPreviewMoveCount: preview,
     streamingNarration: game.streamingNarration, pendingStage, sseStatus: game.sseStatus, visualMood: game.latestVisualMood };
   return <main className="flex h-dvh w-full min-w-0 flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]"
@@ -210,7 +233,7 @@ export function MatchView(props: MatchViewProps) {
         {props.onOpenCodex && <button className={control} onClick={() => props.onOpenCodex?.({ section: 'lessons', themeMode: theme })}>Codex</button>}
         <span>{snapshot.settings.humanSLProfile.replace('rank_', '')}</span>
         <span className="rounded-full bg-[var(--accent-azure-soft)] px-2 capitalize">{snapshot.settings.flow}</span>
-        <span>Captures B {boardView.captures.B} / W {boardView.captures.W}</span><span>Move {boardView.moveCount}</span>
+        <span title="Enemy stones captured so far by Black and White">Captures B {boardView.captures.B} / W {boardView.captures.W}</span><span>Move {boardView.moveCount}</span>
         <strong className="capitalize">{live && snapshot.phase !== 'playing' ? snapshot.phase : currentTurn === 'B' ? 'Black' : 'White'}</strong>
         {!clarity && metrics && <span>{metrics.fps} FPS</span>}
       </div>
@@ -242,7 +265,8 @@ export function MatchView(props: MatchViewProps) {
       }}>Take Back Move</button>
     </div>}
     {lost && <div role="status" inert={finishedModalOpen || undefined}>WebGL unavailable · Showing 2D Clarity <button className={control} onClick={toggleRenderer}>Retry 3D</button></div>}
-    <div className="relative flex min-h-0 min-w-0 flex-1">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1">
       <section aria-label="Go board" className="relative min-h-0 min-w-0 flex-1 [container-type:size]">
         <div inert={finishedModalOpen || undefined} className="relative h-full w-full">
         {clarity ? <ClarityBoard2D {...boardProps} tapResetKey={`${snapshot.gameRevision}:${boardView.moveCount}:${snapshot.phase}`} onHoverCoord={hoverCoord}/> : <GlassGobanScene {...boardProps} canvasRetryKey={retryKey}
@@ -274,16 +298,18 @@ export function MatchView(props: MatchViewProps) {
         </div>
         {snapshot.phase !== 'playing' && <ScoringOverlay snapshot={snapshot} roster={roster} personaName={personaName} busy={!idle || !live} proposal={game.proposal}
           dismissedFinishedModal={dismissed} onDismissFinishedModal={() => setDismissed(true)} onProposeDeadStones={() => update(game.proposeDeadStones)}
-          onApplyDeadStones={proposal => update(() => game.applyDeadStones(proposal))} onDisputeScoring={() => update(game.disputeScoring)} onFinalizeScoring={() => update(game.finalizeScoring)} onReturnToSanctuary={props.onBackToSanctuary}/>}
+          onApplyDeadStones={proposal => update(() => game.applyDeadStones(proposal))} onDisputeScoring={() => update(game.disputeScoring)} onFinalizeScoring={() => update(game.finalizeScoring)}
+          onRequestGameReview={requestGameReview} onReturnToSanctuary={props.onBackToSanctuary}/>}
       </section>
-      {rail && <aside inert={finishedModalOpen || undefined} className={panel + ' hidden min-h-0 w-[22rem] overflow-y-auto border-l lg:block xl:w-[25rem]'}><TurnTimelinePanel {...timelineProps} /></aside>}
-      {drawer && <aside inert={finishedModalOpen || undefined} role="dialog" aria-label="Conversation and timeline" className={panel + ' absolute inset-y-0 left-0 z-30 w-[min(100%,25rem)] overflow-y-auto border-r shadow-xl lg:hidden'}>
-        <TurnTimelinePanel {...timelineProps} onClose={() => setDrawer(false)}/></aside>}
+      {rail && <aside inert={finishedModalOpen || undefined} className={panel + ' hidden min-h-0 w-[22rem] overflow-hidden border-l lg:block xl:w-[25rem]'}><TurnTimelinePanel {...timelineProps} /></aside>}
     </div>
     <footer inert={finishedModalOpen || undefined} className={panel + ' shrink-0 space-y-1 border-t px-2 py-2 sm:px-4'}>
       {tutorMode && <div role="group" aria-label="Tutor actions" className="flex items-center gap-1 overflow-x-auto sm:flex-wrap">
         <button className={control} aria-pressed={showLiberties} onClick={() => setLibertyPreference(!showLiberties)}>
           {showLiberties ? 'Hide Liberties' : 'Show Liberties'}
+        </button>
+        <button className={control} aria-pressed={showRecommended} onClick={() => setShowRecommended(!showRecommended)}>
+          {showRecommended ? 'Hide Recommendations' : 'Recommend Moves'}
         </button>
         <button className={control} disabled={!playing || !idle || !live} onClick={() => void game.askQuestion(
           'Please give me a gentle strategic nudge for my next move without spoiling a single coordinate right away.',
@@ -294,10 +320,21 @@ export function MatchView(props: MatchViewProps) {
         {lastTurn && <button className={control} disabled={!idle || !live} onClick={() => void game.askQuestion(
           `Please explain the tactical reason behind the assessment for Turn ${lastTurn.turnNumber}: ${lastTurn.playerMoveGtp}.`,
         )}>Ask Why</button>}
+        {(snapshot.moves.length >= 4 || snapshot.phase === 'finished') && (
+          <button className={control} disabled={!idle || !live} onClick={requestGameReview}>Review Game</button>
+        )}
         {props.onOpenCodex && <button className={control} onClick={() =>
           props.onOpenCodex?.({ section: 'lessons', lessonId: recommended.lessonId, themeMode: theme })
         }>Learn: {recommended.label}</button>}
       </div>}
+      {(showLiberties || (tutorMode && showRecommended)) && (
+        <p className="text-xs text-[var(--text-muted)]">
+          {[
+            showLiberties ? 'Teal dots: liberties · Orange rings: atari (1 liberty)' : null,
+            tutorMode && showRecommended ? 'Cyan rings: recommended moves' : null,
+          ].filter(Boolean).join(' · ')}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-1">
         <span className="mr-auto text-sm" role="status">{stageLabel[pendingStage] || (label ? label + (legality && !legality.ok ? ' · ' + legality.message : '') :
           snapshot.phase === 'scoring' ? 'Tap a group to mark it dead' : 'Select an intersection')}</span>
@@ -308,16 +345,32 @@ export function MatchView(props: MatchViewProps) {
         <button className={control} disabled={!playing || !idle || !snapshot.moves.length} onClick={async () => { if (await update(game.undoLastTurn)) setGhost(null); }}>Undo</button>
       </div>
       <div className="flex min-w-0 gap-1">
-        <input aria-label="Message or question for AI" placeholder="Message or question for AI" value={message} onChange={e => setMessage(e.target.value)}
+        <input aria-label="Message or question for AI" placeholder="Optional note sent with Place, or type a question & press Ask" value={message} onChange={e => setMessage(e.target.value)}
           className="min-h-11 min-w-0 flex-1 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-3 text-base"/>
-        <button className={control + ' min-h-11'} disabled={!trimmed || !idle || !live} title={!live ? 'Return to the live board to ask a question.' : undefined} onClick={async () => {
+        <button className={control + ' min-h-11'} disabled={!trimmed || !idle || !live} title={!live ? 'Return to the live board to ask a question.' : 'Ask a question mid-turn without placing a stone'} onClick={async () => {
           if (await game.askQuestion(trimmed)) setMessage(value => value === message ? '' : value);
         }}>{pendingStage === 'asking' ? 'Asking…' : 'Ask'}</button>
-        <button className={control + ' min-h-11 border-[var(--accent-azure)]'} disabled={!canPlace} onClick={async () => {
+        <button className={control + ' min-h-11 border-[var(--accent-azure)]'} disabled={!canPlace} title="Place the selected stone (and send any typed note together)" onClick={async () => {
           if (ghostCoord && await game.placeMove(ghostCoord, trimmed || null)) { setGhost(null); setMessage(value => value === message ? '' : value); }
         }}>{pendingStage === 'submitting' ? 'Placing…' : 'Place' + (ghostCoord ? ' ' + label : '')}</button>
       </div>
     </footer>
+    {drawer && (
+      <div
+        inert={finishedModalOpen || undefined}
+        className="absolute inset-0 z-40 flex bg-black/40 lg:hidden"
+        onClick={event => { if (event.target === event.currentTarget) setDrawer(false); }}
+      >
+        <aside
+          role="dialog"
+          aria-label="Conversation and timeline"
+          className={panel + ' h-full w-[min(100%,25rem)] overflow-hidden border-r shadow-xl pb-[env(safe-area-inset-bottom)]'}
+        >
+          <TurnTimelinePanel {...timelineProps} onClose={() => setDrawer(false)} />
+        </aside>
+      </div>
+    )}
+    </div>
     </div>
     <MatchSettingsDrawer {...props} open={settingsOpen} onClose={closeSettings} snapshot={snapshot} roster={roster}
       providersInfo={providersInfo} probingProviders={probing} onProbeProviders={probe} saving={!idle} onSaveSettings={saveSettings}

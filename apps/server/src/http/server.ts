@@ -6,6 +6,7 @@ import {
   type ApiErrorResponse,
   type AskQuestionRequest,
   type CreateGameRequest,
+  type DeleteGameResponse,
   type GamesListResponse,
   type HealthResponse,
   type PlayTurnRequest,
@@ -328,6 +329,23 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
         }
 
         const segments = pathname.split('/').filter(Boolean);
+        if (segments.length === 3 && segments[0] === 'api' && segments[1] === 'games') {
+          let decodedGameId: string;
+          try {
+            decodedGameId = decodeURIComponent(segments[2]!);
+          } catch {
+            throw new HttpValidationError('Malformed gameId path segment');
+          }
+          targetGameId = decodedGameId;
+          if (method !== 'DELETE') {
+            sendJson(res, 405, { error: 'Method not allowed' });
+            return;
+          }
+          await gameService.deleteGame(decodedGameId);
+          sendJson(res, 200, { deleted: true, gameId: decodedGameId } satisfies DeleteGameResponse);
+          return;
+        }
+
         if (segments.length === 4 && segments[0] === 'api' && segments[1] === 'games') {
           let decodedGameId: string;
           try {

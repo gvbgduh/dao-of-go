@@ -210,6 +210,8 @@ export interface BanterEntry {
   readonly containsReminiscenceLore: boolean;
   readonly providerId?: AiProviderId;
   readonly model?: string | null;
+  readonly fallbackUsed?: boolean;
+  readonly fallbackReason?: string | null;
   readonly createdAt: string;
 }
 
@@ -239,6 +241,8 @@ export interface TurnRecord {
   readonly aiMessage: string | null;
   readonly aiMood: AiMood | null;
   readonly aiCoaching: string | null;
+  readonly fallbackUsed?: boolean;
+  readonly fallbackReason?: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -355,6 +359,12 @@ export interface AiProviderExecutionResult {
   readonly latencyMs: number;
 }
 
+export interface AiModelOption {
+  readonly id: string;
+  readonly label: string;
+  readonly supportedThinkingLevels?: readonly string[];
+}
+
 export interface AiProviderStatus {
   readonly providerId: AiProviderId;
   readonly tier: 'cli' | 'oss_local' | 'byok_api' | 'demo';
@@ -372,6 +382,7 @@ export interface AiProviderStatus {
   readonly reason: string | null;
   readonly supportsThinkingLevel: boolean;
   readonly defaultModel: string | null;
+  readonly availableModels?: readonly AiModelOption[];
   readonly lastProbedAt: string | null;
 }
 
@@ -521,6 +532,11 @@ export interface SnapshotResponse {
 
 export interface ProbesListResponse {
   readonly probes: readonly HarnessProbeResult[];
+}
+
+export interface DeleteGameResponse {
+  readonly deleted: true;
+  readonly gameId: string;
 }
 
 export interface HealthResponse {

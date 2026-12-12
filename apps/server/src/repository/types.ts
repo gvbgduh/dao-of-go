@@ -124,6 +124,8 @@ export interface CompleteTurnNarrationInput {
   readonly personaId?: string;
   readonly providerId?: BanterEntry['providerId'];
   readonly model?: string | null;
+  readonly fallbackUsed?: boolean;
+  readonly fallbackReason?: string | null;
 }
 
 export interface CompleteTurnNarrationResult {
@@ -147,6 +149,8 @@ export interface AppendAskBanterInput {
   readonly personaId?: string;
   readonly providerId?: BanterEntry['providerId'];
   readonly model?: string | null;
+  readonly fallbackUsed?: boolean;
+  readonly fallbackReason?: string | null;
 }
 
 export interface UndoToMoveCountInput {
@@ -181,6 +185,7 @@ export interface GameRepository {
   createGame(input: CreateGameInput): Promise<StoredGame>;
   loadGame(gameId: string): Promise<StoredGame>;
   listGames(): Promise<readonly GameListSummary[]>;
+  deleteGame(gameId: string): Promise<void>;
   saveGame(game: StoredGame, expectedGameRevision: number): Promise<StoredGame>;
   createOrResumeTurn(input: CreateOrResumeTurnInput): Promise<CreateOrResumeTurnResult>;
   commitEngineTurnResult(input: CommitEngineTurnInput): Promise<StoredGame>;

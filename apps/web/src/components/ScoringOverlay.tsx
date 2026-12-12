@@ -283,6 +283,11 @@ function FinishedModal(props: ScoringOverlayProps) {
         )}
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '.5rem', justifyContent: 'center' }}>
+          {props.onRequestGameReview && (
+            <button type="button" disabled={props.busy} onClick={() => { onDismissFinishedModal(); props.onRequestGameReview?.(); }} style={accentButton('var(--accent-azure)', props.busy)}>
+              Review Game w/ AI
+            </button>
+          )}
           <button type="button" onClick={onDismissFinishedModal} style={accentButton('var(--accent-azure)', false)}>
             Review Board
           </button>

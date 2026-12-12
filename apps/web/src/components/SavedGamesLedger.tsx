@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import type { FlowId, GameListSummary, PublicRosterSummary, ThemeMode } from '@dao-of-go/shared';
 import { getSgfDownloadUrl } from '../api/client';
 import type { SavedGamesLedgerProps } from './entryTypes';
@@ -73,19 +73,33 @@ function Badge({ label, tone }: { readonly label: string; readonly tone: string 
 }
 
 function LedgerRow({
-  game, roster, themeMode, onContinueGame, onReviewGame,
+  game, roster, themeMode, onContinueGame, onReviewGame, onDeleteGame,
 }: {
   readonly game: GameListSummary;
   readonly roster: PublicRosterSummary | null;
   readonly themeMode: ThemeMode;
   readonly onContinueGame: (gameId: string) => void;
   readonly onReviewGame: (gameId: string) => void;
+  readonly onDeleteGame?: (gameId: string) => Promise<void> | void;
 }) {
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const status = statusBadge(game);
   const role = game.flow === 'duel' ? 'Opponent' : 'Mentor';
   const personaName = resolvePersonaName(roster, game.personaId, themeMode === 'classic' ? role : game.personaId);
   const active = game.status === 'playing' || game.status === 'scoring';
   const rank = game.humanSLProfile.replace('rank_', '');
+
+  async function confirmDelete() {
+    if (!onDeleteGame || deleting) return;
+    setDeleting(true);
+    try {
+      await onDeleteGame(game.gameId);
+    } finally {
+      setDeleting(false);
+      setConfirmingDelete(false);
+    }
+  }
 
   return (
     <li className="flex flex-col gap-3 rounded-xl border border-[color:var(--border-glass)] bg-[color:var(--bg-surface-strong)] p-4">
@@ -127,13 +141,45 @@ function LedgerRow({
         >
           Export <code className="font-mono text-xs">.sgf</code>
         </a>
+        {onDeleteGame && (
+          confirmingDelete ? (
+            <>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDelete()}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border px-3 text-sm font-bold transition hover:brightness-110 disabled:opacity-50"
+                style={toneStyle('--accent-rose', 20)}
+              >
+                {deleting ? 'Deleting…' : 'Confirm Delete'}
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmingDelete(false)}
+                className={secondaryButton}
+              >
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmingDelete(true)}
+              className={secondaryButton}
+              aria-label={`Delete game vs. ${personaName}`}
+            >
+              Delete
+            </button>
+          )
+        )}
       </div>
     </li>
   );
 }
 
 export function SavedGamesLedger({
-  games, loading, error, roster, themeMode, onRefresh, onContinueGame, onReviewGame,
+  games, loading, error, roster, themeMode, onRefresh, onContinueGame, onReviewGame, onDeleteGame,
 }: SavedGamesLedgerProps) {
   const xianxia = themeMode === 'xianxia';
 
@@ -182,6 +228,7 @@ export function SavedGamesLedger({
             themeMode={themeMode}
             onContinueGame={onContinueGame}
             onReviewGame={onReviewGame}
+            onDeleteGame={onDeleteGame}
           />
         ))}
       </ul>

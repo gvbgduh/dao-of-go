@@ -1,4 +1,5 @@
 import type {
+  AiModelOption,
   AiProviderId,
   CandidateMove,
   CuratedRosterCatalog,
@@ -8,6 +9,7 @@ import type {
 import type { GoGameSession } from '@dao-of-go/go-core';
 import { detectOutputLeakage } from './fellow-daoists-bridge.js';
 import { BUILTIN_CLI_HARNESSES, HarnessRegistry } from './isolation-probe.js';
+import { discoverAllProviderModels } from './model-discovery.js';
 import { buildTurnOutputSchema, validateAiOutput } from './output-validator.js';
 import { buildMaxContextPrompt } from './prompt-builder.js';
 import { AnthropicRestProvider, OpenAiCompatibleRestProvider } from './providers/byok-rest-provider.js';
@@ -51,6 +53,7 @@ export class AiOrchestrator {
   readonly catalog: CuratedRosterCatalog;
   readonly registry: HarnessRegistry;
   private readonly providers = new Map<AiProviderId, AiProvider>();
+  private readonly discoveredModels = new Map<AiProviderId, readonly AiModelOption[]>();
   private readonly demoProvider: OfflineDemoAiProvider;
   private readonly contextWindowOverride?: number;
 
@@ -85,12 +88,27 @@ export class AiOrchestrator {
     this.providers.set(provider.providerId, provider);
   }
 
+  async refreshAvailableModels(): Promise<void> {
+    const discovered = await discoverAllProviderModels(Array.from(this.providers.keys()));
+    for (const [id, models] of discovered.entries()) {
+      this.discoveredModels.set(id, models);
+    }
+  }
+
   async probeHarnesses(): Promise<readonly HarnessProbeResult[]> {
-    return this.registry.probeAll();
+    const [probes] = await Promise.all([
+      this.registry.probeAll(),
+      this.refreshAvailableModels(),
+    ]);
+    return probes;
   }
 
   listProviderStatuses(): readonly AiProviderStatus[] {
-    return Array.from(this.providers.values()).map((p) => p.getStatus());
+    return Array.from(this.providers.values()).map((p) => {
+      const status = p.getStatus();
+      const models = this.discoveredModels.get(status.providerId);
+      return models ? { ...status, availableModels: models } : status;
+    });
   }
 
   private resolveContextWindowTokens(
@@ -194,7 +212,9 @@ export class AiOrchestrator {
       if (!input.fallbackOnProviderError || providerId === 'offline_demo') {
         throw err;
       }
-      return runFallback(sanitizeFallbackReason(err));
+      const reason = sanitizeFallbackReason(err);
+      console.warn(`[dao-of-go] AI provider "${providerId}" fell back to offline_demo: ${reason}`);
+      return runFallback(reason);
     }
   }
 

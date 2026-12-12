@@ -3,7 +3,7 @@ import type {
   GameListSummary, GameSnapshot, GamesListResponse, HarnessProbeResult, HealthResponse,
   PlayTurnRequest, PlayTurnResponse, ProbesListResponse, ProvidersListResponse,
   PublicRosterSummary, ScoringRequest, ScoringResponse, SnapshotResponse, ThemeMode,
-  UndoTurnRequest, UpdateSettingsRequest,
+  UndoTurnRequest, UpdateSettingsRequest, DeleteGameResponse,
 } from '@dao-of-go/shared';
 
 export interface ApiOptions {
@@ -58,6 +58,10 @@ export function fetchHealth(options?: ApiOptions): Promise<HealthResponse> {
 
 export async function fetchGames(options?: ApiOptions): Promise<readonly GameListSummary[]> {
   return (await request<GamesListResponse>('/api/games', options)).games;
+}
+
+export function deleteGame(gameId: string, options?: ApiOptions): Promise<DeleteGameResponse> {
+  return request<DeleteGameResponse>(`/api/games/${encodeURIComponent(gameId)}`, options, 'DELETE');
 }
 
 export async function createGame(req: CreateGameRequest, options?: ApiOptions): Promise<GameSnapshot> {

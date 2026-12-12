@@ -56,16 +56,25 @@ export function MatchSetup(props: Setup) {
   const [engine, setEngine] = useState<EngineMode | null>(null);
   const [providerId, setProvider] = useState('');
   const [model, setModel] = useState('');
+  const [customModel, setCustomModel] = useState(false);
   const [thinking, setThinking] = useState('');
   const providers = settings.providersInfo?.providers ?? [];
   const provider = providers.find(p => p.enabled && p.providerId === providerId)
     ?? providers.find(p => p.enabled && ['agy', 'codex'].includes(p.providerId))
     ?? providers.find(p => p.enabled && p.providerId === 'offline_demo');
+  const modelOptions = provider?.availableModels ?? [];
+  const activeModelId = model || provider?.defaultModel || '';
+  const selectedModelOption = modelOptions.find(m => m.id === activeModelId) ?? null;
+  const thinkingOptions = selectedModelOption?.supportedThinkingLevels
+    ?? (provider?.supportsThinkingLevel ? ['low', 'medium', 'high'] : []);
+  const usingCustomModel = customModel || (model !== '' && !modelOptions.some(m => m.id === model));
   const engineMode = engine ?? (settings.providersInfo?.kataGoAvailable ? 'katago_human_sl' : 'offline_demo');
   const personas = duel ? settings.roster?.opponents.filter(p => all || p.selectionTier === 'core') : settings.roster?.mentors;
   const persona = personas?.find(p => p.id === personaId) ?? personas?.find(p => p.isDefault) ?? personas?.[0];
   const proceduralPersona = props.duel ? props.proceduralPersona : null;
   const selectedPersona = proceduralPersona ?? persona;
+  const canGoEasy = !duel && Boolean(persona) &&
+    HUMAN_SL_PROFILES.indexOf(persona!.humanSLProfile) > HUMAN_SL_PROFILES.indexOf('rank_15k');
   const role = duel ? 'Opponent' : 'Mentor';
   const heading = duel ? (classic ? 'Match setup' : 'Challenge Hall Arena') : (classic ? 'Guided training' : 'Warm Courtyard Training');
   return <form className={'glass-panel match-setup ' + (duel ? 'arena' : 'courtyard')} onSubmit={e => {
@@ -76,10 +85,13 @@ export function MatchSetup(props: Setup) {
     }
     setFormError('');
     if (!selectedPersona || !provider || settings.creating) return;
+    const effectiveThinking = provider.supportsThinkingLevel && thinkingOptions.length > 0
+      ? thinking || null
+      : null;
     settings.onCreateGame({ boardSize, handicap, rulesetPreset, proceduralPersona, komi: parsedKomi, personaId: selectedPersona.id,
       explicitRankOverride: override || null, humanSLProfile: override || selectedPersona.humanSLProfile,
       engineMode, coachingFrequency: frequency, aiConfig: { providerId: provider.providerId,
-        model: model.trim() || null, thinkingLevel: provider.supportsThinkingLevel ? thinking || null : null } });
+        model: model.trim() || null, thinkingLevel: effectiveThinking } });
   }}>
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h2>{heading}</h2>
@@ -97,6 +109,31 @@ export function MatchSetup(props: Setup) {
           <small>{duel ? 'Opponent' : 'Teaching mentor'} · {rank(persona.humanSLProfile)} · {persona.playstyleBias.replaceAll('_', ' ')}</small>
           <h3>{duel && <span className="versus">You <i>vs.</i> </span>}{persona.name}</h3><p>{persona.title}</p><p>{persona.bio}</p>
         </article>}
+        {canGoEasy && persona && (
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Gentle pacing shortcut">
+            <button
+              type="button"
+              className="min-h-[44px]"
+              aria-pressed={override !== ''}
+              onClick={() => setOverride(override === 'rank_18k' ? '' : 'rank_18k')}
+            >
+              {override
+                ? `${classic ? 'Gentle pace' : 'Going easy'} (${rank(override)}) · Reset to ${rank(persona.humanSLProfile)}`
+                : (classic ? 'Play gently (Beginner · 18k)' : 'Senior, please go easy on me (18k)')}
+            </button>
+            {(['rank_20k', 'rank_18k', 'rank_15k', 'rank_12k'] as const).map(presetRank => (
+              <button
+                key={presetRank}
+                type="button"
+                className="min-h-[44px]"
+                aria-pressed={override === presetRank}
+                onClick={() => setOverride(override === presetRank ? '' : presetRank)}
+              >
+                {rank(presetRank)}
+              </button>
+            ))}
+          </div>
+        )}
       </>}
     </fieldset>
     <fieldset><legend>Match settings</legend><div className="field-grid">
@@ -122,13 +159,45 @@ export function MatchSetup(props: Setup) {
       <label>Engine mode<select value={engineMode} onChange={e => setEngine(e.target.value as EngineMode)}>
         <option value="katago_human_sl">KataGo + Human-SL</option><option value="katago_standard">KataGo Standard</option><option value="offline_demo">Offline Demo</option></select></label>
       {settings.providersInfo?.kataGoAvailable === false && <p>Install local KataGo weights with <code>npm run setup:katago</code>.</p>}
-      <label>AI provider<select value={provider?.providerId ?? ''} onChange={e => { setProvider(e.target.value); setModel(''); setThinking(''); }}>
+      <label>AI provider<select value={provider?.providerId ?? ''} onChange={e => { setProvider(e.target.value); setModel(''); setCustomModel(false); setThinking(''); }}>
         {!provider && <option value="">Choose an available provider</option>}
         {providers.map(p => <option key={p.providerId} value={p.providerId} disabled={!p.enabled}>{p.providerId} · {p.status.replaceAll('_', ' ')}</option>)}</select></label>
-      <button type="button" disabled={settings.probingProviders} onClick={settings.onProbeProviders}>{settings.probingProviders ? 'Probing…' : 'Probe CLIs'}</button>
-      <label>Model (optional)<input key={provider?.providerId} value={model} placeholder={provider?.defaultModel ?? 'Provider default'} onChange={e => setModel(e.target.value)}/></label>
-      {provider?.supportsThinkingLevel && <label>Thinking Level<select value={thinking} onChange={e => setThinking(e.target.value)}>
-        <option value="">Provider default</option>{['low','medium','high'].map(v => <option key={v}>{v}</option>)}</select></label>}
+      <button type="button" className="min-h-[44px]" disabled={settings.probingProviders} onClick={settings.onProbeProviders}>{settings.probingProviders ? 'Probing…' : 'Probe CLIs'}</button>
+      <label>Model
+        <select
+          key={provider?.providerId ?? 'none'}
+          value={usingCustomModel ? '__custom__' : model}
+          onChange={e => {
+            const val = e.target.value;
+            if (val === '__custom__') {
+              setCustomModel(true);
+            } else {
+              setCustomModel(false);
+              setModel(val);
+              setThinking('');
+            }
+          }}
+        >
+          <option value="">Provider default{provider?.defaultModel ? ` (${provider.defaultModel})` : ''}</option>
+          {modelOptions.map(opt => (
+            <option key={opt.id} value={opt.id}>{opt.label === opt.id ? opt.id : `${opt.label} (${opt.id})`}</option>
+          ))}
+          <option value="__custom__">Custom model ID…</option>
+        </select>
+      </label>
+      {usingCustomModel && (
+        <label>Custom model ID
+          <input value={model} placeholder={provider?.defaultModel ?? 'Enter model ID'} onChange={e => setModel(e.target.value)}/>
+        </label>
+      )}
+      {provider?.supportsThinkingLevel && thinkingOptions.length > 0 && (
+        <label>Thinking Level
+          <select value={thinking} onChange={e => setThinking(e.target.value)}>
+            <option value="">Provider default</option>
+            {thinkingOptions.map(v => <option key={v} value={v}>{v}</option>)}
+          </select>
+        </label>
+      )}
     </div></fieldset>
     <fieldset><legend>Atmosphere</legend><label>Prose<select value={settings.themeMode} onChange={e => settings.onThemeModeChange(e.target.value === 'classic' ? 'classic' : 'xianxia')}>
       <option value="xianxia">Xianxia</option><option value="classic">Classic</option></select></label>

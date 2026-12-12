@@ -100,6 +100,13 @@ export class SqliteGameRepository extends GameRepositoryBase {
     `).run(game.gameId, JSON.stringify(game));
   }
 
+  protected async deleteGameUnsafe(gameId: string): Promise<void> {
+    const info = this.database!.prepare('DELETE FROM games WHERE game_id = ?').run(gameId);
+    if (info.changes === 0) {
+      throw new GameNotFoundError(gameId);
+    }
+  }
+
   protected async gameExistsUnsafe(gameId: string): Promise<boolean> {
     return this.database!.prepare('SELECT 1 FROM games WHERE game_id = ?').get(gameId) !== undefined;
   }

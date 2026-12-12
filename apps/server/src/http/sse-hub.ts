@@ -254,6 +254,20 @@ export class SseHub {
     }
   }
 
+  closeGame(gameId: string): void {
+    const state = this.streams.get(gameId);
+    if (!state) return;
+    for (const client of Array.from(state.clients)) {
+      try {
+        client.end();
+      } catch {
+        // ignore
+      }
+    }
+    state.clients.clear();
+    this.streams.delete(gameId);
+  }
+
   closeAll(): void {
     if (this.keepaliveTimer) {
       clearInterval(this.keepaliveTimer);

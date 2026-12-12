@@ -32,6 +32,7 @@ export interface SavedGamesLedgerProps {
   readonly onRefresh: () => void;
   readonly onContinueGame: (gameId: string) => void;
   readonly onReviewGame: (gameId: string) => void;
+  readonly onDeleteGame?: (gameId: string) => Promise<void> | void;
 }
 
 interface MatchSetupProps {

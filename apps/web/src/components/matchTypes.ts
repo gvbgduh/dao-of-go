@@ -63,6 +63,7 @@ export interface ScoringOverlayProps {
   readonly onDisputeScoring: () => Promise<boolean>;
   readonly onFinalizeScoring: () => Promise<boolean>;
   readonly onReturnToSanctuary: () => void;
+  readonly onRequestGameReview?: () => void;
 }
 
 export interface MatchSettingsDrawerProps {

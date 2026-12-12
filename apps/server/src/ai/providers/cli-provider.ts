@@ -7,7 +7,7 @@ import {
   resolveExecutableIdentity,
   runIsolatedCommand,
 } from '../cli-runner.js';
-import type { HarnessRegistry } from '../isolation-probe.js';
+import { type HarnessRegistry, resolveAgyModelAndEffort } from '../isolation-probe.js';
 import { validateAiOutput } from '../output-validator.js';
 import type { AiProvider, AiProviderRequest, AiProviderStatus, AiValidatedOutput } from '../types.js';
 
@@ -38,7 +38,7 @@ export class CliHarnessAiProvider implements AiProvider {
       enabled: Boolean(probe?.enabled && desc?.verifiedSandboxFlags && desc?.usesStdinPrompt),
       status: probe ? probe.status : 'unconfigured',
       reason: probe?.reason ?? desc?.isolationNotes ?? 'Isolation probe has not run yet',
-      supportsThinkingLevel: this.harnessId === 'codex' || this.harnessId === 'agy',
+      supportsThinkingLevel: this.harnessId === 'codex',
       defaultModel: desc?.defaultModel ?? null,
       lastProbedAt: probe?.probedAt ?? null,
     };
@@ -80,8 +80,15 @@ export class CliHarnessAiProvider implements AiProvider {
       throw new CliProviderError(`CLI binary for "${this.harnessId}" not found`);
     }
 
-    const requestedModel = request.aiConfig.model ?? desc.defaultModel ?? null;
-    const requestedThinking = request.aiConfig.thinkingLevel ?? null;
+    const agyResolved = this.harnessId === 'agy'
+      ? resolveAgyModelAndEffort(
+          request.aiConfig.model,
+          request.aiConfig.thinkingLevel,
+          desc.defaultModel ?? 'gemini-4-neon-medium',
+        )
+      : null;
+    const requestedModel = agyResolved ? agyResolved.model : (request.aiConfig.model ?? desc.defaultModel ?? null);
+    const requestedThinking = agyResolved ? agyResolved.effort : (request.aiConfig.thinkingLevel ?? null);
 
     let probe = this.registry.getProbeResult(this.harnessId);
     const probeMatchesRuntime =

@@ -16,7 +16,7 @@ import type { AppearanceTheme, BackdropId } from './entryTypes';
 import { backdrops, classicBackdrops } from './Flow2TutorSetup';
 import type { MatchSettingsDrawerProps, QualityTier } from './matchTypes';
 
-type ThinkingLevel = '' | 'low' | 'medium' | 'high';
+type ThinkingLevel = '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
 
 interface SettingsDraft {
   readonly providerId: string;
@@ -30,7 +30,7 @@ interface SettingsDraft {
   readonly spoilersEnabled: boolean;
 }
 
-const THINKING_LEVELS: readonly Exclude<ThinkingLevel, ''>[] = ['low', 'medium', 'high'];
+const THINKING_LEVELS: readonly Exclude<ThinkingLevel, ''>[] = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
 const ENGINE_OPTIONS: readonly { readonly value: EngineMode; readonly label: string }[] = [
   { value: 'katago_human_sl', label: 'KataGo + Human-SL' },
@@ -59,7 +59,9 @@ const STATUS_LABELS: Record<AiProviderStatus['status'], string> = {
 const rankLabel = (profile: HumanSLProfile): string => profile.replace('rank_', '');
 
 function toThinkingLevel(value: string | null): ThinkingLevel {
-  return value === 'low' || value === 'medium' || value === 'high' ? value : '';
+  return value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh' || value === 'max' || value === 'ultra'
+    ? value
+    : '';
 }
 
 function isRank(value: string): value is HumanSLProfile {
@@ -302,6 +304,14 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
   );
   const providers = providersInfo?.providers ?? [];
   const selectedProvider = providers.find(p => p.providerId === draft.providerId) ?? null;
+  const modelOptions = selectedProvider?.availableModels ?? [];
+  const activeModelId = draft.model || selectedProvider?.defaultModel || '';
+  const selectedModelOption = modelOptions.find(m => m.id === activeModelId) ?? null;
+  const thinkingOptions = selectedModelOption?.supportedThinkingLevels ?? THINKING_LEVELS;
+  const [customModelMode, setCustomModelMode] = useState(() =>
+    Boolean(settings.aiConfig.model) && !modelOptions.some(m => m.id === settings.aiConfig.model),
+  );
+  const usingCustomModel = customModelMode || (draft.model !== '' && !modelOptions.some(m => m.id === draft.model));
   const selectedPersona = personas.find(p => p.id === draft.personaId) ?? null;
 
   function buildPatch(): Omit<UpdateSettingsRequest, 'expectedGameRevision'> {
@@ -445,7 +455,10 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
                 Provider
                 <select
                   value={draft.providerId}
-                  onChange={event => update({ providerId: event.target.value, model: '', thinkingLevel: '' })}
+                  onChange={event => {
+                    setCustomModelMode(false);
+                    update({ providerId: event.target.value, model: '', thinkingLevel: '' });
+                  }}
                   style={controlStyle}
                 >
                   {currentProviderMissing && (
@@ -469,17 +482,45 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
               </p>
             )}
             <label style={fieldStyle}>
-              Model (optional)
-              <input
-                value={draft.model}
-                placeholder={selectedProvider?.defaultModel ?? 'Provider default'}
-                onChange={event => update({ model: event.target.value })}
+              Model
+              <select
+                value={usingCustomModel ? '__custom__' : draft.model}
+                onChange={event => {
+                  const value = event.target.value;
+                  if (value === '__custom__') {
+                    setCustomModelMode(true);
+                  } else {
+                    setCustomModelMode(false);
+                    update({ model: value, thinkingLevel: '' });
+                  }
+                }}
                 style={controlStyle}
-                autoComplete="off"
-                spellCheck={false}
-              />
+              >
+                <option value="">
+                  Provider default{selectedProvider?.defaultModel ? ` (${selectedProvider.defaultModel})` : ''}
+                </option>
+                {modelOptions.map(opt => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label === opt.id ? opt.id : `${opt.label} (${opt.id})`}
+                  </option>
+                ))}
+                <option value="__custom__">Custom model ID…</option>
+              </select>
             </label>
-            {selectedProvider?.supportsThinkingLevel && (
+            {usingCustomModel && (
+              <label style={fieldStyle}>
+                Custom model ID
+                <input
+                  value={draft.model}
+                  placeholder={selectedProvider?.defaultModel ?? 'Enter model ID'}
+                  onChange={event => update({ model: event.target.value })}
+                  style={controlStyle}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </label>
+            )}
+            {selectedProvider?.supportsThinkingLevel && thinkingOptions.length > 0 && (
               <label style={fieldStyle}>
                 Thinking Level
                 <select
@@ -488,7 +529,7 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
                   style={controlStyle}
                 >
                   <option value="">Provider default</option>
-                  {THINKING_LEVELS.map(level => (
+                  {thinkingOptions.map(level => (
                     <option key={level} value={level}>{level}</option>
                   ))}
                 </select>
@@ -518,6 +559,24 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
               </select>
             </label>
             {selectedPersona && <p style={noteStyle}>{selectedPersona.title}</p>}
+            {snapshot.settings.flow !== 'duel' && selectedPersona &&
+              HUMAN_SL_PROFILES.indexOf(selectedPersona.humanSLProfile) > HUMAN_SL_PROFILES.indexOf('rank_15k') && (
+              <button
+                type="button"
+                aria-pressed={draft.rankOverride !== ''}
+                onClick={() => update({ rankOverride: draft.rankOverride === 'rank_18k' ? '' : 'rank_18k' })}
+                style={{
+                  ...buttonBase,
+                  width: '100%',
+                  borderColor: draft.rankOverride ? 'var(--accent-emerald)' : 'var(--border-glass)',
+                  background: draft.rankOverride ? tint('var(--accent-emerald)', 16) : 'transparent',
+                }}
+              >
+                {draft.rankOverride
+                  ? `Going easy (${rankLabel(draft.rankOverride)}) · Restore ${rankLabel(selectedPersona.humanSLProfile)}`
+                  : (draft.theme === 'classic' ? 'Play gently (Beginner · 18k)' : 'Senior, please go easy on me (18k)')}
+              </button>
+            )}
             <label style={fieldStyle}>
               Rank Override
               <select

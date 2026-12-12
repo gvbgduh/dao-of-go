@@ -87,7 +87,67 @@ function summarizeAssessment(
   const loss = a.scoreLoss !== null ? `loss=${a.scoreLoss.toFixed(1)}` : 'loss=n/a';
   const wr = a.winrateAfter !== null ? `wr=${(a.winrateAfter * 100).toFixed(1)}%` : 'wr=n/a';
   const hp = a.humanPolicy !== null ? `hp=${(a.humanPolicy * 100).toFixed(1)}%` : 'hp=null';
-  return `T${turnNumber} ${color} ${coord}: ${q} (${loss}, ${wr}, ${hp}) | ${a.tacticalFacts.summary}`;
+  const alts = a.topPlayerAlternatives
+    ?.slice(0, 3)
+    .map((alt) => `${alt.gtpCoord}(${alt.scoreLead.toFixed(1)})`)
+    .join(',');
+  const altSuffix = alts ? ` | best=[${alts}]` : '';
+  return `T${turnNumber} ${color} ${coord}: ${q} (${loss}, ${wr}, ${hp}) | ${a.tacticalFacts.summary}${altSuffix}`;
+}
+
+function buildGameReviewSummary(game: StoredGame): string {
+  const evaluated = game.turns.filter(
+    (t) => t.playerAssessment && t.playerAssessment.unknownReason !== 'offline_demo',
+  );
+  const scoreLine = game.finalScore
+    ? `Final result: ${game.finalScore.winner === 'Draw' ? 'Draw' : `${game.finalScore.winner}+${game.finalScore.margin}`} (${game.moves.length} total moves, phase=${game.phase})`
+    : `Current phase: ${game.phase} (${game.moves.length} total moves)`;
+
+  if (evaluated.length === 0) {
+    return [
+      scoreLine,
+      'Engine evaluation details are limited (Offline Demo turns); summarize board progress, group safety, and basic opening/shape priorities.',
+    ].join('\n');
+  }
+
+  const topMistakes = [...evaluated]
+    .filter((t) => (t.playerAssessment?.scoreLoss ?? 0) >= 0.8)
+    .sort((a, b) => (b.playerAssessment?.scoreLoss ?? 0) - (a.playerAssessment?.scoreLoss ?? 0))
+    .slice(0, 5);
+
+  const bestMoves = [...evaluated]
+    .filter(
+      (t) =>
+        t.playerAssessment?.moveQuality === 'brilliant' ||
+        t.playerAssessment?.moveQuality === 'good',
+    )
+    .sort((a, b) => (a.playerAssessment?.scoreLoss ?? 999) - (b.playerAssessment?.scoreLoss ?? 999))
+    .slice(0, 3);
+
+  const lines = [scoreLine, `Evaluated player turns: ${evaluated.length}`];
+  if (topMistakes.length > 0) {
+    lines.push('Biggest point-loss moments:');
+    for (const t of topMistakes) {
+      const a = t.playerAssessment!;
+      const alts = a.topPlayerAlternatives
+        ?.slice(0, 2)
+        .map((alt) => `${alt.gtpCoord}${alt.pv.length > 0 ? `[pv:${alt.pv.slice(0, 3).join('-')}]` : ''}`)
+        .join(', ');
+      lines.push(
+        `- Turn ${t.turnNumber} (${t.playerColor} ${t.playerMoveGtp}, quality=${a.moveQuality}, loss=${a.scoreLoss?.toFixed(1) ?? 'n/a'}): ${a.tacticalFacts.summary}${alts ? `; KataGo preferred ${alts}` : ''}`,
+      );
+    }
+  }
+  if (bestMoves.length > 0) {
+    lines.push('Strongest player decisions:');
+    for (const t of bestMoves) {
+      const a = t.playerAssessment!;
+      lines.push(
+        `- Turn ${t.turnNumber} (${t.playerColor} ${t.playerMoveGtp}, quality=${a.moveQuality}, loss=${a.scoreLoss?.toFixed(1) ?? '0.0'}): ${a.tacticalFacts.summary}`,
+      );
+    }
+  }
+  return lines.join('\n');
 }
 
 function buildStaticPrefix(input: {
@@ -96,6 +156,7 @@ function buildStaticPrefix(input: {
   readonly mode: 'turn' | 'ask';
   readonly reactionContext: ReactionContext | null;
   readonly coachingAllowed: boolean;
+  readonly isGameReviewAsk?: boolean;
   readonly wisdomHint?: { readonly title: string; readonly quote: string };
 }): string {
   const { game, catalog, mode, reactionContext } = input;
@@ -114,13 +175,15 @@ function buildStaticPrefix(input: {
     ? {
         codex: 'Flow 1 (Interactive Codex): concise rules and tactical clarity.',
         tutor:
-          'Flow 2 (Guided Tutor): patient teaching throughout the game, gentle prevention tips, and board-linked explanations.',
-        duel: 'Flow 3 (Focused Sparring): concise match commentary grounded in the position.',
+          'Flow 2 (Guided Tutor): warm, proactive coaching grounded in KataGo evaluations—explain tactical reasons, liberties, shapes, and better alternative intersections clearly.',
+        duel: 'Flow 3 (Focused Sparring): engaging match commentary reacting vividly to moves, turn quality, and earlier conversation.',
       }
     : {
         codex: 'Flow 1 (Interactive Codex): concise rules/tactics clarity.',
-        tutor: 'Flow 2 (Guided Cultivation): patient, board-linked explanations.',
-        duel: 'Flow 3 (Daoist Duel): lively, turn-quality-aware banter grounded in the position.',
+        tutor:
+          'Flow 2 (Guided Cultivation): proactive, witty, patient mentorship grounded in KataGo facts—explain shape/liberty logic and stronger candidate coordinates.',
+        duel:
+          'Flow 3 (Daoist Duel): expressive, varied, turn-quality-aware banter with callbacks to earlier turns and tactical turning points.',
       };
 
   const lines: string[] = [
@@ -144,9 +207,28 @@ function buildStaticPrefix(input: {
     );
   }
 
-  lines.push(input.coachingAllowed
-    ? 'Include a helpful, concise coaching note grounded in the supplied board facts.'
-    : 'Set "coaching": null. Keep the message to match commentary without unsolicited instruction.');
+  lines.push(
+    'Prose style: write fresh, varied, natural dialogue every turn; NEVER repeat stock openers or identical phrasing from previous turns.',
+  );
+
+  if (input.coachingAllowed) {
+    if (settings.flow === 'tutor') {
+      lines.push(
+        'Proactive Tutor Coaching: When the player plays an inaccuracy, mistake, blunder, or self-atari, explain specifically WHY their move lost ground or thinned shape and suggest 1-2 stronger coordinates from best=[...] with a plain-English reason (attack, liberties, defense, eye space, or big point). Even on good/brilliant moves, briefly note what the move achieved and what to watch next.',
+      );
+    } else {
+      lines.push('Include a helpful, specific coaching note grounded in the supplied board facts and best=[...] alternatives.');
+    }
+  } else {
+    lines.push('Set "coaching": null. Keep the message to expressive match commentary without unsolicited instruction.');
+  }
+
+  if (input.isGameReviewAsk) {
+    lines.push(
+      'Game Review Task: The user asked for a review/summary of this game. In "message", write a thorough, structured, memorable in-character review covering: (1) overall arc and result/balance, (2) 2-3 pivotal turning points from GAME REVIEW KEY TURNING POINTS citing exact Turn numbers, played coordinates, score loss, and better KataGo coordinates/lines, (3) 1-2 recurring habits to practice next, and (4) an encouraging closing note. In "coaching", provide a crisp actionable takeaway checklist.',
+    );
+  }
+
   if (input.coachingAllowed && input.wisdomHint) {
     lines.push(`Optional situational proverb / Go humor hook (use only if natural, never force it): ${JSON.stringify(input.wisdomHint)}`);
   }
@@ -433,12 +515,19 @@ export function buildMaxContextPrompt(input: {
     return { title: entry.title[settings.theme], quote: entry.quote[settings.theme] };
   })();
 
+  const isGameReviewAsk =
+    input.mode === 'ask' &&
+    (input.game.phase === 'finished' ||
+      input.game.phase === 'scoring' ||
+      /\b(review|recap|summary|analyze|analyse|postgame|post-game|lessons?)\b/i.test(input.playerQuestion ?? ''));
+
   const staticPrefix = buildStaticPrefix({
     game: input.game,
     catalog: input.catalog,
     mode: input.mode,
     reactionContext,
     coachingAllowed: shouldCoach(input.mode, settings.coachingFrequency, latestAssessment),
+    isGameReviewAsk,
     wisdomHint: [chosenWisdom.title, chosenWisdom.quote].every(textAllowed)
       ? chosenWisdom
       : undefined,
@@ -490,6 +579,9 @@ export function buildMaxContextPrompt(input: {
       const hp = c.humanPolicy !== null ? `${(c.humanPolicy * 100).toFixed(1)}%` : 'n/a';
       suffixParts.push(`- ${c.candidateId}: ${c.gtpCoord} (tag=${c.styleTag}, humanPolicy=${hp})`);
     }
+  }
+  if (isGameReviewAsk) {
+    suffixParts.push('', '=== GAME REVIEW KEY TURNING POINTS ===', buildGameReviewSummary(input.game));
   }
   if (input.playerQuestion) {
     const question = textAllowed(input.playerQuestion)

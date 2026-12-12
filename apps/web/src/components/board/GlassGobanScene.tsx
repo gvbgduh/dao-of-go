@@ -137,7 +137,7 @@ function createGoishiGeometry(): THREE.LatheGeometry {
   const pts: THREE.Vector2[] = [];
   const r = 0.43;
   const h = 0.30;
-  const steps = 12;
+  const steps = 16;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const angle = t * Math.PI;
@@ -145,7 +145,7 @@ function createGoishiGeometry(): THREE.LatheGeometry {
     const y = Math.max(0, ((1 - Math.cos(angle)) / 2 - .04) * h / .96);
     pts.push(new THREE.Vector2(x, y));
   }
-  return new THREE.LatheGeometry(pts, 24);
+  return new THREE.LatheGeometry(pts, 36);
 }
 
 export type Metrics = { fps: number; p95: number };
@@ -802,8 +802,8 @@ function GobanBoardAndStones({
       {/* Instanced Luminous Diamond-Crystal White Glass Stones (single-pass translucent crystal) */}
       <instancedMesh ref={whiteMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false}>
         <meshPhysicalMaterial
-          color="#eaf2fa" roughness={.045} metalness={.04} ior={1.53} clearcoat={1} clearcoatRoughness={.025}
-          transparent opacity={.89} envMapIntensity={1.85}
+          color="#eaf2fa" roughness={.035} metalness={.04} ior={1.53} clearcoat={1} clearcoatRoughness={.02}
+          transparent opacity={.93} envMapIntensity={1.85}
           onBeforeCompile={whiteCrystalStone} customProgramCacheKey={() => 'white-crystal-stone-v1'}
         />
       </instancedMesh>
@@ -881,7 +881,7 @@ export function GlassGobanScene(props: GlassGobanSceneProps) {
   );
 }
 
-const HIGH_DPR_TIERS: ReadonlyArray<[number, number]> = [[1, 2], [1, 1.5], [1, 1.25]];
+const HIGH_DPR_TIERS: ReadonlyArray<[number, number]> = [[1, 2], [1, 1.75], [1, 1.5]];
 
 function GobanCanvas(props: GlassGobanSceneProps) {
   const [dprTier, setDprTier] = useState(0);
@@ -895,14 +895,14 @@ function GobanCanvas(props: GlassGobanSceneProps) {
 
   function handlePerfWindow(p95: number) {
     if (props.quality !== 'high') return;
-    if (p95 > 36) {
+    if (p95 > 44) {
       streakRef.current.slow += 1;
       streakRef.current.fast = 0;
       if (streakRef.current.slow >= 3) {
         streakRef.current.slow = 0;
         setDprTier(t => Math.min(HIGH_DPR_TIERS.length - 1, t + 1));
       }
-    } else if (p95 < 24) {
+    } else if (p95 < 30) {
       streakRef.current.fast += 1;
       streakRef.current.slow = 0;
       if (streakRef.current.fast >= 3) {
@@ -922,6 +922,7 @@ function GobanCanvas(props: GlassGobanSceneProps) {
       dpr={props.quality === 'high' ? HIGH_DPR_TIERS[dprTier]! : [1, 1.5]}
       camera={{ position: [-4.8, 5.4, 8.9], fov: 44, near: 0.1, far: 100 }}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
+      onCreated={({ gl }) => { gl.transmissionResolutionScale = 0.5; }}
       style={{ touchAction: 'none', width: '100%', height: '100%' }}
     >
       <ContextLossListener onError={props.onWebglError} />

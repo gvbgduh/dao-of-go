@@ -172,6 +172,8 @@ it('selects SQLite at server bootstrap with the configured or default database p
     expect(created.gameRevision).toBe(1);
     expect(configured.gameService.repo).toBeInstanceOf(SqliteGameRepository);
     expect((await fs.stat(dbPath)).isFile()).toBe(true);
+    await configured.gameService.repo.deleteGame('bootstrap');
+    await expect(configured.gameService.repo.loadGame('bootstrap')).rejects.toThrow(/not found/i);
   } finally {
     await configured.close();
   }

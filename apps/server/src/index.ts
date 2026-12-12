@@ -27,6 +27,7 @@ export interface ServerBootstrapOptions {
   readonly staticDir?: string | null;
   readonly probeCacheFile?: string;
   readonly autoProbeExcludeIds?: readonly string[];
+  readonly discoverModels?: boolean;
 }
 
 async function accessibleFile(value: unknown, mode = fs.constants.R_OK): Promise<string | null> {
@@ -101,6 +102,11 @@ export async function createConfiguredServer(
     options?.kataGo !== undefined ? options.kataGo : await resolveOptionalKataGoSupervisor();
   const catalog = await loadCuratedRosterFromDisk();
   const orchestrator = new AiOrchestrator({ catalog });
+  if (options?.discoverModels ?? options?.autoProbeExcludeIds !== undefined) {
+    await orchestrator.refreshAvailableModels().catch((err: unknown) => {
+      console.warn('Could not discover AI provider models on startup:', err);
+    });
+  }
   const sseHub = new SseHub();
   const gameService = new GameService({
     repo,

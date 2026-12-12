@@ -18,9 +18,9 @@ import { getMatchPersonaName, type TurnTimelinePanelProps } from './matchTypes';
 // ---------------------------------------------------------------------------
 
 const FLOW_LABELS: Record<FlowId, string> = {
-  codex: 'Flow 1 · Codex',
-  tutor: 'Flow 2 · Tutor',
-  duel: 'Flow 3 · Duel',
+  codex: 'F1 · Codex',
+  tutor: 'F2 · Tutor',
+  duel: 'F3 · Duel',
 };
 
 const SSE_LABELS: Record<SseStatus, { readonly label: string; readonly color: string }> = {
@@ -74,24 +74,25 @@ const panelStyle: CSSProperties = {
 const headerStyle: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
-  gap: '.5rem',
-  padding: '.75rem .875rem',
+  gap: '.3rem',
+  padding: '.45rem .65rem',
   borderBottom: '1px solid var(--border-glass)',
 };
 
 const pillBase: CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
-  gap: '.35rem',
-  padding: '.15rem .55rem',
+  gap: '.25rem',
+  padding: '.12rem .42rem',
   borderRadius: '999px',
-  fontSize: '.72rem',
+  fontSize: '.68rem',
   fontWeight: 600,
-  lineHeight: 1.4,
+  lineHeight: 1.25,
   border: '1px solid var(--border-glass)',
   color: 'var(--text-secondary)',
   background: 'transparent',
   whiteSpace: 'nowrap',
+  flex: '0 0 auto',
 };
 
 const buttonBase: CSSProperties = {
@@ -109,9 +110,9 @@ const buttonBase: CSSProperties = {
 const cardBase: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
-  gap: '.4rem',
-  padding: '.65rem .75rem',
-  borderRadius: '.75rem',
+  gap: '.26rem',
+  padding: '.42rem .55rem',
+  borderRadius: '.6rem',
   border: '1px solid var(--border-glass)',
   background: 'transparent',
   color: 'var(--text-primary)',
@@ -120,8 +121,8 @@ const cardBase: CSSProperties = {
   width: '100%',
 };
 
-const mutedText: CSSProperties = { color: 'var(--text-muted)', fontSize: '.75rem' };
-const secondaryText: CSSProperties = { color: 'var(--text-secondary)', fontSize: '.85rem', margin: 0, whiteSpace: 'pre-wrap' };
+const mutedText: CSSProperties = { color: 'var(--text-muted)', fontSize: '.7rem' };
+const secondaryText: CSSProperties = { color: 'var(--text-secondary)', fontSize: '.8rem', lineHeight: 1.38, margin: 0, whiteSpace: 'pre-wrap' };
 
 function tint(color: string, percent: number): string {
   return `color-mix(in srgb, ${color} ${percent}%, transparent)`;
@@ -212,8 +213,8 @@ function StoneDot({ color }: { readonly color: StoneColor }) {
       aria-hidden="true"
       style={{
         display: 'inline-block',
-        width: '.8rem',
-        height: '.8rem',
+        width: '.68rem',
+        height: '.68rem',
         borderRadius: '50%',
         flex: '0 0 auto',
         background: color === 'B' ? 'radial-gradient(circle at 35% 30%, #4b5563, #05070a)' : 'radial-gradient(circle at 35% 30%, #ffffff, #cbd5e1)',
@@ -232,10 +233,10 @@ function MoveLine(props: {
 }) {
   const isPass = props.gtp.toLowerCase() === 'pass';
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '.45rem', flexWrap: 'wrap' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: '.32rem', flexWrap: 'wrap' }}>
       <StoneDot color={props.color} />
-      <span style={{ fontSize: '.8rem', color: 'var(--text-muted)' }}>{props.who}</span>
-      <strong style={{ fontVariantNumeric: 'tabular-nums', letterSpacing: '.02em' }}>
+      <span style={{ fontSize: '.72rem', color: 'var(--text-muted)' }}>{props.who}</span>
+      <strong style={{ fontSize: '.8rem', fontVariantNumeric: 'tabular-nums', letterSpacing: '.02em' }}>
         {colorName(props.color)} {isPass ? 'passes' : props.gtp}
       </strong>
       {props.captures > 0 && (
@@ -267,14 +268,14 @@ function SpeechBubble(props: { readonly speaker: string; readonly align: 'left' 
     <div
       style={{
         alignSelf: props.align === 'right' ? 'flex-end' : 'flex-start',
-        maxWidth: '92%',
-        padding: '.45rem .65rem',
-        borderRadius: props.align === 'right' ? '.75rem .75rem .2rem .75rem' : '.75rem .75rem .75rem .2rem',
+        maxWidth: '96%',
+        padding: '.32rem .5rem',
+        borderRadius: props.align === 'right' ? '.55rem .55rem .18rem .55rem' : '.55rem .55rem .55rem .18rem',
         background: tint(props.accent, 10),
         border: `1px solid ${tint(props.accent, 30)}`,
       }}
     >
-      <div style={{ ...mutedText, fontWeight: 600, marginBottom: '.15rem' }}>{props.speaker}</div>
+      <div style={{ ...mutedText, fontSize: '.68rem', fontWeight: 600, marginBottom: '.08rem' }}>{props.speaker}</div>
       <p style={{ ...secondaryText, color: 'var(--text-primary)' }}>{props.children}</p>
     </div>
   );
@@ -284,16 +285,16 @@ function CoachingTip({ text }: { readonly text: string }) {
   return (
     <div
       style={{
-        padding: '.45rem .6rem',
-        borderRadius: '.6rem',
+        padding: '.3rem .5rem',
+        borderRadius: '.45rem',
         borderLeft: '3px solid var(--accent-cyan)',
         background: tint('var(--accent-cyan)', 8),
       }}
     >
-      <div style={{ ...mutedText, color: 'var(--accent-cyan)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.06em' }}>
+      <div style={{ ...mutedText, fontSize: '.66rem', color: 'var(--accent-cyan)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.06em' }}>
         Coaching tip
       </div>
-      <p style={secondaryText}>{text}</p>
+      <p style={{ ...secondaryText, fontSize: '.78rem' }}>{text}</p>
     </div>
   );
 }
@@ -411,28 +412,43 @@ function GameTimeline(props: TurnTimelinePanelProps) {
   const moodLabel = MOOD_LABELS[visualMood];
 
   return (
-    <section style={panelStyle} aria-label="Turn timeline and conversation" className="turn-timeline-panel">
+    <section
+      style={{
+        ...panelStyle,
+        borderRadius: onClose ? 0 : '.75rem',
+        border: onClose ? 'none' : '1px solid var(--border-glass)',
+      }}
+      aria-label="Turn timeline and conversation"
+      className="turn-timeline-panel"
+    >
       <header style={headerStyle}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '.5rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '.45rem' }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={mutedText}>{roleLabel}</div>
             <h2
-              style={{ margin: 0, fontSize: '1.05rem', lineHeight: 1.25, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              style={{ margin: 0, fontSize: '.95rem', lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
               title={persona?.title ? `${personaName} — ${persona.title}` : personaName}
             >
               {personaName}
             </h2>
-            {persona?.title && (
-              <div style={{ ...mutedText, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{persona.title}</div>
-            )}
+            <div
+              style={{ ...mutedText, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.2 }}
+              title={persona?.title ? `${roleLabel} · ${persona.title}` : roleLabel}
+            >
+              {persona?.title ? `${roleLabel} · ${persona.title}` : roleLabel}
+            </div>
           </div>
           {onClose && (
-            <button type="button" onClick={onClose} aria-label="Close timeline" style={{ ...buttonBase, padding: 0, width: 40 }}>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close timeline"
+              style={{ ...buttonBase, minHeight: 34, minWidth: 34, width: 34, height: 34, padding: 0, borderRadius: '.5rem' }}
+            >
               ✕
             </button>
           )}
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '.35rem', alignItems: 'center' }}>
+        <div style={{ display: 'flex', flexWrap: 'nowrap', gap: '.25rem', alignItems: 'center', overflowX: 'auto', scrollbarWidth: 'none' }}>
           <span style={pill('var(--accent-azure)')}>{FLOW_LABELS[snapshot.settings.flow]}</span>
           <span style={pill(sse.color)} role="status" aria-label={`Connection ${sse.label}`}>
             <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: sse.color }} />
@@ -441,22 +457,24 @@ function GameTimeline(props: TurnTimelinePanelProps) {
           <button
             type="button"
             aria-pressed={bookmarkedOnly}
+            aria-label={`Filter bookmarked turns (${bookmarkedTurns.length})`}
+            title="Show bookmarked turns only"
             onClick={() => setBookmarkedOnly(value => !value)}
-            style={{ ...(bookmarkedOnly ? pill('var(--accent-amber)') : pillBase), minHeight: 44, cursor: 'pointer' }}
+            style={{ ...(bookmarkedOnly ? pill('var(--accent-amber)') : pillBase), minHeight: 24, padding: '.12rem .42rem', cursor: 'pointer' }}
           >
-            ★ Bookmarked ({bookmarkedTurns.length})
+            ★ Saved ({bookmarkedTurns.length})
           </button>
           {onCycleMood ? (
             <button
               type="button"
               onClick={onCycleMood}
-              style={{ ...pill('var(--accent-cyan)'), cursor: 'pointer', font: 'inherit', fontSize: '.72rem', fontWeight: 600 }}
+              style={{ ...pill('var(--accent-cyan)'), minHeight: 24, padding: '.12rem .42rem', cursor: 'pointer', font: 'inherit', fontSize: '.68rem', fontWeight: 600, lineHeight: 1.25 }}
               title="Cycle mood preview"
             >
               Mood · {moodLabel}
             </button>
           ) : (
-            <span style={pill('var(--accent-cyan)')}>Mood · {moodLabel}</span>
+            <span style={{ ...pill('var(--accent-cyan)'), minHeight: 24, padding: '.12rem .42rem' }}>Mood · {moodLabel}</span>
           )}
         </div>
         {previewMoveCount !== null && (
@@ -465,20 +483,20 @@ function GameTimeline(props: TurnTimelinePanelProps) {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '.5rem',
-              padding: '.45rem .6rem',
-              borderRadius: '.65rem',
+              gap: '.45rem',
+              padding: '.3rem .5rem',
+              borderRadius: '.5rem',
               background: tint('var(--accent-amber)', 14),
               border: `1px solid ${tint('var(--accent-amber)', 45)}`,
             }}
           >
-            <strong style={{ flex: 1, fontSize: '.9rem' }}>
+            <strong style={{ flex: 1, fontSize: '.8rem' }}>
               Viewing Move {previewMoveCount} / {totalMoves}
             </strong>
             <button
               type="button"
               onClick={() => onSelectPreviewMoveCount(null)}
-              style={{ ...buttonBase, borderColor: 'var(--accent-amber)', color: 'var(--text-primary)', fontWeight: 600 }}
+              style={{ ...buttonBase, minHeight: 30, minWidth: 30, padding: '.2rem .55rem', fontSize: '.75rem', borderRadius: '.45rem', borderColor: 'var(--accent-amber)', color: 'var(--text-primary)', fontWeight: 600 }}
             >
               Return to Live
             </button>
@@ -493,8 +511,8 @@ function GameTimeline(props: TurnTimelinePanelProps) {
         aria-label="Move scrubber"
         style={{
           display: 'flex',
-          gap: '.3rem',
-          padding: '.45rem .875rem',
+          gap: '.22rem',
+          padding: '.28rem .65rem',
           overflowX: 'auto',
           borderBottom: '1px solid var(--border-glass)',
           flex: '0 0 auto',
@@ -532,7 +550,7 @@ function GameTimeline(props: TurnTimelinePanelProps) {
       <div
         ref={feedRef}
         aria-live="polite"
-        style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '.75rem .875rem', display: 'flex', flexDirection: 'column', gap: '.6rem' }}
+        style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '.45rem .6rem', display: 'flex', flexDirection: 'column', gap: '.38rem' }}
       >
         {visibleFeed.length === 0 && !showLive && (
           <div style={{ ...cardBase, alignItems: 'center', textAlign: 'center', padding: '1.25rem 1rem', borderStyle: 'dashed' }}>
@@ -609,13 +627,15 @@ function ScrubChip(props: {
       style={{
         ...buttonBase,
         flex: '0 0 auto',
-        minWidth: 40,
-        padding: '.25rem .55rem',
+        minHeight: 30,
+        minWidth: 30,
+        padding: '.15rem .42rem',
+        borderRadius: '.45rem',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: '.3rem',
-        fontSize: '.78rem',
+        gap: '.22rem',
+        fontSize: '.74rem',
         fontVariantNumeric: 'tabular-nums',
         borderColor: props.active ? accent : 'var(--border-glass)',
         background: props.active ? tint(accent, 18) : 'transparent',
@@ -665,7 +685,7 @@ function TurnCard(props: {
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: '.5rem',
-            minHeight: 44,
+            minHeight: 26,
             padding: 0,
             border: 'none',
             background: 'transparent',
@@ -687,7 +707,7 @@ function TurnCard(props: {
           aria-pressed={isBookmarked}
           aria-label={`Bookmark turn ${turn.turnNumber}`}
           onClick={() => onToggleBookmark(turn.turnId)}
-          style={{ ...buttonBase, padding: 0, color: isBookmarked ? 'var(--accent-amber)' : 'inherit' }}
+          style={{ ...buttonBase, minHeight: 26, minWidth: 26, width: 26, height: 26, padding: 0, borderRadius: '.4rem', fontSize: '.82rem', color: isBookmarked ? 'var(--accent-amber)' : 'inherit' }}
         >
           {isBookmarked ? '★' : '☆'}
         </button>
@@ -715,6 +735,11 @@ function TurnCard(props: {
         </SpeechBubble>
       )}
       {turn.aiCoaching && <CoachingTip text={turn.aiCoaching} />}
+      {turn.fallbackUsed && (
+        <span style={{ ...mutedText, color: 'var(--accent-amber)' }}>
+          Fallback: Offline Demo{turn.fallbackReason ? ` — ${turn.fallbackReason}` : ''}
+        </span>
+      )}
 
       {pending && !turn.aiMessage && (
         <span style={mutedText}>{turn.phase === 'engine_pending' ? 'Evaluating position...' : 'Composing reply...'}</span>
@@ -758,6 +783,11 @@ function AskCard(props: { readonly entries: readonly BanterEntry[]; readonly per
               {entry.message}
             </SpeechBubble>
             {!isPlayer && entry.coaching && <CoachingTip text={entry.coaching} />}
+            {!isPlayer && entry.fallbackUsed && (
+              <span style={{ ...mutedText, color: 'var(--accent-amber)' }}>
+                Fallback: Offline Demo{entry.fallbackReason ? ` — ${entry.fallbackReason}` : ''}
+              </span>
+            )}
           </div>
         );
       })}

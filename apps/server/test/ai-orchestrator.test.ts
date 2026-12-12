@@ -19,8 +19,10 @@ import {
   extractAgyStreamJsonOutput,
   extractClaudeStructuredOutput,
   HarnessRegistry,
+  resolveAgyModelAndEffort,
   runHarnessIsolationProbe,
 } from '../src/ai/isolation-probe.js';
+import { parseAgyModelsOutput, parseCodexModelsCache } from '../src/ai/model-discovery.js';
 import { AiOrchestrator, AiShortlistPreconditionError } from '../src/ai/orchestrator.js';
 import {
   buildTurnOutputSchema,
@@ -953,7 +955,8 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
     const agyReg = new HarnessRegistry([agyMockDesc]);
     const agyOrch = new AiOrchestrator({ catalog, harnessRegistry: agyReg });
     const agyStatus = agyOrch.listProviderStatuses().find((s) => s.providerId === 'agy');
-    expect(agyStatus?.supportsThinkingLevel).toBe(true);
+    expect(agyStatus?.supportsThinkingLevel).toBe(false);
+    expect(agyStatus?.defaultModel).toBe('gemini-4-neon-medium');
     const agyRun = await agyOrch.narrateTurn({
       game: makeSampleGame({ aiConfig: { providerId: 'agy', model: 'gemini-4-neon-medium', thinkingLevel: 'low' } }),
       session,
@@ -965,5 +968,135 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
     expect(agyRun.fallbackUsed).toBe(false);
     expect(agyRun.providerId).toBe('agy');
     expect(agyRun.output.message).toBe('AGY stream OK.');
+  });
+
+  it('resolves agy model/effort conflicts, parses CLI model catalogs, and builds review prompts with top alternatives', async () => {
+    expect(resolveAgyModelAndEffort(null, 'high', 'gemini-4-neon-medium')).toEqual({
+      model: 'gemini-4-neon-high',
+      effort: null,
+    });
+    expect(resolveAgyModelAndEffort('gemini-4-hydrogen-low', 'high')).toEqual({
+      model: 'gemini-4-hydrogen-low',
+      effort: null,
+    });
+    expect(resolveAgyModelAndEffort('custom-base', 'high')).toEqual({
+      model: 'custom-base',
+      effort: 'high',
+    });
+
+    const agyModels = parseAgyModelsOutput([
+      'Fetching available models...',
+      'gemini-4-neon-medium\tGemini 4 Neon (Medium)',
+      'gemini-pro-orchestrator-neon\tOrchestrator (Neon)',
+      'fable-x\tFable Model',
+      'claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)',
+    ].join('\n'));
+    expect(agyModels).toEqual([
+      { id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
+      { id: 'claude-sonnet-5-5-medium', label: 'Claude Sonnet 5.5 (Medium)' },
+    ]);
+
+    const codexModels = parseCodexModelsCache(JSON.stringify({
+      models: [
+        {
+          slug: 'gpt-6.2-sol',
+          display_name: 'GPT-6.2-Sol',
+          supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }],
+        },
+        { slug: 'codex-auto-review', display_name: 'Codex Auto Review' },
+      ],
+    }));
+    expect(codexModels).toEqual([
+      { id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', supportedThinkingLevels: ['low', 'high'] },
+    ]);
+
+    const longAskOut = validateAiOutput(
+      JSON.stringify({
+        selectedCandidateId: null,
+        mood: 'calm',
+        message: 'M'.repeat(1600),
+        coaching: 'C'.repeat(1200),
+      }),
+      { mode: 'ask', expectedGameRevision: 1, candidateShortlist: [] },
+    );
+    expect(longAskOut.ok).toBe(true);
+
+    const catalog = await loadCuratedRosterFromDisk();
+    const rules = createRulesConfig({ boardSize: 9, komi: 7.5 });
+    const session = GoGameSession.create(rules);
+    const m1 = session.playGtp('B', 'E7');
+    if (!m1.ok) throw new Error('expected move ok');
+    const reviewGame: StoredGame = {
+      ...makeSampleGame(),
+      turns: [
+        {
+          turnId: 'turn_1',
+          turnNumber: 1,
+          requestId: 'req_1',
+          attemptId: 'att_1',
+          preTurnGameRevision: 1,
+          gameRevision: 3,
+          phase: 'complete',
+          playerColor: 'B',
+          playerMoveNumber: 1,
+          playerMoveGtp: 'E7',
+          playerMoveSgf: 'ec',
+          playerCapturedCount: 0,
+          playerMessage: null,
+          playerAssessment: {
+            schemaVersion: 1,
+            assessorTier: 'katago_dual',
+            engineMode: 'katago_human_sl',
+            humanSLProfile: 'rank_10k',
+            rules,
+            komi: 7.5,
+            perspective: 'B',
+            visits: 50,
+            playedMoveVisits: 12,
+            winrateBefore: 0.48,
+            winrateAfter: 0.25,
+            scoreLeadBefore: -0.5,
+            scoreLeadAfter: -6.2,
+            scoreLoss: 5.7,
+            rootScoreSwing: -5.7,
+            humanPolicy: 0.01,
+            moveQuality: 'blunder',
+            unknownReason: null,
+            topPlayerAlternatives: [{ gtpCoord: 'F4', winrate: 0.5, scoreLead: 0.1, visits: 25, pv: ['F4', 'F3'] }],
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 4,
+              isSelfAtari: false,
+              adjacentAtariCount: 0,
+              isKoCapture: false,
+              summary: '4 liberties',
+            },
+          },
+          aiColor: 'W',
+          aiMoveNumber: 2,
+          aiMoveGtp: 'F7',
+          aiMoveSgf: 'fc',
+          aiCapturedCount: 0,
+          aiAssessment: null,
+          candidateShortlist: [],
+          selectedCandidateId: null,
+          aiMessage: 'Answer',
+          aiMood: 'calm',
+          aiCoaching: null,
+          createdAt: '',
+          updatedAt: '',
+        },
+      ],
+    };
+    const promptRes = buildMaxContextPrompt({
+      game: reviewGame,
+      session,
+      catalog,
+      mode: 'ask',
+      playerQuestion: 'Please review the game and point out mistakes.',
+    });
+    expect(promptRes.prompt).toContain('best=[F4(0.1)]');
+    expect(promptRes.prompt).toContain('=== GAME REVIEW KEY TURNING POINTS ===');
+    expect(promptRes.prompt).toContain('KataGo preferred F4[pv:F4-F3]');
   });
 });

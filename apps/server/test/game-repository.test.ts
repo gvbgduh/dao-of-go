@@ -8,6 +8,7 @@ import { createRulesConfig, GoGameSession } from '@dao-of-go/go-core';
 import { parseSgfToGame } from '@dao-of-go/go-core/sgf';
 import { JsonFileGameRepository } from '../src/repository/json-file-repository.js';
 import {
+  GameNotFoundError,
   IdempotencyMismatchError,
   InvalidGameIdError,
   RevisionConflictError,
@@ -416,5 +417,9 @@ describe('JsonFileGameRepository (WSL ext4 atomic JSON + CAS)', () => {
       encoding: 'utf8',
     });
     expect(out.trim()).toBe('data/games/test.json');
+
+    await repo.deleteGame('race-game');
+    await expect(repo.loadGame('race-game')).rejects.toThrow(GameNotFoundError);
+    await expect(repo.deleteGame('race-game')).rejects.toThrow(GameNotFoundError);
   });
 });

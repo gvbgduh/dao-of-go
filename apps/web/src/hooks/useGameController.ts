@@ -7,8 +7,8 @@ import * as api from '../api/client';
 import { subscribeGameEvents } from '../api/sse';
 import type { SseStatus } from '../api/sse';
 import {
-  deadVerticesToCoordSet, deriveBoardView, extractHighlightCoords, mapAiMoodToVisualMood,
-  toggleDeadGroup, validateLocalMove,
+  deadVerticesToCoordSet, deriveBoardView, extractHighlightCoords, extractRecommendedNextMoves,
+  mapAiMoodToVisualMood, toggleDeadGroup, validateLocalMove,
 } from '../go/boardState';
 import type { BoardCoord } from '../go/boardState';
 
@@ -428,7 +428,7 @@ export function useGameController(gameId: string | null) {
     previewMoveCount, optimisticMove,
   }), [snapshot, previewMoveCount, optimisticMove]);
 
-  const { deadStoneKeys, highlightCoords, latestVisualMood } = useMemo(() => {
+  const { deadStoneKeys, highlightCoords, recommendedCoords, latestVisualMood } = useMemo(() => {
     const turn = snapshot?.turns.findLast((entry) => previewMoveCount === null ||
       (entry.aiMoveNumber ?? entry.playerMoveNumber) <= previewMoveCount);
     const liveMood = previewMoveCount === null
@@ -436,9 +436,13 @@ export function useGameController(gameId: string | null) {
         (entry) => entry.speakerRole === 'ai' && entry.mood !== undefined,
       )?.mood
       : null;
+    const recommended = snapshot && previewMoveCount === null && snapshot.phase === 'playing'
+      ? extractRecommendedNextMoves(snapshot.turns.at(-1), snapshot.rules, snapshot.moves)
+      : [];
     return {
       deadStoneKeys: deadVerticesToCoordSet(previewMoveCount === null ? snapshot?.deadStoneVertices ?? [] : []),
       highlightCoords: snapshot ? extractHighlightCoords(turn, snapshot.rules.boardSize) : [],
+      recommendedCoords: recommended,
       latestVisualMood: mapAiMoodToVisualMood(liveMood ?? turn?.aiMood),
     };
   }, [snapshot, previewMoveCount, streamingNarration]);
@@ -447,7 +451,7 @@ export function useGameController(gameId: string | null) {
 
   return {
     snapshot, loading, error, notice, sseStatus, pendingStage, localStage, streamingNarration, optimisticMove,
-    proposal, previewMoveCount, setPreviewMoveCount, boardView, deadStoneKeys, highlightCoords,
+    proposal, previewMoveCount, setPreviewMoveCount, boardView, deadStoneKeys, highlightCoords, recommendedCoords,
     latestVisualMood, refreshSnapshot,
     placeMove: (coord: BoardCoord, playerMessage?: string | null) => submitMove(coord, playerMessage),
     passTurn: (playerMessage?: string | null) => submitMove(null, playerMessage),

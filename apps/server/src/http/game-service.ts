@@ -366,6 +366,14 @@ export class GameService {
     return this.repo.exportSgf(gameId);
   }
 
+  async deleteGame(gameId: string): Promise<void> {
+    if (this.kataGo && (this.activeEngineGames.get(gameId) ?? 0) > 0) {
+      await this.kataGo.invalidateActiveWork();
+    }
+    await this.repo.deleteGame(gameId);
+    this.sseHub.closeGame(gameId);
+  }
+
   listProviders(): ProvidersListResponse {
     return {
       kataGoAvailable: this.kataGo !== null,
@@ -939,6 +947,8 @@ export class GameService {
         personaId: gameInNarrationPending.settings.personaId,
         providerId: aiResult.providerId,
         model: aiResult.model,
+        fallbackUsed: aiResult.fallbackUsed,
+        fallbackReason: aiResult.fallbackReason,
       });
       const finalGame = narrationCommit.game;
 
@@ -1232,6 +1242,8 @@ export class GameService {
       personaId: game.settings.personaId,
       providerId: answer.providerId,
       model: answer.model,
+      fallbackUsed: answer.fallbackUsed,
+      fallbackReason: answer.fallbackReason,
     });
 
     // If a concurrent duplicate Ask already committed first, return canonical winner result without double SSE emission.

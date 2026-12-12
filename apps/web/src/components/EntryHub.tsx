@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Gem, Swords, Sprout } from 'lucide-react';
 import type { BoardSize, GameListSummary, ProvidersListResponse, PublicRosterSummary, ThemeMode } from '@dao-of-go/shared';
-import { createGame, fetchGames, fetchHealth, fetchProviders, fetchRoster, probeProviders } from '../api/client';
+import { createGame, deleteGame, fetchGames, fetchHealth, fetchProviders, fetchRoster, probeProviders } from '../api/client';
 import type { AppearanceTheme, BackdropId, Flow2TutorSetupProps } from './entryTypes';
 import { CodexView } from './codex/CodexView';
 import { SavedGamesLedger } from './SavedGamesLedger';
@@ -115,6 +115,15 @@ export function EntryHub(props: EntryHubProps) {
       if (mountedRef.current) setCreating(false);
     }
   }
+  async function handleDeleteGame(gameId: string) {
+    setError('');
+    try {
+      await deleteGame(gameId);
+      setGames(prev => prev.filter(g => g.gameId !== gameId));
+    } catch (e) {
+      setError(message(e));
+    }
+  }
   const shared = { onClose: closeSetup, roster, providersInfo: providers, probingProviders: probing, onProbeProviders: probe,
     themeMode: theme, spoilersEnabled: spoilers, onThemeModeChange: setTheme, onSpoilersEnabledChange: setSpoilers, creating };
   const classic = theme === 'classic';
@@ -151,6 +160,6 @@ export function EntryHub(props: EntryHubProps) {
       {activeSetup === 'flow2' ? <Flow2TutorSetup {...shared} defaultBoardSize={size ?? 9} onCreateGame={options => start('tutor', options)}/>
         : <Flow3DuelSetup {...shared} defaultBoardSize={props.initialBoardSize} selectedBackdrop={props.backdrop} onBackdropChange={props.onBackdropChange} onCreateGame={options => start('duel', options)}/>}
     </section>}<aside><SavedGamesLedger games={games} loading={loading} error={gamesError} roster={roster} themeMode={theme}
-      onRefresh={() => setRefresh(n => n + 1)} onContinueGame={(id: string) => props.onOpenGame(id, false)} onReviewGame={(id: string) => props.onOpenGame(id, true)}/></aside></div>
+      onRefresh={() => setRefresh(n => n + 1)} onContinueGame={(id: string) => props.onOpenGame(id, false)} onReviewGame={(id: string) => props.onOpenGame(id, true)} onDeleteGame={handleDeleteGame}/></aside></div>
   </main>;
 }

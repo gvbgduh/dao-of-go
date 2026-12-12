@@ -137,6 +137,45 @@ export function extractHighlightCoords(
   });
 }
 
+/**
+ * Extracts up to 3 legal intersections for the player's next move from KataGo's
+ * candidate continuation principal variations (PV) when live in Flow 2.
+ */
+export function extractRecommendedNextMoves(
+  turn: TurnRecord | null | undefined,
+  rules: RulesConfig,
+  moves: readonly PlayedMove[],
+): readonly BoardCoord[] {
+  if (!turn || turn.candidateShortlist.length === 0) return [];
+  const size = rules.boardSize;
+  const board = GoGameSession.replayFromPrefix(rules, moves, { targetPhase: 'playing' }).getBoard();
+  const seen = new Set<string>();
+  const coords: BoardCoord[] = [];
+
+  for (const cand of turn.candidateShortlist) {
+    let nextGtp: string | undefined;
+    if (turn.aiMoveGtp && cand.gtpCoord === turn.aiMoveGtp) {
+      nextGtp = cand.pv[1] ?? (cand.pv[0] !== turn.aiMoveGtp ? cand.pv[0] : undefined);
+    } else if (turn.aiMoveGtp && cand.pv[0] === turn.aiMoveGtp) {
+      nextGtp = cand.pv[1];
+    } else {
+      nextGtp = cand.gtpCoord;
+    }
+    if (!nextGtp || nextGtp.toLowerCase() === 'pass') continue;
+    const coord = gtpCoordToBoardCoord(nextGtp, size);
+    if (!coord) continue;
+    if (board.get([coord.col, coord.row]) !== 0) continue;
+    const key = coordKey(coord);
+    if (seen.has(key)) continue;
+    if (!validateLocalMove(rules, moves, coord).ok) continue;
+    seen.add(key);
+    coords.push(coord);
+    if (coords.length >= 3) break;
+  }
+
+  return coords;
+}
+
 export function computeBoardTacticalOverlays(
   rules: RulesConfig, moves: readonly PlayedMove[], focusCoord: BoardCoord | null,
 ): { readonly atariCoords: readonly BoardCoord[]; readonly libertyCoords: readonly BoardCoord[] } {

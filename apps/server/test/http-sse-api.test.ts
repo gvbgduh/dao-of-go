@@ -1302,5 +1302,14 @@ describe('Backend HTTP & Resumable SSE API', () => {
     const resumedTurn = (await resumedResp.json()) as { snapshot: GameSnapshot; turn: TurnRecord };
     expect(resumedTurn.turn.phase).toBe('complete');
     expect(resumedTurn.snapshot.moves).toHaveLength(4);
+
+    // 3. DELETE /api/games/:id deletes saved match and returns 404 thereafter.
+    const delResp = await fetch(`${baseUrl}/api/games/post-dispute-resume`, { method: 'DELETE' });
+    expect(delResp.status).toBe(200);
+    expect(await delResp.json()).toEqual({ deleted: true, gameId: 'post-dispute-resume' });
+    const listAfterDel = (await (await fetch(`${baseUrl}/api/games`)).json()) as { games: Array<{ gameId: string }> };
+    expect(listAfterDel.games.some((g) => g.gameId === 'post-dispute-resume')).toBe(false);
+    const delMissing = await fetch(`${baseUrl}/api/games/post-dispute-resume`, { method: 'DELETE' });
+    expect(delMissing.status).toBe(404);
   });
 });
