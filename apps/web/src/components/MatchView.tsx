@@ -341,11 +341,11 @@ export function MatchView(props: MatchViewProps) {
     streamingNarration: game.streamingNarration, pendingStage, sseStatus: game.sseStatus, visualMood: game.latestVisualMood };
   const backgroundInert = settingsOpen || mobileDrawerOpen || undefined;
 
-  return <main className="flex h-dvh w-full min-w-0 flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+  return <main className="flex h-dvh w-full min-w-0 flex-col overflow-x-clip bg-[var(--bg-canvas)] text-[var(--text-primary)]"
     style={keyboardInset > 0 ? { paddingBottom: keyboardInset + 44, overflowY: 'auto' } : undefined}>
     <div className="relative flex min-h-0 flex-1 flex-col">
     <div className="flex min-h-0 flex-1 flex-col" inert={backgroundInert}>
-    <header inert={finishedModalOpen || undefined} className="sticky top-0 z-20 flex min-h-[52px] items-center gap-1.5 border-b border-[var(--border-glass)] bg-[var(--bg-header-solid)] px-2 pb-1 pt-[max(0.25rem,env(safe-area-inset-top))] sm:gap-2 sm:px-3 min-w-0">
+    <header inert={finishedModalOpen || undefined} className="fixed inset-x-0 top-0 z-20 flex min-h-[52px] items-center gap-1.5 border-b border-[var(--border-glass)] bg-[var(--bg-header-solid)] px-2 pb-1 pt-[max(0.25rem,env(safe-area-inset-top))] sm:gap-2 sm:px-3 min-w-0">
       {back}
       <div className="min-w-0 flex-1 md:flex md:items-center md:gap-2.5">
         <strong className="block truncate text-sm leading-tight" title={personaName}>{personaName}</strong>
@@ -366,6 +366,7 @@ export function MatchView(props: MatchViewProps) {
         <button className={control} onClick={() => setSettingsOpen(true)}>Settings</button>
       </div>
     </header>
+    <div aria-hidden="true" className="shrink-0 h-[calc(49px+max(0.25rem,env(safe-area-inset-top)))]" />
     {(game.error || serviceError) && <div role="alert" inert={finishedModalOpen || undefined} className="flex items-center gap-2 px-2 py-1 text-xs text-[var(--accent-rose)]">{game.error || serviceError} <button className={control} onClick={() => { game.clearError(); setServiceError(''); }}>Dismiss</button></div>}
     {game.notice && <p role="status" inert={finishedModalOpen || undefined} className="px-2 py-0.5 text-xs text-[var(--text-secondary)]">{game.notice}</p>}
     {!live && <button inert={finishedModalOpen || undefined} className={control + ' mx-2 my-1'} onClick={() => preview(null)}>Viewing Move {previewMoveCount} / {game.visibleMoves.length} · Return to Live</button>}
@@ -379,7 +380,7 @@ export function MatchView(props: MatchViewProps) {
       }}>Take Back Move</button>
     </div>}
     {lost && <div role="status" inert={finishedModalOpen || undefined} className="flex items-center gap-2 px-2 py-1 text-xs">WebGL unavailable · Showing 2D Clarity <button className={control} onClick={toggleRenderer}>Retry 3D</button></div>}
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
     <div className="flex min-h-0 min-w-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {snapshot.phase !== 'playing' && (
@@ -631,7 +632,7 @@ export function MatchView(props: MatchViewProps) {
     {mobileDrawerOpen && (
       <div
         inert={finishedModalOpen || undefined}
-        className="absolute inset-0 z-40 flex bg-black/40 lg:hidden"
+        className="fixed inset-0 z-40 flex bg-black/40 lg:hidden"
         onClick={event => { if (event.target === event.currentTarget) setDrawer(false); }}
       >
         <aside
@@ -640,7 +641,7 @@ export function MatchView(props: MatchViewProps) {
           role="dialog"
           aria-modal="true"
           aria-label="Conversation and timeline"
-          className={panel + ' h-full w-[min(100%,25rem)] overflow-hidden border-r shadow-xl pb-[env(safe-area-inset-bottom)] outline-none'}
+          className={panel + ' h-full w-[min(100%,25rem)] overflow-hidden border-r shadow-xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] outline-none'}
         >
           <TurnTimelinePanel {...timelineProps} onClose={closeDrawer} />
         </aside>

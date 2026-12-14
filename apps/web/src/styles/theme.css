@@ -67,20 +67,6 @@
 .codex-page select { padding-right: 1.4rem; }
 .codex-page button:hover, .codex-page [aria-pressed="true"], .codex-index [aria-current] { background: var(--accent-azure-soft); border-color: var(--border-strong); color: var(--accent-cyan); }
 .codex-bar { position: sticky; z-index: 4; top: 0; padding: max(.65rem, env(safe-area-inset-top)) max(1rem, calc((100vw - 86rem) / 2)) .65rem; background: var(--bg-header-solid); border-bottom: 1px solid var(--border-glass); }
-
-@media (display-mode: standalone) {
-  body::before {
-    content: "";
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 12px;
-    background: transparent;
-    z-index: 9999;
-    pointer-events: none;
-  }
-}
 .codex-bar, .codex-bar nav, .codex-preferences, .codex-board-bar, .codex-board-actions, .pavilion-controls, .pavilion-links { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
 .codex-preferences { margin-left: auto; }
 .codex-mastery, .pavilion-meta { color: var(--accent-cyan); font-size: .82rem; font-weight: 600; }
