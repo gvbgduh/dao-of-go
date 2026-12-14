@@ -9,6 +9,7 @@ import type {
   ProvidersListResponse,
   PublicRosterSummary,
   RulesetPreset,
+  StoneColor,
   ThemeMode,
 } from '@dao-of-go/shared';
 
@@ -52,6 +53,7 @@ interface MatchSetupProps {
     readonly proceduralPersona?: ProceduralPersona | null;
     readonly komi: number;
     readonly handicap: number;
+    readonly playerColor?: StoneColor;
     readonly personaId: string;
     readonly humanSLProfile: HumanSLProfile;
     readonly explicitRankOverride: HumanSLProfile | null;

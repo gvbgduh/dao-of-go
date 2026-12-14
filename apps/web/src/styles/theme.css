@@ -3,6 +3,7 @@
   --bg-canvas: #080b10;
   --bg-surface: rgba(16, 20, 27, 0.78);
   --bg-surface-strong: rgba(12, 16, 23, 0.92);
+  --bg-header-solid: #0c1017;
   --bg-elevated: rgba(24, 32, 44, 0.85);
   --border-glass: rgba(186, 230, 253, 0.16);
   --border-strong: rgba(125, 211, 252, 0.34);
@@ -24,6 +25,7 @@
   --bg-canvas: #eaf2fa;
   --bg-surface: rgba(255, 255, 255, 0.78);
   --bg-surface-strong: rgba(247, 251, 255, 0.94);
+  --bg-header-solid: #f7fbff;
   --bg-elevated: rgba(226, 238, 250, 0.9);
   --border-glass: rgba(14, 116, 144, 0.16);
   --border-strong: rgba(2, 132, 199, 0.36);
@@ -64,7 +66,21 @@
 .codex-page :is(button, select, input) { padding: .5rem .8rem; border: 1px solid var(--border-glass); border-radius: .55rem; background: var(--bg-surface-strong); color: var(--text-primary); max-width: 100%; }
 .codex-page select { padding-right: 1.4rem; }
 .codex-page button:hover, .codex-page [aria-pressed="true"], .codex-index [aria-current] { background: var(--accent-azure-soft); border-color: var(--border-strong); color: var(--accent-cyan); }
-.codex-bar { position: sticky; z-index: 4; top: 0; padding: .65rem max(1rem, calc((100vw - 86rem) / 2)); background: var(--bg-surface-strong); backdrop-filter: blur(18px); border-bottom: 1px solid var(--border-glass); }
+.codex-bar { position: sticky; z-index: 4; top: 0; padding: max(.65rem, env(safe-area-inset-top)) max(1rem, calc((100vw - 86rem) / 2)) .65rem; background: var(--bg-header-solid); border-bottom: 1px solid var(--border-glass); }
+
+@media (display-mode: standalone) {
+  body::before {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 12px;
+    background: transparent;
+    z-index: 9999;
+    pointer-events: none;
+  }
+}
 .codex-bar, .codex-bar nav, .codex-preferences, .codex-board-bar, .codex-board-actions, .pavilion-controls, .pavilion-links { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
 .codex-preferences { margin-left: auto; }
 .codex-mastery, .pavilion-meta { color: var(--accent-cyan); font-size: .82rem; font-weight: 600; }

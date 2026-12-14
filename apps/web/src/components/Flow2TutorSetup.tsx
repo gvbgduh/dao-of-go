@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { BOARD_SIZES, HUMAN_SL_PROFILES } from '@dao-of-go/shared';
-import type { BoardSize, CoachingFrequency, EngineMode, HumanSLProfile, ProceduralPersona, RulesetPreset } from '@dao-of-go/shared';
+import type { BoardSize, CoachingFrequency, EngineMode, HumanSLProfile, ProceduralPersona, RulesetPreset, StoneColor } from '@dao-of-go/shared';
 import type { Flow2TutorSetupProps, Flow3DuelSetupProps, BackdropId } from './entryTypes';
 
 type Setup = { duel: false; settings: Flow2TutorSetupProps } | {
@@ -38,6 +38,7 @@ export function MatchSetup(props: Setup) {
   const [all, setAll] = useState(false);
   const [personaId, setPersona] = useState('');
   const [override, setOverride] = useState<HumanSLProfile | ''>('');
+  const [playerColor, setPlayerColor] = useState<StoneColor>('B');
   const [handicap, setHandicap] = useState(0);
   const [rulesetPreset, setRuleset] = useState<RulesetPreset>('chinese');
   const [manualKomi, setManualKomi] = useState<string | null>(null);
@@ -88,7 +89,7 @@ export function MatchSetup(props: Setup) {
     const effectiveThinking = provider.supportsThinkingLevel && thinkingOptions.length > 0
       ? thinking || null
       : null;
-    settings.onCreateGame({ boardSize, handicap, rulesetPreset, proceduralPersona, komi: parsedKomi, personaId: selectedPersona.id,
+    settings.onCreateGame({ boardSize, handicap, playerColor, rulesetPreset, proceduralPersona, komi: parsedKomi, personaId: selectedPersona.id,
       explicitRankOverride: override || null, humanSLProfile: override || selectedPersona.humanSLProfile,
       engineMode, coachingFrequency: frequency, aiConfig: { providerId: provider.providerId,
         model: model.trim() || null, thinkingLevel: effectiveThinking } });
@@ -147,10 +148,25 @@ export function MatchSetup(props: Setup) {
         <p className="full-field">{classic ? 'Your mentor will play at the selected rank.' : '“Please go easy.” Your mentor agrees to leave the thunderbolts at home.'}</p>}
       <label>Ruleset<select value={rulesetPreset} onChange={e => setRuleset(e.target.value as RulesetPreset)}>
         {Object.entries(rulesets).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <label>Your color<select value={playerColor} onChange={e => setPlayerColor(e.target.value === 'W' ? 'W' : 'B')}>
+        <option value="B">Black (moves first)</option>
+        <option value="W">White (+komi)</option>
+      </select></label>
       <label>Handicap<select value={handicap} onChange={e => setHandicap(Number(e.target.value))}>{[0,2,3,4].map(n => <option key={n}>{n}</option>)}</select></label>
       <label>Komi<input required type="number" step="0.5" min="-99.5" max="99.5" list="komi-presets" value={komi} onChange={e => { setFormError(''); setManualKomi(e.target.value); }}/>
         <datalist id="komi-presets">{['7.5','6.5','0.5','-7.5'].map(n => <option key={n} value={n}/>)}</datalist></label>
-      {handicap >= 2 && <p className="full-field" role="note">You play Black with {handicap} handicap stones; the AI plays White&apos;s opening move.</p>}
+      {handicap >= 2 && (
+        <p className="full-field" role="note">
+          {playerColor === 'B'
+            ? `You play Black with ${handicap} handicap stones; the AI plays White's opening move.`
+            : `The AI starts with ${handicap} Black handicap stones; you play White's opening move.`}
+        </p>
+      )}
+      {handicap < 2 && playerColor === 'W' && (
+        <p className="full-field" role="note">
+          You play White (+{komi} komi); the AI plays Black&apos;s opening move.
+        </p>
+      )}
       {formError && <p className="full-field" role="alert">{formError}</p>}
       <label>{duel ? 'Coaching cap' : 'Coaching frequency'}<select value={frequency} onChange={e => setFrequency(e.target.value as CoachingFrequency)}>
         <option value="active">Active</option><option value="mistakes_only">Mistakes only</option><option value="on_demand">On demand</option></select></label>

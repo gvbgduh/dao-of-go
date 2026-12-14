@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { ChineseAreaScoreBreakdown, RulesConfig, RulesetPreset, StoneColor } from '@dao-of-go/shared';
 import { getSgfDownloadUrl } from '../api/client';
@@ -80,85 +80,153 @@ export function ScoringOverlay(props: ScoringOverlayProps) {
 
 function ScoringBar(props: ScoringOverlayProps) {
   const { snapshot, proposal, busy, onProposeDeadStones, onApplyDeadStones, onDisputeScoring, onFinalizeScoring } = props;
+  const [collapsed, setCollapsed] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const deadCount = snapshot.deadStoneVertices.length;
   const proposalCount = proposal?.deadVertices.length ?? 0;
   const proposalStale = proposal !== null && proposal.gameRevision !== snapshot.gameRevision;
+  const isChinese = (snapshot.rules.rulesetPreset ?? 'chinese') === 'chinese';
+  const outlineBtn =
+    'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border px-2.5 sm:px-3 text-xs sm:text-sm font-semibold transition-colors disabled:opacity-45';
 
   return (
     <div
-      className="scoring-overlay-bar"
+      className="scoring-overlay-bar shrink-0 border-b border-[var(--border-glass)] bg-[var(--bg-surface-strong)] px-2.5 py-1.5 text-[var(--text-primary)] sm:px-3"
       role="region"
       aria-label="Dead stone marking"
-      style={{
-        ...glass,
-        position: 'absolute',
-        top: 'max(.75rem, env(safe-area-inset-top))',
-        left: '50%',
-        transform: 'translateX(-50%)',
-        zIndex: 20,
-        width: 'min(46rem, calc(100% - 1.5rem))',
-        borderRadius: '1rem',
-        padding: '.6rem .75rem',
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-        gap: '.5rem .75rem',
-        pointerEvents: 'auto',
-      }}
     >
-      <div style={{ flex: '1 1 14rem', minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: '.5rem', flexWrap: 'wrap' }}>
-          <strong style={{ fontSize: '.95rem' }}>Mark dead stones</strong>
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <strong className="text-sm font-semibold">Scoring</strong>
           <span
             role="status"
+            className="inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold"
             style={{
-              fontSize: '.75rem',
-              fontWeight: 700,
-              padding: '.1rem .5rem',
-              borderRadius: 999,
               color: deadCount > 0 ? 'var(--accent-rose)' : 'var(--text-secondary)',
-              border: `1px solid ${deadCount > 0 ? tint('var(--accent-rose)', 45) : 'var(--border-glass)'}`,
-              background: deadCount > 0 ? tint('var(--accent-rose)', 10) : 'transparent',
+              borderColor: deadCount > 0 ? tint('var(--accent-rose)', 45) : 'var(--border-glass)',
+              background: deadCount > 0 ? tint('var(--accent-rose)', 12) : 'transparent',
             }}
           >
             {deadCount} dead
           </span>
-        </div>
-        <p style={{ margin: '.15rem 0 0', fontSize: '.78rem', color: 'var(--text-secondary)' }}>
-          Tap any stone on the board to toggle its connected group dead/alive.
-        </p>
-        <ScoringFormula rules={snapshot.rules} />
-        {proposal && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '.5rem', marginTop: '.35rem', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '.78rem', color: 'var(--accent-cyan)' }}>
-              {proposalCount} stones proposed dead
-              {proposal.uncertainGroupCount > 0 && ` · ${proposal.uncertainGroupCount} uncertain group${proposal.uncertainGroupCount === 1 ? '' : 's'}`}
-              {proposalStale && ' · board changed since proposal'}
+          {!collapsed && !helpOpen && (
+            <span className="hidden truncate text-xs text-[var(--text-secondary)] md:inline">
+              Tap dead groups to toggle ×, or use Auto-Mark.
             </span>
-            {proposalCount > 0 && (
-              <button
-                type="button"
-                disabled={busy || proposalStale}
-                onClick={() => void onApplyDeadStones(proposal)}
-                style={accentButton('var(--accent-cyan)', busy || proposalStale)}
+          )}
+        </div>
+
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {collapsed && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onFinalizeScoring()}
+              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-emerald)] bg-[var(--accent-emerald)] px-3 text-xs font-semibold text-[#04131f] hover:brightness-110 disabled:opacity-45 sm:text-sm"
+            >
+              {busy ? 'Working…' : 'Confirm & Score'}
+            </button>
+          )}
+          {!collapsed && (
+            <button
+              type="button"
+              className={outlineBtn + ' size-11 px-0 border-[var(--border-glass)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)]'}
+              aria-label="How scoring works"
+              aria-expanded={helpOpen}
+              title="How scoring and dead stones work"
+              onClick={() => setHelpOpen(v => !v)}
+            >
+              ?
+            </button>
+          )}
+          <button
+            type="button"
+            className={outlineBtn + ' border-[var(--border-glass)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? 'Expand scoring controls' : 'Collapse scoring controls'}
+            onClick={() => setCollapsed(v => !v)}
+          >
+            {collapsed ? 'Expand' : 'Hide'}
+          </button>
+        </div>
+      </div>
+
+      {!collapsed && helpOpen && (
+        <div
+          role="note"
+          className="mt-1.5 rounded-xl border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-3 py-2 text-xs leading-relaxed text-[var(--text-secondary)]"
+        >
+          <p className="m-0">
+            Both players passed. Tap any stone group that can&apos;t survive to toggle it dead (rose ×), or tap{' '}
+            <strong className="text-[var(--text-primary)]">Auto-Mark</strong> to ask KataGo.
+          </p>
+          <p className="mt-1 mb-0">
+            {snapshot.rules.scoring === 'TERRITORY'
+              ? 'In Territory scoring, dead opponent stones count as captures and open territory under them.'
+              : `In ${isChinese ? 'Chinese Area' : 'Area'} scoring, removing dead opponent stones turns those intersections into your territory (a 2-point swing per stone).`}
+          </p>
+          <ScoringFormula rules={snapshot.rules} />
+        </div>
+      )}
+
+      {!collapsed && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void onProposeDeadStones()}
+            className={outlineBtn}
+            style={{ borderColor: tint('var(--accent-azure)', 55), background: tint('var(--accent-azure)', 14) }}
+          >
+            Auto-Mark
+          </button>
+
+          {proposal !== null && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className="text-xs"
+                style={{ color: proposalCount > 0 ? 'var(--accent-cyan)' : 'var(--text-muted)' }}
               >
-                Apply Proposal
-              </button>
-            )}
+                {proposalCount > 0 ? `${proposalCount} suggested` : 'No dead stones suggested'}
+                {proposal.uncertainGroupCount > 0 && ` · ${proposal.uncertainGroupCount} uncertain`}
+                {proposalStale && ' · board changed'}
+              </span>
+              {proposalCount > 0 && (
+                <button
+                  type="button"
+                  disabled={busy || proposalStale}
+                  onClick={() => void onApplyDeadStones(proposal)}
+                  className={outlineBtn}
+                  style={{ borderColor: tint('var(--accent-cyan)', 55), background: tint('var(--accent-cyan)', 14) }}
+                >
+                  Apply ({proposalCount})
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onDisputeScoring()}
+              title="Disagree on dead stones and resume playing"
+              className={outlineBtn}
+              style={{ borderColor: tint('var(--accent-amber)', 55), background: tint('var(--accent-amber)', 14) }}
+            >
+              Play On
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onFinalizeScoring()}
+              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-emerald)] bg-[var(--accent-emerald)] px-3 text-xs font-semibold text-[#04131f] hover:brightness-110 disabled:opacity-45 sm:text-sm"
+            >
+              {busy ? 'Working…' : 'Confirm & Score'}
+            </button>
           </div>
-        )}
-      </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '.4rem', justifyContent: 'flex-end' }}>
-        <button type="button" disabled={busy} onClick={() => void onProposeDeadStones()} style={accentButton('var(--accent-azure)', busy)}>
-          Auto-Propose
-        </button>
-        <button type="button" disabled={busy} onClick={() => void onDisputeScoring()} style={accentButton('var(--accent-amber)', busy)}>
-          Dispute &amp; Play On
-        </button>
-        <button type="button" disabled={busy} onClick={() => void onFinalizeScoring()} style={accentButton('var(--accent-emerald)', busy)}>
-          {busy ? 'Working…' : 'Confirm & Score'}
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

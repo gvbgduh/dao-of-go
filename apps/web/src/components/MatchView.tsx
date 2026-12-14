@@ -322,8 +322,15 @@ export function MatchView(props: MatchViewProps) {
   const activeHighlightCoords = tutorMode && showRecommended
     ? (live ? game.recommendedCoords : game.highlightCoords)
     : [];
+  const isScoring = snapshot.phase === 'scoring';
+  const playerColor = snapshot.settings.playerColor ?? 'B';
+  const minUndoMoves =
+    snapshot.rules.initialPlayer !== playerColor &&
+    snapshot.moves[0]?.color === snapshot.rules.initialPlayer
+      ? 1
+      : 0;
   const canReview = snapshot.moves.length >= 4 || snapshot.phase === 'finished';
-  const showMoreMenu = tutorMode || !isSmUp || canReview;
+  const showMoreMenu = tutorMode || canReview || (!isSmUp && !isScoring);
   const sgfUrl = getSgfDownloadUrl(props.gameId);
   const boardProps = { boardRevision: size, board, size, lastMove: boardView.lastMove, ghostCoord,
     playerTurnColor: currentTurn === 'B' ? 1 as const : -1 as const, onSelectCoord: select,
@@ -338,7 +345,7 @@ export function MatchView(props: MatchViewProps) {
     style={keyboardInset > 0 ? { paddingBottom: keyboardInset + 44, overflowY: 'auto' } : undefined}>
     <div className="relative flex min-h-0 flex-1 flex-col">
     <div className="flex min-h-0 flex-1 flex-col" inert={backgroundInert}>
-    <header inert={finishedModalOpen || undefined} className={panel + ' relative z-20 flex min-h-[52px] items-center gap-1.5 border-b px-2 py-1 sm:gap-2 sm:px-3 min-w-0'}>
+    <header inert={finishedModalOpen || undefined} className="sticky top-0 z-20 flex min-h-[52px] items-center gap-1.5 border-b border-[var(--border-glass)] bg-[var(--bg-header-solid)] px-2 pb-1 pt-[max(0.25rem,env(safe-area-inset-top))] sm:gap-2 sm:px-3 min-w-0">
       {back}
       <div className="min-w-0 flex-1 md:flex md:items-center md:gap-2.5">
         <strong className="block truncate text-sm leading-tight" title={personaName}>{personaName}</strong>
@@ -374,76 +381,80 @@ export function MatchView(props: MatchViewProps) {
     {lost && <div role="status" inert={finishedModalOpen || undefined} className="flex items-center gap-2 px-2 py-1 text-xs">WebGL unavailable · Showing 2D Clarity <button className={control} onClick={toggleRenderer}>Retry 3D</button></div>}
     <div className="relative flex min-h-0 flex-1 flex-col">
     <div className="flex min-h-0 min-w-0 flex-1">
-      <section aria-label="Go board" className="relative min-h-0 min-w-0 flex-1 [container-type:size]">
-        <div inert={finishedModalOpen || undefined} className="relative h-full w-full">
-        {clarity
-          ? <ClarityBoard2D {...boardProps} tapResetKey={`${snapshot.gameRevision}:${boardView.moveCount}:${snapshot.phase}`}
-              zoom={zoom} zoomRevision={zoomRevision} onZoomChange={setDisplayZoom} onHoverCoord={hoverCoord}/>
-          : <GlassGobanScene {...boardProps} canvasRetryKey={retryKey}
-              cameraPreset={camera} cameraRevision={cameraRevision} restore3DPose={restorePose} saved3DPose={savedPose}
-              topdownZoom={zoom} zoomRevision={zoomRevision} onTopdownZoomChange={setDisplayZoom} backdrop={props.backdrop}
-              mood={game.latestVisualMood} quality={quality} reducedMotion={reducedMotion} xianxiaTheme={theme === 'xianxia'}
-              paused={boardPaused}
-              onHoverCoord={hoverCoord} onWebglError={loseContext} onFps={handleFps}/>}
-        {!isDesktop && (
-          <button ref={drawerTriggerRef} className={control + ' absolute left-2 ' + (snapshot.phase === 'scoring' ? 'bottom-2' : 'top-2')}
-            onClick={() => setDrawer(true)}>☰ <span className="hidden sm:inline sm:ml-1">Conversation</span><span className="sm:hidden ml-1">Chat</span></button>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {snapshot.phase !== 'playing' && (
+          <ScoringOverlay snapshot={snapshot} roster={roster} personaName={personaName} busy={!idle || !live} proposal={game.proposal}
+            dismissedFinishedModal={dismissed} onDismissFinishedModal={() => setDismissed(true)} onProposeDeadStones={() => update(game.proposeDeadStones)}
+            onApplyDeadStones={proposal => update(() => game.applyDeadStones(proposal))} onDisputeScoring={() => update(game.disputeScoring)} onFinalizeScoring={() => update(game.finalizeScoring)}
+            onRequestGameReview={requestGameReview} onReturnToSanctuary={props.onBackToSanctuary}/>
         )}
-        {isDesktop && (
-          <button className={control + ' absolute right-2 top-2'} aria-pressed={rail} onClick={() => setRail(!rail)}>{rail ? 'Hide' : 'Show'} timeline</button>
-        )}
-        <div ref={viewRef} className="absolute bottom-2 right-2 z-10 flex items-center gap-1">
-          {(clarity || camera === 'topdown') && (
-            <select aria-label={clarity ? '2D zoom' : 'Top-down zoom'} className={control}
-              value={displayZoom ?? 'custom'} onChange={e => {
-                const value = Number(e.target.value);
-                if (!Number.isFinite(value)) return;
-                setDisplayZoom(value); setZoom(value); bumpZoom(n => n + 1);
-              }}>
-              {displayZoom === null && <option value="custom" disabled>Custom</option>}
-              {ZOOM_PRESETS.map(z => <option key={z} value={z}>{z}×</option>)}
-            </select>
+        <section aria-label="Go board" className="relative min-h-0 min-w-0 flex-1 [container-type:size]">
+          <div inert={finishedModalOpen || undefined} className="relative h-full w-full">
+          {clarity
+            ? <ClarityBoard2D {...boardProps} tapResetKey={`${snapshot.gameRevision}:${boardView.moveCount}:${snapshot.phase}`}
+                zoom={zoom} zoomRevision={zoomRevision} onZoomChange={setDisplayZoom} onHoverCoord={hoverCoord}/>
+            : <GlassGobanScene {...boardProps} canvasRetryKey={retryKey}
+                cameraPreset={camera} cameraRevision={cameraRevision} restore3DPose={restorePose} saved3DPose={savedPose}
+                topdownZoom={zoom} zoomRevision={zoomRevision} onTopdownZoomChange={setDisplayZoom} backdrop={props.backdrop}
+                mood={game.latestVisualMood} quality={quality} reducedMotion={reducedMotion} xianxiaTheme={theme === 'xianxia'}
+                paused={boardPaused}
+                onHoverCoord={hoverCoord} onWebglError={loseContext} onFps={handleFps}/>}
+          {!isDesktop && (
+            <button ref={drawerTriggerRef} className={control + ' absolute left-2 top-2'}
+              onClick={() => setDrawer(true)}>☰ <span className="hidden sm:inline sm:ml-1">Conversation</span><span className="sm:hidden ml-1">Chat</span></button>
           )}
-          <div className="relative">
-            <button type="button" className={control} aria-label="View presets" aria-expanded={viewOpen} aria-haspopup="menu"
-              onClick={() => setViewOpen(v => !v)}>◎ View</button>
-            {viewOpen && (
-              <div role="menu" aria-label="Board view options" className={panel + ' absolute right-0 bottom-full mb-1.5 z-30 grid w-44 gap-1 rounded-xl border p-1 shadow-lg'}>
-                <button role="menuitem" className={control + ' justify-start'} aria-pressed={clarity}
-                  onClick={() => { setViewOpen(false); toggleRenderer(); }}>
-                  {clarity ? '3D Glass Board' : '2D Clarity Mode'}
-                </button>
-                <div className="my-0.5 border-t border-[var(--border-glass)]" />
-                {THREE_D_ANGLES.map(preset => (
-                  <button key={preset.id} role="menuitem" className={control + ' justify-start'} aria-pressed={!clarity && camera === preset.id}
-                    onClick={() => {
-                      setViewOpen(false);
-                      setRestorePose(false);
-                      setAngle(preset.id);
-                      setCamera(preset.id);
-                      bumpCamera(n => n + 1);
-                      if (clarity) toggleRenderer();
-                    }}>{preset.label}</button>
-                ))}
-              </div>
+          {isDesktop && (
+            <button className={control + ' absolute right-2 top-2'} aria-pressed={rail} onClick={() => setRail(!rail)}>{rail ? 'Hide' : 'Show'} timeline</button>
+          )}
+          <div ref={viewRef} className="absolute bottom-2 right-2 z-10 flex items-center gap-1">
+            {(clarity || camera === 'topdown') && (
+              <select aria-label={clarity ? '2D zoom' : 'Top-down zoom'} className={control}
+                value={displayZoom ?? 'custom'} onChange={e => {
+                  const value = Number(e.target.value);
+                  if (!Number.isFinite(value)) return;
+                  setDisplayZoom(value); setZoom(value); bumpZoom(n => n + 1);
+                }}>
+                {displayZoom === null && <option value="custom" disabled>Custom</option>}
+                {ZOOM_PRESETS.map(z => <option key={z} value={z}>{z}×</option>)}
+              </select>
             )}
+            <div className="relative">
+              <button type="button" className={control} aria-label="View presets" aria-expanded={viewOpen} aria-haspopup="menu"
+                onClick={() => setViewOpen(v => !v)}>◎ View</button>
+              {viewOpen && (
+                <div role="menu" aria-label="Board view options" className={panel + ' absolute right-0 bottom-full mb-1.5 z-30 grid w-44 gap-1 rounded-xl border p-1 shadow-lg'}>
+                  <button role="menuitem" className={control + ' justify-start'} aria-pressed={clarity}
+                    onClick={() => { setViewOpen(false); toggleRenderer(); }}>
+                    {clarity ? '3D Glass Board' : '2D Clarity Mode'}
+                  </button>
+                  <div className="my-0.5 border-t border-[var(--border-glass)]" />
+                  {THREE_D_ANGLES.map(preset => (
+                    <button key={preset.id} role="menuitem" className={control + ' justify-start'} aria-pressed={!clarity && camera === preset.id}
+                      onClick={() => {
+                        setViewOpen(false);
+                        setRestorePose(false);
+                        setAngle(preset.id);
+                        setCamera(preset.id);
+                        bumpCamera(n => n + 1);
+                        if (clarity) toggleRenderer();
+                      }}>{preset.label}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <button className={control} aria-pressed={!clarity && camera === 'topdown'} onClick={() => {
+              if (clarity) toggleRenderer();
+              const returning = !clarity && camera === 'topdown';
+              setRestorePose(returning); setCamera(returning ? angle : 'topdown'); setDisplayZoom(zoom);
+            }}>{!clarity && camera === 'topdown' ? 'Flip to 3D' : 'Top-Down'}</button>
           </div>
-          <button className={control} aria-pressed={!clarity && camera === 'topdown'} onClick={() => {
-            if (clarity) toggleRenderer();
-            const returning = !clarity && camera === 'topdown';
-            setRestorePose(returning); setCamera(returning ? angle : 'topdown'); setDisplayZoom(zoom);
-          }}>{!clarity && camera === 'topdown' ? 'Flip to 3D' : 'Top-Down'}</button>
-        </div>
-        {!isDesktop && latest && hiddenToast !== latest.entryId && !drawer && live && (
-          <button className={panel + ' absolute left-2 right-2 top-14 min-h-11 line-clamp-2 rounded-xl border px-3 py-2 text-left text-sm'}
-            onClick={() => setDrawer(true)}>{latest.message}</button>
-        )}
-        </div>
-        {snapshot.phase !== 'playing' && <ScoringOverlay snapshot={snapshot} roster={roster} personaName={personaName} busy={!idle || !live} proposal={game.proposal}
-          dismissedFinishedModal={dismissed} onDismissFinishedModal={() => setDismissed(true)} onProposeDeadStones={() => update(game.proposeDeadStones)}
-          onApplyDeadStones={proposal => update(() => game.applyDeadStones(proposal))} onDisputeScoring={() => update(game.disputeScoring)} onFinalizeScoring={() => update(game.finalizeScoring)}
-          onRequestGameReview={requestGameReview} onReturnToSanctuary={props.onBackToSanctuary}/>}
-      </section>
+          {!isDesktop && latest && hiddenToast !== latest.entryId && !drawer && live && (
+            <button className={panel + ' absolute left-2 right-2 top-14 min-h-11 line-clamp-2 rounded-xl border px-3 py-2 text-left text-sm'}
+              onClick={() => setDrawer(true)}>{latest.message}</button>
+          )}
+          </div>
+        </section>
+      </div>
       {isDesktop && rail && (
         <aside inert={finishedModalOpen || undefined} className={panel + ' min-h-0 w-[clamp(18.5rem,22vw,21.5rem)] shrink-0 overflow-hidden border-l'}>
           <TurnTimelinePanel {...timelineProps} />
@@ -519,14 +530,18 @@ export function MatchView(props: MatchViewProps) {
               props.onOpenCodex?.({ section: 'lessons', lessonId: recommended.lessonId, themeMode: theme });
             }}>Learn: {recommended.label}</button>
           )}
-          <button role="menuitem" className={control + ' w-full justify-start sm:hidden'} disabled={!playing || !idle} onClick={async () => {
-            setMoreOpen(false);
-            if (await game.passTurn()) setGhost(null);
-          }}>Pass Turn</button>
-          <button role="menuitem" className={control + ' w-full justify-start sm:hidden'} disabled={!playing || !idle || !snapshot.moves.length} onClick={async () => {
-            setMoreOpen(false);
-            if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); }
-          }}>Undo Last Turn</button>
+          {!isScoring && (
+            <>
+              <button role="menuitem" className={control + ' w-full justify-start sm:hidden'} disabled={!playing || !idle} onClick={async () => {
+                setMoreOpen(false);
+                if (await game.passTurn()) setGhost(null);
+              }}>Pass Turn</button>
+              <button role="menuitem" className={control + ' w-full justify-start sm:hidden'} disabled={!playing || !idle || snapshot.moves.length <= minUndoMoves} onClick={async () => {
+                setMoreOpen(false);
+                if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); }
+              }}>Undo Last Turn</button>
+            </>
+          )}
         </div>
       )}
       <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
@@ -534,12 +549,12 @@ export function MatchView(props: MatchViewProps) {
           <button className={control} aria-pressed={showLiberties} title="Toggle liberty dots and atari rings" onClick={() => setLibertyPreference(!showLiberties)}>
             Liberties
           </button>
-          {tutorMode && (
+          {tutorMode && !isScoring && (
             <button className={control} aria-pressed={showRecommended} title="Toggle KataGo recommended next moves" onClick={() => setShowRecommended(!showRecommended)}>
               Recommend
             </button>
           )}
-          {tutorMode && (
+          {tutorMode && !isScoring && (
             <button className={control} disabled={!playing || !idle || !live} title={theme === 'classic' ? 'Request a gentle hint' : 'Consult Elder for a strategic hint'} onClick={() => void game.askQuestion(
               'Please give me a gentle strategic nudge for my next move without spoiling a single coordinate right away.',
             )}>{theme === 'classic' ? 'Hint' : 'Elder'}</button>
@@ -573,20 +588,21 @@ export function MatchView(props: MatchViewProps) {
         </div>
         <div className="flex min-w-0 items-center gap-1 sm:ml-auto">
           <span className="mr-auto min-w-0 truncate text-xs sm:mr-1 sm:text-sm" role="status">
-            {stageLabel[pendingStage] || (label ? label + (legality && !legality.ok ? ' · ' + legality.message : '') :
-              snapshot.phase === 'scoring' ? 'Tap group to mark dead' : 'Select point')}
+            {stageLabel[pendingStage] || (isScoring
+              ? 'Tap any stone group to mark dead/alive'
+              : label ? label + (legality && !legality.ok ? ' · ' + legality.message : '') : 'Select point')}
           </span>
-          {ghostCoord && (
+          {!isScoring && ghostCoord && (
             <button className={control} onClick={() => { setGhost(null); setHover(null); }}>Clear</button>
           )}
-          {directions.map(([arrow, dx, dy, direction]) => <button key={direction} aria-label={'Nudge ' + direction} className={control + ' size-11 px-0'} disabled={!playing || !idle}
+          {!isScoring && directions.map(([arrow, dx, dy, direction]) => <button key={direction} aria-label={'Nudge ' + direction} className={control + ' size-11 px-0'} disabled={!playing || !idle}
             onClick={() => nudge(dx, dy)}>{arrow}</button>)}
-          <button className={control + ' hidden sm:inline-flex'} disabled={!playing || !idle} onClick={async () => { if (await game.passTurn()) setGhost(null); }}>Pass</button>
-          <button className={control + ' hidden sm:inline-flex'} disabled={!playing || !idle || !snapshot.moves.length} onClick={async () => { if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); } }}>Undo</button>
+          {!isScoring && <button className={control + ' hidden sm:inline-flex'} disabled={!playing || !idle} onClick={async () => { if (await game.passTurn()) setGhost(null); }}>Pass</button>}
+          {!isScoring && <button className={control + ' hidden sm:inline-flex'} disabled={!playing || !idle || snapshot.moves.length <= minUndoMoves} onClick={async () => { if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); } }}>Undo</button>}
         </div>
       </div>
       <div className="flex min-w-0 gap-1">
-        <input aria-label="Message or question for AI" placeholder="Optional note with Place, or question for Ask" value={message} onChange={e => setMessage(e.target.value)}
+        <input aria-label="Message or question for AI" placeholder={isScoring ? 'Ask a question about dead stones or scoring' : 'Optional note with Place, or question for Ask'} value={message} onChange={e => setMessage(e.target.value)}
           className="min-h-11 min-w-0 flex-1 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-2.5 text-base"/>
         <button className={control + ' min-h-11'} disabled={!trimmed || !idle || !live} title={!live ? 'Return to the live board to ask a question.' : 'Ask a question mid-turn without placing a stone'} onClick={async () => {
           const outgoing = trimmed;
@@ -594,18 +610,20 @@ export function MatchView(props: MatchViewProps) {
           const ok = await game.askQuestion(outgoing);
           if (!ok) setMessage(current => current || outgoing);
         }}>{pendingStage === 'asking' ? 'Asking…' : 'Ask'}</button>
-        <button className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-azure)] bg-[var(--accent-azure)] px-3 text-sm font-semibold text-[var(--accent-azure-ink)] hover:brightness-110 disabled:opacity-45" disabled={!canPlace} title="Place the selected stone (and send any typed note together)" onClick={async () => {
-          if (!ghostCoord) return;
-          const coord = ghostCoord;
-          const outgoing = trimmed;
-          setGhost(null);
-          setMessage('');
-          const ok = await game.placeMove(coord, outgoing || null);
-          if (!ok) {
-            setGhost(current => current ?? coord);
-            setMessage(current => current || outgoing);
-          }
-        }}>{pendingStage === 'submitting' ? 'Placing…' : 'Place' + (ghostCoord ? ' ' + label : '')}</button>
+        {!isScoring && (
+          <button className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-azure)] bg-[var(--accent-azure)] px-3 text-sm font-semibold text-[var(--accent-azure-ink)] hover:brightness-110 disabled:opacity-45" disabled={!canPlace} title="Place the selected stone (and send any typed note together)" onClick={async () => {
+            if (!ghostCoord) return;
+            const coord = ghostCoord;
+            const outgoing = trimmed;
+            setGhost(null);
+            setMessage('');
+            const ok = await game.placeMove(coord, outgoing || null);
+            if (!ok) {
+              setGhost(current => current ?? coord);
+              setMessage(current => current || outgoing);
+            }
+          }}>{pendingStage === 'submitting' ? 'Placing…' : 'Place' + (ghostCoord ? ' ' + label : '')}</button>
+        )}
       </div>
     </footer>
     </div>

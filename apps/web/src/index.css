@@ -20,7 +20,7 @@ body {
 button:enabled { cursor: pointer; }
 button:disabled { opacity: .6; }
 .readiness { font-size: .8rem; color: var(--text-secondary); padding: .45rem .75rem; border: 1px solid var(--border-glass); border-radius: 2rem; }
-.sanctuary { padding-bottom: max(2.75rem, calc(2rem + env(safe-area-inset-bottom))); }
+.sanctuary { padding-top: max(1.25rem, calc(0.5rem + env(safe-area-inset-top))); padding-bottom: max(2.75rem, calc(2rem + env(safe-area-inset-bottom))); }
 .sanctuary > h1, .match-placeholder h1 { font: 500 clamp(2.3rem, 6vw, 4.2rem)/1.1 Georgia, serif; letter-spacing: -.045em; margin: 1.7rem 0; }
 .portal-grid, .field-grid, .hall-columns { display: grid; gap: 1rem; }
 .portal-grid { margin-bottom: 1.5rem; }
