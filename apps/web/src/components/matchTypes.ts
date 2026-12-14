@@ -84,4 +84,6 @@ export interface MatchSettingsDrawerProps {
   readonly onBackdropChange: (backdrop: BackdropId) => void;
   readonly quality: QualityTier;
   readonly onQualityChange: (quality: QualityTier) => void;
+  readonly sgfUrl?: string;
+  readonly metrics?: { readonly fps: number; readonly p95: number } | null;
 }

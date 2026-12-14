@@ -50,7 +50,7 @@ const BOARD_TOP_Y = TOP - .035;
 const BACKDROP_CONFIG: Record<BackdropId, Surroundings> = {
   'starry-void': {
     bg: '#020716', aura: '#203f67', accent: '#8adfff',
-    tableTint: '#132132', starTint: '#c9eaff', starCount: 3200,
+    tableTint: '#132132', starTint: '#c9eaff', starCount: 1200,
   },
   'dark-void': {
     bg: '#020306', aura: '#101721', accent: '#7e94ad',
@@ -58,11 +58,11 @@ const BACKDROP_CONFIG: Record<BackdropId, Surroundings> = {
   },
   'nine-serenities': {
     bg: '#100923', aura: '#382052', wisp: '#286253', accent: '#cf9aff',
-    tableTint: '#261a2e', starTint: '#f3c9ff', starCount: 1200,
+    tableTint: '#261a2e', starTint: '#f3c9ff', starCount: 650,
   },
   'jade-pavilion': {
     bg: '#03201c', aura: '#20524e', lantern: '#b88352', accent: '#ffd09a',
-    tableTint: '#132e25', starTint: '#ffe1a5', starCount: 290,
+    tableTint: '#132e25', starTint: '#ffe1a5', starCount: 280,
   },
   'obsidian-zen': {
     bg: '#121519', aura: '#363e47', accent: '#c3cad2',
@@ -373,12 +373,12 @@ const mobileCrystal: THREE.MeshStandardMaterial['onBeforeCompile'] = shader => {
 const blackCrystalStone: THREE.MeshPhysicalMaterial['onBeforeCompile'] = shader => {
   shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
     float viewDot = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
-    float edgeFresnel = pow(1.0 - viewDot, 2.8);
-    outgoingLight += edgeFresnel * vec3(0.08, 0.36, 0.45);
+    float edgeFresnel = pow(1.0 - viewDot, 2.5);
+    outgoingLight += edgeFresnel * vec3(0.16, 0.44, 0.54);
     #ifdef ENVMAP_TYPE_CUBE_UV
       vec3 refr = refract(-normalize(vViewPosition), normal, 1.0 / 1.52);
       vec3 refrWorld = inverseTransformDirection(refr, viewMatrix);
-      outgoingLight += 0.14 * textureCubeUV(envMap, envMapRotation * refrWorld, 0.08).rgb * vec3(0.35, 0.72, 0.80);
+      outgoingLight += 0.16 * textureCubeUV(envMap, envMapRotation * refrWorld, 0.08).rgb * vec3(0.38, 0.74, 0.84);
     #endif
     #include <opaque_fragment>
   `);
@@ -403,6 +403,72 @@ const ORBIT_MOUSE = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT
 const TOPDOWN_TOUCH = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
 const ORBIT_TOUCH = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 
+const BEZEL_HALF = 5.125;
+const BEZEL_CORNERS = [
+  [-BEZEL_HALF, -TOP, -BEZEL_HALF], [BEZEL_HALF, -TOP, -BEZEL_HALF],
+  [BEZEL_HALF, -TOP, BEZEL_HALF], [-BEZEL_HALF, -TOP, BEZEL_HALF],
+  [-BEZEL_HALF, TOP, -BEZEL_HALF], [BEZEL_HALF, TOP, -BEZEL_HALF],
+  [BEZEL_HALF, TOP, BEZEL_HALF], [-BEZEL_HALF, TOP, BEZEL_HALF],
+].map(([x, y, z]) => new THREE.Vector3(x, y, z));
+
+const CAMERA_FOV_DEG = 44;
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+
+function computeFitted3DPose(
+  preset: Exclude<CameraPreset, 'topdown'>,
+  aspect: number,
+): { position: THREE.Vector3; target: THREE.Vector3; distance: number } {
+  const target = new THREE.Vector3();
+  const dir = new THREE.Vector3();
+  if (preset === 'side34') {
+    dir.set(-6.8, 4.9, 7.2);
+    target.set(0, -0.1, -0.25);
+  } else if (preset === 'horizon') {
+    dir.set(-6, 3.25, 9.1);
+    target.set(0, 0.05, -0.25);
+  } else if (preset === 'compare65') {
+    const elevation = THREE.MathUtils.degToRad(65);
+    dir.set(
+      Math.sin(-0.085) * Math.cos(elevation),
+      Math.sin(elevation),
+      Math.cos(-0.085) * Math.cos(elevation),
+    );
+    target.set(0, TOP, 0.25);
+  } else if (preset === 'front') {
+    dir.set(0, 7.2, 9.6);
+    target.set(0, -0.1, -0.35);
+  } else {
+    dir.set(-4.8, 5.4, 8.9);
+    target.set(0, -0.1, -0.25);
+  }
+  dir.normalize();
+  const forward = dir.clone().negate();
+  const right = new THREE.Vector3().crossVectors(forward, WORLD_UP).normalize();
+  const up = new THREE.Vector3().crossVectors(right, forward).normalize();
+  const tanV = Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV_DEG) / 2);
+  const tanH = tanV * Math.max(0.35, aspect);
+  const padV = preset === 'horizon' ? 0.90 : 0.88;
+  const padH = 0.90;
+  const rel = new THREE.Vector3();
+  let distance = 10.5;
+  for (const corner of BEZEL_CORNERS) {
+    rel.copy(corner).sub(target);
+    const px = Math.abs(rel.dot(right));
+    const py = Math.abs(rel.dot(up));
+    const pz = rel.dot(forward);
+    distance = Math.max(
+      distance,
+      px / (tanH * padH) - pz,
+      py / (tanV * padV) - pz,
+    );
+  }
+  return {
+    position: dir.multiplyScalar(distance).add(target),
+    target,
+    distance,
+  };
+}
+
 function CameraRig({
   cameraPreset, cameraRevision, restore3DPose, saved3DPose, zoomRevision, topdownZoom,
   onTopdownZoomChange, ghostCoord, size, reducedMotion,
@@ -412,16 +478,21 @@ function CameraRig({
   const { camera, gl, size: viewport } = useThree();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const pose = useMemo(() => ({ position: new THREE.Vector3(), target: new THREE.Vector3() }), []);
-  const previous = useRef<{ preset: CameraPreset; revision: number; zoomRevision: number; scale: number; height: number } | null>(null);
+  const previous = useRef<{ preset: CameraPreset; revision: number; zoomRevision: number; fitDistance: number; height: number } | null>(null);
   const gliding = useRef(false);
   const reportedZoom = useRef<number | null>(topdownZoom);
   const overhead = useRef({ zoom: clampZoom(topdownZoom), x: 0, z: 0 });
   const focus = useRef<[number, number] | null>(null);
   const aspect = Math.max(1, viewport.width) / Math.max(1, viewport.height);
-  // At 44° FOV the near bezel corner limits height and the far-right corner limits width.
-  const portraitScale = aspect < 1 ? Math.min(2.85, 1.58 / aspect) : Math.max(1.18, 1.58 / aspect);
-  const fullHeight = 14.2 * Math.max(1, 1 / aspect);
+  const tanV = Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV_DEG) / 2);
+  const tanH = tanV * Math.max(0.35, aspect);
+  const fullHeight = (BEZEL_HALF + 0.1) / Math.min(tanV * 0.92, tanH * 0.94);
   const topdown = cameraPreset === 'topdown';
+  const fitted3D = useMemo(
+    () => (topdown ? null : computeFitted3DPose(cameraPreset, aspect)),
+    [cameraPreset, aspect, topdown],
+  );
+  const fitDistance = fitted3D?.distance ?? fullHeight;
 
   // Sample the selected intersection only when a zoom command starts.
   useLayoutEffect(() => {
@@ -432,10 +503,10 @@ function CameraRig({
     const controls = controlsRef.current;
     if (!controls) return;
     const prev = previous.current;
-    previous.current = { preset: cameraPreset, revision: cameraRevision, zoomRevision, scale: portraitScale, height: fullHeight };
+    previous.current = { preset: cameraPreset, revision: cameraRevision, zoomRevision, fitDistance, height: fullHeight };
     const resizing = prev?.preset === cameraPreset && prev.revision === cameraRevision
       && (!topdown || prev.zoomRevision === zoomRevision);
-    if (resizing && prev.height === fullHeight && prev.scale === portraitScale) return;
+    if (resizing && prev.height === fullHeight && prev.fitDistance === fitDistance) return;
     const { position, target } = pose;
     // Relax the constraints during travel so clipping the old pose cannot interrupt the glide.
     controls.minDistance = 0;
@@ -443,7 +514,7 @@ function CameraRig({
     controls.minPolarAngle = 0;
     controls.maxPolarAngle = Math.PI;
     if (resizing) {
-      const ratio = topdown ? fullHeight / prev.height : portraitScale / prev.scale;
+      const ratio = topdown ? fullHeight / prev.height : fitDistance / prev.fitDistance;
       if (!gliding.current) {
         target.copy(controls.target);
         position.copy(camera.position);
@@ -466,24 +537,9 @@ function CameraRig({
     } else if (prev?.preset === 'topdown' && restore3DPose && saved3DPose.current) {
       position.copy(saved3DPose.current.position);
       target.copy(saved3DPose.current.target);
-    } else if (cameraPreset === 'side34') {
-      position.set(-5.6, 5.0, 8.8).multiplyScalar(portraitScale);
-      target.set(0, -0.15, -0.35);
-    } else if (cameraPreset === 'horizon') {
-      position.set(-6, 3.25, 9.1).multiplyScalar(portraitScale);
-      target.set(0, 0.05, -0.35);
-    } else if (cameraPreset === 'compare65') {
-      const elevation = THREE.MathUtils.degToRad(65);
-      const distance = 15.9 * THREE.MathUtils.clamp(1 / aspect, 1, 2.5);
-      target.set(0, TOP, .36);
-      position.set(Math.sin(-.085) * Math.cos(elevation), Math.sin(elevation),
-        Math.cos(-.085) * Math.cos(elevation)).multiplyScalar(distance).add(target);
-    } else if (cameraPreset === 'front') {
-      position.set(0, 7.2, 9.6).multiplyScalar(portraitScale);
-      target.set(0, -0.1, -0.5);
-    } else {
-      position.set(-4.8, 5.4, 8.9).multiplyScalar(portraitScale);
-      target.set(0, -0.15, -0.35);
+    } else if (fitted3D) {
+      position.copy(fitted3D.position);
+      target.copy(fitted3D.target);
     }
     const immediate = !prev || (resizing && !gliding.current);
     if (immediate) {
@@ -494,7 +550,7 @@ function CameraRig({
     if (topdown && !resizing) reportedZoom.current = topdownZoom;
     gliding.current = true;
     if (immediate) releaseCamera();
-  }, [camera, cameraPreset, cameraRevision, restore3DPose, saved3DPose, zoomRevision, pose, aspect, portraitScale, fullHeight, topdown, topdownZoom]);
+  }, [camera, cameraPreset, cameraRevision, restore3DPose, saved3DPose, zoomRevision, pose, fitted3D, fitDistance, fullHeight, topdown, topdownZoom]);
 
   function clampTopdown(controls: OrbitControlsImpl) {
     const { target } = controls;
@@ -516,7 +572,7 @@ function CameraRig({
     if (!controls || !gliding.current) return;
     gliding.current = false;
     controls.minDistance = topdown ? fullHeight / MAX_ZOOM : 5;
-    controls.maxDistance = topdown ? fullHeight : Math.max(24, 24 * portraitScale);
+    controls.maxDistance = topdown ? fullHeight : Math.max(24, fitDistance * 2);
     controls.minPolarAngle = topdown ? 0 : 0.000001;
     controls.maxPolarAngle = topdown ? 0 : Math.PI / 2.08;
     if (topdown) clampTopdown(controls);
@@ -696,6 +752,11 @@ function GobanBoardAndStones({
   const whiteMeshRef = useRef<THREE.InstancedMesh>(null);
   const blackReflRef = useRef<THREE.InstancedMesh>(null);
   const whiteReflRef = useRef<THREE.InstancedMesh>(null);
+  const libertyBgRef = useRef<THREE.InstancedMesh>(null);
+  const libertyDotRef = useRef<THREE.InstancedMesh>(null);
+  const atariBgRef = useRef<THREE.InstancedMesh>(null);
+  const atariRingRef = useRef<THREE.InstancedMesh>(null);
+  const deadBarRef = useRef<THREE.InstancedMesh>(null);
 
   useEffect(() => {
     const dummy = new THREE.Object3D();
@@ -741,16 +802,96 @@ function GobanBoardAndStones({
     }
   }, [blackCoords, whiteCoords, size, stoneScale]);
 
+  const validLiberties = useMemo(
+    () => (libertyCoords ?? []).filter(pt => isBoardCoord(pt, size) && board[pt.row * size + pt.col] === 0),
+    [libertyCoords, board, size],
+  );
+  const validAtaris = useMemo(
+    () => (atariCoords ?? []).filter(pt => isBoardCoord(pt, size) && Math.abs(board[pt.row * size + pt.col] ?? 0) === 1),
+    [atariCoords, board, size],
+  );
+  const validDeadCoords = useMemo(() => {
+    if (!deadStoneKeys || deadStoneKeys.size === 0) return [];
+    const list: Coord[] = [];
+    for (let i = 0; i < board.length; i++) {
+      if (!board[i]) continue;
+      const point = { col: i % size, row: Math.floor(i / size) };
+      if (deadStoneKeys.has(coordKey(point))) list.push(point);
+    }
+    return list;
+  }, [deadStoneKeys, board, size]);
+
+  useEffect(() => {
+    const dummy = new THREE.Object3D();
+    if (libertyBgRef.current && libertyDotRef.current) {
+      libertyBgRef.current.count = validLiberties.length;
+      libertyDotRef.current.count = validLiberties.length;
+      validLiberties.forEach((pt, idx) => {
+        const [x, z] = coordToWorld(pt, size);
+        dummy.rotation.set(-Math.PI / 2, 0, 0);
+        dummy.position.set(x, BOARD_TOP_Y + 0.008, z);
+        dummy.scale.set(cellStep * 0.165, cellStep * 0.165, 1);
+        dummy.updateMatrix();
+        libertyBgRef.current!.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(x, BOARD_TOP_Y + 0.0095, z);
+        dummy.scale.set(cellStep * 0.12, cellStep * 0.12, 1);
+        dummy.updateMatrix();
+        libertyDotRef.current!.setMatrixAt(idx, dummy.matrix);
+      });
+      libertyBgRef.current.instanceMatrix.needsUpdate = true;
+      libertyDotRef.current.instanceMatrix.needsUpdate = true;
+    }
+    if (atariBgRef.current && atariRingRef.current) {
+      atariBgRef.current.count = validAtaris.length;
+      atariRingRef.current.count = validAtaris.length;
+      validAtaris.forEach((pt, idx) => {
+        const [x, z] = coordToWorld(pt, size);
+        dummy.rotation.set(-Math.PI / 2, 0, 0);
+        dummy.position.set(x, BOARD_TOP_Y + cellStep * 0.258, z);
+        dummy.scale.set(cellStep * 0.465, cellStep * 0.465, 1);
+        dummy.updateMatrix();
+        atariBgRef.current!.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(x, BOARD_TOP_Y + cellStep * 0.262, z);
+        dummy.scale.set(cellStep * 0.44, cellStep * 0.44, 1);
+        dummy.updateMatrix();
+        atariRingRef.current!.setMatrixAt(idx, dummy.matrix);
+      });
+      atariBgRef.current.instanceMatrix.needsUpdate = true;
+      atariRingRef.current.instanceMatrix.needsUpdate = true;
+    }
+    if (deadBarRef.current) {
+      deadBarRef.current.count = validDeadCoords.length * 2;
+      validDeadCoords.forEach((pt, idx) => {
+        const [x, z] = coordToWorld(pt, size);
+        for (const [offset, sign] of [[0, -1], [1, 1]] as const) {
+          dummy.position.set(x, BOARD_TOP_Y + cellStep * 0.32, z);
+          dummy.rotation.set(0, sign * Math.PI / 4, 0);
+          dummy.scale.set(cellStep, cellStep, cellStep);
+          dummy.updateMatrix();
+          deadBarRef.current!.setMatrixAt(idx * 2 + offset, dummy.matrix);
+        }
+      });
+      deadBarRef.current.instanceMatrix.needsUpdate = true;
+    }
+  }, [validLiberties, validAtaris, validDeadCoords, size, cellStep]);
+
   const lastMovePos = lastMove && isBoardCoord(lastMove, size) ? coordToWorld(lastMove, size) : null;
+  const lastMoveStone = lastMove && isBoardCoord(lastMove, size) ? board[lastMove.row * size + lastMove.col] : 0;
+  const lastMoveColor = lastMoveStone === 1 ? '#f8fafc' : lastMoveStone === -1 ? '#0f172a' : theme.accent;
   const ghostValid = ghostCoord !== null && isBoardCoord(ghostCoord, size);
   const ghostPos = ghostValid ? coordToWorld(ghostCoord, size) : null;
   const ghostOccupied = ghostValid && board[ghostCoord.row * size + ghostCoord.col] !== 0;
 
   useFrame(({ camera }) => {
-    // Project the virtual image below the lacquer toward the viewer.
-    const shift = Math.min(.65, .15 / Math.max(.1, camera.position.y - BOARD_TOP_Y)) * stoneScale;
+    // Project the virtual image below the lacquer toward the viewer with clamped slip at grazing angles.
+    const hLen = Math.hypot(camera.position.x, camera.position.z);
+    const shiftMag = hLen > 1e-4
+      ? Math.min(0.18, 0.14 / Math.max(0.45, camera.position.y - BOARD_TOP_Y)) * stoneScale / hLen
+      : 0;
     for (const mesh of [blackReflRef.current, whiteReflRef.current]) {
-      if (mesh) mesh.position.set(camera.position.x * shift, 0, camera.position.z * shift);
+      if (mesh) mesh.position.set(camera.position.x * shiftMag, 0, camera.position.z * shiftMag);
     }
   });
 
@@ -795,76 +936,81 @@ function GobanBoardAndStones({
       <instancedMesh ref={blackMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false}>
         <meshPhysicalMaterial
           color="#051620" roughness={.04} metalness={.08} ior={1.52} clearcoat={1} clearcoatRoughness={.025}
-          envMapIntensity={1.65} onBeforeCompile={blackCrystalStone} customProgramCacheKey={() => 'black-crystal-stone-v1'}
+          envMapIntensity={1.65} onBeforeCompile={blackCrystalStone} customProgramCacheKey={() => 'black-crystal-stone-v2'}
         />
       </instancedMesh>
 
-      {/* Instanced Luminous Diamond-Crystal White Glass Stones (single-pass translucent crystal) */}
+      {/* Instanced Luminous Diamond-Crystal White Glass Stones (opaque single-pass crystal prevents depth-sorting artifacts) */}
       <instancedMesh ref={whiteMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false}>
         <meshPhysicalMaterial
           color="#eaf2fa" roughness={.035} metalness={.04} ior={1.53} clearcoat={1} clearcoatRoughness={.02}
-          transparent opacity={.93} envMapIntensity={1.85}
-          onBeforeCompile={whiteCrystalStone} customProgramCacheKey={() => 'white-crystal-stone-v1'}
+          envMapIntensity={1.85}
+          onBeforeCompile={whiteCrystalStone} customProgramCacheKey={() => 'white-crystal-stone-v2'}
         />
       </instancedMesh>
 
       {highlightCoords?.map(point => {
+        if (ghostValid && ghostCoord.col === point.col && ghostCoord.row === point.row) return null;
         const [x, z] = coordToWorld(point, size);
-        return <mesh key={coordKey(point)} position={[x, BOARD_TOP_Y + .012, z]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[cellStep * .44, cellStep * .47, 32]} />
-          <meshBasicMaterial color="#67e8f9" transparent opacity={.75} />
-        </mesh>;
+        return (
+          <group key={coordKey(point)} position={[x, BOARD_TOP_Y + .012, z]}>
+            <mesh rotation={[-Math.PI / 2, 0, 0]}>
+              <ringGeometry args={[cellStep * .36, cellStep * .475, 32]} />
+              <meshBasicMaterial color="#080b10" transparent opacity={.72} toneMapped={false} />
+            </mesh>
+            <mesh position={[0, 0.001, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <ringGeometry args={[cellStep * .38, cellStep * .455, 32]} />
+              <meshBasicMaterial color="#67e8f9" transparent opacity={.9} toneMapped={false} />
+            </mesh>
+          </group>
+        );
       })}
-      {deadStoneKeys && board.map((stone, index) => {
-        const point = { col: index % size, row: Math.floor(index / size) };
-        if (!stone || !deadStoneKeys.has(coordKey(point))) return null;
-        const [x, z] = coordToWorld(point, size);
-        return <group key={index} position={[x, BOARD_TOP_Y + cellStep * .32, z]}>
-          {[-1, 1].map(sign => <mesh key={sign} rotation={[0, sign * Math.PI / 4, 0]}>
-            <boxGeometry args={[cellStep * .54, cellStep * .025, cellStep * .085]} />
-            <meshBasicMaterial color="#fb7185" />
-          </mesh>)}
-        </group>;
-      })}
-      {libertyCoords?.map(point => {
-        if (!isBoardCoord(point, size) || board[point.row * size + point.col] !== 0) return null;
-        const [x, z] = coordToWorld(point, size);
-        return <mesh key={coordKey(point)} position={[x, BOARD_TOP_Y + .008, z]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[cellStep * .09, cellStep * .15, 32]} />
-          <meshBasicMaterial color="#67ffda" toneMapped={false} />
-        </mesh>;
-      })}
-      {atariCoords?.map(point => {
-        if (!isBoardCoord(point, size) || Math.abs(board[point.row * size + point.col] ?? 0) !== 1) return null;
-        const [x, z] = coordToWorld(point, size);
-        return <mesh key={coordKey(point)} position={[x, BOARD_TOP_Y + cellStep * .26, z]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[cellStep * .36, cellStep * .43, 48]} />
-          <meshBasicMaterial color="#ff936d" toneMapped={false} />
-        </mesh>;
-      })}
+      <instancedMesh ref={deadBarRef} args={[undefined, undefined, 722]} frustumCulled={false}>
+        <boxGeometry args={[0.56, 0.032, 0.11]} />
+        <meshBasicMaterial color="#fb7185" toneMapped={false} />
+      </instancedMesh>
+      <instancedMesh ref={libertyBgRef} args={[undefined, undefined, 361]} frustumCulled={false}>
+        <circleGeometry args={[1, 20]} />
+        <meshBasicMaterial color="#081820" toneMapped={false} />
+      </instancedMesh>
+      <instancedMesh ref={libertyDotRef} args={[undefined, undefined, 361]} frustumCulled={false}>
+        <circleGeometry args={[1, 20]} />
+        <meshBasicMaterial color="#67ffda" toneMapped={false} />
+      </instancedMesh>
+      <instancedMesh ref={atariBgRef} args={[undefined, undefined, 361]} frustumCulled={false}>
+        <ringGeometry args={[0.70, 1, 32]} />
+        <meshBasicMaterial color="#0f172a" toneMapped={false} />
+      </instancedMesh>
+      <instancedMesh ref={atariRingRef} args={[undefined, undefined, 361]} frustumCulled={false}>
+        <ringGeometry args={[0.76, 1, 32]} />
+        <meshBasicMaterial color="#ff936d" toneMapped={false} />
+      </instancedMesh>
+
       {/* Last Move Highlight Ring */}
       {lastMovePos && (
-        <mesh position={[lastMovePos[0], BOARD_TOP_Y + stoneScale * .301, lastMovePos[1]]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[stoneScale * .082, stoneScale * .098, 24]} />
-          <meshBasicMaterial color={theme.accent} />
+        <mesh position={[lastMovePos[0], BOARD_TOP_Y + stoneScale * .304, lastMovePos[1]]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[stoneScale * .145, stoneScale * .22, 24]} />
+          <meshBasicMaterial color={lastMoveColor} toneMapped={false} />
         </mesh>
       )}
 
       {/* Ghost Preview Stone + Reticle */}
       {ghostPos && (
-        <group position={[ghostPos[0], BOARD_TOP_Y + (ghostOccupied ? stoneScale * 0.32 : 0.001), ghostPos[1]]}>
-          <mesh geometry={goishiGeo} scale={[stoneScale, stoneScale, stoneScale]}>
-            <meshPhysicalMaterial
-              color={playerTurnColor === 1 ? '#0e2938' : '#f8fafc'}
-              transparent
-              opacity={ghostOccupied ? 0.35 : 0.66}
-              roughness={0.06}
-              clearcoat={1}
-            />
-          </mesh>
-          <mesh position={[0, 0.006, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[stoneScale * .425, stoneScale * .443, 24]} />
-            <meshBasicMaterial color={ghostOccupied ? '#fb7185' : theme.accent} transparent opacity={0.92} />
+        <group position={[ghostPos[0], BOARD_TOP_Y + (ghostOccupied ? stoneScale * 0.312 : 0.001), ghostPos[1]]}>
+          {!ghostOccupied && (
+            <mesh geometry={goishiGeo} scale={[stoneScale, stoneScale, stoneScale]}>
+              <meshPhysicalMaterial
+                color={playerTurnColor === 1 ? '#0e2938' : '#f8fafc'}
+                transparent
+                opacity={0.66}
+                roughness={0.06}
+                clearcoat={1}
+              />
+            </mesh>
+          )}
+          <mesh position={[0, 0.007, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[stoneScale * (ghostOccupied ? .39 : .405), stoneScale * (ghostOccupied ? .465 : .475), 32]} />
+            <meshBasicMaterial color={ghostOccupied ? '#fb7185' : theme.accent} transparent opacity={0.95} toneMapped={false} />
           </mesh>
         </group>
       )}
@@ -895,14 +1041,14 @@ function GobanCanvas(props: GlassGobanSceneProps) {
 
   function handlePerfWindow(p95: number) {
     if (props.quality !== 'high') return;
-    if (p95 > 44) {
+    if (p95 > 36) {
       streakRef.current.slow += 1;
       streakRef.current.fast = 0;
       if (streakRef.current.slow >= 3) {
         streakRef.current.slow = 0;
         setDprTier(t => Math.min(HIGH_DPR_TIERS.length - 1, t + 1));
       }
-    } else if (p95 < 30) {
+    } else if (p95 < 25) {
       streakRef.current.fast += 1;
       streakRef.current.slow = 0;
       if (streakRef.current.fast >= 3) {
@@ -929,7 +1075,7 @@ function GobanCanvas(props: GlassGobanSceneProps) {
       {props.interactive !== false && !props.paused && <BoardPointerInput {...props} />}
       <fog attach="fog" args={[theme.bg, 30, 70]} />
 
-      <ambientLight intensity={0.4} />
+      <ambientLight intensity={0.4} color={theme.starTint} />
       <directionalLight position={[6, 12, 6]} intensity={0.75} color="#cbd5e1" />
       <StudioEnvironment key={props.backdrop} accent={theme.accent} />
       <Atmosphere theme={theme} drift={(props.backdrop === 'starry-void' || props.backdrop === 'nine-serenities') && !props.reducedMotion} />
@@ -938,7 +1084,7 @@ function GobanCanvas(props: GlassGobanSceneProps) {
         <Stars
           radius={34}
           depth={22}
-          count={props.quality === 'high' ? Math.min(theme.starCount, 1200) : Math.min(theme.starCount, 500)}
+          count={props.quality === 'high' ? theme.starCount : Math.round(theme.starCount * 0.4)}
           factor={2.2}
           saturation={0.25}
           fade

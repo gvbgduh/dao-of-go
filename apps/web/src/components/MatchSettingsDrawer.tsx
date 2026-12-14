@@ -221,6 +221,8 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
     onBackdropChange,
     quality,
     onQualityChange,
+    sgfUrl,
+    metrics,
   } = props;
 
   const settings = snapshot.settings;
@@ -409,7 +411,12 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
         }}
       >
         <header style={{ display: 'flex', alignItems: 'center', gap: '.5rem', padding: '.85rem 1rem', borderBottom: '1px solid var(--border-glass)' }}>
-          <h2 id="match-settings-title" style={{ margin: 0, fontSize: '1.05rem', flex: 1 }}>Match settings</h2>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h2 id="match-settings-title" style={{ margin: 0, fontSize: '1.05rem' }}>Match settings</h2>
+            <div style={{ fontSize: '.72rem', color: 'var(--text-muted)', textTransform: 'capitalize' }}>
+              {snapshot.settings.flow === 'tutor' ? 'Flow 2 · Guided Tutor' : snapshot.settings.flow === 'duel' ? 'Flow 3 · Duel' : 'Flow 1 · Codex'} · {snapshot.rules.boardSize}×{snapshot.rules.boardSize}
+            </div>
+          </div>
           <button type="button" onClick={onClose} aria-label="Close settings" style={{ ...buttonBase, padding: 0, width: 44 }}>✕</button>
         </header>
 
@@ -447,6 +454,31 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
               ]}
               onChange={onQualityChange}
             />
+            {(metrics || sgfUrl) && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '.5rem', flexWrap: 'wrap', paddingTop: '.2rem' }}>
+                {metrics && (
+                  <span style={{ fontSize: '.75rem', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                    3D Telemetry: {metrics.fps} FPS · p95 {Math.round(metrics.p95)} ms
+                  </span>
+                )}
+                {sgfUrl && (
+                  <a
+                    href={sgfUrl}
+                    download={`${snapshot.gameId}.sgf`}
+                    style={{
+                      ...buttonBase,
+                      marginLeft: 'auto',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      textDecoration: 'none',
+                    }}
+                  >
+                    Export .sgf
+                  </a>
+                )}
+              </div>
+            )}
           </Section>
 
           <Section title="AI provider">

@@ -580,6 +580,22 @@ export function buildMaxContextPrompt(input: {
       suffixParts.push(`- ${c.candidateId}: ${c.gtpCoord} (tag=${c.styleTag}, humanPolicy=${hp})`);
     }
   }
+  const latestTurn = input.game.turns.at(-1);
+  const latestTurnMoveNum = latestTurn ? (latestTurn.aiMoveNumber ?? latestTurn.playerMoveNumber) : 0;
+  if (
+    settings.flow === 'tutor' &&
+    input.session.getPhase() === 'playing' &&
+    latestTurn?.recommendedNextMoves &&
+    latestTurn.recommendedNextMoves.length > 0 &&
+    input.session.getMoves().length === latestTurnMoveNum
+  ) {
+    const nextColor = input.session.getCurrentTurn();
+    const recList = latestTurn.recommendedNextMoves
+      .slice(0, 3)
+      .map((m) => `${m.gtpCoord}(${m.scoreLead.toFixed(1)})`)
+      .join(', ');
+    suffixParts.push('', `KataGo top recommended next moves for ${nextColor} right now: ${recList}`);
+  }
   if (isGameReviewAsk) {
     suffixParts.push('', '=== GAME REVIEW KEY TURNING POINTS ===', buildGameReviewSummary(input.game));
   }

@@ -5,8 +5,8 @@ import { boardCoordToGtp, computeBoardTacticalOverlays, recommendCodexLessonId, 
 import { useGameController } from '../hooks/useGameController';
 import { ClarityBoard2D } from './board/ClarityBoard2D';
 import { GlassGobanScene, type CameraPose, type Metrics } from './board/GlassGobanScene';
-import { THREE_D_ANGLES, type CameraPreset, type ThreeDAnglePreset } from './board/boardTypes';
-import { backdrops, classicBackdrops } from './Flow2TutorSetup';
+import { THREE_D_ANGLES, ZOOM_PRESETS, type CameraPreset, type ThreeDAnglePreset } from './board/boardTypes';
+import { trapDialogTabKey } from './dialogA11y';
 import type { AppearanceTheme, BackdropId } from './entryTypes';
 import { getMatchPersonaName, type MatchSettingsDrawerProps, type QualityTier } from './matchTypes';
 import { MatchSettingsDrawer } from './MatchSettingsDrawer';
@@ -25,7 +25,7 @@ export interface MatchViewProps {
   onOpenCodex?: (target?: { readonly section?: 'lessons' | 'pavilion'; readonly lessonId?: string; readonly themeMode?: ThemeMode }) => void;
 }
 
-const control = 'inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-3 text-sm hover:border-[var(--border-strong)] disabled:opacity-45';
+const control = 'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-2.5 sm:px-3 text-xs sm:text-sm hover:border-[var(--border-strong)] disabled:opacity-45';
 const panel = 'border-[var(--border-glass)] bg-[var(--bg-surface-strong)]';
 const directions = [['←', -1, 0, 'left'], ['↑', 0, -1, 'up'], ['↓', 0, 1, 'down'], ['→', 1, 0, 'right']] as const;
 const stageLabel = { idle: '', submitting: 'Placing…', asking: 'Asking…', engine_pending: 'Thinking…', narration_pending: 'Thinking…' };
@@ -39,6 +39,23 @@ export function MatchView(props: MatchViewProps) {
   const showLiberties = libertyPreference ?? tutorMode;
   const [showRecommended, setShowRecommended] = useState(false);
   const [keyboardInset, setKeyboardInset] = useState(0);
+  const [isDesktop, setIsDesktop] = useState(() => matchMedia('(min-width: 1024px)').matches);
+  const [isSmUp, setIsSmUp] = useState(() => matchMedia('(min-width: 640px)').matches);
+  useEffect(() => {
+    const desk = matchMedia('(min-width: 1024px)');
+    const sm = matchMedia('(min-width: 640px)');
+    const sync = () => {
+      setIsDesktop(desk.matches);
+      setIsSmUp(sm.matches);
+    };
+    sync();
+    desk.addEventListener('change', sync);
+    sm.addEventListener('change', sync);
+    return () => {
+      desk.removeEventListener('change', sync);
+      sm.removeEventListener('change', sync);
+    };
+  }, []);
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
@@ -102,13 +119,24 @@ export function MatchView(props: MatchViewProps) {
   const [displayZoom, setDisplayZoom] = useState<number | null>(1);
   const [zoomRevision, bumpZoom] = useState(0);
   const [quality, setQuality] = useState<QualityTier>('high');
-  const [metrics, setMetrics] = useState<Metrics | null>(null);
+  const metricsRef = useRef<Metrics | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsOpenRef = useRef(settingsOpen);
+  settingsOpenRef.current = settingsOpen;
+  const [diagnosticsMetrics, setDiagnosticsMetrics] = useState<Metrics | null>(null);
+  const handleFps = useCallback((next: Metrics) => {
+    metricsRef.current = next;
+    if (settingsOpenRef.current) setDiagnosticsMetrics(next);
+  }, []);
+  useEffect(() => {
+    if (settingsOpen) setDiagnosticsMetrics(metricsRef.current);
+  }, [settingsOpen]);
   const [reducedMotion, setReducedMotion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {
     const media = matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setReducedMotion(media.matches);
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
+    const updateMotion = () => setReducedMotion(media.matches);
+    media.addEventListener('change', updateMotion);
+    return () => media.removeEventListener('change', updateMotion);
   }, []);
   const [hover, setHover] = useState<BoardCoord | null>(null);
   const hoverCoord = useCallback((coord: BoardCoord | null) => {
@@ -116,11 +144,53 @@ export function MatchView(props: MatchViewProps) {
   }, []);
   const [ghost, setGhost] = useState<BoardCoord | null>(null);
   const [message, setMessage] = useState('');
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const [drawer, setDrawer] = useState(false);
   const [rail, setRail] = useState(true);
   const [dismissed, setDismissed] = useState(false);
+  const [legendPinned, setLegendPinned] = useState(false);
+  const [legendHover, setLegendHover] = useState(false);
+  const legendOpen = legendPinned || legendHover;
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [viewOpen, setViewOpen] = useState(false);
+  const legendRef = useRef<HTMLDivElement>(null);
+  const legendPopoverRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<HTMLDivElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const drawerTriggerRef = useRef<HTMLButtonElement>(null);
+  const previousDrawerFocus = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!legendOpen && !moreOpen && !viewOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (legendOpen && target && !legendRef.current?.contains(target) && !legendPopoverRef.current?.contains(target)) {
+        setLegendPinned(false);
+        setLegendHover(false);
+      }
+      if (moreOpen && target && !moreRef.current?.contains(target) && !moreMenuRef.current?.contains(target)) {
+        setMoreOpen(false);
+      }
+      if (viewOpen && target && !viewRef.current?.contains(target)) {
+        setViewOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (legendOpen) { setLegendPinned(false); setLegendHover(false); }
+      if (moreOpen) setMoreOpen(false);
+      if (viewOpen) setViewOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [legendOpen, moreOpen, viewOpen]);
+
   const reviewInitialized = useRef(false);
   useEffect(() => {
     if (!snapshot || reviewInitialized.current) return;
@@ -139,19 +209,38 @@ export function MatchView(props: MatchViewProps) {
     return () => clearTimeout(timer);
   }, [latest?.entryId, drawer]);
   const finishedModalOpen = snapshot?.phase === 'finished' && !dismissed;
+  const mobileDrawerOpen = !isDesktop && drawer;
+  const drawerWasOpen = useRef(false);
   useEffect(() => {
-    if (!drawer || settingsOpen || finishedModalOpen) return;
+    if (!mobileDrawerOpen) {
+      if (drawerWasOpen.current) {
+        drawerWasOpen.current = false;
+        const prev = previousDrawerFocus.current;
+        previousDrawerFocus.current = null;
+        if (prev?.isConnected) prev.focus();
+        else drawerTriggerRef.current?.focus();
+      }
+      return;
+    }
+    drawerWasOpen.current = true;
+    if (document.activeElement instanceof HTMLElement) {
+      previousDrawerFocus.current = document.activeElement;
+    }
+    drawerRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
+      if (settingsOpen || finishedModalOpen) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         setDrawer(false);
+        return;
       }
+      if (drawerRef.current) trapDialogTabKey(event, drawerRef.current);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [drawer, settingsOpen, finishedModalOpen]);
+  }, [mobileDrawerOpen, settingsOpen, finishedModalOpen]);
   const loseContext = useCallback(() => {
-    setLost(true); setClarity(true); setMetrics(null); setHover(null);
+    setLost(true); setClarity(true); metricsRef.current = null; setDiagnosticsMetrics(null); setHover(null);
   }, []);
   const legality = useMemo(() => ghost && snapshot?.phase === 'playing' && previewMoveCount === null
     ? validateLocalMove(snapshot.rules, snapshot.moves, ghost) : null, [ghost, snapshot, previewMoveCount]);
@@ -168,7 +257,26 @@ export function MatchView(props: MatchViewProps) {
     return computeBoardTacticalOverlays(rules, prefix, showLiberties ? selected : null);
   }, [rules, moves, previewMoveCount, selected, showLiberties, tutorMode]);
 
-  const back = <button className={control} onClick={props.onBackToSanctuary}>← {theme === 'classic' ? 'Home' : 'Sanctuary'}</button>;
+  const setPreviewRef = useRef(game.setPreviewMoveCount);
+  setPreviewRef.current = game.setPreviewMoveCount;
+  const preview = useCallback((count: number | null) => {
+    setGhost(null);
+    setHover(null);
+    setDrawer(false);
+    setPreviewRef.current(count);
+  }, []);
+  const closeDrawer = useCallback(() => setDrawer(false), []);
+
+  const back = (
+    <button
+      className={control}
+      aria-label={theme === 'classic' ? 'Back to Home' : 'Back to Sanctuary'}
+      title={theme === 'classic' ? 'Return Home' : 'Return to Sanctuary'}
+      onClick={props.onBackToSanctuary}
+    >
+      ← <span className="sr-only sm:not-sr-only sm:ml-1">{theme === 'classic' ? 'Home' : 'Sanctuary'}</span>
+    </button>
+  );
   if (!snapshot || !boardView) return <main className="p-4">{back}<p role="status">{game.error || 'Loading match…'}</p>
     {game.error && <button className={control} onClick={() => void game.refreshSnapshot()}>Retry</button>}</main>;
 
@@ -186,9 +294,6 @@ export function MatchView(props: MatchViewProps) {
   });
   const visibleTactics = showLiberties && boardView.moveCount === (previewMoveCount ?? game.visibleMoves.length)
     ? tactical : null;
-  function preview(count: number | null) {
-    setGhost(null); setHover(null); setDrawer(false); game.setPreviewMoveCount(count);
-  }
   function select(coord: BoardCoord) {
     if (!idle || !live) return;
     if (snapshot?.phase === 'scoring' && board[coord.row * size + coord.col]) void update(() => game.toggleDeadStoneGroup(coord));
@@ -203,60 +308,62 @@ export function MatchView(props: MatchViewProps) {
   }
   function toggleRenderer() {
     if (clarity) { setLost(false); setRetryKey(key => key + 1); }
-    setClarity(!clarity); setMetrics(null); setHover(null);
+    setClarity(!clarity); metricsRef.current = null; setDiagnosticsMetrics(null); setHover(null);
   }
   function requestGameReview() {
     if (!live || !idle) return;
     setDismissed(true);
-    if (window.innerWidth < 1024) setDrawer(true);
+    if (!isDesktop) setDrawer(true);
     void game.askQuestion(
       'Please give me a structured review of this game: summarize the overall flow, highlight 2-3 pivotal turning points with better coordinates, explain one key habit I should practice next, and share a closing encouraging note.',
     );
   }
-  const boardPaused = Boolean(props.paused) || settingsOpen || finishedModalOpen;
+  const boardPaused = Boolean(props.paused) || settingsOpen || finishedModalOpen || mobileDrawerOpen;
   const activeHighlightCoords = tutorMode && showRecommended
     ? (live ? game.recommendedCoords : game.highlightCoords)
     : [];
+  const canReview = snapshot.moves.length >= 4 || snapshot.phase === 'finished';
+  const showMoreMenu = tutorMode || !isSmUp || canReview;
+  const sgfUrl = getSgfDownloadUrl(props.gameId);
   const boardProps = { boardRevision: size, board, size, lastMove: boardView.lastMove, ghostCoord,
     playerTurnColor: currentTurn === 'B' ? 1 as const : -1 as const, onSelectCoord: select,
     libertyCoords: visibleTactics?.libertyCoords, atariCoords: visibleTactics?.atariCoords,
-    interactive: live && idle && snapshot.phase !== 'finished' && !settingsOpen && !props.paused,
+    interactive: live && idle && snapshot.phase !== 'finished' && !settingsOpen && !props.paused && !mobileDrawerOpen,
     deadStoneKeys: game.deadStoneKeys, highlightCoords: activeHighlightCoords };
   const timelineProps = { snapshot, roster, personaName, previewMoveCount, onSelectPreviewMoveCount: preview,
     streamingNarration: game.streamingNarration, pendingStage, sseStatus: game.sseStatus, visualMood: game.latestVisualMood };
+  const backgroundInert = settingsOpen || mobileDrawerOpen || undefined;
+
   return <main className="flex h-dvh w-full min-w-0 flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]"
     style={keyboardInset > 0 ? { paddingBottom: keyboardInset + 44, overflowY: 'auto' } : undefined}>
-    <div className="flex min-h-0 flex-1 flex-col" inert={settingsOpen || undefined}>
-    <header inert={finishedModalOpen || undefined} className={panel + ' relative z-20 border-b px-2 py-1.5 sm:px-4'}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        {back}<strong>{personaName}</strong>
-        {props.onOpenCodex && <button className={control} onClick={() => props.onOpenCodex?.({ section: 'lessons', themeMode: theme })}>Codex</button>}
-        <span>{snapshot.settings.humanSLProfile.replace('rank_', '')}</span>
-        <span className="rounded-full bg-[var(--accent-azure-soft)] px-2 capitalize">{snapshot.settings.flow}</span>
-        <span title="Enemy stones captured so far by Black and White">Captures B {boardView.captures.B} / W {boardView.captures.W}</span><span>Move {boardView.moveCount}</span>
-        <strong className="capitalize">{live && snapshot.phase !== 'playing' ? snapshot.phase : currentTurn === 'B' ? 'Black' : 'White'}</strong>
-        {!clarity && metrics && <span>{metrics.fps} FPS</span>}
+    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col" inert={backgroundInert}>
+    <header inert={finishedModalOpen || undefined} className={panel + ' relative z-20 flex min-h-[52px] items-center gap-1.5 border-b px-2 py-1 sm:gap-2 sm:px-3 min-w-0'}>
+      {back}
+      <div className="min-w-0 flex-1 md:flex md:items-center md:gap-2.5">
+        <strong className="block truncate text-sm leading-tight" title={personaName}>{personaName}</strong>
+        <div className="flex items-center gap-x-2 truncate text-[11px] leading-tight text-[var(--text-muted)] sm:text-xs">
+          <span>{snapshot.settings.humanSLProfile.replace('rank_', '')}</span>
+          <span title="Enemy stones captured so far by Black and White">B {boardView.captures.B} / W {boardView.captures.W}</span>
+          <span>M{boardView.moveCount}</span>
+          <strong className="capitalize text-[var(--text-primary)]">{live && snapshot.phase !== 'playing' ? snapshot.phase : currentTurn === 'B' ? 'Black' : 'White'}</strong>
+        </div>
       </div>
-      <div className="mt-1 flex items-center gap-1 overflow-x-auto sm:flex-wrap">
-        <button className={control} onClick={toggleRenderer}>{clarity ? '3D Glass' : '2D Clarity'}</button>
-        <select aria-label="Backdrop" className={control + ' max-w-44 sm:max-w-none'} value={props.backdrop} onChange={e => props.onBackdropChange(e.target.value as BackdropId)}>
-          {Object.entries(theme === 'classic' ? classicBackdrops : backdrops).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
-        <button className={control} onClick={() => setQuality(quality === 'high' ? 'mobile' : 'high')}>GPU: {quality === 'high' ? 'High' : 'Low'}</button>
-        <button className={control} onClick={() => props.onAppearanceChange(props.appearance === 'azure-dark' ? 'azure-light' : 'azure-dark')}>
-          Azure {props.appearance === 'azure-dark' ? 'Dark' : 'Light'}</button>
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        {props.onOpenCodex && <button className={control} onClick={() => props.onOpenCodex?.({ section: 'lessons', themeMode: theme })}>Codex</button>}
+        {snapshot.phase === 'finished' && dismissed && (
+          <button className={control} onClick={() => setDismissed(false)}>
+            Score<span className="sr-only sm:not-sr-only sm:ml-1">Summary</span>
+          </button>
+        )}
         <button className={control} onClick={() => setSettingsOpen(true)}>Settings</button>
-        {!tutorMode && <button className={control} aria-pressed={showLiberties} onClick={() => setLibertyPreference(!showLiberties)}>
-          {showLiberties ? 'Hide Liberties' : 'Show Liberties'}
-        </button>}
-        <a className={control} href={getSgfDownloadUrl(props.gameId)} download>Export .sgf</a>
-        {snapshot.phase === 'finished' && dismissed && <button className={control} onClick={() => setDismissed(false)}>Score Summary</button>}
       </div>
     </header>
-    {(game.error || serviceError) && <div role="alert" inert={finishedModalOpen || undefined}>{game.error || serviceError} <button className={control} onClick={() => { game.clearError(); setServiceError(''); }}>Dismiss</button></div>}
-    {game.notice && <p role="status" inert={finishedModalOpen || undefined}>{game.notice}</p>}
-    {!live && <button inert={finishedModalOpen || undefined} className={control} onClick={() => preview(null)}>Viewing Move {previewMoveCount} / {game.visibleMoves.length} · Return to Live</button>}
+    {(game.error || serviceError) && <div role="alert" inert={finishedModalOpen || undefined} className="flex items-center gap-2 px-2 py-1 text-xs text-[var(--accent-rose)]">{game.error || serviceError} <button className={control} onClick={() => { game.clearError(); setServiceError(''); }}>Dismiss</button></div>}
+    {game.notice && <p role="status" inert={finishedModalOpen || undefined} className="px-2 py-0.5 text-xs text-[var(--text-secondary)]">{game.notice}</p>}
+    {!live && <button inert={finishedModalOpen || undefined} className={control + ' mx-2 my-1'} onClick={() => preview(null)}>Viewing Move {previewMoveCount} / {game.visibleMoves.length} · Return to Live</button>}
     {canRecover && <div inert={finishedModalOpen || undefined} className={panel + ' flex flex-wrap items-center gap-2 border-b px-2 py-1'}>
-      <span role="status">A saved turn is waiting to finish.</span>
+      <span role="status" className="text-xs sm:text-sm">A saved turn is waiting to finish.</span>
       <button className={control} disabled={!live || updating} onClick={async () => {
         if (await game.resumePendingTurn()) setGhost(null);
       }}>Resume Turn</button>
@@ -264,96 +371,230 @@ export function MatchView(props: MatchViewProps) {
         if (await update(game.undoLastTurn)) setGhost(null);
       }}>Take Back Move</button>
     </div>}
-    {lost && <div role="status" inert={finishedModalOpen || undefined}>WebGL unavailable · Showing 2D Clarity <button className={control} onClick={toggleRenderer}>Retry 3D</button></div>}
+    {lost && <div role="status" inert={finishedModalOpen || undefined} className="flex items-center gap-2 px-2 py-1 text-xs">WebGL unavailable · Showing 2D Clarity <button className={control} onClick={toggleRenderer}>Retry 3D</button></div>}
     <div className="relative flex min-h-0 flex-1 flex-col">
     <div className="flex min-h-0 min-w-0 flex-1">
       <section aria-label="Go board" className="relative min-h-0 min-w-0 flex-1 [container-type:size]">
         <div inert={finishedModalOpen || undefined} className="relative h-full w-full">
-        {clarity ? <ClarityBoard2D {...boardProps} tapResetKey={`${snapshot.gameRevision}:${boardView.moveCount}:${snapshot.phase}`} onHoverCoord={hoverCoord}/> : <GlassGobanScene {...boardProps} canvasRetryKey={retryKey}
-          cameraPreset={camera} cameraRevision={cameraRevision} restore3DPose={restorePose} saved3DPose={savedPose}
-          topdownZoom={zoom} zoomRevision={zoomRevision} onTopdownZoomChange={setDisplayZoom} backdrop={props.backdrop}
-          mood={game.latestVisualMood} quality={quality} reducedMotion={reducedMotion} xianxiaTheme={theme === 'xianxia'}
-          paused={boardPaused}
-          onHoverCoord={hoverCoord} onWebglError={loseContext} onFps={setMetrics}/>}
-        <button className={control + ' absolute left-2 lg:!hidden ' + (snapshot.phase === 'scoring' ? 'bottom-2' : 'top-2')} onClick={() => setDrawer(true)}>☰ Conversation</button>
-        <button className={control + ' absolute right-2 top-2 max-lg:!hidden'} onClick={() => setRail(!rail)}>{rail ? 'Hide' : 'Show'} timeline</button>
-        <div className="absolute bottom-2 right-2 z-10 flex items-center gap-1">
-          {!clarity && camera === 'topdown' && <select aria-label="Top-down zoom" className={control}
-            value={displayZoom ?? 'custom'} onChange={e => { const value = Number(e.target.value); setDisplayZoom(value); setZoom(value); bumpZoom(n => n + 1); }}>
-            {displayZoom === null && <option value="custom">Custom</option>}{[1, 1.8, 2.6].map(z => <option key={z} value={z}>{z}×</option>)}</select>}
-          <details className="relative"><summary className={control + ' cursor-pointer'} aria-label="View presets">◎ View</summary>
-            <div className={panel + ' absolute right-0 bottom-full mb-1.5 z-30 grid w-40 gap-1 rounded-xl border p-1 shadow-lg'}>
-              {THREE_D_ANGLES.map(preset => <button key={preset.id} className={control} aria-pressed={!clarity && camera === preset.id}
-                onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); setRestorePose(false); setAngle(preset.id);
-                  setCamera(preset.id); bumpCamera(n => n + 1); if (clarity) toggleRenderer(); }}>{preset.label}</button>)}
-            </div></details>
+        {clarity
+          ? <ClarityBoard2D {...boardProps} tapResetKey={`${snapshot.gameRevision}:${boardView.moveCount}:${snapshot.phase}`}
+              zoom={zoom} zoomRevision={zoomRevision} onZoomChange={setDisplayZoom} onHoverCoord={hoverCoord}/>
+          : <GlassGobanScene {...boardProps} canvasRetryKey={retryKey}
+              cameraPreset={camera} cameraRevision={cameraRevision} restore3DPose={restorePose} saved3DPose={savedPose}
+              topdownZoom={zoom} zoomRevision={zoomRevision} onTopdownZoomChange={setDisplayZoom} backdrop={props.backdrop}
+              mood={game.latestVisualMood} quality={quality} reducedMotion={reducedMotion} xianxiaTheme={theme === 'xianxia'}
+              paused={boardPaused}
+              onHoverCoord={hoverCoord} onWebglError={loseContext} onFps={handleFps}/>}
+        {!isDesktop && (
+          <button ref={drawerTriggerRef} className={control + ' absolute left-2 ' + (snapshot.phase === 'scoring' ? 'bottom-2' : 'top-2')}
+            onClick={() => setDrawer(true)}>☰ <span className="hidden sm:inline sm:ml-1">Conversation</span><span className="sm:hidden ml-1">Chat</span></button>
+        )}
+        {isDesktop && (
+          <button className={control + ' absolute right-2 top-2'} aria-pressed={rail} onClick={() => setRail(!rail)}>{rail ? 'Hide' : 'Show'} timeline</button>
+        )}
+        <div ref={viewRef} className="absolute bottom-2 right-2 z-10 flex items-center gap-1">
+          {(clarity || camera === 'topdown') && (
+            <select aria-label={clarity ? '2D zoom' : 'Top-down zoom'} className={control}
+              value={displayZoom ?? 'custom'} onChange={e => {
+                const value = Number(e.target.value);
+                if (!Number.isFinite(value)) return;
+                setDisplayZoom(value); setZoom(value); bumpZoom(n => n + 1);
+              }}>
+              {displayZoom === null && <option value="custom" disabled>Custom</option>}
+              {ZOOM_PRESETS.map(z => <option key={z} value={z}>{z}×</option>)}
+            </select>
+          )}
+          <div className="relative">
+            <button type="button" className={control} aria-label="View presets" aria-expanded={viewOpen} aria-haspopup="menu"
+              onClick={() => setViewOpen(v => !v)}>◎ View</button>
+            {viewOpen && (
+              <div role="menu" aria-label="Board view options" className={panel + ' absolute right-0 bottom-full mb-1.5 z-30 grid w-44 gap-1 rounded-xl border p-1 shadow-lg'}>
+                <button role="menuitem" className={control + ' justify-start'} aria-pressed={clarity}
+                  onClick={() => { setViewOpen(false); toggleRenderer(); }}>
+                  {clarity ? '3D Glass Board' : '2D Clarity Mode'}
+                </button>
+                <div className="my-0.5 border-t border-[var(--border-glass)]" />
+                {THREE_D_ANGLES.map(preset => (
+                  <button key={preset.id} role="menuitem" className={control + ' justify-start'} aria-pressed={!clarity && camera === preset.id}
+                    onClick={() => {
+                      setViewOpen(false);
+                      setRestorePose(false);
+                      setAngle(preset.id);
+                      setCamera(preset.id);
+                      bumpCamera(n => n + 1);
+                      if (clarity) toggleRenderer();
+                    }}>{preset.label}</button>
+                ))}
+              </div>
+            )}
+          </div>
           <button className={control} aria-pressed={!clarity && camera === 'topdown'} onClick={() => {
             if (clarity) toggleRenderer();
             const returning = !clarity && camera === 'topdown';
             setRestorePose(returning); setCamera(returning ? angle : 'topdown'); setDisplayZoom(zoom);
           }}>{!clarity && camera === 'topdown' ? 'Flip to 3D' : 'Top-Down'}</button>
         </div>
-        {latest && hiddenToast !== latest.entryId && !drawer && live && <button className={panel + ' absolute left-2 right-2 top-14 line-clamp-2 rounded-xl border p-2 text-left text-sm lg:hidden'}
-          onClick={() => setDrawer(true)}>{latest.message}</button>}
+        {!isDesktop && latest && hiddenToast !== latest.entryId && !drawer && live && (
+          <button className={panel + ' absolute left-2 right-2 top-14 min-h-11 line-clamp-2 rounded-xl border px-3 py-2 text-left text-sm'}
+            onClick={() => setDrawer(true)}>{latest.message}</button>
+        )}
         </div>
         {snapshot.phase !== 'playing' && <ScoringOverlay snapshot={snapshot} roster={roster} personaName={personaName} busy={!idle || !live} proposal={game.proposal}
           dismissedFinishedModal={dismissed} onDismissFinishedModal={() => setDismissed(true)} onProposeDeadStones={() => update(game.proposeDeadStones)}
           onApplyDeadStones={proposal => update(() => game.applyDeadStones(proposal))} onDisputeScoring={() => update(game.disputeScoring)} onFinalizeScoring={() => update(game.finalizeScoring)}
           onRequestGameReview={requestGameReview} onReturnToSanctuary={props.onBackToSanctuary}/>}
       </section>
-      {rail && <aside inert={finishedModalOpen || undefined} className={panel + ' hidden min-h-0 w-[22rem] overflow-hidden border-l lg:block xl:w-[25rem]'}><TurnTimelinePanel {...timelineProps} /></aside>}
-    </div>
-    <footer inert={finishedModalOpen || undefined} className={panel + ' shrink-0 space-y-1 border-t px-2 py-2 sm:px-4'}>
-      {tutorMode && <div role="group" aria-label="Tutor actions" className="flex items-center gap-1 overflow-x-auto sm:flex-wrap">
-        <button className={control} aria-pressed={showLiberties} onClick={() => setLibertyPreference(!showLiberties)}>
-          {showLiberties ? 'Hide Liberties' : 'Show Liberties'}
-        </button>
-        <button className={control} aria-pressed={showRecommended} onClick={() => setShowRecommended(!showRecommended)}>
-          {showRecommended ? 'Hide Recommendations' : 'Recommend Moves'}
-        </button>
-        <button className={control} disabled={!playing || !idle || !live} onClick={() => void game.askQuestion(
-          'Please give me a gentle strategic nudge for my next move without spoiling a single coordinate right away.',
-        )}>{theme === 'classic' ? 'Hint' : 'Consult Elder'}</button>
-        {snapshot.moves.length >= 2 && playing && idle && <button className={control} onClick={async () => {
-          if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); }
-        }}>Try Again</button>}
-        {lastTurn && <button className={control} disabled={!idle || !live} onClick={() => void game.askQuestion(
-          `Please explain the tactical reason behind the assessment for Turn ${lastTurn.turnNumber}: ${lastTurn.playerMoveGtp}.`,
-        )}>Ask Why</button>}
-        {(snapshot.moves.length >= 4 || snapshot.phase === 'finished') && (
-          <button className={control} disabled={!idle || !live} onClick={requestGameReview}>Review Game</button>
-        )}
-        {props.onOpenCodex && <button className={control} onClick={() =>
-          props.onOpenCodex?.({ section: 'lessons', lessonId: recommended.lessonId, themeMode: theme })
-        }>Learn: {recommended.label}</button>}
-      </div>}
-      {(showLiberties || (tutorMode && showRecommended)) && (
-        <p className="text-xs text-[var(--text-muted)]">
-          {[
-            showLiberties ? 'Teal dots: liberties · Orange rings: atari (1 liberty)' : null,
-            tutorMode && showRecommended ? 'Cyan rings: recommended moves' : null,
-          ].filter(Boolean).join(' · ')}
-        </p>
+      {isDesktop && rail && (
+        <aside inert={finishedModalOpen || undefined} className={panel + ' min-h-0 w-[clamp(18.5rem,22vw,21.5rem)] shrink-0 overflow-hidden border-l'}>
+          <TurnTimelinePanel {...timelineProps} />
+        </aside>
       )}
-      <div className="flex flex-wrap items-center gap-1">
-        <span className="mr-auto text-sm" role="status">{stageLabel[pendingStage] || (label ? label + (legality && !legality.ok ? ' · ' + legality.message : '') :
-          snapshot.phase === 'scoring' ? 'Tap a group to mark it dead' : 'Select an intersection')}</span>
-        <button className={control} disabled={!ghostCoord} onClick={() => { setGhost(null); setHover(null); }}>Clear</button>
-        {directions.map(([arrow, dx, dy, direction]) => <button key={direction} aria-label={'Nudge ' + direction} className={control + ' size-11'} disabled={!playing || !idle}
-          onClick={() => nudge(dx, dy)}>{arrow}</button>)}
-        <button className={control} disabled={!playing || !idle} onClick={async () => { if (await game.passTurn()) setGhost(null); }}>Pass</button>
-        <button className={control} disabled={!playing || !idle || !snapshot.moves.length} onClick={async () => { if (await update(game.undoLastTurn)) setGhost(null); }}>Undo</button>
+    </div>
+    <footer inert={finishedModalOpen || undefined} className={panel + ' relative shrink-0 space-y-1 border-t px-2 py-1 sm:px-3 sm:py-1.5'}>
+      {legendOpen && (
+        <div
+          id="board-legend-popover"
+          ref={legendPopoverRef}
+          role="region"
+          aria-label="Board marker legend"
+          onMouseEnter={() => setLegendHover(true)}
+          onMouseLeave={() => setLegendHover(false)}
+          className={panel + ' absolute left-2 sm:left-3 bottom-full mb-2 z-40 w-72 max-w-[calc(100vw-1rem)] rounded-xl border p-2.5 text-xs shadow-xl'}
+        >
+          <div className="mb-1.5 font-semibold text-[var(--text-primary)]">Board Markings</div>
+          <ul className="space-y-1.5 text-[var(--text-secondary)]">
+            <li className="flex items-center gap-2">
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
+                <circle cx="9" cy="9" r="4.5" fill="#67ffda" stroke="#081820" strokeWidth="2.5" />
+              </svg>
+              <span><strong>Teal dots:</strong> liberties (open intersections)</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
+                <circle cx="9" cy="9" r="6" fill="none" stroke="#0f172a" strokeWidth="4" />
+                <circle cx="9" cy="9" r="6" fill="none" stroke="#ff936d" strokeWidth="2.2" />
+              </svg>
+              <span><strong>Orange rings:</strong> atari (1 liberty left)</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
+                <circle cx="9" cy="9" r="6" fill="none" stroke="#67e8f9" strokeWidth="2.2" strokeDasharray="3 2" />
+              </svg>
+              <span><strong>Cyan rings:</strong> recommended moves</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
+                <path d="M4.5 4.5 L13.5 13.5 M4.5 13.5 L13.5 4.5" stroke="#fb7185" strokeWidth="2.4" strokeLinecap="round" />
+              </svg>
+              <span><strong>Rose cross:</strong> dead stones (scoring)</span>
+            </li>
+          </ul>
+        </div>
+      )}
+      {moreOpen && (
+        <div
+          id="match-more-menu"
+          ref={moreMenuRef}
+          role="menu"
+          aria-label={tutorMode ? 'Tutor and match actions' : 'Match actions'}
+          className={panel + ' absolute right-2 sm:left-3 sm:right-auto bottom-full mb-2 z-40 grid w-60 max-w-[calc(100vw-1rem)] gap-1 rounded-xl border p-1.5 shadow-xl'}
+        >
+          {tutorMode && lastTurn && (
+            <button role="menuitem" className={control + ' w-full justify-start'} disabled={!idle || !live} onClick={() => {
+              setMoreOpen(false);
+              void game.askQuestion(
+                `Please explain the tactical reason behind the assessment for Turn ${lastTurn.turnNumber}: ${lastTurn.playerMoveGtp}.`,
+              );
+            }}>Ask Why (Turn {lastTurn.turnNumber})</button>
+          )}
+          {canReview && (
+            <button role="menuitem" className={control + ' w-full justify-start'} disabled={!idle || !live} onClick={() => {
+              setMoreOpen(false);
+              requestGameReview();
+            }}>Review Game</button>
+          )}
+          {tutorMode && props.onOpenCodex && (
+            <button role="menuitem" className={control + ' w-full justify-start'} onClick={() => {
+              setMoreOpen(false);
+              props.onOpenCodex?.({ section: 'lessons', lessonId: recommended.lessonId, themeMode: theme });
+            }}>Learn: {recommended.label}</button>
+          )}
+          <button role="menuitem" className={control + ' w-full justify-start sm:hidden'} disabled={!playing || !idle} onClick={async () => {
+            setMoreOpen(false);
+            if (await game.passTurn()) setGhost(null);
+          }}>Pass Turn</button>
+          <button role="menuitem" className={control + ' w-full justify-start sm:hidden'} disabled={!playing || !idle || !snapshot.moves.length} onClick={async () => {
+            setMoreOpen(false);
+            if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); }
+          }}>Undo Last Turn</button>
+        </div>
+      )}
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+        <div role="group" aria-label="Board helpers" className="flex items-center gap-1">
+          <button className={control} aria-pressed={showLiberties} title="Toggle liberty dots and atari rings" onClick={() => setLibertyPreference(!showLiberties)}>
+            Liberties
+          </button>
+          {tutorMode && (
+            <button className={control} aria-pressed={showRecommended} title="Toggle KataGo recommended next moves" onClick={() => setShowRecommended(!showRecommended)}>
+              Recommend
+            </button>
+          )}
+          {tutorMode && (
+            <button className={control} disabled={!playing || !idle || !live} title={theme === 'classic' ? 'Request a gentle hint' : 'Consult Elder for a strategic hint'} onClick={() => void game.askQuestion(
+              'Please give me a gentle strategic nudge for my next move without spoiling a single coordinate right away.',
+            )}>{theme === 'classic' ? 'Hint' : 'Elder'}</button>
+          )}
+          <div ref={legendRef} className="inline-flex" onMouseEnter={() => setLegendHover(true)} onMouseLeave={() => setLegendHover(false)}>
+            <button
+              type="button"
+              className={control + ' size-11 px-0'}
+              aria-label="Board overlay legend"
+              aria-expanded={legendOpen}
+              aria-controls="board-legend-popover"
+              onClick={() => setLegendPinned(v => !v)}
+            >
+              ⓘ
+            </button>
+          </div>
+          {showMoreMenu && (
+            <div ref={moreRef} className="inline-flex">
+              <button
+                type="button"
+                className={control}
+                aria-expanded={moreOpen}
+                aria-haspopup="menu"
+                aria-controls="match-more-menu"
+                onClick={() => setMoreOpen(v => !v)}
+              >
+                More ▾
+              </button>
+            </div>
+          )}
+        </div>
+        <div className="flex min-w-0 items-center gap-1 sm:ml-auto">
+          <span className="mr-auto min-w-0 truncate text-xs sm:mr-1 sm:text-sm" role="status">
+            {stageLabel[pendingStage] || (label ? label + (legality && !legality.ok ? ' · ' + legality.message : '') :
+              snapshot.phase === 'scoring' ? 'Tap group to mark dead' : 'Select point')}
+          </span>
+          {ghostCoord && (
+            <button className={control} onClick={() => { setGhost(null); setHover(null); }}>Clear</button>
+          )}
+          {directions.map(([arrow, dx, dy, direction]) => <button key={direction} aria-label={'Nudge ' + direction} className={control + ' size-11 px-0'} disabled={!playing || !idle}
+            onClick={() => nudge(dx, dy)}>{arrow}</button>)}
+          <button className={control + ' hidden sm:inline-flex'} disabled={!playing || !idle} onClick={async () => { if (await game.passTurn()) setGhost(null); }}>Pass</button>
+          <button className={control + ' hidden sm:inline-flex'} disabled={!playing || !idle || !snapshot.moves.length} onClick={async () => { if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); } }}>Undo</button>
+        </div>
       </div>
       <div className="flex min-w-0 gap-1">
-        <input aria-label="Message or question for AI" placeholder="Optional note sent with Place, or type a question & press Ask" value={message} onChange={e => setMessage(e.target.value)}
-          className="min-h-11 min-w-0 flex-1 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-3 text-base"/>
+        <input aria-label="Message or question for AI" placeholder="Optional note with Place, or question for Ask" value={message} onChange={e => setMessage(e.target.value)}
+          className="min-h-11 min-w-0 flex-1 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-2.5 text-base"/>
         <button className={control + ' min-h-11'} disabled={!trimmed || !idle || !live} title={!live ? 'Return to the live board to ask a question.' : 'Ask a question mid-turn without placing a stone'} onClick={async () => {
           const outgoing = trimmed;
           setMessage('');
           const ok = await game.askQuestion(outgoing);
           if (!ok) setMessage(current => current || outgoing);
         }}>{pendingStage === 'asking' ? 'Asking…' : 'Ask'}</button>
-        <button className={control + ' min-h-11 border-[var(--accent-azure)]'} disabled={!canPlace} title="Place the selected stone (and send any typed note together)" onClick={async () => {
+        <button className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-azure)] bg-[var(--accent-azure)] px-3 text-sm font-semibold text-[var(--accent-azure-ink)] hover:brightness-110 disabled:opacity-45" disabled={!canPlace} title="Place the selected stone (and send any typed note together)" onClick={async () => {
           if (!ghostCoord) return;
           const coord = ghostCoord;
           const outgoing = trimmed;
@@ -367,25 +608,29 @@ export function MatchView(props: MatchViewProps) {
         }}>{pendingStage === 'submitting' ? 'Placing…' : 'Place' + (ghostCoord ? ' ' + label : '')}</button>
       </div>
     </footer>
-    {drawer && (
+    </div>
+    </div>
+    {mobileDrawerOpen && (
       <div
         inert={finishedModalOpen || undefined}
         className="absolute inset-0 z-40 flex bg-black/40 lg:hidden"
         onClick={event => { if (event.target === event.currentTarget) setDrawer(false); }}
       >
         <aside
+          ref={drawerRef}
+          tabIndex={-1}
           role="dialog"
+          aria-modal="true"
           aria-label="Conversation and timeline"
-          className={panel + ' h-full w-[min(100%,25rem)] overflow-hidden border-r shadow-xl pb-[env(safe-area-inset-bottom)]'}
+          className={panel + ' h-full w-[min(100%,25rem)] overflow-hidden border-r shadow-xl pb-[env(safe-area-inset-bottom)] outline-none'}
         >
-          <TurnTimelinePanel {...timelineProps} onClose={() => setDrawer(false)} />
+          <TurnTimelinePanel {...timelineProps} onClose={closeDrawer} />
         </aside>
       </div>
     )}
     </div>
-    </div>
     <MatchSettingsDrawer {...props} open={settingsOpen} onClose={closeSettings} snapshot={snapshot} roster={roster}
       providersInfo={providersInfo} probingProviders={probing} onProbeProviders={probe} saving={!idle} onSaveSettings={saveSettings}
-      quality={quality} onQualityChange={setQuality}/>
+      quality={quality} onQualityChange={setQuality} sgfUrl={sgfUrl} metrics={!clarity ? diagnosticsMetrics : null}/>
   </main>;
 }

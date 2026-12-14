@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import type {
   BanterEntry,
   FlowId,
@@ -74,8 +74,8 @@ const panelStyle: CSSProperties = {
 const headerStyle: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
-  gap: '.3rem',
-  padding: '.45rem .65rem',
+  gap: '.2rem',
+  padding: '.35rem .6rem',
   borderBottom: '1px solid var(--border-glass)',
 };
 
@@ -121,8 +121,8 @@ const cardBase: CSSProperties = {
   width: '100%',
 };
 
-const mutedText: CSSProperties = { color: 'var(--text-muted)', fontSize: '.7rem' };
-const secondaryText: CSSProperties = { color: 'var(--text-secondary)', fontSize: '.8rem', lineHeight: 1.38, margin: 0, whiteSpace: 'pre-wrap' };
+const mutedText: CSSProperties = { color: 'var(--text-muted)', fontSize: '.7rem', overflowWrap: 'anywhere' };
+const secondaryText: CSSProperties = { color: 'var(--text-secondary)', fontSize: '.8rem', lineHeight: 1.38, margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' };
 
 function tint(color: string, percent: number): string {
   return `color-mix(in srgb, ${color} ${percent}%, transparent)`;
@@ -312,9 +312,9 @@ function readBookmarks(storageKey: string): readonly string[] {
   }
 }
 
-export function TurnTimelinePanel(props: TurnTimelinePanelProps) {
+export const TurnTimelinePanel = memo(function TurnTimelinePanel(props: TurnTimelinePanelProps) {
   return <GameTimeline key={props.snapshot.gameId} {...props} />;
-}
+});
 
 function GameTimeline(props: TurnTimelinePanelProps) {
   const {
@@ -389,11 +389,12 @@ function GameTimeline(props: TurnTimelinePanelProps) {
   const streamingSettled = streamingTurn !== null && streamingTurn.phase === 'complete' && streamingTurn.aiMessage !== null;
   const showLive = !bookmarkedOnly && ((streamingNarration !== null && !streamingSettled) || pendingStage !== 'idle');
 
-  // Auto-scroll feed to the newest entry while following live play.
+  // Auto-scroll feed to the newest entry while following live play, unless user scrolled up to read.
   const feedRef = useRef<HTMLDivElement | null>(null);
+  const nearBottomRef = useRef(true);
   const streamingLength = streamingNarration?.text.length ?? 0;
   useEffect(() => {
-    if (previewMoveCount !== null || bookmarkedOnly) return;
+    if (previewMoveCount !== null || bookmarkedOnly || !nearBottomRef.current) return;
     const el = feedRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [feed.length, streamingLength, pendingStage, previewMoveCount, bookmarkedOnly]);
@@ -407,10 +408,31 @@ function GameTimeline(props: TurnTimelinePanelProps) {
     active?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [previewMoveCount, totalMoves]);
 
-  const selectMove = (moveCount: number) => {
+  const selectMove = useCallback((moveCount: number) => {
     if (moveCount >= totalMoves && previewMoveCount === null) return;
     onSelectPreviewMoveCount(previewMoveCount === moveCount || moveCount >= totalMoves ? null : moveCount);
-  };
+  }, [onSelectPreviewMoveCount, previewMoveCount, totalMoves]);
+
+  const returnToLive = useCallback(() => {
+    onSelectPreviewMoveCount(null);
+  }, [onSelectPreviewMoveCount]);
+
+  const handleScrubKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const strip = scrubRef.current;
+    if (!strip) return;
+    const buttons = Array.from(strip.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
+    if (buttons.length === 0) return;
+    const currentIdx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    let nextIdx = -1;
+    if (event.key === 'ArrowRight') nextIdx = currentIdx < 0 ? 0 : Math.min(buttons.length - 1, currentIdx + 1);
+    else if (event.key === 'ArrowLeft') nextIdx = currentIdx < 0 ? buttons.length - 1 : Math.max(0, currentIdx - 1);
+    else if (event.key === 'Home') nextIdx = 0;
+    else if (event.key === 'End') nextIdx = buttons.length - 1;
+    if (nextIdx >= 0) {
+      event.preventDefault();
+      buttons[nextIdx]?.focus();
+    }
+  }, []);
 
   const sse = SSE_LABELS[sseStatus];
   const moodLabel = MOOD_LABELS[visualMood];
@@ -446,7 +468,7 @@ function GameTimeline(props: TurnTimelinePanelProps) {
               type="button"
               onClick={onClose}
               aria-label="Close timeline"
-              style={{ ...buttonBase, minHeight: 34, minWidth: 34, width: 34, height: 34, padding: 0, borderRadius: '.5rem' }}
+              style={{ ...buttonBase, minHeight: 44, minWidth: 44, width: 44, height: 44, padding: 0, borderRadius: '.5rem' }}
             >
               ✕
             </button>
@@ -464,18 +486,20 @@ function GameTimeline(props: TurnTimelinePanelProps) {
             aria-label={`Filter bookmarked turns (${bookmarkedTurns.length})`}
             title="Show bookmarked turns only"
             onClick={() => setBookmarkedOnly(value => !value)}
-            style={{ ...(bookmarkedOnly ? pill('var(--accent-amber)') : pillBase), minHeight: 24, padding: '.12rem .42rem', cursor: 'pointer' }}
+            style={{ minHeight: 44, minWidth: 44, padding: '0 .1rem', border: 'none', background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flex: '0 0 auto' }}
           >
-            ★ Saved ({bookmarkedTurns.length})
+            <span style={bookmarkedOnly ? pill('var(--accent-amber)') : pillBase}>
+              ★ Saved ({bookmarkedTurns.length})
+            </span>
           </button>
           {onCycleMood ? (
             <button
               type="button"
               onClick={onCycleMood}
-              style={{ ...pill('var(--accent-cyan)'), minHeight: 24, padding: '.12rem .42rem', cursor: 'pointer', font: 'inherit', fontSize: '.68rem', fontWeight: 600, lineHeight: 1.25 }}
+              style={{ minHeight: 44, minWidth: 44, padding: '0 .1rem', border: 'none', background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', font: 'inherit', flex: '0 0 auto' }}
               title="Cycle mood preview"
             >
-              Mood · {moodLabel}
+              <span style={pill('var(--accent-cyan)')}>Mood · {moodLabel}</span>
             </button>
           ) : (
             <span style={{ ...pill('var(--accent-cyan)'), minHeight: 24, padding: '.12rem .42rem' }}>Mood · {moodLabel}</span>
@@ -488,7 +512,7 @@ function GameTimeline(props: TurnTimelinePanelProps) {
               display: 'flex',
               alignItems: 'center',
               gap: '.45rem',
-              padding: '.3rem .5rem',
+              padding: '.2rem .5rem',
               borderRadius: '.5rem',
               background: tint('var(--accent-amber)', 14),
               border: `1px solid ${tint('var(--accent-amber)', 45)}`,
@@ -499,8 +523,8 @@ function GameTimeline(props: TurnTimelinePanelProps) {
             </strong>
             <button
               type="button"
-              onClick={() => onSelectPreviewMoveCount(null)}
-              style={{ ...buttonBase, minHeight: 30, minWidth: 30, padding: '.2rem .55rem', fontSize: '.75rem', borderRadius: '.45rem', borderColor: 'var(--accent-amber)', color: 'var(--text-primary)', fontWeight: 600 }}
+              onClick={returnToLive}
+              style={{ ...buttonBase, minHeight: 44, minWidth: 44, padding: '.3rem .65rem', fontSize: '.76rem', borderRadius: '.45rem', borderColor: 'var(--accent-amber)', color: 'var(--text-primary)', fontWeight: 600 }}
             >
               Return to Live
             </button>
@@ -513,10 +537,11 @@ function GameTimeline(props: TurnTimelinePanelProps) {
         ref={scrubRef}
         role="toolbar"
         aria-label="Move scrubber"
+        onKeyDown={handleScrubKeyDown}
         style={{
           display: 'flex',
-          gap: '.22rem',
-          padding: '.28rem .65rem',
+          gap: '.15rem',
+          padding: '.12rem .55rem',
           overflowX: 'auto',
           borderBottom: '1px solid var(--border-glass)',
           flex: '0 0 auto',
@@ -525,19 +550,21 @@ function GameTimeline(props: TurnTimelinePanelProps) {
         <ScrubChip
           label="Start"
           active={previewMoveCount === 0}
+          tabIndex={previewMoveCount === 0 ? 0 : -1}
           onClick={() => selectMove(0)}
           disabled={totalMoves === 0}
         />
         {visibleMoves.map((move, index) => {
           const count = index + 1;
-          const isLast = count === totalMoves;
+          const active = previewMoveCount === count;
           return (
             <ScrubChip
               key={`${move.moveNumber}-${move.gtpCoord}-${count}`}
               label={`${count}`}
               title={`Move ${count}: ${colorName(move.color)} ${move.isPass ? 'pass' : move.gtpCoord}`}
               stone={move.color}
-              active={previewMoveCount === count || (isLast && previewMoveCount === null)}
+              active={active}
+              tabIndex={active ? 0 : -1}
               onClick={() => selectMove(count)}
             />
           );
@@ -545,8 +572,9 @@ function GameTimeline(props: TurnTimelinePanelProps) {
         <ScrubChip
           label="Live"
           active={previewMoveCount === null}
+          tabIndex={previewMoveCount === null ? 0 : -1}
           accent="var(--accent-emerald)"
-          onClick={() => onSelectPreviewMoveCount(null)}
+          onClick={returnToLive}
         />
       </div>
 
@@ -554,6 +582,10 @@ function GameTimeline(props: TurnTimelinePanelProps) {
       <div
         ref={feedRef}
         aria-live="polite"
+        onScroll={event => {
+          const el = event.currentTarget;
+          nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
         style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '.45rem .6rem', display: 'flex', flexDirection: 'column', gap: '.38rem' }}
       >
         {visibleFeed.length === 0 && !showLive && (
@@ -573,6 +605,7 @@ function GameTimeline(props: TurnTimelinePanelProps) {
               personaName={personaName}
               previewMoveCount={previewMoveCount}
               onSelect={selectMove}
+              onReturnToLive={returnToLive}
               isBookmarked={bookmarks.includes(item.turn.turnId)}
               onToggleBookmark={toggleBookmark}
             />
@@ -614,6 +647,7 @@ function ScrubChip(props: {
   readonly label: string;
   readonly title?: string;
   readonly active: boolean;
+  readonly tabIndex: number;
   readonly onClick: () => void;
   readonly disabled?: boolean;
   readonly stone?: StoneColor;
@@ -625,31 +659,44 @@ function ScrubChip(props: {
       type="button"
       onClick={props.onClick}
       disabled={props.disabled}
+      tabIndex={props.tabIndex}
       title={props.title ?? props.label}
       aria-pressed={props.active}
       data-active={props.active ? 'true' : 'false'}
       style={{
-        ...buttonBase,
         flex: '0 0 auto',
-        minHeight: 30,
-        minWidth: 30,
-        padding: '.15rem .42rem',
-        borderRadius: '.45rem',
+        minHeight: 44,
+        minWidth: 44,
+        padding: '.18rem .15rem',
+        border: 'none',
+        background: 'transparent',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: '.22rem',
-        fontSize: '.74rem',
-        fontVariantNumeric: 'tabular-nums',
-        borderColor: props.active ? accent : 'var(--border-glass)',
-        background: props.active ? tint(accent, 18) : 'transparent',
-        color: props.active ? 'var(--text-primary)' : 'var(--text-secondary)',
         opacity: props.disabled ? 0.45 : 1,
         cursor: props.disabled ? 'default' : 'pointer',
       }}
     >
-      {props.stone && <StoneDot color={props.stone} />}
-      {props.label}
+      <span
+        style={{
+          minHeight: 28,
+          minWidth: 34,
+          padding: '.15rem .45rem',
+          borderRadius: '.45rem',
+          border: `1px solid ${props.active ? accent : 'var(--border-glass)'}`,
+          background: props.active ? tint(accent, 18) : 'transparent',
+          color: props.active ? 'var(--text-primary)' : 'var(--text-secondary)',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '.22rem',
+          fontSize: '.74rem',
+          fontVariantNumeric: 'tabular-nums',
+        }}
+      >
+        {props.stone && <StoneDot color={props.stone} />}
+        {props.label}
+      </span>
     </button>
   );
 }
@@ -659,10 +706,11 @@ function TurnCard(props: {
   readonly personaName: string;
   readonly previewMoveCount: number | null;
   readonly onSelect: (moveCount: number) => void;
+  readonly onReturnToLive: () => void;
   readonly isBookmarked: boolean;
   readonly onToggleBookmark: (turnId: string) => void;
 }) {
-  const { turn, personaName, previewMoveCount, onSelect, isBookmarked, onToggleBookmark } = props;
+  const { turn, personaName, previewMoveCount, onSelect, onReturnToLive, isBookmarked, onToggleBookmark } = props;
   const hidePendingAi = turn.phase === 'narration_pending';
   const targetMove = hidePendingAi ? turn.playerMoveNumber : (turn.aiMoveNumber ?? turn.playerMoveNumber);
   const isPreviewed = previewMoveCount !== null && (previewMoveCount === targetMove || previewMoveCount === turn.playerMoveNumber);
@@ -677,10 +725,10 @@ function TurnCard(props: {
         background: isPreviewed ? tint('var(--accent-amber)', 8) : 'transparent',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '.5rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '.25rem' }}>
         <button
           type="button"
-          onClick={() => onSelect(targetMove)}
+          onClick={() => (isPreviewed ? onReturnToLive() : onSelect(targetMove))}
           aria-pressed={isPreviewed}
           title={isPreviewed ? 'Return to live board' : `Preview board after move ${targetMove}`}
           style={{
@@ -690,8 +738,8 @@ function TurnCard(props: {
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: '.5rem',
-            minHeight: 26,
-            padding: 0,
+            minHeight: 44,
+            padding: '.15rem 0',
             border: 'none',
             background: 'transparent',
             color: 'inherit',
@@ -712,7 +760,7 @@ function TurnCard(props: {
           aria-pressed={isBookmarked}
           aria-label={`Bookmark turn ${turn.turnNumber}`}
           onClick={() => onToggleBookmark(turn.turnId)}
-          style={{ ...buttonBase, minHeight: 26, minWidth: 26, width: 26, height: 26, padding: 0, borderRadius: '.4rem', fontSize: '.82rem', color: isBookmarked ? 'var(--accent-amber)' : 'inherit' }}
+          style={{ ...buttonBase, minHeight: 44, minWidth: 44, width: 44, height: 44, padding: 0, borderRadius: '.45rem', fontSize: '.9rem', color: isBookmarked ? 'var(--accent-amber)' : 'inherit' }}
         >
           {isBookmarked ? '★' : '☆'}
         </button>

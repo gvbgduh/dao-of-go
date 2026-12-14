@@ -236,6 +236,7 @@ export interface TurnRecord {
   readonly aiMoveSgf: string | null;
   readonly aiCapturedCount: number;
   readonly aiAssessment: TurnAssessment | null;
+  readonly recommendedNextMoves?: readonly AlternativeMove[];
   readonly candidateShortlist: readonly CandidateMove[];
   readonly selectedCandidateId: string | null;
   readonly aiMessage: string | null;

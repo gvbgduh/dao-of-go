@@ -10,6 +10,7 @@
   --text-secondary: #c5d6ea;
   --text-muted: #8ca3bd;
   --accent-azure: #38bdf8;
+  --accent-azure-ink: #04131f;
   --accent-azure-soft: rgba(56, 189, 248, 0.14);
   --accent-cyan: #67e8f9;
   --accent-emerald: #34d399;
@@ -30,12 +31,18 @@
   --text-secondary: #2b425b;
   --text-muted: #5b728a;
   --accent-azure: #0284c7;
+  --accent-azure-ink: #ffffff;
   --accent-azure-soft: rgba(2, 132, 199, 0.12);
   --accent-cyan: #0891b2;
   --accent-emerald: #059669;
   --accent-amber: #d97706;
   --accent-rose: #e11d48;
   --shadow-glass: 0 14px 36px rgba(15, 29, 46, 0.10);
+}
+
+:is(button, a, select, input, textarea, summary):focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
 }
 
 .glass-panel, .glass-card {

@@ -1095,6 +1095,29 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
       mode: 'ask',
       playerQuestion: 'Please review the game and point out mistakes.',
     });
+    const m2 = session.playGtp('W', 'F7');
+    if (!m2.ok) throw new Error('expected white move ok');
+    const tutorWithRecs: StoredGame = {
+      ...reviewGame,
+      settings: { ...reviewGame.settings, flow: 'tutor' },
+      turns: [
+        {
+          ...reviewGame.turns[0]!,
+          recommendedNextMoves: [
+            { gtpCoord: 'D4', winrate: 0.56, scoreLead: 1.4, visits: 80, pv: ['D4', 'C6'] },
+            { gtpCoord: 'F5', winrate: 0.52, scoreLead: 0.7, visits: 45, pv: ['F5'] },
+          ],
+        },
+      ],
+    };
+    const promptWithRecs = buildMaxContextPrompt({
+      game: tutorWithRecs,
+      session,
+      catalog,
+      mode: 'turn',
+      candidateShortlist: makeCandidateShortlist(3),
+    });
+    expect(promptWithRecs.prompt).toContain('KataGo top recommended next moves for B right now: D4(1.4), F5(0.7)');
     expect(promptRes.prompt).toContain('best=[F4(0.1)]');
     expect(promptRes.prompt).toContain('=== GAME REVIEW KEY TURNING POINTS ===');
     expect(promptRes.prompt).toContain('KataGo preferred F4[pv:F4-F3]');

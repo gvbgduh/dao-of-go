@@ -19,6 +19,11 @@ const AGY_FALLBACK_MODELS: readonly AiModelOption[] = [
 
 const CODEX_FALLBACK_MODELS: readonly AiModelOption[] = [
   {
+    id: 'gpt-6.3-astra',
+    label: 'GPT-6.3-Astra',
+    supportedThinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
+  {
     id: 'gpt-6.2-sol',
     label: 'GPT-6.2-Sol',
     supportedThinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'],

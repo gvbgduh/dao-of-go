@@ -6,6 +6,9 @@ import { clampZoom, panLimit, ZOOM_PRESETS, isBoardCoord, isBoardSize, type Boar
 
 interface ClarityBoard2DProps extends BoardOverlays {
   tapResetKey?: string | number;
+  zoom?: number;
+  zoomRevision?: number;
+  onZoomChange?: (zoom: number | null) => void;
   size: BoardSize;
   board: CellValue[];
   lastMove: Coord | null;
@@ -31,6 +34,9 @@ function matchZoomPreset(zoom: number): number | null {
 export function ClarityBoard2D({
   deadStoneKeys, highlightCoords, libertyCoords, atariCoords, interactive = true,
   tapResetKey,
+  zoom: controlledZoom,
+  zoomRevision = 0,
+  onZoomChange,
   size,
   board,
   lastMove,
@@ -38,36 +44,59 @@ export function ClarityBoard2D({
   playerTurnColor,
   onSelectCoord, onHoverCoord,
 }: ClarityBoard2DProps) {
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(() => clampZoom(controlledZoom ?? 1));
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [displayedZoom, setDisplayedZoom] = useState<number | null>(1);
 
   const svgRef = useRef<SVGSVGElement>(null);
   const zoomRef = useRef(zoom);
   const panRef = useRef(pan);
   const onSelectRef = useRef(onSelectCoord);
+  const onZoomChangeRef = useRef(onZoomChange);
   zoomRef.current = zoom;
   panRef.current = pan;
   onSelectRef.current = onSelectCoord;
+  onZoomChangeRef.current = onZoomChange;
 
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const tapRef = useRef<{ id: number; startX: number; startY: number; downCoord: Coord | null; aborted: boolean } | null>(null);
   const pinchRef = useRef<{
     dist: number;
-    midX: number;
-    midY: number;
+    dx: number;
+    dy: number;
     zoom: number;
     pan: { x: number; y: number };
   } | null>(null);
+  const prevZoomRevisionRef = useRef<number | null>(null);
 
   useEffect(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
-    setDisplayedZoom(1);
+    onZoomChangeRef.current?.(1);
     pointersRef.current.clear();
     tapRef.current = null;
     pinchRef.current = null;
   }, [size]);
+
+  useEffect(() => {
+    if (controlledZoom === undefined) return;
+    if (prevZoomRevisionRef.current === zoomRevision) return;
+    prevZoomRevisionRef.current = zoomRevision;
+    const nextZoom = clampZoom(controlledZoom);
+    const nextPan = nextZoom <= 1
+      ? { x: 0, y: 0 }
+      : ghostCoord && isBoardCoord(ghostCoord, size)
+        ? (() => {
+            const p = 34;
+            const s = (VIEW_SIZE - p * 2) / (size - 1);
+            return clampPan({ x: VIEW_SIZE / 2 - (p + ghostCoord.col * s), y: VIEW_SIZE / 2 - (p + ghostCoord.row * s) }, nextZoom);
+          })()
+        : clampPan(panRef.current, nextZoom);
+    zoomRef.current = nextZoom;
+    panRef.current = nextPan;
+    setZoom(nextZoom);
+    setPan(nextPan);
+    onZoomChangeRef.current?.(matchZoomPreset(nextZoom));
+  }, [controlledZoom, zoomRevision, ghostCoord, size]);
 
   useLayoutEffect(() => {
     tapRef.current = null;
@@ -97,7 +126,7 @@ export function ClarityBoard2D({
       panRef.current = nextPan;
       setZoom(nextZoom);
       setPan(nextPan);
-      setDisplayedZoom(matchZoomPreset(nextZoom));
+      onZoomChangeRef.current?.(matchZoomPreset(nextZoom));
     }
     svg.addEventListener('wheel', onWheel, { passive: false });
     return () => svg.removeEventListener('wheel', onWheel);
@@ -176,10 +205,11 @@ export function ClarityBoard2D({
       const pts = Array.from(pointers.values());
       const p1 = pts[0]!;
       const p2 = pts[1]!;
+      const rect = event.currentTarget.getBoundingClientRect();
       pinchRef.current = {
         dist: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
-        midX: (p1.x + p2.x) / 2,
-        midY: (p1.y + p2.y) / 2,
+        dx: (p1.x + p2.x) / 2 - (rect.left + rect.width / 2),
+        dy: (p1.y + p2.y) / 2 - (rect.top + rect.height / 2),
         zoom: zoomRef.current,
         pan: panRef.current,
       };
@@ -202,16 +232,17 @@ export function ClarityBoard2D({
       const p1 = pts[0]!;
       const p2 = pts[1]!;
       const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-      const midX = (p1.x + p2.x) / 2;
-      const midY = (p1.y + p2.y) / 2;
-      const nextZoom = clampZoom(pinchRef.current.zoom * (dist / pinchRef.current.dist));
       const rect = event.currentTarget.getBoundingClientRect();
+      const dx = (p1.x + p2.x) / 2 - (rect.left + rect.width / 2);
+      const dy = (p1.y + p2.y) / 2 - (rect.top + rect.height / 2);
+      const nextZoom = clampZoom(pinchRef.current.zoom * (dist / pinchRef.current.dist));
       const minSide = Math.max(1, Math.min(rect.width, rect.height));
-      const scaleFactor = (VIEW_SIZE / nextZoom) / minSide;
+      const startScale = (VIEW_SIZE / pinchRef.current.zoom) / minSide;
+      const nextScale = (VIEW_SIZE / nextZoom) / minSide;
       const nextPan = clampPan(
         {
-          x: pinchRef.current.pan.x + (midX - pinchRef.current.midX) * scaleFactor,
-          y: pinchRef.current.pan.y + (midY - pinchRef.current.midY) * scaleFactor,
+          x: pinchRef.current.pan.x + dx * nextScale - pinchRef.current.dx * startScale,
+          y: pinchRef.current.pan.y + dy * nextScale - pinchRef.current.dy * startScale,
         },
         nextZoom,
       );
@@ -219,7 +250,7 @@ export function ClarityBoard2D({
       panRef.current = nextPan;
       setZoom(nextZoom);
       setPan(nextPan);
-      setDisplayedZoom(matchZoomPreset(nextZoom));
+      onZoomChangeRef.current?.(matchZoomPreset(nextZoom));
       return;
     }
 
@@ -271,28 +302,9 @@ export function ClarityBoard2D({
     if (pointers.size === 0 || tap?.id === event.pointerId) tapRef.current = null;
   }
 
-  function handleSelectZoom(nextZoom: number) {
-    if (!ZOOM_PRESETS.includes(nextZoom)) return;
-    let nextPan = { x: 0, y: 0 };
-    if (nextZoom > 1) {
-      if (ghostValid) {
-        const gx = pad + ghostCoord.col * step;
-        const gy = pad + ghostCoord.row * step;
-        nextPan = clampPan({ x: VIEW_SIZE / 2 - gx, y: VIEW_SIZE / 2 - gy }, nextZoom);
-      } else {
-        nextPan = clampPan(panRef.current, nextZoom);
-      }
-    }
-    zoomRef.current = nextZoom;
-    panRef.current = nextPan;
-    setZoom(nextZoom);
-    setPan(nextPan);
-    setDisplayedZoom(nextZoom);
-  }
-
   return (
-    <div className="relative w-full h-full flex items-center justify-center p-2 sm:p-4 bg-slate-950/90">
-      <div className="relative w-full max-w-[min(88vw,64dvh,calc(100cqh-2rem))] aspect-square rounded-2xl border border-cyan-400/25 bg-slate-900/80 shadow-[0_0_50px_rgba(34,211,238,0.14)] p-2 overflow-hidden">
+    <div className="relative w-full h-full flex items-center justify-center p-1.5 sm:p-2 bg-slate-950/90">
+      <div className="relative w-full max-w-[min(calc(100cqw-0.75rem),calc(100cqh-0.75rem))] aspect-square rounded-2xl border border-cyan-400/25 bg-slate-900/80 shadow-[0_0_50px_rgba(34,211,238,0.14)] p-1.5 sm:p-2 overflow-hidden">
         <svg
           ref={svgRef}
           viewBox={`${vbX} ${vbY} ${vbSize} ${vbSize}`}
@@ -367,20 +379,31 @@ export function ClarityBoard2D({
                 />
                 {deadStoneKeys?.has(coordKey({ col, row })) && <path transform={`translate(${cx} ${cy}) scale(${step})`} d="M-.2,-.2 L.2,.2 M-.2,.2 L.2,-.2" stroke="#fb7185" strokeWidth=".09" />}
                 {lastMove && lastMove.col === col && lastMove.row === row && (
-                  <circle cx={cx} cy={cy} r={step * 0.2} fill="none" stroke="#22d3ee" strokeWidth={2} />
+                  <circle cx={cx} cy={cy} r={step * 0.2} fill="none" stroke={val === 1 ? '#f8fafc' : '#0f172a'} strokeWidth={Math.max(2, step * 0.085)} />
                 )}
               </g>
             );
           })}
 
-          {highlightCoords?.map(point => <circle key={coordKey(point)} cx={pad + point.col * step} cy={pad + point.row * step}
-            r={step * .46} fill="none" stroke="#67e8f9" opacity={.75} strokeWidth={2} />)}
+          {highlightCoords?.map(point => {
+            if (ghostValid && ghostCoord.col === point.col && ghostCoord.row === point.row) return null;
+            const cx = pad + point.col * step;
+            const cy = pad + point.row * step;
+            return (
+              <g key={coordKey(point)}>
+                <circle cx={cx} cy={cy} r={step * .44} fill="none" stroke="#080b10" opacity={.7} strokeWidth={4} />
+                <circle cx={cx} cy={cy} r={step * .44} fill="none" stroke="#67e8f9" opacity={.9} strokeWidth={2.2} strokeDasharray="4 3" />
+              </g>
+            );
+          })}
           {libertyCoords?.map(point => isBoardCoord(point, size) && board[point.row * size + point.col] === 0 &&
             <circle key={coordKey(point)} cx={pad + point.col * step} cy={pad + point.row * step}
-              r={step * .12} fill="#12453f" stroke="#67ffda" strokeWidth={step * .045} />)}
+              r={step * .12} fill="#67ffda" stroke="#081820" strokeWidth={step * .055} />)}
           {atariCoords?.map(point => isBoardCoord(point, size) && Math.abs(board[point.row * size + point.col] ?? 0) === 1 &&
-            <circle key={coordKey(point)} cx={pad + point.col * step} cy={pad + point.row * step}
-              r={step * .38} fill="none" stroke="#ff936d" strokeWidth={step * .07} />)}
+            <g key={coordKey(point)}>
+              <circle cx={pad + point.col * step} cy={pad + point.row * step} r={step * .38} fill="none" stroke="#0f172a" strokeWidth={step * .12} />
+              <circle cx={pad + point.col * step} cy={pad + point.row * step} r={step * .38} fill="none" stroke="#ff936d" strokeWidth={step * .075} />
+            </g>)}
           {/* Ghost Preview */}
           {ghostValid && (
             <g>
@@ -391,26 +414,11 @@ export function ClarityBoard2D({
                 fill={ghostOccupied ? 'none' : playerTurnColor === 1 ? '#1e293b' : '#f8fafc'}
                 fillOpacity={0.62}
                 stroke={ghostOccupied ? '#fb7185' : '#22d3ee'}
-                strokeWidth={2}
+                strokeWidth={2.4}
               />
             </g>
           )}
         </svg>
-      </div>
-
-      {/* Single-cell 2D Zoom Dropdown */}
-      <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5">
-        <select
-          aria-label="2D zoom"
-          value={displayedZoom ?? 'custom'}
-          onChange={(e) => handleSelectZoom(Number(e.target.value))}
-          className="min-h-11 rounded-xl border border-white/15 bg-slate-950/90 px-3 text-xs font-semibold text-slate-100 shadow-lg cursor-pointer"
-        >
-          {displayedZoom === null && <option value="custom" disabled>Custom</option>}
-          {ZOOM_PRESETS.map((z) => (
-            <option key={z} value={z}>{z}×</option>
-          ))}
-        </select>
       </div>
     </div>
   );

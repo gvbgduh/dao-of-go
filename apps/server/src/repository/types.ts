@@ -1,5 +1,6 @@
 import type {
   AiMood,
+  AlternativeMove,
   BanterEntry,
   BoardVertex,
   CandidateMove,
@@ -104,6 +105,7 @@ export interface CommitEngineTurnInput {
   readonly aiMove: PlayedMove | null;
   readonly nextPhaseAfterAi: GamePhase;
   readonly aiAssessment: TurnAssessment | null;
+  readonly recommendedNextMoves?: readonly AlternativeMove[];
   readonly candidateShortlist: readonly CandidateMove[];
 }
 

@@ -3,6 +3,7 @@ import {
   BOARD_SIZES,
   type AiProviderConfig,
   type AiProviderExecutionResult,
+  type AlternativeMove,
   type AskQuestionRequest,
   type AskQuestionResponse,
   type BanterEntry,
@@ -43,6 +44,8 @@ import {
 import {
   assertVertexInBounds,
   confirmAndScoreDeadProposal,
+  convertBlackScoreLeadToPerspective,
+  convertBlackWinrateToPerspective,
   createRulesConfig,
   GoGameSession,
   gtpToVertex,
@@ -1073,6 +1076,58 @@ export class GameService {
       aiPlay.tacticalFacts,
     );
 
+    let recommendedNextMoves: readonly AlternativeMove[] | undefined;
+    if (
+      afterPlayerSession.getPhase() === 'playing' &&
+      begin.game.settings.engineMode !== 'offline_demo' &&
+      this.kataGo
+    ) {
+      const count = (this.activeEngineGames.get(gameId) ?? 0) + 1;
+      this.activeEngineGames.set(gameId, count);
+      try {
+        const nextPlayer = afterPlayerSession.getCurrentTurn();
+        const postAiAnalysis = await this.kataGo.analyzePosition(
+          afterPlayerSession,
+          nextPlayer,
+          begin.game.settings.engineMode,
+          begin.game.settings.humanSLProfile,
+        );
+        const legalTop: AlternativeMove[] = [];
+        const seenCoords = new Set<string>();
+        const sorted = (postAiAnalysis.moveInfos ?? [])
+          .slice()
+          .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+        for (const info of sorted) {
+          const gtp = info.move.trim().toUpperCase();
+          if (!gtp || gtp === 'PASS' || seenCoords.has(gtp)) continue;
+          const checkSession = GoGameSession.replayFromPrefix(
+            afterPlayerSession.rules,
+            afterPlayerSession.getMoves(),
+            { targetPhase: 'playing' },
+          );
+          if (!checkSession.playGtp(nextPlayer, gtp).ok) continue;
+          seenCoords.add(gtp);
+          legalTop.push({
+            gtpCoord: gtp,
+            winrate: convertBlackWinrateToPerspective(info.winrate, nextPlayer),
+            scoreLead: convertBlackScoreLeadToPerspective(info.scoreLead, nextPlayer),
+            visits: info.visits,
+            pv: info.pv ? info.pv.slice(0, 8) : [],
+          });
+          if (legalTop.length >= 3) break;
+        }
+        if (legalTop.length > 0) {
+          recommendedNextMoves = legalTop;
+        }
+      } catch {
+        // Non-fatal: never block turn commit if post-AI recommendation lookup fails
+      } finally {
+        const remaining = (this.activeEngineGames.get(gameId) ?? 1) - 1;
+        if (remaining <= 0) this.activeEngineGames.delete(gameId);
+        else this.activeEngineGames.set(gameId, remaining);
+      }
+    }
+
     const aiMoveEvId = this.sseHub.reserveEventId(gameId, begin.game.latestEventId);
     const afterEngine = await this.repo.commitEngineTurnResult({
       gameId,
@@ -1085,6 +1140,7 @@ export class GameService {
       nextPhaseAfterAi: afterPlayerSession.getPhase(),
       aiAssessment,
       candidateShortlist,
+      ...(recommendedNextMoves ? { recommendedNextMoves } : {}),
     });
 
     if (afterEngine.gameRevision > begin.game.gameRevision) {

@@ -153,38 +153,50 @@ export function extractHighlightCoords(
 }
 
 /**
- * Extracts up to 3 legal intersections for the player's next move from KataGo's
- * candidate continuation principal variations (PV) when live in Flow 2.
+ * Extracts up to 3 legal intersections for the player's next move on the post-AI
+ * board: prefers KataGo's explicit post-AI `recommendedNextMoves`, falling back on
+ * legacy saved turns strictly to `pv[1]` after the played AI move.
  */
 export function extractRecommendedNextMoves(
   turn: TurnRecord | null | undefined,
   rules: RulesConfig,
   moves: readonly PlayedMove[],
 ): readonly BoardCoord[] {
-  if (!turn || turn.candidateShortlist.length === 0) return [];
+  if (!turn) return [];
   const size = rules.boardSize;
   const board = GoGameSession.replayFromPrefix(rules, moves, { targetPhase: 'playing' }).getBoard();
   const seen = new Set<string>();
   const coords: BoardCoord[] = [];
 
-  for (const cand of turn.candidateShortlist) {
-    let nextGtp: string | undefined;
-    if (turn.aiMoveGtp && cand.gtpCoord === turn.aiMoveGtp) {
-      nextGtp = cand.pv[1] ?? (cand.pv[0] !== turn.aiMoveGtp ? cand.pv[0] : undefined);
-    } else if (turn.aiMoveGtp && cand.pv[0] === turn.aiMoveGtp) {
-      nextGtp = cand.pv[1];
-    } else {
-      nextGtp = cand.gtpCoord;
-    }
-    if (!nextGtp || nextGtp.toLowerCase() === 'pass') continue;
-    const coord = gtpCoordToBoardCoord(nextGtp, size);
-    if (!coord) continue;
-    if (board.get([coord.col, coord.row]) !== 0) continue;
+  const tryPushGtp = (gtp: string | undefined) => {
+    if (!gtp || gtp.toLowerCase() === 'pass') return;
+    const coord = gtpCoordToBoardCoord(gtp, size);
+    if (!coord) return;
+    if (board.get([coord.col, coord.row]) !== 0) return;
     const key = coordKey(coord);
-    if (seen.has(key)) continue;
-    if (!validateLocalMove(rules, moves, coord).ok) continue;
+    if (seen.has(key)) return;
+    if (!validateLocalMove(rules, moves, coord).ok) return;
     seen.add(key);
     coords.push(coord);
+  };
+
+  if (turn.recommendedNextMoves && turn.recommendedNextMoves.length > 0) {
+    for (const alt of turn.recommendedNextMoves) {
+      tryPushGtp(alt.gtpCoord);
+      if (coords.length >= 3) break;
+    }
+    return coords;
+  }
+
+  for (const cand of turn.candidateShortlist) {
+    if (!turn.aiMoveGtp) break;
+    let nextGtp: string | undefined;
+    if (cand.gtpCoord === turn.aiMoveGtp) {
+      nextGtp = cand.pv[1] ?? (cand.pv[0] !== turn.aiMoveGtp ? cand.pv[0] : undefined);
+    } else if (cand.pv[0] === turn.aiMoveGtp) {
+      nextGtp = cand.pv[1];
+    }
+    tryPushGtp(nextGtp);
     if (coords.length >= 3) break;
   }
 

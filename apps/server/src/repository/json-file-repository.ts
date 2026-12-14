@@ -354,6 +354,7 @@ export abstract class GameRepositoryBase implements GameRepository {
         aiMoveSgf: input.aiMove?.sgfCoord ?? null,
         aiCapturedCount: input.aiMove?.capturedCount ?? 0,
         aiAssessment: input.aiAssessment,
+        ...(input.recommendedNextMoves ? { recommendedNextMoves: input.recommendedNextMoves } : {}),
         candidateShortlist: input.candidateShortlist,
         updatedAt: now,
       };
