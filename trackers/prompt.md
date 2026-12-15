@@ -1,8 +1,8 @@
-# Current Handoff — Ready for UX, UI & Content Iteration
+# Current Handoff — Next Session: `M7 (Human vs. Human & Turn Remarks)`
 
-## Project State at Handoff
+## Project State at Handoff (`2026-12-15`)
 
-**Repository:** `/home/gvbgduh/dao-of-go` (`https://github.com/gvbgduh/dao-of-go`, branch `main`)
+**Repository:** `/home/gvbgduh/dao-of-go` (`https://github.com/gvbgduh/dao-of-go`, branch `main`, HEAD at `78c9813` + tracker update)
 
 ### Completed Milestones (`M0 (Foundation & design)` through `M6 (Tailscale & OSS launch)`)
 1. **`M0 (Foundation & design)` & `M1 (Validation & architecture spikes)` — Complete:**
@@ -38,15 +38,24 @@
 
 ---
 
-## Live Runtime & Next Session Focus (UX/UI & Content Iteration)
+## Live Runtime & Next Session Focus (`M7 (Human vs. Human & Turn Remarks)`)
 
-- **Systemd Service (`M6-1 (Tailscale Serve deployment)`):** `dao-of-go.service` runs on `127.0.0.1:5179` serving `apps/web/dist` behind `https://darksteel.tailee1762.ts.net:8445/`. After modifying server or web code, run `npm run build && npm --workspace=@dao-of-go/web run build` and `systemctl --user restart dao-of-go.service`. Never touch `:8443`, `:8444`, `:8787`, or `:9119`.
+- **Systemd Service (`M6-1 (Tailscale Serve deployment)`):** `dao-of-go.service` runs on `127.0.0.1:5179` serving `apps/web/dist` behind `https://darksteel.tailee1762.ts.net:8445/`. After modifying server or web code, run `npm run build && npm --workspace=@dao-of-go/web run build` and `systemctl --user restart dao-of-go.service`, and verify HTTP `200` on `:8445`. Never touch `:8443`, `:8444`, `:8787`, or `:9119`.
 - **WSL Project Workspace Tip:** Remember that mobile file previews require attaching `\\wsl.localhost\Ubuntu-24.04\home\gvbgduh\dao-of-go` as the active workspace in Antigravity.
 
-### Recommended Next Steps
-1. **Open Physical iPhone / iPad Safari QA (`M3-5 (Responsive polish & mobile frame-time QA)`):** Playtest fresh Flow 2/3 matches (trying **White**, plus **Scoring** `Hide/Expand` & `?`, and re-adding the Home Screen PWA shortcut once so iOS updates the cached `status-bar-style="black"` web-clip metadata) on `https://darksteel.tailee1762.ts.net:8445/` to verify crisp non-blurry top bars, scoring ergonomics, aligned `recommendedNextMoves`, and `19×19` frame times (`p95 <= 33 ms`). QA remains open until all checks finish.
-2. **Next Session Feature — Local Human vs. Human (Pass-and-Play / Referee & Counting Board):** In a fresh session after QA wraps up, design & add a local 2-player mode (`opponentMode: 'human_local'`, alternating Black/White turns with full rules/PSK checking, undo, KataGo dead-stone `Auto-Mark` + score counting, and optional mentor `Ask` commentary).
-3. **Friendlier OSS Onboarding, Flow 1 & Bundle Polish (`M6-3 (OSS contributor onboarding)`, `D8 (Spoiler Mode toggle)`):** Simplify first-run setup for external contributors, update `README.md` screenshots, split the `> 500 kB` client bundle chunk, review Flow 1 Codex/Scriptures depth (`M5-1 (Interactive curriculum engine)`, `M5-2b (Scriptures Pavilion: reading, slang, history & wisdom)`), keep `codex`/`agy` caches fresh and `claude`/`kimi` disabled, keep `D8 (Spoiler Mode toggle)` OFF by default, and review `who-let-him-cultivate-immortal-ensemble` against primary novel sources.
+### Primary Goals for Next Session
+1. **Implement `M7-1 (Local Human vs. Human Pass-and-Play)`:**
+   - Add a local 2-player mode (`human_local` or equivalent `opponentMode`) accessible from Sanctuary Hall (`EntryHub`) and persisted cleanly across JSON & SQLite `GameRepository` (`packages/shared`, `apps/server`, `apps/web`).
+   - Keep **all** existing Go mechanics identical to Flow 2/3: `9×9`/`13×13`/`19×19`, all 5 rulesets, full PSK/ko/suicide/capture rule enforcement, handicap/komi, `Liberties` & `Recommend` move hints, KataGo turn assessment & `Auto-Mark` dead-stone scoring, `.sgf` export, `Undo` (one half-move at a time when no AI response follows), timeline scrubbing, and 3D / Top-Down / `2D Clarity` views.
+   - Alternate Black and White moves cleanly (`aiMoveGtp: null`) while letting a chosen persona act as **referee & turn commentator/guide**—supporting `active`, `mistakes_only`, and `on_demand` frequency controls (mirroring Flow 3/Flow 2 controls), mid-turn `Ask`, and post-game `Review Game`.
+2. **Implement `M7-2 (Global short turn remarks mode)`:**
+   - Add a **global** option available across Flow 2, Flow 3, and `M7-1 (Local Human vs. Human Pass-and-Play)` (pre-game Setup + `MatchSettingsDrawer`) that instructs the persona to deliver **concise, witty, punchy turn remarks with subtle hidden meaning/subtext** rather than multi-sentence explanations.
+   - Adapt remark flavor to the selected persona's personality—sharp/biting, dry/funny, teasing, or gentle/warm (e.g., wry quips with an implicit point after a blunder, overplay, or sharp tesuji)—while strictly enforcing `Xianxia`/`Classic` separation and default-OFF `D8 (Spoiler Mode toggle)`.
+   - **Design Decision to Lock Upfront:** Before coding, decide cleanly whether **Short Remarks** is an orthogonal `remarkStyle` toggle (`standard` vs `short_subtext` — pairing naturally with `active` / `mistakes_only` / `on_demand`) OR an extra mode alongside `active` / `mistakes_only` / `on_demand`, and align server prompts (`prompt-builder.ts`), length/shape checks (`output-validator.ts`), and `OfflineDemoAiProvider` fallbacks cleanly.
+
+### Open QA & Later Polish Follow-Ups
+1. **Open Physical iPhone / iPad Safari QA (`M3-5 (Responsive polish & mobile frame-time QA)`):** User still has remaining live checks on real hardware (confirming the `78c9813` top-blur fix after re-pinning any Home Screen shortcut, docked collapsible scoring bar, playing White, and `19×19` frame times `p95 <= 33 ms`)—incorporate any reported UI/mobile observations cleanly.
+2. **Friendlier OSS Onboarding, Flow 1 & Bundle Polish (`M6-3 (OSS contributor onboarding)`, `D8 (Spoiler Mode toggle)`):** Simplify first-run setup for external contributors, update `README.md` screenshots, split the `> 500 kB` client bundle chunk, review Flow 1 Codex/Scriptures depth (`M5-1 (Interactive curriculum engine)`, `M5-2b (Scriptures Pavilion: reading, slang, history & wisdom)`), keep `codex`/`agy` caches fresh and `claude`/`kimi` disabled, keep `D8 (Spoiler Mode toggle)` OFF by default, and review `who-let-him-cultivate-immortal-ensemble` against primary novel sources.
 
 ### Verification Baseline (`2026-12-14`)
 - `npm run build`, `npm --workspace=@dao-of-go/web run typecheck`, `npm --workspace=@dao-of-go/web run build`, `npm run verify:roster`, `npm run doctor`, `cmp -s AGENTS.md CLAUDE.md`: all pass cleanly.

@@ -2,9 +2,9 @@
 
 > **Update Policy:** Update this tracker at the end of every completed task or work session per [AGENTS.md](../AGENTS.md). Keep durable specs in [docs/](../docs/design-overview.md) and living trackers here in `trackers/`. Never write bare task/decision IDs without a short parenthetical disclosure.
 
-**Current Phase:** `M6 (Tailscale & OSS launch)` — **All Planned v1 Milestones (`M0 (Foundation & design)` through `M6 (Tailscale & OSS launch)`) Implemented, Audited & Live via Systemd on `:8445`; iOS 26 Top-Blur Root Fixes, Collapsible Scoring Bar & Color Picker Live (Hardware QA Open)**  
-**Active Focus:** Completed the `2026-12-14` mobile iPhone Safari/PWA follow-up pass live on `https://darksteel.tailee1762.ts.net:8445/` via `dao-of-go.service` (`127.0.0.1:5179`, `DAO_OF_GO_STATIC_DIR=apps/web/dist`): fixed the remaining iOS 26 WebKit top-of-screen Liquid Glass blur causes (`apple-mobile-web-app-status-bar-style="black"`, pure solid `#080b10` / `#eaf2fa` `html`/`body` background with Sanctuary gradient scoped to `body:has(.sanctuary)`, removed transparent `body::before` standalone overlay, moved `overflow-hidden` off `<main>` to the inner stage container, and promoted `MatchView` `<header>` to `fixed inset-x-0 top-0` with exact spacer and `fixed inset-0` mobile drawer; `M3-5 (Responsive polish & mobile frame-time QA)`), alongside the docked collapsible `ScoringBar` (`M3-4 (Turn timeline, Ask vs Place, & model switcher)`) and `Your color` Black/White selector (`M4-1 (Flow 2 Guided Cultivation tutor)`). `99/99` Vitest tests, Playwright Desktop/iPad/Mobile verification, and `:8445` health HTTP `200` all passed cleanly (`:8443`, `:8444`, `:8787`, `:9119` untouched). Hardware iPhone/iPad QA remains open for full playtesting; **Human vs. Human (Pass-and-Play Referee & Counting Board)** queued for a fresh session once QA wraps up.
-**Last Updated:** 2026-12-14
+**Current Phase:** `M7 (Human vs. Human & Turn Remarks)` **(Queued Next; v1 `M0 (Foundation & design)`–`M6 (Tailscale & OSS launch)` Complete & Live on `:8445`; Hardware iPhone/iPad QA Open)**  
+**Active Focus:** Scoped **`M7 (Human vs. Human & Turn Remarks)`** (`M7-1 (Local Human vs. Human Pass-and-Play)` + `M7-2 (Global short turn remarks mode)`) for the next dedicated session. Live server at `https://darksteel.tailee1762.ts.net:8445/` (`dao-of-go.service` -> `127.0.0.1:5179`) runs `78c9813` cleanly (`99/99` Vitest tests, Playwright Desktop/iPad/Mobile verification, `:8445` HTTP `200`, `:8443`/`:8444`/`:8787`/`:9119` untouched), while physical iPhone/iPad Safari hardware QA remains **open** until user playtesting completes.  
+**Last Updated:** 2026-12-15
 
 ---
 
@@ -19,6 +19,7 @@
 | **M4** | **Flow 2 (Tutor) & Flow 3 (Duel):** Guided Cultivation tutor (`9×9` starter, `Show Liberties`/atari overlays, `Consult Elder`, `Try Again`, `Ask Why`, `Learn` deep link, human-Black handicap flow) + Daoist Duel (`shouldCoach` caps, situational master wisdom hooks, procedural cultivator generator, curated roster, Classic & default-OFF `D8 (Spoiler Mode toggle)` sync). | **Complete** (`M4-1 (Flow 2 Guided Cultivation tutor)` through `M4-4 (Atmosphere & spoiler toggles)` **Done**) |
 | **M5** | **Flow 1 (Interactive Codex) & polish:** Full-page `?view=codex` Interactive Codex (`9×9`/`13×13`/`19×19`), 19 rules/tactics/strategy lessons, **`M5-2b (Scriptures Pavilion: reading, slang, history & wisdom)`** (`Simple` ↔ `Comprehensive`, `中文` glossary w/ pinyin, Weiqi history, master wisdom), & lossless modal Codex ↔ Live Match return. | **Complete** (`M5-1 (Interactive curriculum engine)` through `M5-3 (Lossless Codex ↔ Live Game deep links)` **Done**) |
 | **M6** | **Tailscale & OSS launch:** Systemd user unit `dao-of-go.service` (`127.0.0.1:5179` serving `apps/web/dist` behind `:8445`), optional Node `node:sqlite` `GameRepository` + migration helper, SHA256-verified `scripts/setup-katago.mjs` (`KataGo v1.18.1` `eigenavx2` + `b18c384nbt` + `humanv0` live) + `scripts/doctor.mjs` + `.env.example` + `CONTRIBUTING.md`, & `M6-4 (Additional Go rulesets: AGA & Japanese)` (`chinese`, `aga`, `japanese`, `new_zealand`, `tromp_taylor`). | **Complete** (`M6-1 (Tailscale Serve deployment)` through `M6-4 (Additional Go rulesets: AGA & Japanese)` **Done**) |
+| **M7** | **Human vs. Human & Turn Remarks *(Post-v1)*:** `M7-1 (Local Human vs. Human Pass-and-Play)` (alternating Black/White human play with full Go rules enforcement, hints, KataGo analysis/scoring, undo, `.sgf`, 3D/2D parity, & `active`/`mistakes_only`/`on_demand` persona commenting) and **`M7-2 (Global short turn remarks mode)`** (global option across Flow 2, Flow 3, and Human vs. Human for brief, punchy, personality-tailored turn remarks with subtle hidden meaning). | **Todo** (`M7-1 (Local Human vs. Human Pass-and-Play)`, `M7-2 (Global short turn remarks mode)`) |
 
 ---
 
@@ -64,6 +65,11 @@
 | **KataGo `Human-SL` mis-sampling, pipe deadlock, or sign flips** | Dan-level crushes, hung turns, or wrong grades | Explicitly sample `humanPolicy` (`includePolicy: true`), send full move prefix + `RulesConfig`, lock `reportAnalysisWinratesAs = BLACK`, correlate `{daemonGeneration, queryId, turnNumber}`, drain streams, handle `terminate` ack + late `noResults`. |
 | **3D glass reads as matte/teal plastic or throttles iPad/iPhone Safari** | Poor aesthetics or frame drops | Execute `M1-3b (3D glass material & proportion rework)` per Astra 6.2 blueprint (chamfered clear bezel, composite clearcoat insert, `r=0.43` stones, charcoal table, DPR `1.25->1.0`, `p95 <= 33 ms` real-device test + 2D Clarity). |
 | **Accidental commit of personal logs or novel spoilers** | Privacy leak or reading spoilers | `.gitignore` blocks `data/`, `*.sqlite*`, `*.sgf`, `.env*`; strict `Spoiler Mode = OFF` default (`D8 (Spoiler Mode toggle)`). |
+
+## 2026-12-15 — Scoped `M7 (Human vs. Human & Turn Remarks)` & Kept Hardware QA Open
+
+- Added **`M7-1 (Local Human vs. Human Pass-and-Play)`** and **`M7-2 (Global short turn remarks mode)`** in [tasks.md](./tasks.md) and [prompt.md](./prompt.md) as the dedicated focus for the next session.
+- Physical iPhone/iPad Safari QA for `M3-5 (Responsive polish & mobile frame-time QA)` (verifying the `78c9813` top-blur fix, docked collapsible scoring bar, White play, and `19×19` hardware frame times) remains **open** pending user playtesting on real hardware.
 
 ## 2026-12-14 — iOS 26 WebKit Top-Blur Follow-Up Fix (`M3-5 (Responsive polish & mobile frame-time QA)`)
 
