@@ -110,3 +110,8 @@
 ## Spoiler policy correction — single default-off toggle
 
 User feedback supersedes the earlier completion/allowlist design: `spoilersEnabled` is the only player permission. OFF by default; ON directly enables reminiscence guidance. Neither personal reading logs nor completion records control access. Converged runtime code (`fellow-daoists/types.ts`), shared docs ([docs/fellow-daoists-roster.md](../docs/fellow-daoists-roster.md)), and gating checks (`scripts/verify-fellow-daoists.cjs`) enforce this. See [reconciliation](./roster-reconciliation.md).
+
+
+## Historical intelligence research backlog
+
+See [issues tracker](issues.md) and [approved design](../docs/historical-intelligence-design.md). Pending: inspect active SQLite and scoring/review paths, design incremental durable jobs and artifact hierarchy, validate retrieval and full encrypted backup/restore. No implementation completed or milestone reprioritized.
