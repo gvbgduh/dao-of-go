@@ -1,5 +1,7 @@
 # Roster drift and reconciliation
 
+> Related: [GitHub issues tracker](issues.md) — optional mentor validation, comprehension, historical retrieval, persona memories and journal research; existing priorities remain unchanged.
+
 Comparison and convergence record for `M1-4 (Curated Xianxia roster)`. The parallel Neon and Astra drafts are **now converged** into runtime package artifacts in [fellow-daoists/README.md](../fellow-daoists/README.md) (`types.ts`, `index.ts`, `roster.v1.json`) and durable product documentation in [docs/fellow-daoists-roster.md](../docs/fellow-daoists-roster.md). Historical draft directories and `scripts/verify-astra-roster.cjs` are retired following verification via `scripts/verify-fellow-daoists.cjs`.
 
 ## 2026-12-06 — Convergence Resolution (`M1-4 (Curated Xianxia roster)` Complete)
