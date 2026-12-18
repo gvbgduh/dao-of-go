@@ -149,6 +149,7 @@ export abstract class GameRepositoryBase implements GameRepository {
           phase: g.phase,
           status,
           flow: g.settings.flow,
+          ...(g.settings.opponentMode ? { opponentMode: g.settings.opponentMode } : {}),
           theme: g.settings.theme,
           humanSLProfile: g.settings.humanSLProfile,
           engineMode: g.settings.engineMode,
@@ -447,25 +448,27 @@ export abstract class GameRepositoryBase implements GameRepository {
           createdAt: now,
         });
       }
-      newBanter.push({
-        entryId: `banter_${crypto.randomUUID()}`,
-        turnNumber: turn.turnNumber,
-        turnId: turn.turnId,
-        gameRevision: nextRevision,
-        speakerRole: 'ai',
-        speakerName: input.speakerName,
-        message: input.aiMessage,
-        mood: input.aiMood,
-        coaching: input.aiCoaching,
-        theme: entryTheme,
-        personaId: entryPersonaId,
-        containsReminiscenceLore: input.containsReminiscenceLore,
-        providerId: input.providerId,
-        model: input.model,
-        ...(input.fallbackUsed !== undefined ? { fallbackUsed: input.fallbackUsed } : {}),
-        ...(input.fallbackReason !== undefined ? { fallbackReason: input.fallbackReason } : {}),
-        createdAt: now,
-      });
+      if (input.aiMessage !== null && input.aiMessage.trim().length > 0) {
+        newBanter.push({
+          entryId: `banter_${crypto.randomUUID()}`,
+          turnNumber: turn.turnNumber,
+          turnId: turn.turnId,
+          gameRevision: nextRevision,
+          speakerRole: 'ai',
+          speakerName: input.speakerName,
+          message: input.aiMessage,
+          ...(input.aiMood ? { mood: input.aiMood } : {}),
+          coaching: input.aiCoaching,
+          theme: entryTheme,
+          personaId: entryPersonaId,
+          containsReminiscenceLore: input.containsReminiscenceLore,
+          providerId: input.providerId,
+          model: input.model,
+          ...(input.fallbackUsed !== undefined ? { fallbackUsed: input.fallbackUsed } : {}),
+          ...(input.fallbackReason !== undefined ? { fallbackReason: input.fallbackReason } : {}),
+          createdAt: now,
+        });
+      }
 
       const updated: StoredGame = {
         ...game,
@@ -575,13 +578,15 @@ export abstract class GameRepositoryBase implements GameRepository {
       targetPhase,
     });
 
+    const isHumanLocal = game.settings.opponentMode === 'human_local';
+
     // Preserve exact move-to-turn ownership even under partial takebacks (AI undone, player move kept).
     const keptTurns: TurnRecord[] = [];
     for (const turn of game.turns) {
       if (turn.playerMoveNumber > targetMoveCount) {
         break;
       }
-      if (turn.aiMoveNumber !== null && turn.aiMoveNumber <= targetMoveCount) {
+      if (isHumanLocal || (turn.aiMoveNumber !== null && turn.aiMoveNumber <= targetMoveCount)) {
         keptTurns.push(turn);
       } else {
         // Player move retained while AI move was undone: strip AI move & narration cleanly.
@@ -614,7 +619,7 @@ export abstract class GameRepositoryBase implements GameRepository {
       }
       if (b.turnId.startsWith('ask_')) {
         if (b.turnNumber > keptTurns.length) return false;
-        if (b.turnNumber === keptTurns.length && keptTurns.length > 0) {
+        if (!isHumanLocal && b.turnNumber === keptTurns.length && keptTurns.length > 0) {
           const lastKeptTurn = keptTurns[keptTurns.length - 1]!;
           if (lastKeptTurn.aiMoveNumber === null && b.gameRevision > lastKeptTurn.gameRevision) {
             return false;
@@ -625,7 +630,7 @@ export abstract class GameRepositoryBase implements GameRepository {
       const parentTurn = keptTurns.find((t) => t.turnId === b.turnId);
       if (!parentTurn || !keptTurnIds.has(b.turnId)) return false;
       // If AI move of a partial turn was undone, only keep player message banter.
-      if (parentTurn.aiMoveNumber === null && b.speakerRole === 'ai') return false;
+      if (!isHumanLocal && parentTurn.aiMoveNumber === null && b.speakerRole === 'ai') return false;
       return true;
     });
 
@@ -822,12 +827,13 @@ export abstract class GameRepositoryBase implements GameRepository {
         : game.finalScore?.winner === 'Draw'
           ? '0'
           : undefined;
+    const isHumanLocal = game.settings.opponentMode === 'human_local';
     const humanColor = game.settings.playerColor ?? 'B';
     return exportGameToSgf({
       rules: game.rules,
       moves: game.moves,
-      playerBlack: humanColor === 'B' ? 'Player' : game.settings.personaId,
-      playerWhite: humanColor === 'W' ? 'Player' : game.settings.personaId,
+      playerBlack: isHumanLocal ? 'Black' : humanColor === 'B' ? 'Player' : game.settings.personaId,
+      playerWhite: isHumanLocal ? 'White' : humanColor === 'W' ? 'Player' : game.settings.personaId,
       result,
     });
   }

@@ -1,4 +1,4 @@
-import type { AiMood, CandidateMove } from '@dao-of-go/shared';
+import type { AiMood, CandidateMove, RemarkStyle } from '@dao-of-go/shared';
 import type { AiValidatedOutput } from './types.js';
 
 export const ALLOWED_AI_MOODS: readonly AiMood[] = [
@@ -16,7 +16,8 @@ export const ALLOWED_AI_MOODS: readonly AiMood[] = [
  */
 export function buildTurnOutputSchema(options: {
   readonly allowedCandidateIds: readonly string[];
-  readonly mode: 'turn' | 'ask';
+  readonly mode: 'turn' | 'comment' | 'ask';
+  readonly remarkStyle?: RemarkStyle;
 }): Record<string, unknown> {
   if (options.mode === 'turn' && options.allowedCandidateIds.length === 0) {
     throw new RangeError('Turn output schema requires a non-empty candidateShortlist');
@@ -32,8 +33,17 @@ export function buildTurnOutputSchema(options: {
           type: 'null',
         };
 
-  const messageMaxLength = options.mode === 'ask' ? 3500 : 1500;
+  const isShortTurn =
+    (options.mode === 'turn' || options.mode === 'comment') &&
+    options.remarkStyle === 'short_subtext';
+  const messageMaxLength = isShortTurn ? 360 : options.mode === 'ask' ? 3500 : 1500;
   const coachingMaxLength = options.mode === 'ask' ? 2500 : 1500;
+  const coachingProp = isShortTurn
+    ? { type: 'null' }
+    : {
+        type: ['string', 'null'],
+        maxLength: coachingMaxLength,
+      };
 
   return {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -51,10 +61,7 @@ export function buildTurnOutputSchema(options: {
         minLength: 1,
         maxLength: messageMaxLength,
       },
-      coaching: {
-        type: ['string', 'null'],
-        maxLength: coachingMaxLength,
-      },
+      coaching: coachingProp,
     },
   };
 }
@@ -177,9 +184,10 @@ export type OutputValidationResult =
 export function validateAiOutput(
   rawText: string,
   options: {
-    readonly mode: 'turn' | 'ask';
+    readonly mode: 'turn' | 'comment' | 'ask';
     readonly expectedGameRevision: number;
     readonly candidateShortlist: readonly CandidateMove[];
+    readonly remarkStyle?: RemarkStyle;
   },
 ): OutputValidationResult {
   if (typeof rawText !== 'string' || !rawText.trim()) {
@@ -236,18 +244,28 @@ export function validateAiOutput(
       return { ok: false, reason: 'invalid_candidate_id' };
     }
   } else if (obj.selectedCandidateId !== null) {
-    return { ok: false, reason: 'unexpected_candidate_on_ask' };
+    return {
+      ok: false,
+      reason: options.mode === 'ask' ? 'unexpected_candidate_on_ask' : 'unexpected_candidate_on_comment',
+    };
   }
 
   if (typeof obj.mood !== 'string' || !ALLOWED_AI_MOODS.includes(obj.mood as AiMood)) {
     return { ok: false, reason: 'invalid_mood' };
   }
 
-  const messageMaxLength = options.mode === 'ask' ? 3500 : 1500;
+  const isShortTurn =
+    (options.mode === 'turn' || options.mode === 'comment') &&
+    options.remarkStyle === 'short_subtext';
+  const messageMaxLength = isShortTurn ? 360 : options.mode === 'ask' ? 3500 : 1500;
   const coachingMaxLength = options.mode === 'ask' ? 2500 : 1500;
 
   if (typeof obj.message !== 'string' || !obj.message.trim() || obj.message.length > messageMaxLength) {
     return { ok: false, reason: 'invalid_message' };
+  }
+
+  if (isShortTurn && obj.coaching !== null) {
+    return { ok: false, reason: 'unexpected_coaching_on_short_remark' };
   }
 
   if (

@@ -3,8 +3,10 @@ import {
   type CandidateMove,
   type CoachingFrequency,
   type CuratedRosterCatalog,
+  filterQualityRecommendedMoves,
   type FlowId,
   getPersonaById,
+  type RemarkStyle,
   selectSituationalWisdom,
   type StoredGame,
   type ThemeMode,
@@ -23,15 +25,37 @@ import {
 } from './fellow-daoists-bridge.js';
 
 export function shouldCoach(
-  mode: 'turn' | 'ask',
+  mode: 'turn' | 'comment' | 'ask',
   frequency: CoachingFrequency,
   assessment: TurnAssessment | null | undefined,
 ): boolean {
-  if (mode === 'ask' || frequency === 'active') return true;
+  if (mode === 'ask') return false;
+  if (frequency === 'active') return true;
   if (frequency === 'on_demand') return false;
   const quality = assessment?.moveQuality;
   return quality === 'inaccuracy' || quality === 'mistake' || quality === 'blunder' ||
     assessment?.tacticalFacts.isSelfAtari === true;
+}
+
+export function shouldCommentTurn(
+  frequency: CoachingFrequency,
+  assessment: TurnAssessment | null | undefined,
+  playerMessage: string | null,
+  capturedCount: number,
+): boolean {
+  if (frequency === 'active') return true;
+  if (playerMessage && playerMessage.trim().length > 0) return true;
+  if (frequency === 'on_demand') return false;
+  const quality = assessment?.moveQuality;
+  return (
+    quality === 'brilliant' ||
+    quality === 'inaccuracy' ||
+    quality === 'mistake' ||
+    quality === 'blunder' ||
+    assessment?.tacticalFacts.isSelfAtari === true ||
+    assessment?.tacticalFacts.isKoCapture === true ||
+    capturedCount >= 4
+  );
 }
 
 export class ContextBudgetExceededError extends Error {
@@ -106,7 +130,7 @@ function buildGameReviewSummary(game: StoredGame): string {
   if (evaluated.length === 0) {
     return [
       scoreLine,
-      'Engine evaluation details are limited (Offline Demo turns); summarize board progress, group safety, and basic opening/shape priorities.',
+      'Detailed move telemetry is limited in offline play; summarize board progress, group safety, and basic opening/shape priorities naturally.',
     ].join('\n');
   }
 
@@ -134,7 +158,7 @@ function buildGameReviewSummary(game: StoredGame): string {
         .map((alt) => `${alt.gtpCoord}${alt.pv.length > 0 ? `[pv:${alt.pv.slice(0, 3).join('-')}]` : ''}`)
         .join(', ');
       lines.push(
-        `- Turn ${t.turnNumber} (${t.playerColor} ${t.playerMoveGtp}, quality=${a.moveQuality}, loss=${a.scoreLoss?.toFixed(1) ?? 'n/a'}): ${a.tacticalFacts.summary}${alts ? `; KataGo preferred ${alts}` : ''}`,
+        `- Turn ${t.turnNumber} (${t.playerColor} ${t.playerMoveGtp}, quality=${a.moveQuality}, loss=${a.scoreLoss?.toFixed(1) ?? 'n/a'}): ${a.tacticalFacts.summary}${alts ? `; stronger alternatives were ${alts}` : ''}`,
       );
     }
   }
@@ -153,10 +177,11 @@ function buildGameReviewSummary(game: StoredGame): string {
 function buildStaticPrefix(input: {
   readonly game: StoredGame;
   readonly catalog: CuratedRosterCatalog;
-  readonly mode: 'turn' | 'ask';
+  readonly mode: 'turn' | 'comment' | 'ask';
   readonly reactionContext: ReactionContext | null;
   readonly coachingAllowed: boolean;
   readonly isGameReviewAsk?: boolean;
+  readonly isCoachingTipAsk?: boolean;
   readonly wisdomHint?: { readonly title: string; readonly quote: string };
 }): string {
   const { game, catalog, mode, reactionContext } = input;
@@ -171,29 +196,38 @@ function buildStaticPrefix(input: {
   });
 
   const isClassic = settings.theme === 'classic';
+  const isHumanLocal = settings.opponentMode === 'human_local';
+  const remarkStyle: RemarkStyle = settings.remarkStyle ?? 'standard';
+  const isShortTurn = (mode === 'turn' || mode === 'comment') && remarkStyle === 'short_subtext';
   const flowNote: Record<FlowId, string> = isClassic
     ? {
         codex: 'Flow 1 (Interactive Codex): concise rules and tactical clarity.',
         tutor:
-          'Flow 2 (Guided Tutor): warm, proactive coaching grounded in KataGo evaluations—explain tactical reasons, liberties, shapes, and better alternative intersections clearly.',
+          'Flow 2 (Guided Tutor): warm, proactive coaching grounded in verified board reading—explain tactical reasons, liberties, shapes, and better alternative intersections naturally.',
         duel: 'Flow 3 (Focused Sparring): engaging match commentary reacting vividly to moves, turn quality, and earlier conversation.',
       }
     : {
         codex: 'Flow 1 (Interactive Codex): concise rules/tactics clarity.',
         tutor:
-          'Flow 2 (Guided Cultivation): proactive, witty, patient mentorship grounded in KataGo facts—explain shape/liberty logic and stronger candidate coordinates.',
+          'Flow 2 (Guided Cultivation): proactive, witty, patient mentorship grounded in verified board reading—explain shape/liberty logic and stronger candidate coordinates naturally.',
         duel:
           'Flow 3 (Daoist Duel): expressive, varied, turn-quality-aware banter with callbacks to earlier turns and tactical turning points.',
       };
 
+  const modeDescriptor = isHumanLocal
+    ? (isClassic
+        ? 'Local 2-Player Match (Referee & Commentator): Two human players alternate Black and White on this board. You are NOT playing stones—commentate as a perceptive referee and guide, referring to Black and White clearly by color.'
+        : 'Local Pass-and-Play (Hall Referee & Commentator): Two human players alternate Black and White across this goban. You are NOT placing stones—commentate as an observant referee addressing Black and White clearly by color.')
+    : flowNote[settings.flow];
+
   const lines: string[] = [
     '=== SYSTEM & PERSONA CONTRACT ===',
     `Theme: ${settings.theme} | SpoilersEnabled: ${settings.spoilerSettings.spoilersEnabled} | Board: ${game.rules.boardSize}x${game.rules.boardSize} | Komi: ${game.rules.komi} | Rules: ${game.rules.rulesetPreset ?? 'chinese'} (${game.rules.scoring}, ${game.rules.koRule} ko)`,
-    flowNote[settings.flow],
+    modeDescriptor,
     `Persona JSON: ${JSON.stringify(personaCtx.narrationPersona)}`,
   ];
 
-  if (personaCtx.rankFraming.narrationCue) {
+  if (!isHumanLocal && personaCtx.rankFraming.narrationCue) {
     lines.push(`Rank Framing: ${personaCtx.rankFraming.narrationCue}`);
   }
   if (personaCtx.reminiscenceDirective) {
@@ -208,35 +242,61 @@ function buildStaticPrefix(input: {
   }
 
   lines.push(
+    'Voice & Immersion: Stay 100% in character as a real Go teacher, opponent, or referee reading the board with your own eyes. NEVER mention "KataGo", "the engine", "AI", "shortlist", "selectable entry", "candidateId", "visits", "scoreLoss", "winrate", "humanPolicy", or internal telemetry/JSON terms.',
     'Prose style: write fresh, varied, natural dialogue every turn; NEVER repeat stock openers or identical phrasing from previous turns.',
+    'Output rule: ALWAYS set "coaching": null. Deliver ONE unified, natural reply inside "message" without repeating yourself in a second coaching field.',
   );
 
-  if (input.coachingAllowed) {
-    if (settings.flow === 'tutor') {
+  if (mode === 'ask') {
+    if (input.isGameReviewAsk) {
       lines.push(
-        'Proactive Tutor Coaching: When the player plays an inaccuracy, mistake, blunder, or self-atari, explain specifically WHY their move lost ground or thinned shape and suggest 1-2 stronger coordinates from best=[...] with a plain-English reason (attack, liberties, defense, eye space, or big point). Even on good/brilliant moves, briefly note what the move achieved and what to watch next.',
+        'Game Review Task: The user asked for a review/summary of this game. Inside "message", write a thorough, structured, memorable in-character review covering: (1) overall arc and result/balance, (2) 2-3 pivotal turning points from GAME REVIEW KEY TURNING POINTS citing Turn numbers, played coordinates, approximate point swing, and stronger continuations in natural Go terms, (3) 1-2 recurring habits to practice next, and (4) a crisp closing takeaway. Set "coaching": null.',
+      );
+    } else if (input.isCoachingTipAsk) {
+      lines.push(
+        'Coaching Tip Task: The player specifically requested a coaching tip on this position. Inside "message", give a focused, practical in-character lesson grounded in the latest move and current board priorities (liberties, shape, cutting points, eye space, or whole-board direction) and suggest 1-2 concrete intersections naturally. Set "coaching": null.',
       );
     } else {
-      lines.push('Include a helpful, specific coaching note grounded in the supplied board facts and best=[...] alternatives.');
+      lines.push(
+        'Direct Question: Answer the player’s question directly and naturally in character inside "message". Do NOT attach an unrequested multi-paragraph lecture or duplicate coaching note. Set "coaching": null.',
+      );
+    }
+  } else if (isShortTurn) {
+    lines.push(
+      isHumanLocal
+        ? 'Short Turn Remarks Mode: React as a referee in 1–2 short, punchy sentences (under 220 characters) carrying subtle hidden meaning or dry subtext that hints at the tactical point without lecturing. Address Black/White clearly and match your persona’s tone (sharp/biting, dry/funny, teasing, or gentle/warm). Never explain the joke or add a separate coaching note. Set "coaching": null.'
+        : 'Short Turn Remarks Mode: Reply with 1–2 short, punchy sentences (under 220 characters) carrying subtle hidden meaning or dry subtext that hints at the real tactical point without lecturing. Match your persona’s exact voice (sharp/biting, dry/deadpan, teasing, or gentle/warm — e.g., an understated wry one-liner on a blunder or sharp move). Never explain the joke or add a separate coaching breakdown. Set "coaching": null.',
+    );
+  } else if (input.coachingAllowed) {
+    if (isHumanLocal) {
+      lines.push(
+        'Referee Guidance: Inside "message", weave a concise, insightful observation noting what the latest move achieved or risked (and 1-2 stronger intersections from best=[...] naturally if it slipped), keeping Black and White distinct. Set "coaching": null.',
+      );
+    } else if (settings.flow === 'tutor') {
+      lines.push(
+        'Natural Mentor Coaching: Inside "message", smoothly combine your personality with tactical clarity—when the player plays an inaccuracy, mistake, blunder, or self-atari, explain specifically WHY it lost ground or thinned shape and suggest 1-2 stronger intersections from best=[...] naturally (attack, liberties, defense, eye space, or big point); on strong moves, briefly note what it achieved and what to watch next. Set "coaching": null.',
+      );
+    } else {
+      lines.push(
+        'Inside "message", weave a brief, specific tactical note grounded in the board facts and best=[...] alternatives without sounding mechanical. Set "coaching": null.',
+      );
     }
   } else {
-    lines.push('Set "coaching": null. Keep the message to expressive match commentary without unsolicited instruction.');
-  }
-
-  if (input.isGameReviewAsk) {
     lines.push(
-      'Game Review Task: The user asked for a review/summary of this game. In "message", write a thorough, structured, memorable in-character review covering: (1) overall arc and result/balance, (2) 2-3 pivotal turning points from GAME REVIEW KEY TURNING POINTS citing exact Turn numbers, played coordinates, score loss, and better KataGo coordinates/lines, (3) 1-2 recurring habits to practice next, and (4) an encouraging closing note. In "coaching", provide a crisp actionable takeaway checklist.',
+      'Keep "message" to expressive, in-character match commentary without unsolicited instruction. Set "coaching": null.',
     );
   }
 
-  if (input.coachingAllowed && input.wisdomHint) {
+  if (input.wisdomHint && ((mode !== 'ask' && !isShortTurn && input.coachingAllowed) || input.isCoachingTipAsk)) {
     lines.push(`Optional situational proverb / Go humor hook (use only if natural, never force it): ${JSON.stringify(input.wisdomHint)}`);
   }
 
   lines.push(
     mode === 'turn'
-      ? 'Output strictly valid JSON matching { selectedCandidateId, mood, message, coaching }. Choose selectedCandidateId ONLY from the immutable shortlist below; NEVER invent coordinates outside the shortlist.'
-      : 'Output strictly valid JSON matching { selectedCandidateId: null, mood, message, coaching }. Answer the player question faithfully using ONLY provided Go facts and eligible history; invent no board states or lore.',
+      ? 'Output strictly valid JSON matching { selectedCandidateId, mood, message, coaching: null }. Choose selectedCandidateId ONLY from Reply Move Options below; NEVER invent coordinates or mention candidateId/options in prose.'
+      : mode === 'comment'
+        ? 'Output strictly valid JSON matching { selectedCandidateId: null, mood, message, coaching: null }. Comment faithfully as referee on the board state and eligible history; invent no board states or lore.'
+        : 'Output strictly valid JSON matching { selectedCandidateId: null, mood, message, coaching: null }. Answer the player question faithfully using ONLY provided Go facts and eligible history; invent no board states or lore.',
   );
 
   return lines.join('\n');
@@ -428,7 +488,7 @@ export function buildMaxContextPrompt(input: {
   readonly game: StoredGame;
   readonly session: GoGameSession;
   readonly catalog: CuratedRosterCatalog;
-  readonly mode: 'turn' | 'ask';
+  readonly mode: 'turn' | 'comment' | 'ask';
   readonly candidateShortlist?: readonly CandidateMove[];
   readonly latestPlayerAssessment?: TurnAssessment | null;
   readonly latestCapturedCount?: number;
@@ -489,7 +549,7 @@ export function buildMaxContextPrompt(input: {
     : input.latestPlayerAssessment;
 
   const reactionContext =
-    input.mode === 'turn'
+    input.mode === 'turn' || input.mode === 'comment'
       ? resolveReactionContext({
           moveQuality: latestAssessment?.moveQuality ?? null,
           capturedCount: input.latestCapturedCount ?? 0,
@@ -520,6 +580,10 @@ export function buildMaxContextPrompt(input: {
     (input.game.phase === 'finished' ||
       input.game.phase === 'scoring' ||
       /\b(review|recap|summary|analyze|analyse|postgame|post-game|lessons?)\b/i.test(input.playerQuestion ?? ''));
+  const isCoachingTipAsk =
+    input.mode === 'ask' &&
+    !isGameReviewAsk &&
+    /\b(coaching tip|tactical tip|coach me on this position|request coaching tip)\b/i.test(input.playerQuestion ?? '');
 
   const staticPrefix = buildStaticPrefix({
     game: input.game,
@@ -528,6 +592,7 @@ export function buildMaxContextPrompt(input: {
     reactionContext,
     coachingAllowed: shouldCoach(input.mode, settings.coachingFrequency, latestAssessment),
     isGameReviewAsk,
+    isCoachingTipAsk,
     wisdomHint: [chosenWisdom.title, chosenWisdom.quote].every(textAllowed)
       ? chosenWisdom
       : undefined,
@@ -574,27 +639,35 @@ export function buildMaxContextPrompt(input: {
   ];
 
   if (input.mode === 'turn' && input.candidateShortlist && input.candidateShortlist.length > 0) {
-    suffixParts.push('', `Immutable Shortlist (gameRevision=${input.game.gameRevision}):`);
+    const committedOnly =
+      input.candidateShortlist.length === 1 && input.candidateShortlist[0]?.styleTag === 'committed';
+    suffixParts.push(
+      '',
+      committedOnly
+        ? `Reply Move Already Placed on Board (gameRevision=${input.game.gameRevision}):`
+        : `Reply Move Options (gameRevision=${input.game.gameRevision}):`,
+    );
     for (const c of input.candidateShortlist) {
       const hp = c.humanPolicy !== null ? `${(c.humanPolicy * 100).toFixed(1)}%` : 'n/a';
-      suffixParts.push(`- ${c.candidateId}: ${c.gtpCoord} (tag=${c.styleTag}, humanPolicy=${hp})`);
+      suffixParts.push(`- ${c.candidateId}: ${c.gtpCoord} (style=${c.styleTag}, humanLike=${hp})`);
     }
   }
   const latestTurn = input.game.turns.at(-1);
   const latestTurnMoveNum = latestTurn ? (latestTurn.aiMoveNumber ?? latestTurn.playerMoveNumber) : 0;
+  const filteredRecs = latestTurn?.recommendedNextMoves
+    ? filterQualityRecommendedMoves(latestTurn.recommendedNextMoves, 3)
+    : [];
   if (
-    settings.flow === 'tutor' &&
+    (settings.flow === 'tutor' || settings.opponentMode === 'human_local') &&
     input.session.getPhase() === 'playing' &&
-    latestTurn?.recommendedNextMoves &&
-    latestTurn.recommendedNextMoves.length > 0 &&
+    filteredRecs.length > 0 &&
     input.session.getMoves().length === latestTurnMoveNum
   ) {
     const nextColor = input.session.getCurrentTurn();
-    const recList = latestTurn.recommendedNextMoves
-      .slice(0, 3)
+    const recList = filteredRecs
       .map((m) => `${m.gtpCoord}(${m.scoreLead.toFixed(1)})`)
       .join(', ');
-    suffixParts.push('', `KataGo top recommended next moves for ${nextColor} right now: ${recList}`);
+    suffixParts.push('', `Strongest continuations for ${nextColor} right now: ${recList}`);
   }
   if (isGameReviewAsk) {
     suffixParts.push('', '=== GAME REVIEW KEY TURNING POINTS ===', buildGameReviewSummary(input.game));

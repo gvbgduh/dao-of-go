@@ -77,6 +77,7 @@ export class OllamaAiProvider implements AiProvider {
         mode: request.kind,
         expectedGameRevision: request.expectedGameRevision,
         candidateShortlist: request.kind === 'turn' ? request.candidateShortlist : [],
+        remarkStyle: request.kind === 'ask' ? 'standard' : (request.game.settings.remarkStyle ?? 'standard'),
       });
       if (!validated.ok) {
         throw new Error(`Ollama output validation failed: ${validated.reason}`);

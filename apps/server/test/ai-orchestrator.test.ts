@@ -1117,9 +1117,54 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
       mode: 'turn',
       candidateShortlist: makeCandidateShortlist(3),
     });
-    expect(promptWithRecs.prompt).toContain('KataGo top recommended next moves for B right now: D4(1.4), F5(0.7)');
+    expect(promptWithRecs.prompt).toContain('Strongest continuations for B right now: D4(1.4), F5(0.7)');
     expect(promptRes.prompt).toContain('best=[F4(0.1)]');
     expect(promptRes.prompt).toContain('=== GAME REVIEW KEY TURNING POINTS ===');
-    expect(promptRes.prompt).toContain('KataGo preferred F4[pv:F4-F3]');
+    expect(promptRes.prompt).toContain('stronger alternatives were F4[pv:F4-F3]');
+    expect(promptWithRecs.prompt).toContain('NEVER mention "KataGo"');
+    expect(promptWithRecs.prompt).not.toContain('Immutable Shortlist');
+
+    // Short turn remark schema/validation + quality recommendation filtering in prompts + human_local referee comment.
+    const shortSchema = buildTurnOutputSchema({
+      allowedCandidateIds: ['cand_1'],
+      mode: 'turn',
+      remarkStyle: 'short_subtext',
+    });
+    expect((shortSchema.properties as { message: { maxLength: number }; coaching: { type: string } }).message.maxLength).toBe(360);
+    expect((shortSchema.properties as { coaching: { type: string } }).coaching.type).toBe('null');
+    expect(
+      validateAiOutput(
+        JSON.stringify({ selectedCandidateId: 'cand_1', mood: 'teasing', message: 'A'.repeat(361), coaching: null }),
+        {
+          mode: 'turn',
+          expectedGameRevision: 3,
+          candidateShortlist: makeCandidateShortlist(3),
+          remarkStyle: 'short_subtext',
+        },
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateAiOutput(
+        JSON.stringify({ selectedCandidateId: 'cand_1', mood: 'teasing', message: 'Too chatty.', coaching: 'Extra tip' }),
+        {
+          mode: 'turn',
+          expectedGameRevision: 3,
+          candidateShortlist: makeCandidateShortlist(3),
+          remarkStyle: 'short_subtext',
+        },
+      ).ok,
+    ).toBe(false);
+
+    const commentOrch = new AiOrchestrator({ catalog });
+    const commentRes = await commentOrch.narrateCommentTurn({
+      game: makeSampleGame({ opponentMode: 'human_local', remarkStyle: 'short_subtext' }),
+      session,
+      latestPlayerAssessment: null,
+      latestCapturedCount: 0,
+      playerMessage: null,
+    });
+    expect(commentRes.output.selectedCandidateId).toBeNull();
+    expect(commentRes.output.coaching).toBeNull();
+    expect(commentRes.output.message.length).toBeLessThanOrEqual(220);
   });
 });

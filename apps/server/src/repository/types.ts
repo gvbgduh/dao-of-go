@@ -115,8 +115,8 @@ export interface CompleteTurnNarrationInput {
   readonly attemptId: string;
   readonly expectedGameRevision: number;
   readonly selectedCandidateId: string | null;
-  readonly aiMessage: string;
-  readonly aiMood: AiMood;
+  readonly aiMessage: string | null;
+  readonly aiMood: AiMood | null;
   readonly aiCoaching: string | null;
   readonly speakerName: string;
   readonly playerSpeakerName: string;

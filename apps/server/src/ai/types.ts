@@ -28,6 +28,17 @@ export interface AiTurnPromptRequest {
   readonly outputSchema: Record<string, unknown>;
 }
 
+export interface AiCommentPromptRequest {
+  readonly kind: 'comment';
+  readonly game: StoredGame;
+  readonly prompt: string;
+  readonly latestPlayerAssessment: TurnAssessment | null;
+  readonly latestCapturedCount: number;
+  readonly expectedGameRevision: number;
+  readonly aiConfig: AiProviderConfig;
+  readonly outputSchema: Record<string, unknown>;
+}
+
 export interface AiAskPromptRequest {
   readonly kind: 'ask';
   readonly game: StoredGame;
@@ -37,7 +48,7 @@ export interface AiAskPromptRequest {
   readonly outputSchema: Record<string, unknown>;
 }
 
-export type AiProviderRequest = AiTurnPromptRequest | AiAskPromptRequest;
+export type AiProviderRequest = AiTurnPromptRequest | AiCommentPromptRequest | AiAskPromptRequest;
 
 export interface AiProvider {
   readonly providerId: AiProviderId;

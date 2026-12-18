@@ -132,6 +132,7 @@ export class AiOrchestrator {
       mode: request.kind,
       expectedGameRevision: request.expectedGameRevision,
       candidateShortlist: request.kind === 'turn' ? request.candidateShortlist : [],
+      remarkStyle: request.kind === 'ask' ? 'standard' : (request.game.settings.remarkStyle ?? 'standard'),
     });
     if (!schemaCheck.ok) {
       throw new Error(`Provider output failed structural validation (${schemaCheck.reason})`);
@@ -244,6 +245,7 @@ export class AiOrchestrator {
     const schema = buildTurnOutputSchema({
       allowedCandidateIds: allowedIds,
       mode: 'turn',
+      remarkStyle: input.game.settings.remarkStyle ?? 'standard',
     });
 
     return this.runWithSafetyAndFallback({
@@ -266,6 +268,47 @@ export class AiOrchestrator {
         game: input.game,
         prompt,
         candidateShortlist: input.candidateShortlist,
+        latestPlayerAssessment: input.latestPlayerAssessment,
+        latestCapturedCount: input.latestCapturedCount,
+        expectedGameRevision: input.game.gameRevision,
+        aiConfig: input.game.settings.aiConfig,
+        outputSchema: schema,
+      }),
+    });
+  }
+
+  async narrateCommentTurn(input: {
+    readonly game: StoredGame;
+    readonly session: GoGameSession;
+    readonly latestPlayerAssessment: TurnAssessment | null;
+    readonly latestCapturedCount: number;
+    readonly playerMessage: string | null;
+    readonly fallbackOnProviderError?: boolean;
+  }): Promise<AiProviderExecutionResult> {
+    const schema = buildTurnOutputSchema({
+      allowedCandidateIds: [],
+      mode: 'comment',
+      remarkStyle: input.game.settings.remarkStyle ?? 'standard',
+    });
+
+    return this.runWithSafetyAndFallback({
+      game: input.game,
+      fallbackOnProviderError: input.fallbackOnProviderError ?? true,
+      buildPrompt: (contextWindowTokens) =>
+        buildMaxContextPrompt({
+          game: input.game,
+          session: input.session,
+          catalog: this.catalog,
+          mode: 'comment',
+          latestPlayerAssessment: input.latestPlayerAssessment,
+          latestCapturedCount: input.latestCapturedCount,
+          playerQuestion: input.playerMessage,
+          contextWindowTokens,
+        }).prompt,
+      makeRequest: (prompt) => ({
+        kind: 'comment',
+        game: input.game,
+        prompt,
         latestPlayerAssessment: input.latestPlayerAssessment,
         latestCapturedCount: input.latestCapturedCount,
         expectedGameRevision: input.game.gameRevision,

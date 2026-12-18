@@ -1312,4 +1312,155 @@ describe('Backend HTTP & Resumable SSE API', () => {
     const delMissing = await fetch(`${baseUrl}/api/games/post-dispute-resume`, { method: 'DELETE' });
     expect(delMissing.status).toBe(404);
   });
+
+  it('supports human_local Pass-and-Play, remarkStyle short_subtext live switching, half-move undo, and scoring', async () => {
+    const { baseUrl } = await startTestServer();
+
+    // 1. Handicap local 2-player game: NO AI opening move even with handicap=2!
+    const createResp = await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gameId: 'local-pass-and-play',
+        boardSize: 9,
+        handicap: 2,
+        opponentMode: 'human_local',
+        coachingFrequency: 'on_demand',
+        remarkStyle: 'short_subtext',
+      }),
+    });
+    expect(createResp.status).toBe(201);
+    const created = ((await createResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(created.settings.opponentMode).toBe('human_local');
+    expect(created.settings.remarkStyle).toBe('short_subtext');
+    expect(created.moves).toHaveLength(0);
+    expect(created.currentTurn).toBe('W');
+
+    // White plays move 1 quietly under on_demand (no playerMessage -> silent turn, no AI move!).
+    const w1Resp = await fetch(`${baseUrl}/api/games/local-pass-and-play/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: created.gameRevision,
+        requestId: 'local_w1',
+        move: 'F4',
+      }),
+    });
+    expect(w1Resp.status).toBe(200);
+    const w1 = (await w1Resp.json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    expect(w1.turn.playerColor).toBe('W');
+    expect(w1.turn.aiMoveGtp).toBeNull();
+    expect(w1.turn.aiMessage).toBeNull();
+    expect(w1.turn.aiCoaching).toBeNull();
+    expect(w1.snapshot.moves).toHaveLength(1);
+    expect(w1.snapshot.currentTurn).toBe('B');
+
+    // Switch live to active + short_subtext -> next Black move receives short referee remark and no AI stone.
+    const patchResp = await fetch(`${baseUrl}/api/games/local-pass-and-play/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: w1.snapshot.gameRevision,
+        coachingFrequency: 'active',
+        remarkStyle: 'short_subtext',
+      }),
+    });
+    expect(patchResp.status).toBe(200);
+    const patched = ((await patchResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(patched.settings.coachingFrequency).toBe('active');
+    expect(patched.settings.remarkStyle).toBe('short_subtext');
+
+    const b2Resp = await fetch(`${baseUrl}/api/games/local-pass-and-play/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: patched.gameRevision,
+        requestId: 'local_b2',
+        move: 'D6',
+      }),
+    });
+    expect(b2Resp.status).toBe(200);
+    const b2 = (await b2Resp.json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    expect(b2.turn.playerColor).toBe('B');
+    expect(b2.turn.aiMoveGtp).toBeNull();
+    expect(b2.turn.aiMessage).toBeTruthy();
+    expect(b2.turn.aiMessage!.length).toBeLessThanOrEqual(220);
+    expect(b2.turn.aiCoaching).toBeNull();
+    expect(b2.snapshot.moves).toHaveLength(2);
+    expect(b2.snapshot.currentTurn).toBe('W');
+
+    // Half-move Undo removes Black's D6 and returns to White? Wait: move 1 was White, so targetMoveCount=0 works too!
+    const undoOne = await fetch(`${baseUrl}/api/games/local-pass-and-play/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: b2.snapshot.gameRevision,
+        targetMoveCount: 1,
+      }),
+    });
+    expect(undoOne.status).toBe(200);
+    const afterUndoOne = ((await undoOne.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(afterUndoOne.moves).toHaveLength(1);
+    expect(afterUndoOne.currentTurn).toBe('B');
+
+    const undoAll = await fetch(`${baseUrl}/api/games/local-pass-and-play/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: afterUndoOne.gameRevision,
+        targetMoveCount: 0,
+      }),
+    });
+    expect(undoAll.status).toBe(200);
+    const afterUndoAll = ((await undoAll.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(afterUndoAll.moves).toHaveLength(0);
+    expect(afterUndoAll.currentTurn).toBe('W');
+
+    // Ask + Double-Pass -> Scoring -> Finalize + SGF check.
+    const askResp = await fetch(`${baseUrl}/api/games/local-pass-and-play/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: afterUndoAll.gameRevision,
+        requestId: 'local_ask_1',
+        question: 'Please give me a coaching tip on this opening.',
+      }),
+    });
+    expect(askResp.status).toBe(200);
+    const askRes = (await askResp.json()) as { snapshot: GameSnapshot; result: { output: { coaching: string | null } } };
+    expect(askRes.result.output.coaching).toBeNull();
+
+    const p1 = await (await fetch(`${baseUrl}/api/games/local-pass-and-play/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: askRes.snapshot.gameRevision,
+        requestId: 'local_p1',
+        move: 'pass',
+      }),
+    })).json() as { snapshot: GameSnapshot };
+    expect(p1.snapshot.phase).toBe('playing');
+
+    const p2 = await (await fetch(`${baseUrl}/api/games/local-pass-and-play/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: p1.snapshot.gameRevision,
+        requestId: 'local_p2',
+        move: 'pass',
+      }),
+    })).json() as { snapshot: GameSnapshot; turn: TurnRecord };
+    expect(p2.snapshot.phase).toBe('scoring');
+    expect(p2.turn.aiMessage).toContain('Both players passed');
+
+    const finResp = await fetch(`${baseUrl}/api/games/local-pass-and-play/scoring`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedGameRevision: p2.snapshot.gameRevision, action: 'finalize' }),
+    });
+    expect(finResp.status).toBe(200);
+    const sgfText = await (await fetch(`${baseUrl}/api/games/local-pass-and-play/sgf`)).text();
+    expect(sgfText).toContain('PB[Black]');
+    expect(sgfText).toContain('PW[White]');
+  });
 });

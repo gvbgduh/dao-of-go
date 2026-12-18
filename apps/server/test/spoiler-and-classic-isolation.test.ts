@@ -176,7 +176,7 @@ it('gates reminiscence across turns, Asks, snapshots and replayed SSE when setti
   expect(classic.eligibleBanterHistory).toEqual([]);
 });
 
-it('applies the same coaching frequency to prompts and offline narration for every turn quality', async () => {
+it('applies coaching frequency to turn guidance and keeps Ask and short_subtext replies unified with coaching=null', async () => {
   const { service, repo, catalog, offline } = await fixture();
   const created = await service.createGame({ gameId: 'coaching', flow: 'duel' });
   const game = await repo.loadGame(created.gameId);
@@ -213,9 +213,11 @@ it('applies the same coaching frequency to prompts and offline narration for eve
       kind: 'turn', game: configured, prompt, candidateShortlist, latestPlayerAssessment, latestCapturedCount: 0,
       expectedGameRevision: game.gameRevision, aiConfig: game.settings.aiConfig, outputSchema: {},
     });
-    expect(prompt.includes('Set "coaching": null')).toBe(!expected);
+    expect(prompt).toContain('Set "coaching": null');
+    expect(prompt.includes('without unsolicited instruction')).toBe(!expected);
     expect(prompt.includes(wisdomHint.quote)).toBe(expected);
-    expect(output.coaching !== null).toBe(expected);
+    expect(output.coaching).toBeNull();
+    expect(output.message).not.toMatch(/katago/i);
   }
 
   const onDemand = { ...game, settings: { ...game.settings, coachingFrequency: 'on_demand' as const } };
@@ -226,6 +228,48 @@ it('applies the same coaching frequency to prompts and offline narration for eve
     kind: 'ask', game: onDemand, prompt, expectedGameRevision: game.gameRevision,
     aiConfig: game.settings.aiConfig, outputSchema: {},
   });
-  expect(prompt).toContain(wisdomHint.quote);
-  expect(answer.coaching).toBeTruthy();
+  expect(prompt).toContain('Direct Question:');
+  expect(prompt).not.toContain(wisdomHint.quote);
+  expect(answer.coaching).toBeNull();
+
+  // Explicit Coaching Tip Ask receives Coaching Tip guidance + wisdom hook, still unified inside message.
+  const tipPrompt = buildMaxContextPrompt({
+    mode: 'ask', game: onDemand, session, catalog,
+    playerQuestion: 'Please give me a focused coaching tip on this position.',
+    wisdomHint,
+  }).prompt;
+  const tipAnswer = await offline.execute({
+    kind: 'ask', game: onDemand, prompt: tipPrompt, expectedGameRevision: game.gameRevision,
+    aiConfig: game.settings.aiConfig, outputSchema: {},
+  });
+  expect(tipPrompt).toContain('Coaching Tip Task:');
+  expect(tipPrompt).toContain(wisdomHint.quote);
+  expect(tipAnswer.coaching).toBeNull();
+
+  // Short remarks remain Classic-isolated and Spoiler-OFF safe across turn & comment modes.
+  const shortClassic = {
+    ...game,
+    settings: {
+      ...game.settings,
+      theme: 'classic' as const,
+      opponentMode: 'human_local' as const,
+      remarkStyle: 'short_subtext' as const,
+      spoilerSettings: { spoilersEnabled: true },
+    },
+  };
+  const shortPrompt = buildMaxContextPrompt({
+    mode: 'comment', game: shortClassic, session, catalog, latestPlayerAssessment: baseAssessment, wisdomHint,
+  }).prompt;
+  const shortOut = await offline.execute({
+    kind: 'comment', game: shortClassic, prompt: shortPrompt,
+    latestPlayerAssessment: baseAssessment, latestCapturedCount: 0,
+    expectedGameRevision: game.gameRevision, aiConfig: game.settings.aiConfig, outputSchema: {},
+  });
+  expect(shortPrompt).toContain('Short Turn Remarks Mode:');
+  expect(shortPrompt).not.toContain(wisdomHint.quote);
+  expect(textContainsXianxiaTerms(shortPrompt)).toBe(false);
+  expect(textContainsXianxiaTerms(shortOut.message)).toBe(false);
+  expect(shortOut.selectedCandidateId).toBeNull();
+  expect(shortOut.coaching).toBeNull();
+  expect(shortOut.message.length).toBeLessThanOrEqual(220);
 });

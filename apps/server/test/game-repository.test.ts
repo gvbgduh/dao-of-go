@@ -422,4 +422,119 @@ describe('JsonFileGameRepository (WSL ext4 atomic JSON + CAS)', () => {
     await expect(repo.loadGame('race-game')).rejects.toThrow(GameNotFoundError);
     await expect(repo.deleteGame('race-game')).rejects.toThrow(GameNotFoundError);
   });
+
+  it('persists human_local settings, silent commentator turns, half-move undo, and Black/White SGF', async () => {
+    const { repo } = await makeRepo();
+    const rules = createRulesConfig({ boardSize: 9, komi: 7.5 });
+    const created = await repo.createGame({
+      gameId: 'local-2p',
+      rules,
+      settings: {
+        ...DEFAULT_SETTINGS,
+        opponentMode: 'human_local',
+        remarkStyle: 'short_subtext',
+      },
+    });
+    expect(created.settings.opponentMode).toBe('human_local');
+    expect(created.settings.remarkStyle).toBe('short_subtext');
+
+    const session = GoGameSession.create(rules);
+    const m1 = session.playGtp('B', 'D4');
+    if (!m1.ok) throw new Error('expected ok');
+
+    const t1 = await repo.createOrResumeTurn({
+      gameId: 'local-2p',
+      expectedGameRevision: 1,
+      requestId: 'req-b1',
+      attemptId: 'att-b1',
+      playerColor: 'B',
+      playerMove: m1.move,
+      nextPhaseAfterPlayer: 'playing',
+      playerMessage: null,
+    });
+    await repo.commitEngineTurnResult({
+      gameId: 'local-2p',
+      turnId: t1.turn.turnId,
+      attemptId: 'att-b1',
+      expectedGameRevision: t1.game.gameRevision,
+      playerAssessment: null,
+      aiColor: null,
+      aiMove: null,
+      nextPhaseAfterAi: 'playing',
+      aiAssessment: null,
+      candidateShortlist: [],
+    });
+    const afterT1 = await repo.completeTurnNarration({
+      gameId: 'local-2p',
+      turnId: t1.turn.turnId,
+      attemptId: 'att-b1',
+      expectedGameRevision: t1.game.gameRevision + 1,
+      selectedCandidateId: null,
+      aiMessage: 'Quietly staking the star point.',
+      aiMood: 'calm',
+      aiCoaching: null,
+      speakerName: 'Seventh-Peak Dry Master',
+      playerSpeakerName: 'Black',
+      containsReminiscenceLore: false,
+    });
+    expect(afterT1.game.banterHistory).toHaveLength(1);
+
+    const m2 = session.playGtp('W', 'F6');
+    if (!m2.ok) throw new Error('expected ok');
+    const t2 = await repo.createOrResumeTurn({
+      gameId: 'local-2p',
+      expectedGameRevision: afterT1.game.gameRevision,
+      requestId: 'req-w1',
+      attemptId: 'att-w1',
+      playerColor: 'W',
+      playerMove: m2.move,
+      nextPhaseAfterPlayer: 'playing',
+      playerMessage: null,
+    });
+    await repo.commitEngineTurnResult({
+      gameId: 'local-2p',
+      turnId: t2.turn.turnId,
+      attemptId: 'att-w1',
+      expectedGameRevision: t2.game.gameRevision,
+      playerAssessment: null,
+      aiColor: null,
+      aiMove: null,
+      nextPhaseAfterAi: 'playing',
+      aiAssessment: null,
+      candidateShortlist: [],
+    });
+    const afterT2 = await repo.completeTurnNarration({
+      gameId: 'local-2p',
+      turnId: t2.turn.turnId,
+      attemptId: 'att-w1',
+      expectedGameRevision: t2.game.gameRevision + 1,
+      selectedCandidateId: null,
+      aiMessage: null,
+      aiMood: null,
+      aiCoaching: null,
+      speakerName: 'Seventh-Peak Dry Master',
+      playerSpeakerName: 'White',
+      containsReminiscenceLore: false,
+    });
+    expect(afterT2.game.turns[1]?.phase).toBe('complete');
+    expect(afterT2.game.turns[1]?.aiMessage).toBeNull();
+    expect(afterT2.game.banterHistory).toHaveLength(1);
+
+    const summaries = await repo.listGames();
+    expect(summaries.find((g) => g.gameId === 'local-2p')?.opponentMode).toBe('human_local');
+    const sgf = await repo.exportSgf('local-2p');
+    expect(sgf).toContain('PB[Black]');
+    expect(sgf).toContain('PW[White]');
+
+    // Half-move undo removes White's Turn 2 while keeping Black's Turn 1 referee remark intact.
+    const undone = await repo.undoToMoveCount({
+      gameId: 'local-2p',
+      expectedGameRevision: afterT2.game.gameRevision,
+      targetMoveCount: 1,
+    });
+    expect(undone.moves.map((m) => m.gtpCoord)).toEqual(['D4']);
+    expect(undone.turns).toHaveLength(1);
+    expect(undone.turns[0]?.aiMessage).toBe('Quietly staking the star point.');
+    expect(undone.banterHistory).toHaveLength(1);
+  });
 });

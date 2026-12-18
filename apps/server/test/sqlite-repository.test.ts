@@ -160,6 +160,57 @@ it('migrates complete JSON game state, verifies reruns, and preserves scoring an
   expect(await repo.exportSgf('white-won')).toContain('PW[Player]');
   await expect(migrateJsonGamesToSqlite(input)).rejects.toThrow('different data');
   expect(await repo.loadGame(gameId)).toEqual(final);
+
+  const localGame = await repo.createGame({
+    gameId: 'sqlite-local-2p',
+    rules,
+    settings: { ...settings, opponentMode: 'human_local', remarkStyle: 'short_subtext' },
+  });
+  expect(localGame.settings.opponentMode).toBe('human_local');
+  expect(localGame.settings.remarkStyle).toBe('short_subtext');
+  const s2 = GoGameSession.create(rules);
+  const b1 = s2.playGtp('B', 'C3');
+  if (!b1.ok) throw new Error('expected legal move');
+  const startedLocal = await repo.createOrResumeTurn({
+    gameId: 'sqlite-local-2p',
+    expectedGameRevision: localGame.gameRevision,
+    requestId: 'local-req-1',
+    attemptId: 'local-att-1',
+    playerColor: 'B',
+    playerMove: b1.move,
+    nextPhaseAfterPlayer: 'playing',
+    playerMessage: null,
+  });
+  const afterEng = await repo.commitEngineTurnResult({
+    gameId: 'sqlite-local-2p',
+    turnId: startedLocal.turn.turnId,
+    attemptId: 'local-att-1',
+    expectedGameRevision: startedLocal.game.gameRevision,
+    playerAssessment: null,
+    aiColor: null,
+    aiMove: null,
+    nextPhaseAfterAi: 'playing',
+    aiAssessment: null,
+    candidateShortlist: [],
+  });
+  const afterSilent = await repo.completeTurnNarration({
+    gameId: 'sqlite-local-2p',
+    turnId: startedLocal.turn.turnId,
+    attemptId: 'local-att-1',
+    expectedGameRevision: afterEng.gameRevision,
+    selectedCandidateId: null,
+    aiMessage: null,
+    aiMood: null,
+    aiCoaching: null,
+    speakerName: 'Club Rival',
+    playerSpeakerName: 'Black',
+    containsReminiscenceLore: false,
+  });
+  expect(afterSilent.game.banterHistory).toHaveLength(0);
+  expect((await repo.listGames()).find((g) => g.gameId === 'sqlite-local-2p')?.opponentMode).toBe('human_local');
+  const localSgf = await repo.exportSgf('sqlite-local-2p');
+  expect(localSgf).toContain('PB[Black]');
+  expect(localSgf).toContain('PW[White]');
 });
 
 it('selects SQLite at server bootstrap with the configured or default database path', async () => {

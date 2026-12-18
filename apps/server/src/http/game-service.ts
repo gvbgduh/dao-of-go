@@ -20,10 +20,12 @@ import {
   type GameSnapshot,
   type HarnessProbeResult,
   type HumanSLProfile,
+  type OpponentMode,
   type PlayTurnRequest,
   type PlayTurnResponse,
   type ProceduralPersona,
   type ProvidersListResponse,
+  type RemarkStyle,
   type ScoringRequest,
   type ScoringResponse,
   type SpoilerSettings,
@@ -36,6 +38,7 @@ import {
   type TurnRecord,
   type UndoTurnRequest,
   type UpdateSettingsRequest,
+  filterQualityRecommendedMoves,
   HUMAN_SL_PROFILES,
   getDefaultMentor,
   getPersonaById,
@@ -62,7 +65,7 @@ import {
   resolvePersonaPromptContext,
   textContainsXianxiaTerms,
 } from '../ai/fellow-daoists-bridge.js';
-import { shouldCoach } from '../ai/prompt-builder.js';
+import { shouldCommentTurn } from '../ai/prompt-builder.js';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
 import type { GameRepository } from '../repository/types.js';
 import {
@@ -105,6 +108,8 @@ const VALID_ENGINE_MODES: readonly EngineMode[] = [
   'offline_demo',
 ];
 const VALID_COACHING_FREQ: readonly CoachingFrequency[] = ['active', 'mistakes_only', 'on_demand'];
+const VALID_OPPONENT_MODES: readonly OpponentMode[] = ['ai', 'human_local'];
+const VALID_REMARK_STYLES: readonly RemarkStyle[] = ['standard', 'short_subtext'];
 
 function canonicalProceduralPersona(value: ProceduralPersona | null | undefined): ProceduralPersona | null {
   if (value == null) return null;
@@ -417,6 +422,16 @@ export class GameService {
       throw new HttpValidationError(`Invalid flow "${String(flow)}"`);
     }
 
+    const opponentMode: OpponentMode = body.opponentMode ?? 'ai';
+    if (!VALID_OPPONENT_MODES.includes(opponentMode)) {
+      throw new HttpValidationError(`Invalid opponentMode "${String(opponentMode)}"`);
+    }
+
+    const remarkStyle: RemarkStyle = body.remarkStyle ?? 'standard';
+    if (!VALID_REMARK_STYLES.includes(remarkStyle)) {
+      throw new HttpValidationError(`Invalid remarkStyle "${String(remarkStyle)}"`);
+    }
+
     const theme = body.theme ?? 'xianxia';
     if (!VALID_THEMES.includes(theme)) {
       throw new HttpValidationError(`Invalid theme "${String(theme)}"`);
@@ -456,7 +471,7 @@ export class GameService {
     };
 
     const coachingFrequency =
-      body.coachingFrequency ?? (flow === 'duel' ? 'mistakes_only' : 'active');
+      body.coachingFrequency ?? (opponentMode === 'human_local' || flow === 'duel' ? 'mistakes_only' : 'active');
     if (!VALID_COACHING_FREQ.includes(coachingFrequency)) {
       throw new HttpValidationError(`Invalid coachingFrequency "${String(coachingFrequency)}"`);
     }
@@ -476,7 +491,7 @@ export class GameService {
     let initialMoves: StoredGame['moves'] = [];
     let initialBanterHistory: StoredGame['banterHistory'] = [];
 
-    if (rules.initialPlayer !== playerColor) {
+    if (opponentMode !== 'human_local' && rules.initialPlayer !== playerColor) {
       const aiColor = rules.initialPlayer;
       const openingSession = GoGameSession.create(rules);
       let chosenOpening: CandidateMove | null = null;
@@ -550,6 +565,7 @@ export class GameService {
       initialBanterHistory,
       settings: {
         flow,
+        opponentMode,
         engineMode,
         personaId: persona.id,
         humanSLProfile: effectiveRank,
@@ -561,9 +577,49 @@ export class GameService {
         spoilerSettings,
         aiConfig,
         coachingFrequency,
+        remarkStyle,
       },
     });
     return this.buildSnapshot(created);
+  }
+
+  private extractLegalRecommendedMoves(
+    session: GoGameSession,
+    nextMover: StoneColor,
+    moveInfos: ReadonlyArray<{
+      readonly move: string;
+      readonly winrate: number;
+      readonly scoreLead: number;
+      readonly visits: number;
+      readonly order?: number;
+      readonly pv?: readonly string[];
+    }> | undefined,
+  ): readonly AlternativeMove[] | undefined {
+    if (!moveInfos || moveInfos.length === 0) return undefined;
+    const legalTop: AlternativeMove[] = [];
+    const seenCoords = new Set<string>();
+    const sorted = moveInfos.slice().sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+    for (const info of sorted) {
+      const gtp = info.move.trim().toUpperCase();
+      if (!gtp || gtp === 'PASS' || seenCoords.has(gtp)) continue;
+      const checkSession = GoGameSession.replayFromPrefix(
+        session.rules,
+        session.getMoves(),
+        { targetPhase: 'playing' },
+      );
+      if (!checkSession.playGtp(nextMover, gtp).ok) continue;
+      seenCoords.add(gtp);
+      legalTop.push({
+        gtpCoord: gtp,
+        winrate: convertBlackWinrateToPerspective(info.winrate, nextMover),
+        scoreLead: convertBlackScoreLeadToPerspective(info.scoreLead, nextMover),
+        visits: info.visits,
+        pv: info.pv ? info.pv.slice(0, 8) : [],
+      });
+      if (legalTop.length >= 6) break;
+    }
+    const filtered = filterQualityRecommendedMoves(legalTop, 3);
+    return filtered.length > 0 ? filtered : undefined;
   }
 
   private async evaluatePlayerAndSelectAiMove(input: {
@@ -578,7 +634,9 @@ export class GameService {
     readonly playerAssessment: TurnAssessment;
     readonly candidateShortlist: readonly CandidateMove[];
     readonly chosenMove: CandidateMove | null;
+    readonly recommendedNextMoves?: readonly AlternativeMove[];
   }> {
+    const isHumanLocal = input.game.settings.opponentMode === 'human_local';
     const aiMover = oppositeColor(input.playerMover);
     if (input.game.settings.engineMode !== 'offline_demo' && this.kataGo) {
       const count = (this.activeEngineGames.get(input.gameId) ?? 0) + 1;
@@ -594,6 +652,21 @@ export class GameService {
           humanSLProfile: input.game.settings.humanSLProfile,
           gameRevision: input.game.gameRevision,
         });
+        if (isHumanLocal) {
+          const recommendedNextMoves = input.afterPlayerSession.getPhase() === 'playing'
+            ? this.extractLegalRecommendedMoves(
+                input.afterPlayerSession,
+                input.afterPlayerSession.getCurrentTurn(),
+                res.aiMoveAssessmentSnapshot?.moveInfos,
+              )
+            : undefined;
+          return {
+            playerAssessment: res.playerAssessment,
+            candidateShortlist: [],
+            chosenMove: null,
+            ...(recommendedNextMoves ? { recommendedNextMoves } : {}),
+          };
+        }
         return {
           playerAssessment: res.playerAssessment,
           candidateShortlist: res.aiSelection?.candidates ?? [],
@@ -614,7 +687,7 @@ export class GameService {
       input.game.settings.humanSLProfile,
       input.tacticalFacts,
     );
-    if (input.afterPlayerSession.getPhase() !== 'playing') {
+    if (isHumanLocal || input.afterPlayerSession.getPhase() !== 'playing') {
       return {
         playerAssessment,
         candidateShortlist: [],
@@ -837,7 +910,13 @@ export class GameService {
       readonly turn: TurnRecord;
       readonly idempotentHit: boolean;
     }> => {
-      if (committedTurn.aiMoveGtp === null) {
+      const isHumanLocalTurn = gameInNarrationPending.settings.opponentMode === 'human_local';
+      const playerSpeakerName = isHumanLocalTurn
+        ? (committedTurn.playerColor === 'B' ? 'Black' : 'White')
+        : 'Player';
+
+      // Check scoring transition BEFORE human_local branch because double-pass always has aiMoveGtp === null.
+      if (gameInNarrationPending.phase === 'scoring' && committedTurn.aiMoveGtp === null) {
         const narrationCommit = await this.repo.completeTurnNarration({
           gameId,
           turnId: committedTurn.turnId,
@@ -848,7 +927,7 @@ export class GameService {
           aiMood: 'calm',
           aiCoaching: null,
           speakerName,
-          playerSpeakerName: 'Player',
+          playerSpeakerName,
           containsReminiscenceLore: false,
           playerContainsReminiscenceLore: playerMessage
             ? containsSpoilerOrLoreTerms(playerMessage, this.catalog)
@@ -889,6 +968,184 @@ export class GameService {
         { targetPhase: gameInNarrationPending.phase },
       );
 
+      if (isHumanLocalTurn) {
+        const wantsComment = shouldCommentTurn(
+          gameInNarrationPending.settings.coachingFrequency,
+          committedTurn.playerAssessment,
+          playerMessage,
+          committedTurn.playerCapturedCount,
+        );
+        if (!wantsComment) {
+          const narrationCommit = await this.repo.completeTurnNarration({
+            gameId,
+            turnId: committedTurn.turnId,
+            attemptId: effectiveAttemptId,
+            expectedGameRevision: gameInNarrationPending.gameRevision,
+            selectedCandidateId: null,
+            aiMessage: null,
+            aiMood: null,
+            aiCoaching: null,
+            speakerName,
+            playerSpeakerName,
+            containsReminiscenceLore: false,
+            playerContainsReminiscenceLore: playerMessage
+              ? containsSpoilerOrLoreTerms(playerMessage, this.catalog)
+              : false,
+            theme: gameInNarrationPending.settings.theme,
+            personaId: gameInNarrationPending.settings.personaId,
+          });
+          if (narrationCommit.committed) {
+            const finalGame = narrationCommit.game;
+            const doneTurn = finalGame.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+            const completeEvId = this.sseHub.reserveEventId(gameId, finalGame.latestEventId);
+            await this.commitAndPublishEvents(gameId, [
+              {
+                eventId: completeEvId,
+                gameRevision: finalGame.gameRevision,
+                type: 'turn_completed',
+                payload: {
+                  turnId: doneTurn.turnId,
+                  turnNumber: doneTurn.turnNumber,
+                  phase: finalGame.phase,
+                  selectedCandidateId: null,
+                  aiMove: null,
+                  fallbackUsed: false,
+                },
+              },
+            ]);
+          }
+          const reloaded = await this.repo.loadGame(gameId);
+          const doneTurn = reloaded.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+          return {
+            snapshot: this.buildSnapshot(reloaded),
+            turn: this.projectTurnRecord(doneTurn, reloaded),
+            idempotentHit: begin.idempotentHit || !narrationCommit.committed,
+          };
+        }
+
+        const commentResult = await this.orchestrator.narrateCommentTurn({
+          game: gameInNarrationPending,
+          session: afterEngineSession,
+          latestPlayerAssessment: committedTurn.playerAssessment,
+          latestCapturedCount: committedTurn.playerCapturedCount,
+          playerMessage,
+        });
+        const containsLore =
+          (gameInNarrationPending.settings.theme === 'xianxia' &&
+            gameInNarrationPending.settings.spoilerSettings.spoilersEnabled &&
+            personaCtx.reminiscenceDirective !== null) ||
+          containsSpoilerOrLoreTerms(commentResult.output.message, this.catalog);
+        const playerContainsLore = playerMessage
+          ? containsLore || containsSpoilerOrLoreTerms(playerMessage, this.catalog)
+          : false;
+
+        const narrationCommit = await this.repo.completeTurnNarration({
+          gameId,
+          turnId: committedTurn.turnId,
+          attemptId: effectiveAttemptId,
+          expectedGameRevision: gameInNarrationPending.gameRevision,
+          selectedCandidateId: null,
+          aiMessage: commentResult.output.message,
+          aiMood: commentResult.output.mood,
+          aiCoaching: null,
+          speakerName,
+          playerSpeakerName,
+          containsReminiscenceLore: containsLore,
+          playerContainsReminiscenceLore: playerContainsLore,
+          theme: gameInNarrationPending.settings.theme,
+          personaId: gameInNarrationPending.settings.personaId,
+          providerId: commentResult.providerId,
+          model: commentResult.model,
+          fallbackUsed: commentResult.fallbackUsed,
+          fallbackReason: commentResult.fallbackReason,
+        });
+        const finalGame = narrationCommit.game;
+        if (narrationCommit.committed) {
+          const committedAiBanter = finalGame.banterHistory.find(
+            (b) => b.turnId === committedTurn.turnId && b.speakerRole === 'ai',
+          );
+          const hideUnderFinalSettings =
+            (committedAiBanter !== undefined &&
+              this.isBanterEntryHiddenBySettings(committedAiBanter, finalGame.settings)) ||
+            (finalGame.settings.theme === 'classic' &&
+              (gameInNarrationPending.settings.theme === 'xianxia' ||
+                textContainsXianxiaTerms(commentResult.output.message) ||
+                containsSpoilerOrLoreTerms(commentResult.output.message, this.catalog))) ||
+            (finalGame.settings.spoilerSettings.spoilersEnabled !== true &&
+              (containsLore || containsSpoilerOrLoreTerms(commentResult.output.message, this.catalog)));
+          const safeText = hideUnderFinalSettings
+            ? '[Content hidden under current Spoiler/Theme settings]'
+            : commentResult.output.message;
+          const doneTurn = finalGame.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+          const deltaEvId = this.sseHub.reserveEventId(gameId, finalGame.latestEventId);
+          const completeEvId = this.sseHub.reserveEventId(gameId, deltaEvId);
+          await this.commitAndPublishEvents(gameId, [
+            {
+              eventId: deltaEvId,
+              gameRevision: finalGame.gameRevision,
+              type: 'narration_delta',
+              payload: {
+                turnId: committedTurn.turnId,
+                text: safeText,
+                mood: commentResult.output.mood,
+                coaching: null,
+                containsReminiscenceLore: containsLore,
+                theme: finalGame.settings.theme,
+                ...(hideUnderFinalSettings ? { redacted: true } : {}),
+              },
+            },
+            {
+              eventId: completeEvId,
+              gameRevision: finalGame.gameRevision,
+              type: 'turn_completed',
+              payload: {
+                turnId: doneTurn.turnId,
+                turnNumber: doneTurn.turnNumber,
+                phase: finalGame.phase,
+                selectedCandidateId: null,
+                aiMove: null,
+                fallbackUsed: commentResult.fallbackUsed,
+              },
+            },
+          ]);
+        }
+        const reloaded = await this.repo.loadGame(gameId);
+        const doneTurn = reloaded.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+        return {
+          snapshot: this.buildSnapshot(reloaded),
+          turn: this.projectTurnRecord(doneTurn, reloaded),
+          idempotentHit: begin.idempotentHit || !narrationCommit.committed,
+        };
+      }
+
+      if (committedTurn.aiMoveGtp === null) {
+        const narrationCommit = await this.repo.completeTurnNarration({
+          gameId,
+          turnId: committedTurn.turnId,
+          attemptId: effectiveAttemptId,
+          expectedGameRevision: gameInNarrationPending.gameRevision,
+          selectedCandidateId: null,
+          aiMessage: 'Both players passed. Enter scoring to confirm dead stones.',
+          aiMood: 'calm',
+          aiCoaching: null,
+          speakerName,
+          playerSpeakerName,
+          containsReminiscenceLore: false,
+          playerContainsReminiscenceLore: playerMessage
+            ? containsSpoilerOrLoreTerms(playerMessage, this.catalog)
+            : false,
+          theme: gameInNarrationPending.settings.theme,
+          personaId: gameInNarrationPending.settings.personaId,
+        });
+        const reloaded = await this.repo.loadGame(gameId);
+        const doneTurn = reloaded.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+        return {
+          snapshot: this.buildSnapshot(reloaded),
+          turn: this.projectTurnRecord(doneTurn, reloaded),
+          idempotentHit: begin.idempotentHit || !narrationCommit.committed,
+        };
+      }
+
       const matchedCand =
         committedTurn.candidateShortlist.find((c) => c.gtpCoord === committedTurn.aiMoveGtp) ??
         committedTurn.candidateShortlist[0];
@@ -920,10 +1177,8 @@ export class GameService {
         playerMessage,
       });
 
-      const coaching = shouldCoach('turn', gameInNarrationPending.settings.coachingFrequency, committedTurn.playerAssessment)
-        ? aiResult.output.coaching
-        : null;
-      const combined = `${aiResult.output.message}\n${coaching ?? ''}`;
+      const coaching = null;
+      const combined = aiResult.output.message;
       const containsLore =
         (gameInNarrationPending.settings.theme === 'xianxia' &&
           gameInNarrationPending.settings.spoilerSettings.spoilersEnabled &&
@@ -943,7 +1198,7 @@ export class GameService {
         aiMood: aiResult.output.mood,
         aiCoaching: coaching,
         speakerName,
-        playerSpeakerName: 'Player',
+        playerSpeakerName,
         containsReminiscenceLore: containsLore,
         playerContainsReminiscenceLore: playerContainsLore,
         theme: gameInNarrationPending.settings.theme,
@@ -961,7 +1216,7 @@ export class GameService {
         const committedAiBanter = finalGame.banterHistory.find(
           (b) => b.turnId === committedTurn.turnId && b.speakerRole === 'ai',
         );
-        const rawCombined = `${aiResult.output.message}\n${coaching ?? ''}`;
+        const rawCombined = aiResult.output.message;
         const hideUnderFinalSettings =
           (committedAiBanter !== undefined &&
             this.isBanterEntryHiddenBySettings(committedAiBanter, finalGame.settings)) ||
@@ -974,7 +1229,7 @@ export class GameService {
         const safeText = hideUnderFinalSettings
           ? '[Content hidden under current Spoiler/Theme settings]'
           : aiResult.output.message;
-        const safeCoaching = hideUnderFinalSettings ? null : coaching;
+        const safeCoaching = null;
         const doneTurn = finalGame.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
 
         const deltaEvId = this.sseHub.reserveEventId(gameId, finalGame.latestEventId);
@@ -1023,6 +1278,8 @@ export class GameService {
       return runNarrationStage(begin.game, begin.turn, begin.turn.attemptId);
     }
 
+    const isHumanLocal = begin.game.settings.opponentMode === 'human_local';
+
     // Stage 2 (engine_pending -> narration_pending): choose & commit AI move BEFORE running LLM narration!
     const afterPlayerSession = GoGameSession.replayFromPrefix(
       begin.game.rules,
@@ -1035,18 +1292,22 @@ export class GameService {
       { targetPhase: 'playing' },
     );
 
-    const { playerAssessment, candidateShortlist, chosenMove } =
-      await this.evaluatePlayerAndSelectAiMove({
-        gameId,
-        game: begin.game,
-        parentSession,
-        afterPlayerSession,
-        playerMover: playerColor,
-        playerMove,
-        tacticalFacts,
-      });
+    const {
+      playerAssessment,
+      candidateShortlist,
+      chosenMove,
+      recommendedNextMoves: localRecommendedNextMoves,
+    } = await this.evaluatePlayerAndSelectAiMove({
+      gameId,
+      game: begin.game,
+      parentSession,
+      afterPlayerSession,
+      playerMover: playerColor,
+      playerMove,
+      tacticalFacts,
+    });
 
-    if (afterPlayerSession.getPhase() !== 'playing' || !chosenMove) {
+    if (isHumanLocal || afterPlayerSession.getPhase() !== 'playing' || !chosenMove) {
       const afterEngine = await this.repo.commitEngineTurnResult({
         gameId,
         turnId: begin.turn.turnId,
@@ -1058,10 +1319,32 @@ export class GameService {
         nextPhaseAfterAi: afterPlayerSession.getPhase(),
         aiAssessment: null,
         candidateShortlist: [],
+        ...(isHumanLocal && afterPlayerSession.getPhase() === 'playing' && localRecommendedNextMoves
+          ? { recommendedNextMoves: localRecommendedNextMoves }
+          : {}),
       });
       const updatedTurn =
         afterEngine.turns.find((t) => t.turnId === begin.turn.turnId) ?? begin.turn;
-      return runNarrationStage(afterEngine, updatedTurn, attemptId);
+      const completed = await runNarrationStage(afterEngine, updatedTurn, attemptId);
+      if (
+        isHumanLocal &&
+        completed.snapshot.phase === 'playing' &&
+        completed.snapshot.settings.engineMode !== 'offline_demo' &&
+        this.kataGo
+      ) {
+        const ponderSession = GoGameSession.replayFromPrefix(
+          completed.snapshot.rules,
+          completed.snapshot.moves,
+          { targetPhase: completed.snapshot.phase },
+        );
+        void this.kataGo.ponderPosition(
+          ponderSession,
+          completed.snapshot.currentTurn,
+          completed.snapshot.settings.engineMode,
+          completed.snapshot.settings.humanSLProfile,
+        );
+      }
+      return completed;
     }
 
     const aiColor = afterPlayerSession.getCurrentTurn();
@@ -1092,33 +1375,11 @@ export class GameService {
           begin.game.settings.engineMode,
           begin.game.settings.humanSLProfile,
         );
-        const legalTop: AlternativeMove[] = [];
-        const seenCoords = new Set<string>();
-        const sorted = (postAiAnalysis.moveInfos ?? [])
-          .slice()
-          .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
-        for (const info of sorted) {
-          const gtp = info.move.trim().toUpperCase();
-          if (!gtp || gtp === 'PASS' || seenCoords.has(gtp)) continue;
-          const checkSession = GoGameSession.replayFromPrefix(
-            afterPlayerSession.rules,
-            afterPlayerSession.getMoves(),
-            { targetPhase: 'playing' },
-          );
-          if (!checkSession.playGtp(nextPlayer, gtp).ok) continue;
-          seenCoords.add(gtp);
-          legalTop.push({
-            gtpCoord: gtp,
-            winrate: convertBlackWinrateToPerspective(info.winrate, nextPlayer),
-            scoreLead: convertBlackScoreLeadToPerspective(info.scoreLead, nextPlayer),
-            visits: info.visits,
-            pv: info.pv ? info.pv.slice(0, 8) : [],
-          });
-          if (legalTop.length >= 3) break;
-        }
-        if (legalTop.length > 0) {
-          recommendedNextMoves = legalTop;
-        }
+        recommendedNextMoves = this.extractLegalRecommendedMoves(
+          afterPlayerSession,
+          nextPlayer,
+          postAiAnalysis.moveInfos,
+        );
       } catch {
         // Non-fatal: never block turn commit if post-AI recommendation lookup fails
       } finally {
@@ -1251,11 +1512,15 @@ export class GameService {
     const session = GoGameSession.replayFromPrefix(game.rules, game.moves, {
       targetPhase: game.phase,
     });
-    const answer = await this.orchestrator.answerQuestion({
+    const rawAnswer = await this.orchestrator.answerQuestion({
       game,
       session,
       question,
     });
+    const answer: AiProviderExecutionResult = {
+      ...rawAnswer,
+      output: { ...rawAnswer.output, coaching: null },
+    };
 
     const personaCtx = resolvePersonaPromptContext({
       catalog: this.catalog,
@@ -1271,7 +1536,10 @@ export class GameService {
       game.settings.theme,
       game.settings.proceduralPersona,
     );
-    const answerCombined = `${answer.output.message}\n${answer.output.coaching ?? ''}`;
+    const answerCombined = answer.output.message;
+    const playerSpeakerName = game.settings.opponentMode === 'human_local'
+      ? (session.getCurrentTurn() === 'B' ? 'Black' : 'White')
+      : 'Player';
     const aiContainsLore =
       (game.settings.theme === 'xianxia' &&
         game.settings.spoilerSettings.spoilersEnabled &&
@@ -1286,12 +1554,12 @@ export class GameService {
       gameId,
       expectedGameRevision,
       requestId,
-      playerSpeakerName: 'Player',
+      playerSpeakerName,
       playerQuestion: question,
       aiSpeakerName,
       aiMessage: answer.output.message,
       aiMood: answer.output.mood,
-      aiCoaching: answer.output.coaching,
+      aiCoaching: null,
       containsReminiscenceLore: aiContainsLore,
       playerContainsReminiscenceLore: playerContainsLore,
       theme: game.settings.theme,
@@ -1394,6 +1662,7 @@ export class GameService {
     const playerColor = current.settings.playerColor ?? 'B';
     // When AI opened first (e.g. handicap >= 2 with human Black), move #1 belongs to AI so undo stops at move 1.
     const minPlayerStartMoveCount =
+      current.settings.opponentMode !== 'human_local' &&
       current.rules.initialPlayer !== playerColor &&
       current.moves[0]?.color === current.rules.initialPlayer
         ? 1
@@ -1748,6 +2017,12 @@ export class GameService {
         throw new HttpValidationError(`Invalid coachingFrequency "${String(body.coachingFrequency)}"`);
       }
       (patch as { coachingFrequency?: CoachingFrequency }).coachingFrequency = body.coachingFrequency;
+    }
+    if (body.remarkStyle !== undefined) {
+      if (!VALID_REMARK_STYLES.includes(body.remarkStyle)) {
+        throw new HttpValidationError(`Invalid remarkStyle "${String(body.remarkStyle)}"`);
+      }
+      (patch as { remarkStyle?: RemarkStyle }).remarkStyle = body.remarkStyle;
     }
     if (body.aiConfig !== undefined) {
       if (

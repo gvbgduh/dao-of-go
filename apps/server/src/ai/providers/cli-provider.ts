@@ -220,6 +220,7 @@ export class CliHarnessAiProvider implements AiProvider {
         mode: request.kind,
         expectedGameRevision: request.expectedGameRevision,
         candidateShortlist: request.kind === 'turn' ? request.candidateShortlist : [],
+        remarkStyle: request.kind === 'ask' ? 'standard' : (request.game.settings.remarkStyle ?? 'standard'),
       });
       if (!validation.ok) {
         throw new CliProviderError(

@@ -13,6 +13,8 @@ export type BoardSize = (typeof BOARD_SIZES)[number];
 
 export type StoneColor = 'B' | 'W';
 export type FlowId = 'codex' | 'tutor' | 'duel';
+export type OpponentMode = 'ai' | 'human_local';
+export type RemarkStyle = 'standard' | 'short_subtext';
 export type EngineMode = 'katago_human_sl' | 'katago_standard' | 'offline_demo';
 export type AssessorTier = 'katago_dual' | 'katago_standard' | 'offline_demo';
 export type ThemeMode = 'xianxia' | 'classic';
@@ -251,6 +253,7 @@ export interface TurnRecord {
 export interface GameSettings {
   readonly rulesetPreset?: RulesetPreset;
   readonly proceduralPersona?: ProceduralPersona | null;
+  readonly opponentMode?: OpponentMode;
   readonly playerColor?: StoneColor;
   readonly flow: FlowId;
   readonly engineMode: EngineMode;
@@ -261,6 +264,7 @@ export interface GameSettings {
   readonly spoilerSettings: SpoilerSettings;
   readonly aiConfig: AiProviderConfig;
   readonly coachingFrequency: CoachingFrequency;
+  readonly remarkStyle?: RemarkStyle;
 }
 
 export interface RevisionCheckpoint {
@@ -331,6 +335,7 @@ export interface GameListSummary {
   readonly phase: GamePhase;
   readonly status: GameListStatus;
   readonly flow: FlowId;
+  readonly opponentMode?: OpponentMode;
   readonly theme: ThemeMode;
   readonly humanSLProfile: HumanSLProfile;
   readonly engineMode: EngineMode;
@@ -415,6 +420,7 @@ export interface HarnessProbeResult {
 export interface CreateGameRequest {
   readonly rulesetPreset?: RulesetPreset;
   readonly proceduralPersona?: ProceduralPersona | null;
+  readonly opponentMode?: OpponentMode;
   readonly playerColor?: StoneColor;
   readonly gameId?: string;
   readonly boardSize?: BoardSize;
@@ -429,6 +435,7 @@ export interface CreateGameRequest {
   readonly spoilerSettings?: SpoilerSettings;
   readonly aiConfig?: AiProviderConfig;
   readonly coachingFrequency?: CoachingFrequency;
+  readonly remarkStyle?: RemarkStyle;
 }
 
 export interface PlayTurnRequest {
@@ -474,6 +481,7 @@ export interface UpdateSettingsRequest {
   readonly spoilerSettings?: SpoilerSettings;
   readonly aiConfig?: AiProviderConfig;
   readonly coachingFrequency?: CoachingFrequency;
+  readonly remarkStyle?: RemarkStyle;
 }
 
 export interface PlayTurnResponse {
