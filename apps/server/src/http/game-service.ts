@@ -38,8 +38,10 @@ import {
   type TurnRecord,
   type UndoTurnRequest,
   type UpdateSettingsRequest,
-  filterQualityRecommendedMoves,
+  DEFAULT_RECOMMENDATION_COUNT,
   HUMAN_SL_PROFILES,
+  MAX_RECOMMENDATION_COUNT,
+  MIN_RECOMMENDATION_COUNT,
   getDefaultMentor,
   getPersonaById,
   rollProceduralCultivator,
@@ -110,6 +112,20 @@ const VALID_ENGINE_MODES: readonly EngineMode[] = [
 const VALID_COACHING_FREQ: readonly CoachingFrequency[] = ['active', 'mistakes_only', 'on_demand'];
 const VALID_OPPONENT_MODES: readonly OpponentMode[] = ['ai', 'human_local'];
 const VALID_REMARK_STYLES: readonly RemarkStyle[] = ['standard', 'short_subtext'];
+
+function assertRecommendationCount(value: unknown): number {
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value < MIN_RECOMMENDATION_COUNT ||
+    value > MAX_RECOMMENDATION_COUNT
+  ) {
+    throw new HttpValidationError(
+      `recommendationCount must be an integer between ${MIN_RECOMMENDATION_COUNT} and ${MAX_RECOMMENDATION_COUNT}`,
+    );
+  }
+  return value;
+}
 
 function canonicalProceduralPersona(value: ProceduralPersona | null | undefined): ProceduralPersona | null {
   if (value == null) return null;
@@ -431,6 +447,10 @@ export class GameService {
     if (!VALID_REMARK_STYLES.includes(remarkStyle)) {
       throw new HttpValidationError(`Invalid remarkStyle "${String(remarkStyle)}"`);
     }
+    const recommendationCount =
+      body.recommendationCount !== undefined
+        ? assertRecommendationCount(body.recommendationCount)
+        : DEFAULT_RECOMMENDATION_COUNT;
 
     const theme = body.theme ?? 'xianxia';
     if (!VALID_THEMES.includes(theme)) {
@@ -578,6 +598,7 @@ export class GameService {
         aiConfig,
         coachingFrequency,
         remarkStyle,
+        recommendationCount,
       },
     });
     return this.buildSnapshot(created);
@@ -616,10 +637,9 @@ export class GameService {
         visits: info.visits,
         pv: info.pv ? info.pv.slice(0, 8) : [],
       });
-      if (legalTop.length >= 6) break;
+      if (legalTop.length >= MAX_RECOMMENDATION_COUNT) break;
     }
-    const filtered = filterQualityRecommendedMoves(legalTop, 3);
-    return filtered.length > 0 ? filtered : undefined;
+    return legalTop.length > 0 ? legalTop : undefined;
   }
 
   private async evaluatePlayerAndSelectAiMove(input: {
@@ -2023,6 +2043,11 @@ export class GameService {
         throw new HttpValidationError(`Invalid remarkStyle "${String(body.remarkStyle)}"`);
       }
       (patch as { remarkStyle?: RemarkStyle }).remarkStyle = body.remarkStyle;
+    }
+    if (body.recommendationCount !== undefined) {
+      (patch as { recommendationCount?: number }).recommendationCount = assertRecommendationCount(
+        body.recommendationCount,
+      );
     }
     if (body.aiConfig !== undefined) {
       if (

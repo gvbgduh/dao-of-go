@@ -8,7 +8,7 @@ import type { BoardCellValue as CellValue, BoardCoord as Coord, BoardStoneSign a
 import { coordKey } from '../../go/boardState';
 import type { BackdropId } from '../entryTypes';
 import type { QualityTier } from '../matchTypes';
-import { MIN_ZOOM, MAX_ZOOM, ZOOM_PRESETS, clampZoom, panLimit, isBoardCoord, isBoardSize, RECOMMENDED_TIER_COLORS, type CameraPreset, type BoardOverlays } from './boardTypes';
+import { MIN_ZOOM, MAX_ZOOM, ZOOM_PRESETS, clampZoom, panLimit, isBoardCoord, isBoardSize, RECOMMENDATION_TIER_COLORS, type CameraPreset, type BoardOverlays } from './boardTypes';
 
 import { crystalFrame, fieldTexture, tableGrain, plinthMask, contactShadow, reflection, skyTexture, type Surroundings,
   FIELD as BOARD_INNER, SPAN as BOARD_SPAN, TOP } from './crystalSurfaces';
@@ -949,11 +949,13 @@ function GobanBoardAndStones({
         />
       </instancedMesh>
 
-      {highlightCoords?.map((point, index) => {
+      {highlightCoords?.map((point) => {
         if (ghostValid && ghostCoord.col === point.col && ghostCoord.row === point.row) return null;
         const [x, z] = coordToWorld(point, size);
-        const tierColor = RECOMMENDED_TIER_COLORS[index] ?? RECOMMENDED_TIER_COLORS[2];
-        const isTop = index === 0;
+        const tier = point.tier ?? 'solid';
+        const tierColor = RECOMMENDATION_TIER_COLORS[tier];
+        const isTop = tier === 'optimal';
+        const ringOpacity = isTop ? .96 : tier === 'blunder' ? .94 : .88;
         return (
           <group key={coordKey(point)} position={[x, BOARD_TOP_Y + .012, z]}>
             <mesh rotation={[-Math.PI / 2, 0, 0]}>
@@ -962,7 +964,7 @@ function GobanBoardAndStones({
             </mesh>
             <mesh position={[0, 0.001, 0]} rotation={[-Math.PI / 2, 0, 0]}>
               <ringGeometry args={[cellStep * (isTop ? .365 : .38), cellStep * (isTop ? .465 : .45), 32]} />
-              <meshBasicMaterial color={tierColor} transparent opacity={isTop ? .96 : .88} toneMapped={false} />
+              <meshBasicMaterial color={tierColor} transparent opacity={ringOpacity} toneMapped={false} />
             </mesh>
           </group>
         );

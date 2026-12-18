@@ -1,4 +1,4 @@
-import type { BoardSize } from '@dao-of-go/shared';
+import type { BoardSize, MoveRecommendationTier } from '@dao-of-go/shared';
 import type { BoardCoord } from '../../go/boardState';
 
 export type ThreeDAnglePreset = 'orbit' | 'side34' | 'compare65' | 'horizon' | 'front';
@@ -32,11 +32,23 @@ export function panLimit(span: number, zoom: number) {
   return span / 2 * (1 - 1 / clampZoom(zoom));
 }
 
-export const RECOMMENDED_TIER_COLORS = ['#fbbf24', '#c084fc', '#38bdf8'] as const;
+export interface BoardHighlightPoint extends BoardCoord {
+  readonly tier?: MoveRecommendationTier;
+}
+
+export const RECOMMENDATION_TIER_COLORS: Record<MoveRecommendationTier, string> = {
+  optimal: '#fbbf24',   // Gold
+  strong: '#c084fc',    // Purple
+  solid: '#38bdf8',     // Blue
+  playable: '#34d399',  // Green
+  mistake: '#94a3b8',   // Grey
+  bad: '#fca5a5',       // Light Red
+  blunder: '#dc2626',   // Dark Red
+};
 
 export interface BoardOverlays {
   deadStoneKeys?: ReadonlySet<string>;
-  highlightCoords?: readonly BoardCoord[];
+  highlightCoords?: readonly BoardHighlightPoint[];
   libertyCoords?: readonly BoardCoord[];
   atariCoords?: readonly BoardCoord[];
   interactive?: boolean;

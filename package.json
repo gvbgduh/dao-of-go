@@ -12,6 +12,8 @@
     "apps/*"
   ],
   "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "start": "node scripts/start.mjs",
     "build": "tsc --build",
     "typecheck": "tsc --build --noEmit",
     "test": "vitest run",

@@ -1106,6 +1106,11 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
           recommendedNextMoves: [
             { gtpCoord: 'D4', winrate: 0.56, scoreLead: 1.4, visits: 80, pv: ['D4', 'C6'] },
             { gtpCoord: 'F5', winrate: 0.52, scoreLead: 0.7, visits: 45, pv: ['F5'] },
+            { gtpCoord: 'C6', winrate: 0.49, scoreLead: -0.2, visits: 22, pv: ['C6'] },
+            { gtpCoord: 'G3', winrate: 0.41, scoreLead: -2.0, visits: 9, pv: ['G3'] },
+            { gtpCoord: 'H1', winrate: 0.25, scoreLead: -4.2, visits: 3, pv: ['H1'] },
+            { gtpCoord: 'B2', winrate: 0.14, scoreLead: -7.6, visits: 1, pv: ['B2'] },
+            { gtpCoord: 'A9', winrate: 0.10, scoreLead: -9.6, visits: 1, pv: ['A9'] },
           ],
         },
       ],
@@ -1117,7 +1122,38 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
       mode: 'turn',
       candidateShortlist: makeCandidateShortlist(3),
     });
-    expect(promptWithRecs.prompt).toContain('Strongest continuations for B right now: D4(1.4), F5(0.7)');
+    expect(promptWithRecs.prompt).toContain(
+      'Strongest continuations for B right now: D4(1.4), F5(0.7), C6(-0.2)',
+    );
+    expect(promptWithRecs.prompt).toContain(
+      'Weaker board candidates shown in Grey/Red (do NOT recommend these as good; explain why they lose ground if the player asks): G3(mistake, -3.4 pts), H1(bad, -5.6 pts)',
+    );
+    expect(promptWithRecs.prompt).not.toContain('B2(blunder');
+
+    const promptWithSevenRecs = buildMaxContextPrompt({
+      game: {
+        ...tutorWithRecs,
+        settings: { ...tutorWithRecs.settings, recommendationCount: 7 },
+      },
+      session,
+      catalog,
+      mode: 'turn',
+      candidateShortlist: makeCandidateShortlist(3),
+    });
+    expect(promptWithSevenRecs.prompt).toContain('B2(blunder, -9.0 pts), A9(blunder, -11.0 pts)');
+
+    const promptWithTwoRecs = buildMaxContextPrompt({
+      game: {
+        ...tutorWithRecs,
+        settings: { ...tutorWithRecs.settings, recommendationCount: 2 },
+      },
+      session,
+      catalog,
+      mode: 'turn',
+      candidateShortlist: makeCandidateShortlist(3),
+    });
+    expect(promptWithTwoRecs.prompt).toContain('Strongest continuations for B right now: D4(1.4), F5(0.7)');
+    expect(promptWithTwoRecs.prompt).not.toContain('G3(mistake');
     expect(promptRes.prompt).toContain('best=[F4(0.1)]');
     expect(promptRes.prompt).toContain('=== GAME REVIEW KEY TURNING POINTS ===');
     expect(promptRes.prompt).toContain('stronger alternatives were F4[pv:F4-F3]');

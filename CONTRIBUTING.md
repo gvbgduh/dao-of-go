@@ -4,7 +4,7 @@ Use Linux or WSL with Node.js 26.13.1 or newer, npm, and Git. On WSL, keep the c
 
 ## Build and run locally
 
-Run these commands from the repository root.
+Run `./install.sh` (or `npm run setup`) from the repository root for guided one-command onboarding, or run the manual steps below:
 
 ```sh
 npm ci
@@ -15,7 +15,7 @@ npm run doctor
 npm test -- apps/server/test
 ```
 
-For development, run `npm exec -- tsx watch apps/server/src/index.ts` and `npm run dev:web` in separate terminals. Use `node apps/server/dist/index.js` from the repo root to launch the built server. Set `DAO_OF_GO_STATIC_DIR=apps/web/dist` in `.env.local` to serve the UI and API together. The server binds to loopback and uses port `8788` by default. An available `5179` can also serve the combined app.
+Use `npm start` to serve the built UI and API together (default `http://127.0.0.1:8788`, serving `apps/web/dist`). For development hot-reload, run `npm run dev:server` and `npm run dev:web` in separate terminals. Setting `DAO_OF_GO_STATIC_DIR=apps/web/dist` in `.env.local` also serves both together when launching `node apps/server/dist/index.js` directly. The server binds to loopback and uses port `8788` by default. An available `5179` can also serve the combined app.
 
 For `M6-1 (Tailscale Serve deployment)`, point Tailscale Serve at the loopback listener on its own backend port. Use HTTPS port `:8445` for `D6 (Tailscale endpoint)` and set `TAILSCALE_ALLOWED_USERS` to the permitted comma-separated login names. Preserve existing mappings on `:8443`, `:8444`, `:8787`, and `:9119`.
 

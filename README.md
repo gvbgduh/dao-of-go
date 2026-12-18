@@ -9,7 +9,30 @@
 Learning Go takes serious time and mental investment. **Dao of Go** turns every move into an atmospheric, interactive, and genuinely funny duel—whether you are placing your very first stone on a `9×9` board or trading philosophical banter with an eccentric Nine Serenities elder across a `19×19` starry void.
 
 > [!NOTE]
-> **Project Status:** All planned v1 milestones **`M0 (Foundation & design)` through `M6 (Tailscale & OSS launch)`** are **Complete & Live** on `https://darksteel.tailee1762.ts.net:8445/` (`dao-of-go.service` on `127.0.0.1:5179` serving `apps/web/dist` + live `KataGo v1.18.1 (eigenavx2)` + `Human-SL` + sandboxed `agy` CLI + SQLite/JSON storage + 19 Interactive Codex lessons + Scriptures Pavilion + 5 rulesets). Next session focus: UX/UI & content polish iteration and physical iPad/iPhone Safari pass.
+> **Project Status:** Core **Dao of Go** experience complete (**Interactive Codex**, **Guided Cultivation**, **Daoist Duel**, **Local 2-Player Pass & Play**, **Short & Witty Turn Remarks**, **5 Go rulesets**, **`KataGo + Human-SL`**, **SQLite/JSON storage**, and **3D/2D crystal-glass boards**).
+
+---
+
+## Quick Start
+
+### Prerequisites
+- **Node.js `>= 26.13.1`** and **npm** (`git clone https://github.com/gvbgduh/dao-of-go.git && cd dao-of-go`)
+- Linux, macOS, or **WSL2** (keep the checkout on the Linux `ext4` filesystem on WSL; optional local `KataGo + Human-SL` auto-install supports Linux/WSL x64 with `curl` + `unzip`)
+
+### 1. One-Command Setup
+```sh
+./install.sh                  # or: npm run setup
+```
+- Creates `.env.local` from `.env.example` (never overwrites existing config), installs dependencies (`npm ci`), builds the TypeScript server and Vite web bundle, optionally installs SHA256-verified `KataGo v1.18.1 + Human-SL`, and runs `npm run doctor`.
+- Non-interactive flags: `./install.sh --with-katago` (auto-install KataGo + weights) or `./install.sh --skip-katago --yes`.
+
+### 2. Start Playing
+```sh
+npm start
+```
+Open **`http://127.0.0.1:8788`** in your browser.
+- **Hot-reload dev mode:** Run `npm run dev:server` and `npm run dev:web` in separate terminals.
+- **AI & Engine Options:** `Offline Demo` works out of the box with zero API keys or extra downloads. For full AI sparring & commentary, sign into local `codex` or `agy` CLIs, run local **Ollama**, or set `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` in `.env.local`.
 
 ---
 
@@ -46,10 +69,12 @@ Learning Go takes serious time and mental investment. **Dao of Go** turns every 
 
 ## Core Highlights
 
-- **Three Progressive Learning & Play Flows**
+- **Three Progressive Learning Flows + Local 2-Player Pass & Play**
   1. **Interactive Codex (Full-Page Rules, Tactics, Strategy & Scriptures Pavilion):** Dedicated `?view=codex` page featuring **19 hands-on lessons** across `9×9`, `13×13`, and `19×19` (`rules`, two eyes, ladders, nets, snapbacks, shape, opening/endgame) paired with the **Scriptures Pavilion** (`Simple` ↔ `Comprehensive` reading guides, **26-term `中文` glossary** with pinyin/EN/JP, Weiqi history, and master wisdom) plus lossless modal return during live matches.
-  2. **Guided Cultivation (Interactive AI Tutor):** Play live games (with optional human Black handicap stones / reverse komi, `Show Liberties`/atari overlays, `Consult Elder`, `Ask Why`, `Try Again` takebacks, and recommended Codex links) against a mentor who coaches without spoiling your flow.
+  2. **Guided Cultivation (Interactive AI Tutor):** Play live games as Black or White (with optional handicap stones / reverse komi, `Liberties`/atari overlays, configurable **7-tier grade-colored** `Recommend` rings spanning **Gold → Purple → Blue → Green → Grey → Light Red → Dark Red** across `3 / 5 (default) / 7 / 9` candidates, `Elder`/`Hint`, `Ask Why`, on-demand `Coaching Tip`, `Review Game`, and `Undo` takebacks) against a mentor who speaks naturally in character.
   3. **Daoist Duel (Free Play & Turn-Aware Banter):** Every stone and optional message pair together against curated rivals or rolled **procedural cultivators**; opponent mood, banter, situational proverbs, and turn bookmarks react to deterministic engine move-quality signals.
+  4. **Local 2-Player Pass & Play (`M7-1 (Local Human vs. Human Pass-and-Play)`):** Alternating Black & White human moves on one shared board with full Go rules enforcement, `Liberties` & `Recommend` aids, `Auto-Mark` dead-stone scoring, half-move `Undo`, `.sgf` export, and a chosen persona acting as referee & commentator (`Active` / `Mistakes only` / `On demand` + `Ask` / `Coaching Tip` / `Review Game`).
+- **Global Short & Witty Turn Remarks (`M7-2 (Global short turn remarks mode)`):** Switch orthogonally between **`Standard`** (full explanations/commentary) and **`Short & Witty`** (1–2 punchy sentences with dry subtext tailored to each persona) across Flow 2, Flow 3, and 2P Pass & Play.
 - **Five Go Rulesets & All Official Board Sizes Everywhere:** Supports **`9×9`**, **`13×13`**, and **`19×19`** across all three flows alongside **Chinese Area** (default `7.5`), **AGA** (pass stones & White closing pass), **Japanese Territory** (seki detection & territory + capture scoring), **New Zealand**, and **Tromp-Taylor**.
 - **First-Class `KataGo + Human-SL` Engine & Assessor (No Custom Go Engine):**
   - Pre-game selector supports **`KataGo + Human-SL`** (`20k` → `9d` authentic human-like difficulty calibration + full standard KataGo evaluation; automated SHA256 install via `npm run setup:katago`), **`KataGo Standard`**, and **`Offline / Rules-Only Demo`** (zero external binaries), backed by `@sabaki/go-board` + `@sabaki/sgf`.
@@ -103,9 +128,9 @@ Learning Go takes serious time and mental investment. **Dao of Go** turns every 
 
 ## Quick Orientation for Contributors
 
-1. Read [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [trackers/prompt.md](trackers/prompt.md) first (`cp -n .env.example .env.local && npm ci && npm run build && npm --workspace=@dao-of-go/web run build`).
-2. Run `npm run setup:katago` (optional for `KataGo + Human-SL`; `Offline Demo` works out of the box), `npm run doctor`, and `npm test`.
-3. Check [trackers/status.md](trackers/status.md) and [trackers/tasks.md](trackers/tasks.md) for current milestone verification and next UX iteration items.
+1. Read [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [trackers/prompt.md](trackers/prompt.md) first (`./install.sh --skip-katago && npm test`).
+2. Run `npm run setup:katago` to enable local `KataGo + Human-SL` (`Offline Demo` works out of the box), `npm run doctor`, and `npm start`.
+3. Check [trackers/status.md](trackers/status.md) and [trackers/tasks.md](trackers/tasks.md) for current milestone status and active roadmap items.
 4. Keep personal game data, `KataGo` weights, logs, `.env.local`, and SGF exports under `.gitignore`d `data/` and keep default docs/prompts strictly spoiler-free (`D8 (Spoiler Mode toggle)` OFF by default).
 
 ---

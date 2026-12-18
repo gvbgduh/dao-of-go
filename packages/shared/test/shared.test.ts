@@ -4,11 +4,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_RECOMMENDATION_COUNT,
   filterQualityRecommendedMoves,
   getCoreOpponents,
   getDefaultMentor,
+  gradeRecommendedMoves,
+  normalizeRecommendationCount,
   parseRosterCatalog,
   projectPublicRosterSummary,
+  RECOMMENDATION_COUNT_OPTIONS,
 } from '../src/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -55,5 +59,92 @@ describe('@dao-of-go/shared', () => {
       { gtpCoord: 'G2', winrate: 0.94, scoreLead: 43.2, visits: 11, pv: ['G2'] },
     ]);
     expect(threeClose.map((m) => m.gtpCoord)).toEqual(['C4', 'B6', 'G2']);
+  });
+
+  it('grades up to 5 candidates by default (and supports 3/5/7/9) across all 7 gradient tiers per board size', () => {
+    expect(DEFAULT_RECOMMENDATION_COUNT).toBe(5);
+    expect(RECOMMENDATION_COUNT_OPTIONS).toEqual([3, 5, 7, 9]);
+    expect(normalizeRecommendationCount(undefined)).toBe(5);
+    expect(normalizeRecommendationCount(Number.NaN)).toBe(5);
+    expect(normalizeRecommendationCount(0)).toBe(1);
+    expect(normalizeRecommendationCount(15)).toBe(9);
+    expect(normalizeRecommendationCount(7)).toBe(7);
+
+    const nineCandidates = [
+      { gtpCoord: 'PASS', winrate: 0.9, scoreLead: 10, visits: 10, pv: [] },
+      { gtpCoord: 'D4', winrate: 0.72, scoreLead: 10.0, visits: 80, pv: ['D4'] }, // 0.0 -> optimal
+      { gtpCoord: 'F5', winrate: 0.70, scoreLead: 9.3, visits: 50, pv: ['F5'] },  // 0.7 -> strong (<=0.8)
+      { gtpCoord: 'C6', winrate: 0.67, scoreLead: 8.6, visits: 35, pv: ['C6'] },  // 1.4 -> solid (<=1.5)
+      { gtpCoord: 'G3', winrate: 0.63, scoreLead: 7.7, visits: 22, pv: ['G3'] },  // 2.3 -> playable (<=2.5)
+      { gtpCoord: 'E2', winrate: 0.54, scoreLead: 6.0, visits: 12, pv: ['E2'] },  // 4.0 -> mistake (<=4.5)
+      { gtpCoord: 'H1', winrate: 0.40, scoreLead: 3.0, visits: 4, pv: ['H1'] },   // 7.0 -> bad (<=8.0)
+      { gtpCoord: 'B2', winrate: 0.20, scoreLead: 0.5, visits: 2, pv: ['B2'] },   // 9.5 -> blunder (>8.0)
+      { gtpCoord: 'A9', winrate: 0.12, scoreLead: -3.0, visits: 1, pv: ['A9'] },  // 13.0 -> blunder
+      { gtpCoord: 'J9', winrate: 0.10, scoreLead: -4.0, visits: 1, pv: ['J9'] },  // 14.0 -> blunder
+    ];
+
+    // Default count is 5.
+    expect(gradeRecommendedMoves(nineCandidates, 9).map((m) => [m.gtpCoord, m.tier])).toEqual([
+      ['D4', 'optimal'],
+      ['F5', 'strong'],
+      ['C6', 'solid'],
+      ['G3', 'playable'],
+      ['E2', 'mistake'],
+    ]);
+
+    // Presets 3, 7, and 9 cap cleanly while grading all 7 gradient tiers.
+    expect(gradeRecommendedMoves(nineCandidates, 9, 3).map((m) => m.gtpCoord)).toEqual(['D4', 'F5', 'C6']);
+    expect(gradeRecommendedMoves(nineCandidates, 9, 7).map((m) => [m.gtpCoord, m.tier])).toEqual([
+      ['D4', 'optimal'],
+      ['F5', 'strong'],
+      ['C6', 'solid'],
+      ['G3', 'playable'],
+      ['E2', 'mistake'],
+      ['H1', 'bad'],
+      ['B2', 'blunder'],
+    ]);
+    expect(gradeRecommendedMoves(nineCandidates, 9, 9)).toHaveLength(9);
+
+    // 13x13 and 19x19 thresholds widen appropriately.
+    const nineteenByNineteen = gradeRecommendedMoves(
+      [
+        { gtpCoord: 'Q16', winrate: 0.55, scoreLead: 2.0, visits: 60, pv: ['Q16'] }, // 0.0 -> optimal
+        { gtpCoord: 'D16', winrate: 0.53, scoreLead: 0.9, visits: 40, pv: ['D16'] }, // 1.1 -> strong (<=1.2)
+        { gtpCoord: 'Q4', winrate: 0.50, scoreLead: 0.0, visits: 25, pv: ['Q4'] },   // 2.0 -> solid (<=2.2)
+        { gtpCoord: 'D4', winrate: 0.46, scoreLead: -1.5, visits: 12, pv: ['D4'] },  // 3.5 -> playable (<=3.8)
+        { gtpCoord: 'C4', winrate: 0.39, scoreLead: -5.2, visits: 5, pv: ['C4'] },   // 7.2 -> mistake (<=7.5)
+        { gtpCoord: 'B2', winrate: 0.29, scoreLead: -10.5, visits: 2, pv: ['B2'] },  // 12.5 -> bad (<=13.0)
+        { gtpCoord: 'A1', winrate: 0.10, scoreLead: -12.0, visits: 1, pv: ['A1'] },  // 14.0 -> blunder (>13.0)
+      ],
+      19,
+      7,
+    );
+    expect(nineteenByNineteen.map((m) => [m.gtpCoord, m.tier])).toEqual([
+      ['Q16', 'optimal'],
+      ['D16', 'strong'],
+      ['Q4', 'solid'],
+      ['D4', 'playable'],
+      ['C4', 'mistake'],
+      ['B2', 'bad'],
+      ['A1', 'blunder'],
+    ]);
+
+    const thirteenByThirteen = gradeRecommendedMoves(
+      [
+        { gtpCoord: 'D10', winrate: 0.58, scoreLead: 3.0, visits: 40, pv: [] },
+        { gtpCoord: 'd10', winrate: 0.58, scoreLead: 3.0, visits: 40, pv: [] }, // deduped
+        { gtpCoord: 'K10', winrate: 0.57, scoreLead: 2.7, visits: 30, pv: [] }, // 0.3 -> optimal
+        { gtpCoord: 'D4', winrate: 0.45, scoreLead: -6.5, visits: 4, pv: [] },  // 9.5 -> bad (<=10.5)
+        { gtpCoord: 'J3', winrate: 0.35, scoreLead: -8.0, visits: 2, pv: [] },  // 11.0 -> blunder (>10.5)
+      ],
+      13,
+      7,
+    );
+    expect(thirteenByThirteen.map((m) => [m.gtpCoord, m.tier])).toEqual([
+      ['D10', 'optimal'],
+      ['K10', 'optimal'],
+      ['D4', 'bad'],
+      ['J3', 'blunder'],
+    ]);
   });
 });

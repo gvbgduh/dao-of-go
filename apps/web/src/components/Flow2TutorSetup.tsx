@@ -1,5 +1,10 @@
 import { useState, type ReactNode } from 'react';
-import { BOARD_SIZES, HUMAN_SL_PROFILES } from '@dao-of-go/shared';
+import {
+  BOARD_SIZES,
+  DEFAULT_RECOMMENDATION_COUNT,
+  HUMAN_SL_PROFILES,
+  RECOMMENDATION_COUNT_OPTIONS,
+} from '@dao-of-go/shared';
 import type {
   BoardSize,
   CoachingFrequency,
@@ -76,6 +81,7 @@ export function MatchSetup(props: Setup) {
   const validKomi = Number.isFinite(parsedKomi) && Math.abs(parsedKomi * 2 - Math.round(parsedKomi * 2)) < 1e-9;
   const [frequency, setFrequency] = useState<CoachingFrequency>(tutor ? 'active' : 'mistakes_only');
   const [remarkStyle, setRemarkStyle] = useState<RemarkStyle>('standard');
+  const [recommendationCount, setRecommendationCount] = useState<number>(DEFAULT_RECOMMENDATION_COUNT);
   const [engine, setEngine] = useState<EngineMode | null>(null);
   const [providerId, setProvider] = useState('');
   const [model, setModel] = useState('');
@@ -134,6 +140,7 @@ export function MatchSetup(props: Setup) {
       engineMode,
       coachingFrequency: frequency,
       remarkStyle,
+      recommendationCount,
       aiConfig: {
         providerId: provider.providerId,
         model: model.trim() || null,
@@ -230,6 +237,13 @@ export function MatchSetup(props: Setup) {
       <label>Remark style<select value={remarkStyle} onChange={e => setRemarkStyle(e.target.value === 'short_subtext' ? 'short_subtext' : 'standard')}>
         <option value="standard">Standard — full replies</option>
         <option value="short_subtext">Short &amp; Witty — punchy subtext</option>
+      </select></label>
+      <label>Recommended moves<select value={recommendationCount} onChange={e => setRecommendationCount(Number(e.target.value))}>
+        {RECOMMENDATION_COUNT_OPTIONS.map(n => (
+          <option key={n} value={n}>
+            {n === DEFAULT_RECOMMENDATION_COUNT ? `${n} moves (default)` : `${n} moves`}
+          </option>
+        ))}
       </select></label>
       {(props.mode === 'duel' || props.mode === 'human_local') && <label>Arena backdrop<select value={props.settings.selectedBackdrop} onChange={e => props.settings.onBackdropChange(e.target.value as BackdropId)}>
         {Object.entries(classic ? classicBackdrops : backdrops).map(([id,name]) => <option key={id} value={id}>{name}</option>)}</select></label>}

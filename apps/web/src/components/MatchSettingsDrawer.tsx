@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { HUMAN_SL_PROFILES } from '@dao-of-go/shared';
+import {
+  DEFAULT_RECOMMENDATION_COUNT,
+  HUMAN_SL_PROFILES,
+  normalizeRecommendationCount,
+  RECOMMENDATION_COUNT_OPTIONS,
+} from '@dao-of-go/shared';
 import type {
   AiProviderStatus,
   CoachingFrequency,
@@ -28,6 +33,7 @@ interface SettingsDraft {
   readonly engineMode: EngineMode;
   readonly coachingFrequency: CoachingFrequency;
   readonly remarkStyle: RemarkStyle;
+  readonly recommendationCount: number;
   readonly theme: ThemeMode;
   readonly spoilersEnabled: boolean;
 }
@@ -92,6 +98,7 @@ function draftFromSettings(settings: GameSettings): SettingsDraft {
     engineMode: settings.engineMode,
     coachingFrequency: settings.coachingFrequency,
     remarkStyle: settings.remarkStyle ?? 'standard',
+    recommendationCount: normalizeRecommendationCount(settings.recommendationCount),
     theme: settings.theme,
     spoilersEnabled: settings.spoilerSettings.spoilersEnabled,
   };
@@ -320,6 +327,10 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
   const usingCustomModel = customModelMode || (draft.model !== '' && !modelOptions.some(m => m.id === draft.model));
   const selectedPersona = personas.find(p => p.id === draft.personaId) ?? null;
 
+  const recCountOptions = (RECOMMENDATION_COUNT_OPTIONS as readonly number[]).includes(draft.recommendationCount)
+    ? RECOMMENDATION_COUNT_OPTIONS
+    : [...RECOMMENDATION_COUNT_OPTIONS, draft.recommendationCount].sort((a, b) => a - b);
+
   function buildPatch(): Omit<UpdateSettingsRequest, 'expectedGameRevision'> {
     const next: { -readonly [K in keyof Omit<UpdateSettingsRequest, 'expectedGameRevision'>]: Omit<UpdateSettingsRequest, 'expectedGameRevision'>[K] } = {};
     const { aiConfig } = settings;
@@ -339,6 +350,9 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
     if (dirtyFields.has('engineMode') && draft.engineMode !== settings.engineMode) next.engineMode = draft.engineMode;
     if (dirtyFields.has('coachingFrequency') && draft.coachingFrequency !== settings.coachingFrequency) next.coachingFrequency = draft.coachingFrequency;
     if (dirtyFields.has('remarkStyle') && draft.remarkStyle !== (settings.remarkStyle ?? 'standard')) next.remarkStyle = draft.remarkStyle;
+    if (dirtyFields.has('recommendationCount') && draft.recommendationCount !== normalizeRecommendationCount(settings.recommendationCount)) {
+      next.recommendationCount = draft.recommendationCount;
+    }
     if (dirtyFields.has('theme') && draft.theme !== settings.theme) next.theme = draft.theme;
     if (dirtyFields.has('spoilersEnabled') && draft.spoilersEnabled !== settings.spoilerSettings.spoilersEnabled) {
       next.spoilerSettings = { spoilersEnabled: draft.spoilersEnabled };
@@ -683,6 +697,23 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
             />
             <p style={noteStyle}>
               Short &amp; Witty keeps turn remarks to 1–2 punchy sentences with subtle subtext instead of full commentary.
+            </p>
+            <label style={fieldStyle}>
+              Recommended Moves
+              <select
+                value={draft.recommendationCount}
+                onChange={event => update({ recommendationCount: Number(event.target.value) })}
+                style={controlStyle}
+              >
+                {recCountOptions.map(n => (
+                  <option key={n} value={n}>
+                    {n === 1 ? '1 move' : n === DEFAULT_RECOMMENDATION_COUNT ? `${n} moves (default)` : `${n} moves`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p style={noteStyle}>
+              Controls how many grade-colored candidate rings appear when Recommend is on (Gold → Purple → Blue → Green → Grey → Light Red → Dark Red).
             </p>
           </Section>
 

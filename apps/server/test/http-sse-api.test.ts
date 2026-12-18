@@ -1333,6 +1333,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
     const created = ((await createResp.json()) as { snapshot: GameSnapshot }).snapshot;
     expect(created.settings.opponentMode).toBe('human_local');
     expect(created.settings.remarkStyle).toBe('short_subtext');
+    expect(created.settings.recommendationCount).toBe(5);
     expect(created.moves).toHaveLength(0);
     expect(created.currentTurn).toBe('W');
 
@@ -1355,7 +1356,20 @@ describe('Backend HTTP & Resumable SSE API', () => {
     expect(w1.snapshot.moves).toHaveLength(1);
     expect(w1.snapshot.currentTurn).toBe('B');
 
-    // Switch live to active + short_subtext -> next Black move receives short referee remark and no AI stone.
+    // Reject invalid recommendationCount overrides cleanly with HTTP 400.
+    for (const badCount of [0, 10, 2.5]) {
+      const badPatch = await fetch(`${baseUrl}/api/games/local-pass-and-play/settings`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expectedGameRevision: w1.snapshot.gameRevision,
+          recommendationCount: badCount,
+        }),
+      });
+      expect(badPatch.status).toBe(400);
+    }
+
+    // Switch live to active + short_subtext + 7 recommended moves -> next Black move receives short referee remark and no AI stone.
     const patchResp = await fetch(`${baseUrl}/api/games/local-pass-and-play/settings`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -1363,12 +1377,28 @@ describe('Backend HTTP & Resumable SSE API', () => {
         expectedGameRevision: w1.snapshot.gameRevision,
         coachingFrequency: 'active',
         remarkStyle: 'short_subtext',
+        recommendationCount: 7,
       }),
     });
     expect(patchResp.status).toBe(200);
     const patched = ((await patchResp.json()) as { snapshot: GameSnapshot }).snapshot;
     expect(patched.settings.coachingFrequency).toBe('active');
     expect(patched.settings.remarkStyle).toBe('short_subtext');
+    expect(patched.settings.recommendationCount).toBe(7);
+
+    // Explicitly configured count at creation (e.g. 9) is also persisted cleanly.
+    const nineCreateResp = await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gameId: 'local-rec-nine',
+        boardSize: 9,
+        recommendationCount: 9,
+      }),
+    });
+    expect(nineCreateResp.status).toBe(201);
+    const nineCreated = ((await nineCreateResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(nineCreated.settings.recommendationCount).toBe(9);
 
     const b2Resp = await fetch(`${baseUrl}/api/games/local-pass-and-play/turns`, {
       method: 'POST',

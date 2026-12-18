@@ -281,47 +281,6 @@ function SpeechBubble(props: { readonly speaker: string; readonly align: 'left' 
   );
 }
 
-function CoachingTip({ text }: { readonly text: string }) {
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <div
-      style={{
-        borderRadius: '.45rem',
-        borderLeft: '3px solid var(--accent-cyan)',
-        background: tint('var(--accent-cyan)', 8),
-      }}
-    >
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(v => !v)}
-        style={{
-          ...buttonBase,
-          width: '100%',
-          minHeight: 44,
-          padding: '.25rem .5rem',
-          border: 'none',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '.4rem',
-          fontSize: '.72rem',
-          fontWeight: 700,
-          textTransform: 'uppercase',
-          letterSpacing: '.06em',
-          color: 'var(--accent-cyan)',
-          textAlign: 'left',
-        }}
-      >
-        <span>{expanded ? '▾ Hide saved coaching tip' : '▸ Saved coaching tip'}</span>
-      </button>
-      {expanded && (
-        <p style={{ ...secondaryText, fontSize: '.78rem', padding: '0 .5rem .45rem' }}>{text}</p>
-      )}
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Main component
 // ---------------------------------------------------------------------------
@@ -664,7 +623,6 @@ function GameTimeline(props: TurnTimelinePanelProps) {
                 <span aria-hidden="true" style={{ color: 'var(--accent-azure)' }}>▍</span>
               </p>
             )}
-            {streamingNarration?.coaching && !streamingSettled && <CoachingTip text={streamingNarration.coaching} />}
           </div>
         )}
       </div>
@@ -818,7 +776,6 @@ function TurnCard(props: {
           {turn.aiMessage}
         </SpeechBubble>
       )}
-      {turn.aiCoaching && <CoachingTip text={turn.aiCoaching} />}
       {turn.fallbackUsed && (
         <span style={{ ...mutedText, color: 'var(--accent-amber)' }}>
           Fallback: Offline Demo{turn.fallbackReason ? ` — ${turn.fallbackReason}` : ''}
@@ -866,7 +823,6 @@ function AskCard(props: { readonly entries: readonly BanterEntry[]; readonly per
             >
               {entry.message}
             </SpeechBubble>
-            {!isPlayer && entry.coaching && <CoachingTip text={entry.coaching} />}
             {!isPlayer && entry.fallbackUsed && (
               <span style={{ ...mutedText, color: 'var(--accent-amber)' }}>
                 Fallback: Offline Demo{entry.fallbackReason ? ` — ${entry.fallbackReason}` : ''}

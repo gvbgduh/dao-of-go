@@ -3,9 +3,10 @@ import {
   type CandidateMove,
   type CoachingFrequency,
   type CuratedRosterCatalog,
-  filterQualityRecommendedMoves,
   type FlowId,
   getPersonaById,
+  gradeRecommendedMoves,
+  normalizeRecommendationCount,
   type RemarkStyle,
   selectSituationalWisdom,
   type StoredGame,
@@ -654,20 +655,45 @@ export function buildMaxContextPrompt(input: {
   }
   const latestTurn = input.game.turns.at(-1);
   const latestTurnMoveNum = latestTurn ? (latestTurn.aiMoveNumber ?? latestTurn.playerMoveNumber) : 0;
-  const filteredRecs = latestTurn?.recommendedNextMoves
-    ? filterQualityRecommendedMoves(latestTurn.recommendedNextMoves, 3)
+  const gradedRecs = latestTurn?.recommendedNextMoves
+    ? gradeRecommendedMoves(
+        latestTurn.recommendedNextMoves,
+        input.game.rules.boardSize,
+        normalizeRecommendationCount(settings.recommendationCount),
+      )
     : [];
   if (
     (settings.flow === 'tutor' || settings.opponentMode === 'human_local') &&
     input.session.getPhase() === 'playing' &&
-    filteredRecs.length > 0 &&
+    gradedRecs.length > 0 &&
     input.session.getMoves().length === latestTurnMoveNum
   ) {
     const nextColor = input.session.getCurrentTurn();
-    const recList = filteredRecs
-      .map((m) => `${m.gtpCoord}(${m.scoreLead.toFixed(1)})`)
-      .join(', ');
-    suffixParts.push('', `Strongest continuations for ${nextColor} right now: ${recList}`);
+    const soundRecs = gradedRecs.filter(
+      (m) =>
+        m.tier === 'optimal' ||
+        m.tier === 'strong' ||
+        m.tier === 'solid' ||
+        m.tier === 'playable',
+    );
+    const riskyRecs = gradedRecs.filter(
+      (m) => m.tier === 'mistake' || m.tier === 'bad' || m.tier === 'blunder',
+    );
+    if (soundRecs.length > 0) {
+      const recList = soundRecs
+        .map((m) => `${m.gtpCoord}(${m.scoreLead.toFixed(1)})`)
+        .join(', ');
+      suffixParts.push('', `Strongest continuations for ${nextColor} right now: ${recList}`);
+    }
+    if (riskyRecs.length > 0) {
+      const riskList = riskyRecs
+        .map((m) => `${m.gtpCoord}(${m.tier}, -${m.scoreDrop.toFixed(1)} pts)`)
+        .join(', ');
+      suffixParts.push(
+        '',
+        `Weaker board candidates shown in Grey/Red (do NOT recommend these as good; explain why they lose ground if the player asks): ${riskList}`,
+      );
+    }
   }
   if (isGameReviewAsk) {
     suffixParts.push('', '=== GAME REVIEW KEY TURNING POINTS ===', buildGameReviewSummary(input.game));

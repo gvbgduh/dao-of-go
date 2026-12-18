@@ -265,6 +265,7 @@ export interface GameSettings {
   readonly aiConfig: AiProviderConfig;
   readonly coachingFrequency: CoachingFrequency;
   readonly remarkStyle?: RemarkStyle;
+  readonly recommendationCount?: number;
 }
 
 export interface RevisionCheckpoint {
@@ -436,6 +437,7 @@ export interface CreateGameRequest {
   readonly aiConfig?: AiProviderConfig;
   readonly coachingFrequency?: CoachingFrequency;
   readonly remarkStyle?: RemarkStyle;
+  readonly recommendationCount?: number;
 }
 
 export interface PlayTurnRequest {
@@ -482,6 +484,7 @@ export interface UpdateSettingsRequest {
   readonly aiConfig?: AiProviderConfig;
   readonly coachingFrequency?: CoachingFrequency;
   readonly remarkStyle?: RemarkStyle;
+  readonly recommendationCount?: number;
 }
 
 export interface PlayTurnResponse {

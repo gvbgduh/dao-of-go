@@ -5,7 +5,7 @@ import { boardCoordToGtp, computeBoardTacticalOverlays, recommendCodexLessonId, 
 import { useGameController } from '../hooks/useGameController';
 import { ClarityBoard2D } from './board/ClarityBoard2D';
 import { GlassGobanScene, type CameraPose, type Metrics } from './board/GlassGobanScene';
-import { RECOMMENDED_TIER_COLORS, THREE_D_ANGLES, ZOOM_PRESETS, type CameraPreset, type ThreeDAnglePreset } from './board/boardTypes';
+import { RECOMMENDATION_TIER_COLORS, THREE_D_ANGLES, ZOOM_PRESETS, type CameraPreset, type ThreeDAnglePreset } from './board/boardTypes';
 import { trapDialogTabKey } from './dialogA11y';
 import type { AppearanceTheme, BackdropId } from './entryTypes';
 import { getMatchPersonaName, type MatchSettingsDrawerProps, type QualityTier } from './matchTypes';
@@ -490,7 +490,7 @@ export function MatchView(props: MatchViewProps) {
           aria-label="Board marker legend"
           onMouseEnter={() => setLegendHover(true)}
           onMouseLeave={() => setLegendHover(false)}
-          className={panel + ' absolute left-2 sm:left-3 bottom-full mb-2 z-40 w-72 max-w-[calc(100vw-1rem)] rounded-xl border p-2.5 text-xs shadow-xl'}
+          className={panel + ' absolute left-2 sm:left-3 bottom-full mb-2 z-40 w-72 max-w-[calc(100vw-1rem)] max-h-[65vh] overflow-y-auto rounded-xl border p-2.5 text-xs shadow-xl'}
         >
           <div className="mb-1.5 font-semibold text-[var(--text-primary)]">Board Markings</div>
           <ul className="space-y-1.5 text-[var(--text-secondary)]">
@@ -509,21 +509,45 @@ export function MatchView(props: MatchViewProps) {
             </li>
             <li className="flex items-center gap-2">
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDED_TIER_COLORS[0]} strokeWidth="2.6" />
+                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.optimal} strokeWidth="2.6" />
               </svg>
-              <span><strong>Gold ring:</strong> #1 top recommended move</span>
+              <span><strong>Gold ring:</strong> optimal move (best / ≤0.3 pts)</span>
             </li>
             <li className="flex items-center gap-2">
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDED_TIER_COLORS[1]} strokeWidth="2.2" strokeDasharray="3 2" />
+                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.strong} strokeWidth="2.2" strokeDasharray="3 2" />
               </svg>
-              <span><strong>Purple ring:</strong> #2 strong alternative</span>
+              <span><strong>Purple ring:</strong> strong alternative (good)</span>
             </li>
             <li className="flex items-center gap-2">
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDED_TIER_COLORS[2]} strokeWidth="2.2" strokeDasharray="3 2" />
+                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.solid} strokeWidth="2.2" strokeDasharray="3 2" />
               </svg>
-              <span><strong>Blue ring:</strong> #3 solid alternative</span>
+              <span><strong>Blue ring:</strong> solid alternative</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
+                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.playable} strokeWidth="2.2" strokeDasharray="3 2" />
+              </svg>
+              <span><strong>Green ring:</strong> playable (small inaccuracy)</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
+                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.mistake} strokeWidth="2.2" strokeDasharray="3 2" />
+              </svg>
+              <span><strong>Grey ring:</strong> risky move (mistake)</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
+                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.bad} strokeWidth="2.2" strokeDasharray="3 2" />
+              </svg>
+              <span><strong>Light red ring:</strong> bad move (large drop)</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
+                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.blunder} strokeWidth="2.4" strokeDasharray="3 2" />
+              </svg>
+              <span><strong>Dark red ring:</strong> severe blunder</span>
             </li>
             <li className="flex items-center gap-2">
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
@@ -589,7 +613,7 @@ export function MatchView(props: MatchViewProps) {
             Liberties
           </button>
           {showLearningAids && !isScoring && (
-            <button className={control} aria-pressed={showRecommended} title="Toggle ranked recommended next moves" onClick={() => setShowRecommended(!showRecommended)}>
+            <button className={control} aria-pressed={showRecommended} title="Toggle grade-colored candidate next moves" onClick={() => setShowRecommended(!showRecommended)}>
               Recommend
             </button>
           )}

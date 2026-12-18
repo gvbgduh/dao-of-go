@@ -3,10 +3,13 @@ import {
   isVertexInBounds, vertexToGtp,
 } from '@dao-of-go/go-core';
 import {
-  filterQualityRecommendedMoves,
+  DEFAULT_RECOMMENDATION_COUNT,
+  gradeRecommendedMoves,
+  normalizeRecommendationCount,
   type AiMood, type AlternativeMove, type BoardSize, type BoardVertex, type GamePhase,
   type PlayedMove, type RulesConfig, type StoneColor, type TurnRecord,
 } from '@dao-of-go/shared';
+import type { BoardHighlightPoint } from '../components/board/boardTypes';
 
 export type BoardCoord = { readonly col: number; readonly row: number };
 export type BoardStoneSign = 1 | -1;
@@ -146,29 +149,46 @@ export function toggleDeadGroup(
 }
 
 export function extractHighlightCoords(
-  turn: TurnRecord | null | undefined, size: BoardSize,
-): readonly BoardCoord[] {
-  return (turn?.playerAssessment?.topPlayerAlternatives ?? []).flatMap(({ gtpCoord }) => {
-    const coord = gtpCoordToBoardCoord(gtpCoord, size);
-    return coord ? [coord] : [];
-  });
+  turn: TurnRecord | null | undefined,
+  size: BoardSize,
+  maxCount = DEFAULT_RECOMMENDATION_COUNT,
+): readonly BoardHighlightPoint[] {
+  const alts = turn?.playerAssessment?.topPlayerAlternatives ?? [];
+  const validAlts: AlternativeMove[] = [];
+  const coordByGtp = new Map<string, BoardCoord>();
+  for (const alt of alts) {
+    const gtp = alt.gtpCoord.trim().toUpperCase();
+    const coord = gtpCoordToBoardCoord(gtp, size);
+    if (!coord) continue;
+    if (!coordByGtp.has(gtp)) {
+      coordByGtp.set(gtp, coord);
+      validAlts.push({ ...alt, gtpCoord: gtp });
+    }
+  }
+  if (validAlts.length === 0) return [];
+  return gradeRecommendedMoves(validAlts, size, normalizeRecommendationCount(maxCount))
+    .flatMap((m) => {
+      const coord = coordByGtp.get(m.gtpCoord);
+      return coord ? [{ ...coord, tier: m.tier }] : [];
+    });
 }
 
 /**
- * Extracts up to 3 legal intersections for the player's next move on the post-AI
- * board: prefers KataGo's explicit post-AI `recommendedNextMoves`, falling back on
- * legacy saved turns strictly to `pv[1]` after the played AI move.
+ * Extracts up to `maxCount` (default 5; presets 3/5/7/9) legal intersections for the next
+ * player's move on the post-AI board, graded across all 7 score-drop tiers.
  */
 export function extractRecommendedNextMoves(
   turn: TurnRecord | null | undefined,
   rules: RulesConfig,
   moves: readonly PlayedMove[],
-): readonly BoardCoord[] {
+  maxCount = DEFAULT_RECOMMENDATION_COUNT,
+): readonly BoardHighlightPoint[] {
   if (!turn) return [];
+  const limit = normalizeRecommendationCount(maxCount);
   const size = rules.boardSize;
   const board = GoGameSession.replayFromPrefix(rules, moves, { targetPhase: 'playing' }).getBoard();
   const seen = new Set<string>();
-  const coords: BoardCoord[] = [];
+  const coords: BoardHighlightPoint[] = [];
 
   const tryPushGtp = (gtp: string | undefined) => {
     if (!gtp || gtp.toLowerCase() === 'pass') return;
@@ -179,7 +199,7 @@ export function extractRecommendedNextMoves(
     if (seen.has(key)) return;
     if (!validateLocalMove(rules, moves, coord).ok) return;
     seen.add(key);
-    coords.push(coord);
+    coords.push({ ...coord, tier: coords.length === 0 ? 'optimal' : 'solid' });
   };
 
   if (turn.recommendedNextMoves && turn.recommendedNextMoves.length > 0) {
@@ -196,11 +216,11 @@ export function extractRecommendedNextMoves(
       seen.add(key);
       legalAlts.push({ alt: { ...alt, gtpCoord: gtp }, coord });
     }
-    const filtered = filterQualityRecommendedMoves(legalAlts.map((x) => x.alt), 3);
+    const graded = gradeRecommendedMoves(legalAlts.map((x) => x.alt), size, limit);
     const coordByGtp = new Map(legalAlts.map((x) => [x.alt.gtpCoord, x.coord] as const));
-    for (const kept of filtered) {
-      const coord = coordByGtp.get(kept.gtpCoord);
-      if (coord) coords.push(coord);
+    for (const m of graded) {
+      const coord = coordByGtp.get(m.gtpCoord);
+      if (coord) coords.push({ ...coord, tier: m.tier });
     }
     return coords;
   }
@@ -214,7 +234,7 @@ export function extractRecommendedNextMoves(
       nextGtp = cand.pv[1];
     }
     tryPushGtp(nextGtp);
-    if (coords.length >= 3) break;
+    if (coords.length >= limit) break;
   }
 
   return coords;

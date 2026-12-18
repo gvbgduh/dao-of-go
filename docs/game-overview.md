@@ -35,11 +35,11 @@ An optional, always-accessible visual reference, playground, and library for lea
 ### Flow 2 — Guided Cultivation *(Interactive AI Tutor)*
 Live practice matches where your AI opponent is simultaneously your sparring partner and active coach:
 - **Interactive Teaching Loop:**
-  - Plays cleanly at your chosen challenge rank (`20k` beginner up to `9d` via **`KataGo + Human-SL`**) across `9×9`, `13×13`, or `19×19`, with optional **handicap stones / reverse komi** and **Flow 2 takebacks**.
-  - Evaluates each player move using deterministic Go rules + KataGo position telemetry.
-  - **Visual Board Coaching:** Highlights threats (glowing atari rings), weak shapes, missed captures, or up to 2–3 recommended alternative intersections directly on the glass surface, paired with plain-English explanation of *why* and *how to avoid the error next time*.
-  - **Pre-Move Hint / "Consult Elder":** Ask for a nudge before committing a stone without spoiling the whole move immediately.
-  - **Conversational Q&A:** Attach any question in the turn message bubble (*"Why couldn't I cut at D5?"*, *"Is this group alive?"*, or *"What did I miss 10 moves ago?"*) and receive an answer grounded in full match history and engine annotations.
+  - Play as **Black or White** cleanly at your chosen challenge rank (`20k` beginner up to `9d` via **`KataGo + Human-SL`**) across `9×9`, `13×13`, or `19×19`, with optional **handicap stones / reverse komi** and **half-turn `Undo` takebacks**.
+  - Evaluates each player move using deterministic Go rules + engine telemetry while keeping all tutor dialogue natural and in-character (zero fourth-wall engine/telemetry leaks).
+  - **Visual Board Coaching:** Highlights threats (`Liberties` / orange atari rings), weak shapes, and configurable **`3 / 5 (default) / 7 / 9` grade-colored candidate intersections** across a 7-tier point-drop gradient (**Gold** optimal, **Purple** strong, **Blue** solid, **Green** playable, **Grey** risky mistake, **Light Red** bad, **Dark Red** blunder)—allowing learners to compare sound moves and ask why weaker lines lose ground.
+  - **Unified Coaching & On-Demand `More ▾` Aids:** Rather than repeating duplicate coaching tip boxes on every turn or direct question, tactical reasoning flows directly inside one cohesive persona reply—supplemented by pre-move **`Elder` / `Hint`**, **`More ▾` → `Ask Why`**, **`Coaching Tip`**, **`Review Game`**, and **`Learn: <topic>`** Codex deep links.
+  - **Conversational Q&A:** Attach any question in the turn message bubble (*"Why couldn't I cut at D5?"*, *"Is this group alive?"*, or *"What did I miss 10 moves ago?"*) and receive a direct answer grounded in full match history and board state.
 - **Mentor Roles (Selectable, Default = Sect Master):**
   - *Default — Dry Sect Master:* Deadpan, understated, surprisingly patient beneath gruff sarcasm (channeled in the dry, grounded spirit of a weary seventh-peak master—**100% spoiler-free** unless you explicitly enable Spoiler Mode).
   - *Gentle Academy Elder:* Encouraging, step-by-step explanations ideal for first-day beginners.
@@ -61,6 +61,16 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
   - **Catastrophic Blunder / Self-Atari:** Spit-take humor, dramatic sigh, deadpan roast (*"Fellow Daoist, did you just sacrifice three spirit veins for a single pebble?"*), or smug Young Master gloating.
   - **Huge Capture / Ko Madness:** Dramatic escalation, environment shimmer, heightened banter.
 
+### Local 2-Player Pass & Play *(`M7-1 (Local Human vs. Human Pass-and-Play)`)*
+Play face-to-face or pass-and-play on a single shared device across `9×9`, `13×13`, or `19×19`:
+- **Full Deterministic Go Rules & Scoring:** Alternates Black and White human moves cleanly (`aiMoveGtp: null`, no AI opening stone on handicap games) with all 5 rulesets, PSK/ko/suicide/capture enforcement, half-move `Undo`, `Liberties` & **7-tier Gold → Dark Red** `Recommend` hints (`3 / 5 (default) / 7 / 9` candidates), `Auto-Mark` dead-stone scoring, `.sgf` export (`PB[Black]PW[White]`), timeline scrubbing, and 3D / Top-Down / `2D Clarity` views.
+- **Persona Referee & Commentator:** Choose any mentor or opponent persona to watch the match as a ringside referee (`Active`, `Mistakes only`, or `On demand` commentary) plus mid-turn `Ask`, `Hint`, `Coaching Tip`, `Ask Why`, and post-game `Review Game`.
+
+### Global Short & Witty Turn Remarks *(`M7-2 (Global short turn remarks mode)`)*
+Available orthogonally alongside `Active` / `Mistakes only` / `On demand` in Flow 2, Flow 3, and Local 2-Player Pass & Play (both pre-game Setup and `MatchSettingsDrawer`):
+- **`Standard`:** Full in-character replies and tactical explanation woven into one natural message.
+- **`Short & Witty` (`short_subtext`):** 1–2 crisp, punchy sentences carrying subtle hidden meaning or dry subtext tailored to the active persona (sharp/biting, dry/deadpan, teasing, or gentle/warm) while strictly honoring `Xianxia`/`Classic` isolation and default-OFF `D8 (Spoiler Mode toggle)`.
+
 ---
 
 ## 3. Entry Screen, Flow Setup & Saved Games Hub
@@ -68,19 +78,20 @@ Unscripted games where strategy, humor, storytelling, and personality collide on
 When opening **Dao of Go**, players land on a calm, spoiler-free Sanctuary Hall styled in a **board-aligned Azure Glass palette** with two switchable appearance modes (**Azure Dark Pavilion** default and **Azure Light Pavilion**, orthogonal to the Xianxia/Classic copy toggle), serving both **new journeys across the 3 flows** and their **Saved Games / Match Ledger**:
 
 ### A. Entry Hub & Saved Games Ledger (`GET /api/games`)
-- **Three Distinct Flow Portals** at the top/left:
+- **Four Sanctuary Hall Portals** at the top:
   1. **Flow 1 — Interactive Codex** *(learn by tapping glass trials)*
   2. **Flow 2 — Guided Cultivation / Guided Tutor** *(practice with a teaching mentor, takebacks, handicap, and board hints)*
   3. **Flow 3 — Daoist Duel / Focused Sparring** *(competitive story-driven match, banter memory, and challenge opponents)*
+  4. **2P Local — Pass & Play** *(local Black vs. White pass-and-play with optional referee commentary)*
 - **Saved Games / Match Ledger:** Displays started & finished matches (`Playing`, `Scoring`, `Won · B+6.5`, `Lost · W+2.5`, `Draw`) with Flow badge, opponent/mentor name, board size (`9×9`/`13×13`/`19×19`), move count, and quick actions (**Continue**, **Review SGF / Board Replay**, **Export `.sgf`**).
 
 ### B. Flow-Distinct Pre-Game & Trial Setup
 - **Flow 1 (`Interactive Codex`) — *Dedicated Full-Page Codex & Scriptures Pavilion* (`?view=codex`, Zero Match Setup Friction):**
   - Selecting Flow 1 navigates into its own full page featuring interactive `CodexBoard` trials (opening with the `9×9` 1-liberty capture puzzle and spanning **19 rules, tactics, and strategy lessons** across `9×9`, `13×13`, and `19×19`, including two eyes, false eyes, ladders, ladder breakers, nets, snapbacks, cutting/connecting, bamboo joints, corners-sides-center, bases, sente/tenuki, and endgame) plus the **Scriptures Pavilion (藏经阁)**—featuring `Simple` / `Comprehensive` reading guides across **8 chapters**, a **26-term Chinese-character (中文) slang & terminology glossary** with pinyin and Japanese equivalents, **4 Weiqi history epochs**, and **18 master wisdom & humor entries**—plus `localStorage` mastery badges and a **"Practice This in Guided Training →"** bridge into Flow 2. When opened mid-match, Codex appears in an accessible modal overlay (`Escape` / `← Return to Match`) preserving camera, ghost stone, and unsent drafts.
 - **Flow 2 (`Guided Cultivation` / `Guided Tutor`) — *Closeable Courtyard Training Setup*:**
-  - Opens on demand from Sanctuary Hall (default closed; dismissible via **`Close`**, **`Cancel`**, or **`Escape`**). Emphasizes patience and experimentation: Mentor selector (default **Seventh-Peak Dry Master**, or Classic coach), recommended **`9×9`** default (`13×13` / `19×19` selectable), **Ruleset picker** (`Chinese Area`, `AGA`, `Japanese Territory`, `New Zealand`, `Tromp-Taylor`), **Handicap** (human plays Black with `2`–`4` stones and AI opens White) & half-integer validated **Komi** (`-99.5` to `99.5`), **Rank Override**, **Coaching Frequency** (`Active` default), **Atmosphere (`Xianxia` / `Classic`)**, default-OFF **`Spoiler Mode`**, and **AI Provider / Model / Thinking (`agy`, `codex`, Ollama, BYOK, or Offline Demo)**.
+  - Opens on demand from Sanctuary Hall (default closed; dismissible via **`Close`**, **`Cancel`**, or **`Escape`**). Emphasizes patience and experimentation: Mentor selector (default **Seventh-Peak Dry Master**, or Classic coach), recommended **`9×9`** default (`13×13` / `19×19` selectable), **Ruleset picker** (`Chinese Area`, `AGA`, `Japanese Territory`, `New Zealand`, `Tromp-Taylor`), **Handicap** (human plays Black with `2`–`4` stones and AI opens White, or reverse setup when choosing White) & half-integer validated **Komi** (`-99.5` to `99.5`), **Rank Override**, **Coaching Frequency** (`Active` default), **Remark Style** (`Standard` / `Short & Witty`), **Recommended Moves** (`3` / `5 (default)` / `7` / `9`), **Atmosphere (`Xianxia` / `Classic`)**, default-OFF **`Spoiler Mode`**, and **AI Provider / Model / Thinking (`agy`, `codex`, Ollama, BYOK, or Offline Demo)**.
 - **Flow 3 (`Daoist Duel` / `Focused Sparring`) — *Closeable Challenge Hall Arena Setup*:**
-  - Also opens on demand and closes cleanly via `Close` / `Cancel` / `Escape`: **Curated Opponent** pool (`Core` or `All`) OR **Roll Fresh Cultivator** procedural generator, **`19×19` / `13×13` / `9×9`** arena size, **Challenge Rank Override**, **Ruleset**, **Arena Backdrop** preview (`Astral Starry Void`, `Dark Void Minimal`, `Nine Serenities Abyss`, `Moonlit Jade Pavilion`, `Classic Obsidian Zen`), **Coaching Cap** (`Mistakes only` default), **Atmosphere & Spoiler Toggle**, and **AI Provider / Model / Thinking**.
+  - Also opens on demand and closes cleanly via `Close` / `Cancel` / `Escape`: **Curated Opponent** pool (`Core` or `All`) OR **Roll Fresh Cultivator** procedural generator, **`19×19` / `13×13` / `9×9`** arena size, **Challenge Rank Override**, **Ruleset**, **Arena Backdrop** preview (`Astral Starry Void`, `Dark Void Minimal`, `Nine Serenities Abyss`, `Moonlit Jade Pavilion`, `Classic Obsidian Zen`), **Coaching Cap** (`Mistakes only` default), **Remark Style** (`Standard` / `Short & Witty`), **Recommended Moves** (`3` / `5 (default)` / `7` / `9`), **Atmosphere & Spoiler Toggle**, and **AI Provider / Model / Thinking**.
 
 ---
 

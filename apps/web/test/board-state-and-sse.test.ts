@@ -199,18 +199,21 @@ describe('browser board adapter', () => {
     expect(mapAiMoodToVisualMood(mood)).toBe(visual);
   });
 
-  it('highlights only valid placement alternatives in engine order', () => {
+  it('highlights valid placement alternatives graded cleanly across score-drop tiers', () => {
     const alternatives = ['J7', 'pass', 'I7', 'A1'].map((gtpCoord) => ({
       gtpCoord, winrate: 0.5, scoreLead: 0, visits: 20, pv: [],
     }));
     const assessment = { topPlayerAlternatives: alternatives } as TurnAssessment;
     const turn = { playerAssessment: assessment } as TurnRecord;
-    expect(extractHighlightCoords(turn, 9)).toEqual([{ col: 8, row: 2 }, { col: 0, row: 8 }]);
+    expect(extractHighlightCoords(turn, 9)).toEqual([
+      { col: 8, row: 2, tier: 'optimal' },
+      { col: 0, row: 8, tier: 'optimal' },
+    ]);
     expect(extractHighlightCoords(null, 9)).toEqual([]);
     expect(extractHighlightCoords({ ...turn, playerAssessment: null }, 9)).toEqual([]);
   });
 
-  it('extracts legal recommended next moves preferring post-AI recommendedNextMoves and never leaking unplayed AI candidates', () => {
+  it('extracts legal graded recommended moves up to configurable 3/5/7/9 counts without hiding weaker options', () => {
     const emptyRules = createRulesConfig({ boardSize: 9 });
     const moves = replay(emptyRules, 'E5', 'C5');
     const legacyTurn = {
@@ -222,33 +225,45 @@ describe('browser board adapter', () => {
       ],
     } as unknown as TurnRecord;
     expect(extractRecommendedNextMoves(legacyTurn, emptyRules, moves)).toEqual([
-      { col: 6, row: 4 }, // G5
-      { col: 2, row: 6 }, // C3 (never leaks unplayed AI D4)
+      { col: 6, row: 4, tier: 'optimal' }, // G5
+      { col: 2, row: 6, tier: 'solid' },   // C3 (never leaks unplayed AI D4)
     ]);
 
     const postAiTurn = {
       ...legacyTurn,
       recommendedNextMoves: [
-        { gtpCoord: 'E5', winrate: 0.6, scoreLead: 2.0, visits: 80, pv: ['E5'] }, // occupied, skipped
-        { gtpCoord: 'F6', winrate: 0.58, scoreLead: 1.5, visits: 75, pv: ['F6', 'D4'] },
-        { gtpCoord: 'D3', winrate: 0.55, scoreLead: 1.1, visits: 60, pv: ['D3'] },
+        { gtpCoord: 'E5', winrate: 0.6, scoreLead: 12.0, visits: 80, pv: ['E5'] }, // occupied, skipped
+        { gtpCoord: 'F6', winrate: 0.58, scoreLead: 10.0, visits: 75, pv: ['F6', 'D4'] }, // optimal (0.0)
+        { gtpCoord: 'D3', winrate: 0.55, scoreLead: 9.3, visits: 60, pv: ['D3'] },  // strong (0.7)
+        { gtpCoord: 'G7', winrate: 0.51, scoreLead: 8.6, visits: 40, pv: ['G7'] },  // solid (1.4)
+        { gtpCoord: 'B4', winrate: 0.45, scoreLead: 7.7, visits: 25, pv: ['B4'] },  // playable (2.3)
+        { gtpCoord: 'H2', winrate: 0.35, scoreLead: 6.0, visits: 12, pv: ['H2'] },  // mistake (4.0)
+        { gtpCoord: 'A9', winrate: 0.22, scoreLead: 3.0, visits: 4, pv: ['A9'] },   // bad (7.0)
+        { gtpCoord: 'J1', winrate: 0.12, scoreLead: 0.5, visits: 1, pv: ['J1'] },   // blunder (9.5)
       ],
     } as unknown as TurnRecord;
+
+    // Default count is 5 candidates across the gradient.
     expect(extractRecommendedNextMoves(postAiTurn, emptyRules, moves)).toEqual([
-      { col: 5, row: 3 }, // F6
-      { col: 3, row: 6 }, // D3
+      { col: 5, row: 3, tier: 'optimal' },  // F6
+      { col: 3, row: 6, tier: 'strong' },   // D3
+      { col: 6, row: 2, tier: 'solid' },    // G7
+      { col: 1, row: 5, tier: 'playable' }, // B4
+      { col: 7, row: 7, tier: 'mistake' },  // H2
     ]);
 
-    const filteredTurn = {
-      ...legacyTurn,
-      recommendedNextMoves: [
-        { gtpCoord: 'F6', winrate: 0.72, scoreLead: 7.7, visits: 55, pv: ['F6'] },
-        { gtpCoord: 'D3', winrate: 0.25, scoreLead: -14.1, visits: 1, pv: ['D3'] },
-        { gtpCoord: 'G7', winrate: 0.65, scoreLead: 5.4, visits: 12, pv: ['G7'] },
-      ],
-    } as unknown as TurnRecord;
-    expect(extractRecommendedNextMoves(filteredTurn, emptyRules, moves)).toEqual([
-      { col: 5, row: 3 }, // Only #1 F6 survives; 1-visit D3 and 2.3-pt-drop G7 are filtered out.
+    // Custom overrides cleanly cap at 3 or expand to 7/9 (showing bad & blunder rings too).
+    expect(extractRecommendedNextMoves(postAiTurn, emptyRules, moves, 3).map((m) => m.tier)).toEqual([
+      'optimal', 'strong', 'solid',
+    ]);
+    expect(extractRecommendedNextMoves(postAiTurn, emptyRules, moves, 7)).toEqual([
+      { col: 5, row: 3, tier: 'optimal' },
+      { col: 3, row: 6, tier: 'strong' },
+      { col: 6, row: 2, tier: 'solid' },
+      { col: 1, row: 5, tier: 'playable' },
+      { col: 7, row: 7, tier: 'mistake' },
+      { col: 0, row: 0, tier: 'bad' },
+      { col: 8, row: 8, tier: 'blunder' },
     ]);
   });
 });

@@ -444,11 +444,18 @@ export function useGameController(gameId: string | null) {
       )?.mood
       : null;
     const recommended = snapshot && previewMoveCount === null && snapshot.phase === 'playing' && !pending
-      ? extractRecommendedNextMoves(snapshot.turns.at(-1), snapshot.rules, visibleMoves)
+      ? extractRecommendedNextMoves(
+          snapshot.turns.at(-1),
+          snapshot.rules,
+          visibleMoves,
+          snapshot.settings.recommendationCount,
+        )
       : [];
     return {
       deadStoneKeys: deadVerticesToCoordSet(previewMoveCount === null ? snapshot?.deadStoneVertices ?? [] : []),
-      highlightCoords: snapshot ? extractHighlightCoords(turn, snapshot.rules.boardSize) : [],
+      highlightCoords: snapshot
+        ? extractHighlightCoords(turn, snapshot.rules.boardSize, snapshot.settings.recommendationCount)
+        : [],
       recommendedCoords: recommended,
       latestVisualMood: mapAiMoodToVisualMood(liveMood ?? turn?.aiMood),
     };

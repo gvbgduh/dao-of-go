@@ -63,6 +63,7 @@ interface MatchSetupProps {
     readonly engineMode: EngineMode;
     readonly coachingFrequency: CoachingFrequency;
     readonly remarkStyle?: RemarkStyle;
+    readonly recommendationCount?: number;
     readonly aiConfig: AiProviderConfig;
   }) => void;
 }
