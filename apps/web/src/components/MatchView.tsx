@@ -676,11 +676,11 @@ export function MatchView(props: MatchViewProps) {
       )}
       <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
         <div role="group" aria-label="Board helpers" className="flex items-center gap-1">
-          <button className={control} aria-pressed={showLiberties} title="Toggle liberty dots and atari rings" onClick={() => setLibertyPreference(!showLiberties)}>
+          <button className={control + ' aid-toggle'} aria-pressed={showLiberties} title="Toggle liberty dots and atari rings" onClick={() => setLibertyPreference(!showLiberties)}>
             Liberties
           </button>
           {showLearningAids && !isScoring && (
-            <button className={control} aria-pressed={showRecommended} title="Toggle grade-colored candidate next moves" onClick={() => setShowRecommended(!showRecommended)}>
+            <button className={control + ' aid-toggle'} aria-pressed={showRecommended} title="Toggle grade-colored candidate next moves" onClick={() => setShowRecommended(!showRecommended)}>
               Recommend
             </button>
           )}

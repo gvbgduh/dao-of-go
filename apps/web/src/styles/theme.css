@@ -114,3 +114,20 @@
 .codex-feedback:empty { padding: 0; border: 0; }
 .codex-picker { grid-template-columns: minmax(0, 1fr); }
 .codex-picker select { width: 100%; min-width: 0; }
+
+.aid-toggle {
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+.aid-toggle[aria-pressed="true"] {
+  border-color: rgba(45, 212, 191, 0.85);
+  background: color-mix(in srgb, #2dd4bf 16%, var(--bg-elevated));
+  color: var(--accent-cyan);
+  font-weight: 600;
+  box-shadow: 0 0 12px rgba(45, 212, 191, 0.42), inset 0 0 8px rgba(103, 232, 249, 0.16);
+}
+[data-appearance="azure-light"] .aid-toggle[aria-pressed="true"] {
+  border-color: rgba(13, 148, 136, 0.78);
+  background: color-mix(in srgb, #0d9488 14%, var(--bg-elevated));
+  color: #0f766e;
+  box-shadow: 0 0 10px rgba(13, 148, 136, 0.28), inset 0 0 6px rgba(13, 148, 136, 0.10);
+}
