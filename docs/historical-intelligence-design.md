@@ -2,6 +2,59 @@
 
 > Approved product/architecture direction, 2026-12-19 (Australia). Implementation details and benchmarks remain open. Companion to [design overview](design-overview.md) and [requirements](requirements.md); operational work tracked in [issues](../trackers/issues.md).
 
+## Final approved architecture — at a glance
+
+The following is the approved logical design, not a claim of implemented components. Categories are logical outputs; their physical schemas and hierarchy depth remain open.
+
+```mermaid
+flowchart TD
+    START["Next game starts"] --> CHECK["Freshness and dependency checks"]
+    CHECK -->|Stale or missing; bounded catch-up| QUEUE["Durable idempotent job queue"]
+    CHECK --> PLAY["Play: KataGo + LLM mentor"]
+    PLAY -->|Scoring finalized| RAW["Persist canonical game revision"]
+    RAW --> QUEUE
+    QUEUE --> MAP["MAP: analyze new or missing game evidence"]
+    MAP --> REDUCE["REDUCE: prior artifacts + new evidence"]
+    REDUCE --> G["Game intelligence and review"]
+    REDUCE --> C["Concept comprehension"]
+    REDUCE --> T["Strategic tendencies"]
+    REDUCE --> P["Persona relationships"]
+    REDUCE --> J["Journal candidates"]
+    REDUCE --> E["Evolution of perception"]
+    G --> PUB["Atomic publication of versioned artifacts"]
+    C --> PUB
+    T --> PUB
+    P --> PUB
+    J --> PUB
+    E --> PUB
+    PUB --> STORE["Local durable artifact store"]
+    STORE --> REVIEW["Review ready; reading optional"]
+    STORE --> PACK["Compact game-aware context packs"]
+    PACK --> RET["Progressive retrieval when needed"]
+    RAW -.-> RET
+    RET --> PLAY
+    STORE --> BACKUP["Consistent encrypted backup"]
+    RAW --> BACKUP
+    BACKUP --> PRIVATE["Separate private repository"]
+    PRIVATE -.->|Disaster recovery| RESTORE["Verified restore of raw and derived data"]
+    RESTORE -.-> STORE
+    REVIEW --> START
+```
+
+| Decision | Approved contract |
+| --- | --- |
+| Trigger | Every completed scored game; equivalent finalization for other terminal outcomes |
+| Review | Automatic generation mandatory; reading optional; next game non-blocking |
+| Processing | Every applicable category and level after each game; explicit no-op when unchanged |
+| History | Append evidence and version interpretations; preserve unchanged analyses |
+| Perception | Inspectable evolution with provenance, confidence and coverage |
+| Game start | Bounded freshness checks and catch-up, no redundant processing |
+| Retrieval | Precomputed context first; progressive evidence expansion; subagents only as needed |
+| Backup | All raw and derived artifacts, including historical versions and job metadata |
+| Destination | Separate private encrypted backup repository required for owner; optional for others |
+| Recovery | Restore first; recomputation only as exceptional fallback |
+| Open engineering choices | Schema, hierarchy depth, model routing, thresholds, budgets, backup retention and key management |
+
 ## 1. Purpose and boundaries
 Entertainment through character banter and comprehension through play, not rank, win rate, deadlines or compulsory lessons. Assisted 9×9 play is a complete experience; larger boards and existing flows remain supported. Deterministic Go rules and KataGo remain authoritative for board facts and engine estimates; LLMs interpret evidence, never invent tactical facts or claim engine estimates prove strategic causation. No required Scripture Pavilion or roster expansion.
 
