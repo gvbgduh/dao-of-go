@@ -516,14 +516,14 @@ export function MatchView(props: MatchViewProps) {
             >
               <button
                 type="button"
-                className="min-h-11 flex-1 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-[var(--bg-elevated)]"
+                className="min-h-11 min-w-0 max-h-[45vh] flex-1 overflow-y-auto rounded-lg px-2 py-1.5 text-left text-sm leading-snug hover:bg-[var(--bg-elevated)]"
                 onClick={() => {
                   setHiddenToast(latest.entryId);
                   setReadWatermark(latest.entryId);
                   setDrawer(true);
                 }}
               >
-                <span className="line-clamp-4">{latest.message}</span>
+                <span className="block whitespace-pre-wrap break-words">{latest.message}</span>
               </button>
               <button
                 type="button"
@@ -638,9 +638,9 @@ export function MatchView(props: MatchViewProps) {
               setMoreOpen(false);
               if (!isDesktop) setDrawer(true);
               void game.askQuestion(
-                `Please explain the tactical reason behind the assessment for Turn ${lastTurn.turnNumber}: ${lastTurn.playerMoveGtp}.`,
+                `Please explain the tactical reason behind the assessment for Move ${lastTurn.playerMoveNumber} (${lastTurn.playerMoveGtp}).`,
               );
-            }}>Ask Why (Turn {lastTurn.turnNumber})</button>
+            }}>Ask Why (Move {lastTurn.playerMoveNumber} · {lastTurn.playerMoveGtp})</button>
           )}
           {showLearningAids && (
             <button role="menuitem" className={control + ' w-full justify-start'} disabled={!idle || !live} onClick={() => {

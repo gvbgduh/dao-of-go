@@ -292,7 +292,7 @@ export function recommendCodexLessonId(input: {
 }
 
 export function computeToastDurationMs(message: string): number {
-  return Math.min(18000, Math.max(12000, 10000 + message.length * 40));
+  return Math.min(24000, Math.max(12000, 10000 + message.length * 45));
 }
 
 export function countUnreadAiMessages(

@@ -268,11 +268,11 @@ describe('browser board adapter', () => {
     ]);
   });
 
-  it('scales chat popup duration between 12s and 18s and counts unread AI messages from watermark', () => {
+  it('scales chat popup duration between 12s and 24s and counts unread AI messages from watermark', () => {
     expect(computeToastDurationMs('')).toBe(12000);
     expect(computeToastDurationMs('Short quip.')).toBe(12000);
-    expect(computeToastDurationMs('x'.repeat(100))).toBe(14000);
-    expect(computeToastDurationMs('x'.repeat(500))).toBe(18000);
+    expect(computeToastDurationMs('x'.repeat(100))).toBe(14500);
+    expect(computeToastDurationMs('x'.repeat(500))).toBe(24000);
 
     const history = [
       { entryId: 'p1', speakerRole: 'player' as const },
