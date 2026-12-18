@@ -13,6 +13,29 @@ Learning Go takes serious time and mental investment. **Dao of Go** turns every 
 
 ---
 
+## What Dao of Go is becoming
+
+A beautiful board is the starting point. The longer-term vision is a living cultivation journey: computational Go understanding, entertaining fellow Daoists, and a growing record of what the player has personally discovered. Two players may eventually develop very different relationships with the same mentor through their own games and shared history.
+
+| Capability | Role in the experience | Status |
+| --- | --- | --- |
+| KataGo + Human-SL and deterministic Go rules | Computational understanding, legal play and calibrated opposition | **Done** |
+| Pluggable LLM mentors and rivals | Interpretation, personality, teaching and banter | **Done** |
+| Player-driven discovery | Ask questions, experiment, receive recommendations and review games at your own pace | **Done** (core experience) |
+| Local game persistence and current-game context | Preserve games, dialogue and engine annotations | **Done** |
+| Mentor explanation validation | Verify explanations against engine evidence and counterfactuals | **Planned** ([#1](https://github.com/gvbgduh/dao-of-go/issues/1)) |
+| Strategic comprehension | Track understanding and transfer rather than just wins or rank | **Planned** ([#2](https://github.com/gvbgduh/dao-of-go/issues/2)) |
+| Historical intelligence | Automatic post-scoring review, incremental analysis and progressive retrieval | **Planned — design approved** ([#3](https://github.com/gvbgduh/dao-of-go/issues/3)) |
+| Persistent fellow Daoist relationships | Shared memories, evolving perception and grounded callbacks across games | **Planned — design approved** ([#4](https://github.com/gvbgduh/dao-of-go/issues/4)) |
+| Dao Comprehension Journal | Optional player-owned discoveries, original positions and reflections | **Planned** ([#5](https://github.com/gvbgduh/dao-of-go/issues/5)) |
+| Durable private backup | Preserve all original games and derived intelligence, including historical versions | **Planned — design approved** |
+
+**Entertainment through personality. Progress through comprehension.** No compulsory lessons, streaks, rank targets or deadlines. Enjoy a humble 9×9 board for as long as you wish.
+
+The approved future architecture automatically processes every completed game, incrementally updates historical artifacts, and makes precomputed intelligence available to subsequent conversations. Private encrypted backup is opt-in for general installations. See the [architecture diagram and decision matrix](docs/historical-intelligence-design.md#final-approved-architecture--at-a-glance) and [living issues tracker](trackers/issues.md). Planned capabilities are not yet implemented.
+
+---
+
 ## Quick Start
 
 ### Prerequisites
@@ -96,6 +119,7 @@ Open **`http://127.0.0.1:8788`** in your browser.
 | --- | --- |
 | [docs/requirements.md](docs/requirements.md) | Functional & non-functional requirements, flows, AI/CLI pluggability, toggles, and v0 boundaries (YAGNI) |
 | [docs/game-overview.md](docs/game-overview.md) | Go sizes (`9×9`/`13×13`/`19×19`), 3 flows walkthrough, turn loop, curated Xianxia roster & generator, themes |
+| [docs/historical-intelligence-design.md](docs/historical-intelligence-design.md) | Approved historical intelligence architecture, post-game processing, evolving perception, retrieval and private backup |
 | [docs/design-overview.md](docs/design-overview.md) | System architecture: R3F/Three.js glass stack, Node.js `v26.13.1+` TS backend, `KataGo + Human-SL`, Max-Context-First CLI AI, persistence, Tailscale |
 | [docs/m1-1-go-stack-analysis.md](docs/m1-1-go-stack-analysis.md) | `M1-1 (Go rules & assessor analysis)` — locked rules core, `KataGo + Human-SL` first-class design, Node vs. Deno, & `M1-5 (Cross-model design review)` log |
 | [docs/fellow-daoists-roster.md](docs/fellow-daoists-roster.md) | `M1-4 (Curated Xianxia roster)` — converged spec for 5 Flow 2 mentors, 12 core + 4 reserve Flow 3 opponents, Classic counterparts, overridable ranks (`"Please go easy on <name>"` framing) & `D8 (Spoiler Mode toggle)` rules |
@@ -115,6 +139,7 @@ Open **`http://127.0.0.1:8788`** in your browser.
 ### Project Trackers & Handoff (`trackers/`)
 | Document | Purpose |
 | --- | --- |
+| [trackers/issues.md](trackers/issues.md) | GitHub issue index and historical intelligence implementation backlog |
 | [trackers/status.md](trackers/status.md) | Milestone roadmap (`M0 (Foundation & design)` through `M6 (Tailscale & OSS launch)`), decisions, and risk register |
 | [trackers/tasks.md](trackers/tasks.md) | Actionable task tracker with model/subagent routing and acceptance criteria |
 | [trackers/prompt.md](trackers/prompt.md) | Living continuation prompt / session handoff |
