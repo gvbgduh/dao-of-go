@@ -1,10 +1,10 @@
-# Current Handoff — Next Session: `M7 (Human vs. Human & Turn Remarks)`
+# Current Handoff — Post-`M7 (Human vs. Human & Turn Remarks)` & Next Hardware QA
 
-## Project State at Handoff (`2026-12-15`)
+## Project State at Handoff (`2026-12-18`)
 
-**Repository:** `/home/gvbgduh/dao-of-go` (`https://github.com/gvbgduh/dao-of-go`, branch `main`, HEAD at `78c9813` + tracker update)
+**Repository:** `/home/gvbgduh/dao-of-go` (`https://github.com/gvbgduh/dao-of-go`, branch `main`, HEAD at `868f0d6` + tracker update)
 
-### Completed Milestones (`M0 (Foundation & design)` through `M6 (Tailscale & OSS launch)`)
+### Completed Milestones (`M0 (Foundation & design)` through `M7 (Human vs. Human & Turn Remarks)`)
 1. **`M0 (Foundation & design)` & `M1 (Validation & architecture spikes)` — Complete:**
    - Governance (`AGENTS.md` === `CLAUDE.md`), stack/rules locks (`D2 (Go rules & assessor choice)` through `D8 (Spoiler Mode toggle)`), 3D crystal-glass rework (`M1-3b (3D glass material & proportion rework)`), CLI isolation spikes (`M1-2 (CLI harnesses & context strategy)`), multi-model review (`M1-5 (Cross-model design review)`), and converged roster (`M1-4 (Curated Xianxia roster)`).
 2. **`M2 (Core engine plumbing)` — Complete:**
@@ -36,32 +36,27 @@
   - Moved `ScoringBar` out of absolute overlay positioning into a docked, collapsible (`Hide`/`Expand`) bar directly above `<section aria-label="Go board">` (`0px` overlap), added an inline `?` dead-stone scoring explainer, trimmed verbose copy into **`Auto-Mark` / `Apply` / `Play On` / `Confirm & Score`**, and hid playing-only footer buttons during `scoring`.
   - Exposed **`Your color`** (`Black (moves first)` / `White (+komi)`) in Flow 2 & Flow 3 setup with matching `minUndoMoves` guard on `Undo`.
 
+7. **`M7 (Human vs. Human & Turn Remarks)` — Complete (`9dc7a8b`, `e262f20`, `868f0d6`):**
+   - **`M7-1 (Local Human vs. Human Pass-and-Play)`:** 4th Sanctuary Hall portal (`Pass & Play (2P)`), `human_local` alternating Black/White moves (`aiMoveGtp: null`, no AI opening stone on handicap), all board sizes & 5 Go rulesets, half-move `Undo`, KataGo `recommendedNextMoves` per human turn, scoring, `PB[Black]PW[White]` `.sgf` export, and persona referee/commentator (`active`/`mistakes_only`/`on_demand`, `Ask`, `Coaching Tip`, `Review Game`).
+   - **`M7-2 (Global short turn remarks mode)`:** Orthogonal global `remarkStyle: 'standard' | 'short_subtext'` (`Short & Witty`) across Flow 2, Flow 3, and `M7-1 (Local Human vs. Human Pass-and-Play)` (pre-game Setup & `MatchSettingsDrawer`), strict `<= 360`-char subtext schema (`coaching: null`), `Xianxia`/`Classic` isolation, and default-OFF `D8 (Spoiler Mode toggle)`.
+   - **Live-Play Polish & Onboarding (`868f0d6`):** Eliminated `"KataGo"`/`"shortlist"` prompt leaks, unified coaching into natural replies (`coaching: null`) with `<CoachingTip />` clutter boxes completely removed from `TurnTimelinePanel` + on-demand `Coaching Tip` in `More ▾`, upgraded recommendations to 7 score-drop gradient tiers (**Gold → Purple → Blue → Green → Grey → Light Red → Dark Red**) with **`3 / 5 (default) / 7 / 9`** setup & `MatchSettingsDrawer` selectors + 7-tier legend, and shipped teammate onboarding (`./install.sh`, `scripts/setup.mjs`, `scripts/start.mjs`, clean `README.md`/`CONTRIBUTING.md`).
+
 ---
 
-## Live Runtime & Next Session Focus (`M7 (Human vs. Human & Turn Remarks)`)
+## Live Runtime & Next Focus
 
 - **Systemd Service (`M6-1 (Tailscale Serve deployment)`):** `dao-of-go.service` runs on `127.0.0.1:5179` serving `apps/web/dist` behind `https://darksteel.tailee1762.ts.net:8445/`. After modifying server or web code, run `npm run build && npm --workspace=@dao-of-go/web run build` and `systemctl --user restart dao-of-go.service`, and verify HTTP `200` on `:8445`. Never touch `:8443`, `:8444`, `:8787`, or `:9119`.
 - **WSL Project Workspace Tip:** Remember that mobile file previews require attaching `\\wsl.localhost\Ubuntu-24.04\home\gvbgduh\dao-of-go` as the active workspace in Antigravity.
 
-### Primary Goals for Next Session
-1. **Implement `M7-1 (Local Human vs. Human Pass-and-Play)`:**
-   - Add a local 2-player mode (`human_local` or equivalent `opponentMode`) accessible from Sanctuary Hall (`EntryHub`) and persisted cleanly across JSON & SQLite `GameRepository` (`packages/shared`, `apps/server`, `apps/web`).
-   - Keep **all** existing Go mechanics identical to Flow 2/3: `9×9`/`13×13`/`19×19`, all 5 rulesets, full PSK/ko/suicide/capture rule enforcement, handicap/komi, `Liberties` & `Recommend` move hints, KataGo turn assessment & `Auto-Mark` dead-stone scoring, `.sgf` export, `Undo` (one half-move at a time when no AI response follows), timeline scrubbing, and 3D / Top-Down / `2D Clarity` views.
-   - Alternate Black and White moves cleanly (`aiMoveGtp: null`) while letting a chosen persona act as **referee & turn commentator/guide**—supporting `active`, `mistakes_only`, and `on_demand` frequency controls (mirroring Flow 3/Flow 2 controls), mid-turn `Ask`, and post-game `Review Game`.
-2. **Implement `M7-2 (Global short turn remarks mode)`:**
-   - Add a **global** option available across Flow 2, Flow 3, and `M7-1 (Local Human vs. Human Pass-and-Play)` (pre-game Setup + `MatchSettingsDrawer`) that instructs the persona to deliver **concise, witty, punchy turn remarks with subtle hidden meaning/subtext** rather than multi-sentence explanations.
-   - Adapt remark flavor to the selected persona's personality—sharp/biting, dry/funny, teasing, or gentle/warm (e.g., wry quips with an implicit point after a blunder, overplay, or sharp tesuji)—while strictly enforcing `Xianxia`/`Classic` separation and default-OFF `D8 (Spoiler Mode toggle)`.
-   - **Design Decision to Lock Upfront:** Before coding, decide cleanly whether **Short Remarks** is an orthogonal `remarkStyle` toggle (`standard` vs `short_subtext` — pairing naturally with `active` / `mistakes_only` / `on_demand`) OR an extra mode alongside `active` / `mistakes_only` / `on_demand`, and align server prompts (`prompt-builder.ts`), length/shape checks (`output-validator.ts`), and `OfflineDemoAiProvider` fallbacks cleanly.
+### Remaining Open Follow-Ups
+1. **Open Physical iPhone / iPad Safari QA (`M3-5 (Responsive polish & mobile frame-time QA)`):** Address any observations once user playtests live `:8445` on physical hardware (top-blur fix after re-pinning PWA, docked collapsible scoring bar, playing White, `M7-1 (Local Human vs. Human Pass-and-Play)`, `M7-2 (Global short turn remarks mode)`, 7-tier rings, and `19×19` frame times `p95 <= 33 ms`).
+2. **Optional Optimization & Content Polish (`M6-3 (OSS contributor onboarding)`, `M5-2b (Scriptures Pavilion: reading, slang, history & wisdom)`):** Split the `> 500 kB` client Three.js bundle chunk, expand Flow 1 Codex/Scriptures review as desired, keep `codex`/`agy` probes healthy with `claude`/`kimi` disabled, keep `D8 (Spoiler Mode toggle)` OFF by default, and review `who-let-him-cultivate-immortal-ensemble` against primary novel sources.
 
-### Open QA & Later Polish Follow-Ups
-1. **Open Physical iPhone / iPad Safari QA (`M3-5 (Responsive polish & mobile frame-time QA)`):** User still has remaining live checks on real hardware (confirming the `78c9813` top-blur fix after re-pinning any Home Screen shortcut, docked collapsible scoring bar, playing White, and `19×19` frame times `p95 <= 33 ms`)—incorporate any reported UI/mobile observations cleanly.
-2. **Friendlier OSS Onboarding, Flow 1 & Bundle Polish (`M6-3 (OSS contributor onboarding)`, `D8 (Spoiler Mode toggle)`):** Simplify first-run setup for external contributors, update `README.md` screenshots, split the `> 500 kB` client bundle chunk, review Flow 1 Codex/Scriptures depth (`M5-1 (Interactive curriculum engine)`, `M5-2b (Scriptures Pavilion: reading, slang, history & wisdom)`), keep `codex`/`agy` caches fresh and `claude`/`kimi` disabled, keep `D8 (Spoiler Mode toggle)` OFF by default, and review `who-let-him-cultivate-immortal-ensemble` against primary novel sources.
-
-### Verification Baseline (`2026-12-14`)
-- `npm run build`, `npm --workspace=@dao-of-go/web run typecheck`, `npm --workspace=@dao-of-go/web run build`, `npm run verify:roster`, `npm run doctor`, `cmp -s AGENTS.md CLAUDE.md`: all pass cleanly.
-- `npm test`: `15/15` Vitest files, `99/99` tests passing.
-- Live `:5179` & `:8445` HTTP `200`, `codex` (`0.177.4`, `gpt-6.3-astra`) `passed`, `agy` `passed`.
-- Playwright Chromium E2E across `1440×900`, `820×1180`, and `430×932` against `http://127.0.0.1:5179`: `0` console/page errors, `0` horizontal overflow, `0` controls `< 44px`, `meta[name="apple-mobile-web-app-status-bar-style"]` (`content="black"`), solid `#080b10` `html`/`body` with `backgroundImage: none` in `MatchView` (`body:has(.sanctuary)` gradient on Sanctuary), `position: fixed` opaque `#0c1017` `53px` header flush at `boardTop: 53`, mobile drawer `backdropTop: 0`, `Your color: White (+komi)` Flow 2 setup -> AI Black `M1` opening -> `Undo` disabled, docked `ScoringBar` `barBottom === boardTop` (`160px`, `0px` overlap; `57px` collapsed), `?` scoring explainer, `Auto-Mark` -> `Apply` -> `Confirm & Score` -> `FinishedModal` verified.
+### Latest Verification Baseline (`2026-12-18`)
+- `npm run build`, `npm --workspace=@dao-of-go/web run typecheck`, `npm --workspace=@dao-of-go/web run build` (`vite 8.4.1`), `npm run verify:roster`, `npm run doctor`, `cmp -s AGENTS.md CLAUDE.md`: all pass cleanly.
+- `npm test`: `15/15` Vitest files, `103/103` tests passing.
+- Live `:5179` & `:8445` HTTP `200` (`kataGoAvailable: true`, `codex` `passed`, `agy` `passed`).
+- Playwright Chromium E2E across `1440×900`, `820×1180`, and `430×932` against `http://127.0.0.1:5179`: `0` console/page errors, `0` horizontal overflow, `0` controls `< 44px`, `0` coaching boxes rendered; verified 4 Sanctuary portals, `Recommended moves` setup default `5` (`3/5/7/9`) & live `MatchSettingsDrawer` `3 -> 7 -> 9` (`9` rings visible in `2D Clarity`), bounded 7-tier `#board-legend-popover`, live `codex` `human_local` (`short_subtext`) & `agy` Flow 2 turns (`coaching: null`, zero `"KataGo"`, `fallbackUsed: false`), half-move `Undo`, `More ▾ -> Coaching Tip`, and legacy game `game_0f846cd8-7785-49c1-b908-c55cb7bd6c47` (`3` Gold/Grey graded rings, `0` coaching boxes); temporary E2E games cleaned up leaving saved user games untouched.
 
 ---
 
