@@ -130,3 +130,8 @@
 - Canonical clone stays in WSL at `/home/gvbgduh/dao-of-go`.
 - `apps/server` serves static UI bundles directly from `DAO_OF_GO_STATIC_DIR` (`apps/web/dist`), launched on `127.0.0.1:5179` by `scripts/run-dao-of-go-service.sh` and systemd user service `~/.config/systemd/user/dao-of-go.service` behind `https://darksteel.tailee1762.ts.net:8445/` (optional `Tailscale-User-Login` allowlist via `TAILSCALE_ALLOWED_USERS`), leaving `:8443`, `:8444`, `:8787`, and `:9119` completely untouched.
 - Automated `KataGo + Human-SL` onboarding (`scripts/setup-katago.mjs`, SHA256-verified, `data/katago/install.json`), one-command contributor install (`install.sh`, `scripts/setup.mjs`), local runner (`scripts/start.mjs`), and health checks (`scripts/doctor.mjs`, `.env.example`, `CONTRIBUTING.md`) support `Offline Demo`, CPU `eigenavx2`, and CLI harnesses cleanly (`M6-3 (OSS contributor onboarding)`).
+
+
+## Historical intelligence and post-game materialization
+
+See [Historical Intelligence, Post-Game Review & Durable Memory](historical-intelligence-design.md) for the approved automatic post-scoring review pipeline, incremental versioned perception, progressive retrieval and private backup design. This extends the existing persistence and Max-Context-First architecture; implementation details remain open.
