@@ -106,3 +106,8 @@ To keep delivery focused and avoid premature complexity, v0 explicitly excludes:
 - Additional regional rulesets such as AGA and full Japanese territory scoring (deferred past v0 to `M6-4 (Additional Go rulesets: AGA & Japanese)`; Chinese Area starter ruleset is locked for v0).
 - Production GNU Go runtime integration (superseded by `KataGo + Human-SL` + `Offline Demo`).
 - Native iOS/Android App Store packaging (responsive web + Tailscale HTTPS covers iPhone Max and iPad cleanly).
+
+
+## Historical intelligence and review requirements (approved extension)
+
+Every completed scored game automatically generates a review and incremental processing across all applicable memory categories and levels. Reading the review is optional and play remains non-blocking. Preserve versioned evidence and evolving interpretations; game-start catch-up is bounded. Back up all raw and derived artifacts; separate private encrypted backup repository required for the owner deployment and opt-in for others. See [historical intelligence design](historical-intelligence-design.md) for detailed requirements and acceptance criteria.
