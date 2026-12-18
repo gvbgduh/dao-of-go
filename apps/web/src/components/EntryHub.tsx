@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, Gem, Swords, Sprout } from 'lucide-react';
+import { BookOpen, Gem, Swords, Sprout, Users } from 'lucide-react';
 import type { BoardSize, GameListSummary, ProvidersListResponse, PublicRosterSummary, ThemeMode } from '@dao-of-go/shared';
 import { createGame, deleteGame, fetchGames, fetchHealth, fetchProviders, fetchRoster, probeProviders } from '../api/client';
 import type { AppearanceTheme, BackdropId, Flow2TutorSetupProps } from './entryTypes';
@@ -7,8 +7,9 @@ import { CodexView } from './codex/CodexView';
 import { SavedGamesLedger } from './SavedGamesLedger';
 import { Flow2TutorSetup } from './Flow2TutorSetup';
 import { Flow3DuelSetup } from './Flow3DuelSetup';
+import { LocalHumanSetup } from './LocalHumanSetup';
 
-type SetupFlow = 'flow2' | 'flow3';
+type SetupFlow = 'flow2' | 'flow3' | 'local2p';
 type CodexTarget = { readonly section?: 'lessons' | 'pavilion'; readonly lessonId?: string };
 
 export interface EntryHubProps {
@@ -128,9 +129,10 @@ export function EntryHub(props: EntryHubProps) {
     themeMode: theme, spoilersEnabled: spoilers, onThemeModeChange: setTheme, onSpoilersEnabledChange: setSpoilers, creating };
   const classic = theme === 'classic';
   const portals = [
-    { id: 'flow1', title: 'Interactive Codex', hint: 'Learn with hands-on trials', Icon: BookOpen },
-    { id: 'flow2', title: classic ? 'Guided Tutor' : 'Guided Cultivation', hint: 'Practice with a mentor', Icon: Sprout },
-    { id: 'flow3', title: classic ? 'Focused Sparring' : 'Daoist Duel', hint: 'Challenge an opponent', Icon: Swords },
+    { id: 'flow1', badge: 'Flow 1', title: 'Interactive Codex', hint: 'Learn with hands-on trials', Icon: BookOpen },
+    { id: 'flow2', badge: 'Flow 2', title: classic ? 'Guided Tutor' : 'Guided Cultivation', hint: 'Practice with a mentor', Icon: Sprout },
+    { id: 'flow3', badge: 'Flow 3', title: classic ? 'Focused Sparring' : 'Daoist Duel', hint: 'Challenge an opponent', Icon: Swords },
+    { id: 'local2p', badge: '2P Local', title: classic ? 'Local 2-Player' : 'Pass & Play (2P)', hint: 'Black & White locally with referee remarks', Icon: Users },
   ] as const;
   const kata = providers?.kataGoAvailable ?? health;
   const cliCount = providers?.providers.filter(p => p.enabled && p.tier === 'cli').length;
@@ -147,17 +149,18 @@ export function EntryHub(props: EntryHubProps) {
         <button aria-label={'Prose theme: ' + theme + '. Switch theme'} onClick={() => setTheme(classic ? 'xianxia' : 'classic')}>{classic ? 'Classic' : 'Xianxia'}</button>
         <span className="readiness">KataGo {kata === null ? 'unknown' : kata ? 'ready' : 'offline'} · {cliCount === undefined ? 'CLI unknown' : cliCount + ' CLI ready'}</span></div></header>
     <h1>{classic ? 'Go study hall' : 'Sanctuary Hall'}</h1>
-    <nav className="portal-grid" aria-label="Choose a flow">{portals.map(({ id, title, hint, Icon }, i) =>
+    <nav className="portal-grid" aria-label="Choose a flow">{portals.map(({ id, badge, title, hint, Icon }) =>
       <div key={id} className="glass-card portal-shell"><button className="portal" aria-expanded={id === 'flow1' ? undefined : activeSetup === id} onClick={event => {
         if (id === 'flow1') openCodex({ section: 'lessons' });
         else { trigger.current = event.currentTarget; setActiveSetup(id); }
       }}>
-        <Icon aria-hidden="true"/><small>Flow {i + 1}</small><strong>{title}</strong><span>{hint}</span></button>
+        <Icon aria-hidden="true"/><small>{badge}</small><strong>{title}</strong><span>{hint}</span></button>
       {id === 'flow1' && <button className="library-link" onClick={() => openCodex({ section: 'pavilion' })}>
         {classic ? 'Open Go Library' : 'Open Scriptures Pavilion'} →</button>}</div>)}</nav>
     {(error || rosterError) && <div role="alert" className="glass-card">{[error, rosterError].filter(Boolean).join(' · ')} <button onClick={() => { setError(''); setRetry(n => n + 1); }}>Refresh setup</button></div>}
     <div className={activeSetup ? 'hall-columns' : 'hall-overview'}>{activeSetup && <section key={activeSetup} className="flow-content">
       {activeSetup === 'flow2' ? <Flow2TutorSetup {...shared} defaultBoardSize={size ?? 9} onCreateGame={options => start('tutor', options)}/>
+        : activeSetup === 'local2p' ? <LocalHumanSetup {...shared} defaultBoardSize={props.initialBoardSize ?? 9} selectedBackdrop={props.backdrop} onBackdropChange={props.onBackdropChange} onCreateGame={options => start('duel', options)}/>
         : <Flow3DuelSetup {...shared} defaultBoardSize={props.initialBoardSize} selectedBackdrop={props.backdrop} onBackdropChange={props.onBackdropChange} onCreateGame={options => start('duel', options)}/>}
     </section>}<aside><SavedGamesLedger games={games} loading={loading} error={gamesError} roster={roster} themeMode={theme}
       onRefresh={() => setRefresh(n => n + 1)} onContinueGame={(id: string) => props.onOpenGame(id, false)} onReviewGame={(id: string) => props.onOpenGame(id, true)} onDeleteGame={handleDeleteGame}/></aside></div>

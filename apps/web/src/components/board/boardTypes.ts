@@ -32,6 +32,8 @@ export function panLimit(span: number, zoom: number) {
   return span / 2 * (1 - 1 / clampZoom(zoom));
 }
 
+export const RECOMMENDED_TIER_COLORS = ['#fbbf24', '#c084fc', '#38bdf8'] as const;
+
 export interface BoardOverlays {
   deadStoneKeys?: ReadonlySet<string>;
   highlightCoords?: readonly BoardCoord[];

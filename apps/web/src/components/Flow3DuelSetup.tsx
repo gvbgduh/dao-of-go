@@ -24,5 +24,5 @@ export function Flow3DuelSetup(settings: Flow3DuelSetupProps) {
       <button type="button" className="mt-3" onClick={roll}>Reroll</button>
     </article>}
   </>;
-  return <MatchSetup duel settings={settings} proceduralPersona={rival} opponentControls={opponentControls}/>;
+  return <MatchSetup mode="duel" settings={settings} proceduralPersona={rival} opponentControls={opponentControls}/>;
 }

@@ -60,11 +60,12 @@ button:disabled { opacity: .6; }
 .match-placeholder { max-width: 38rem; margin: 10vh auto; padding: 2rem; overflow-wrap: anywhere; }
 .match-placeholder button { margin-top: 1rem; }
 @media (min-width: 42rem) {
-  .portal-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .portal-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .field-grid { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: end; }
   .match-setup .field-grid button { align-self: end; }
   .full-field { grid-column: 1/-1; }
 }
+@media (min-width: 72rem) { .portal-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
 @media (min-width: 76rem) { .hall-columns { grid-template-columns: minmax(0,1.85fr) minmax(0,1fr); } }
 .arena .persona { border-left-width: 1px; border-top: 2px solid var(--flow-color); text-align: center; padding-block: 1.5rem; background-image: linear-gradient(115deg, var(--accent-azure-soft), transparent 60%); }
 .versus i { font-size: .9rem; color: var(--accent-cyan); margin-inline: .4rem; }

@@ -29,8 +29,14 @@ function statusBadge(g: GameListSummary): { readonly label: string; readonly ton
     case 'scoring':
       return { label: 'Scoring', tone: '--accent-amber' };
     case 'won':
+      if (g.opponentMode === 'human_local') {
+        return { label: g.resultLabel ?? 'Finished', tone: '--accent-azure' };
+      }
       return { label: g.resultLabel ? `Won · ${g.resultLabel}` : 'Won', tone: '--accent-emerald' };
     case 'lost':
+      if (g.opponentMode === 'human_local') {
+        return { label: g.resultLabel ?? 'Finished', tone: '--accent-azure' };
+      }
       return { label: g.resultLabel ? `Lost · ${g.resultLabel}` : 'Lost', tone: '--accent-rose' };
     case 'draw':
       return { label: g.resultLabel ?? 'Draw', tone: '--text-secondary' };
@@ -84,8 +90,9 @@ function LedgerRow({
 }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const isHumanLocal = game.opponentMode === 'human_local';
   const status = statusBadge(game);
-  const role = game.flow === 'duel' ? 'Opponent' : 'Mentor';
+  const role = isHumanLocal ? 'Referee' : game.flow === 'duel' ? 'Opponent' : 'Mentor';
   const personaName = resolvePersonaName(roster, game.personaId, themeMode === 'classic' ? role : game.personaId);
   const active = game.status === 'playing' || game.status === 'scoring';
   const rank = game.humanSLProfile.replace('rank_', '');
@@ -106,14 +113,16 @@ function LedgerRow({
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-bold text-[color:var(--text-primary)] break-words">
-            {themeMode === 'xianxia' ? `vs. ${personaName}` : personaName}
+            {isHumanLocal ? 'Black vs. White' : (themeMode === 'xianxia' ? `vs. ${personaName}` : personaName)}
           </span>
           <Badge label={status.label} tone={status.tone} />
-          <Badge label={flowLabel(game.flow, themeMode)} tone="--accent-azure" />
+          <Badge label={isHumanLocal ? '2P Local' : flowLabel(game.flow, themeMode)} tone="--accent-azure" />
         </div>
         <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-sm text-[color:var(--text-secondary)]">
           <span>{`${game.boardSize}×${game.boardSize}`}</span>
-          <span aria-label={`Rank ${rank}`}>Rank {rank}</span>
+          {isHumanLocal
+            ? <span>Ref: {personaName}</span>
+            : <span aria-label={`Rank ${rank}`}>Rank {rank}</span>}
           <span>{`${game.moveCount} moves`}</span>
           <span className="text-[color:var(--text-muted)]">
             <time dateTime={game.updatedAt}>{formatUpdatedAt(game.updatedAt)}</time>

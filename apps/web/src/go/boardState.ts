@@ -2,8 +2,10 @@ import {
   GoGameSession, gtpColumnsForSize, gtpToVertex, InvalidCoordinateError,
   isVertexInBounds, vertexToGtp,
 } from '@dao-of-go/go-core';
-import type {
-  AiMood, BoardSize, BoardVertex, GamePhase, PlayedMove, RulesConfig, StoneColor, TurnRecord,
+import {
+  filterQualityRecommendedMoves,
+  type AiMood, type AlternativeMove, type BoardSize, type BoardVertex, type GamePhase,
+  type PlayedMove, type RulesConfig, type StoneColor, type TurnRecord,
 } from '@dao-of-go/shared';
 
 export type BoardCoord = { readonly col: number; readonly row: number };
@@ -181,9 +183,24 @@ export function extractRecommendedNextMoves(
   };
 
   if (turn.recommendedNextMoves && turn.recommendedNextMoves.length > 0) {
+    const legalAlts: Array<{ readonly alt: AlternativeMove; readonly coord: BoardCoord }> = [];
     for (const alt of turn.recommendedNextMoves) {
-      tryPushGtp(alt.gtpCoord);
-      if (coords.length >= 3) break;
+      const gtp = alt.gtpCoord.trim().toUpperCase();
+      if (!gtp || gtp === 'PASS') continue;
+      const coord = gtpCoordToBoardCoord(gtp, size);
+      if (!coord) continue;
+      if (board.get([coord.col, coord.row]) !== 0) continue;
+      const key = coordKey(coord);
+      if (seen.has(key)) continue;
+      if (!validateLocalMove(rules, moves, coord).ok) continue;
+      seen.add(key);
+      legalAlts.push({ alt: { ...alt, gtpCoord: gtp }, coord });
+    }
+    const filtered = filterQualityRecommendedMoves(legalAlts.map((x) => x.alt), 3);
+    const coordByGtp = new Map(legalAlts.map((x) => [x.alt.gtpCoord, x.coord] as const));
+    for (const kept of filtered) {
+      const coord = coordByGtp.get(kept.gtpCoord);
+      if (coord) coords.push(coord);
     }
     return coords;
   }

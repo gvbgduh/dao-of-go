@@ -289,16 +289,27 @@ function FinishedModal(props: ScoringOverlayProps) {
     ? 'Draw'
     : `${finalScore?.winner === 'B' ? 'Black' : 'White'} wins by ${finalScore?.margin ?? 0}`;
 
+  const isHumanLocal = snapshot.settings.opponentMode === 'human_local';
   const personaName = props.personaName ?? getMatchPersonaName(snapshot, roster);
   const playerColor = snapshot.settings.playerColor ?? snapshot.turns[0]?.playerColor ?? 'B';
-  let subline = `vs ${personaName}`;
-  if (finalScore && playerColor) {
+  let subline = isHumanLocal ? `Black vs. White · Refereed by ${personaName}` : `vs ${personaName}`;
+  if (isHumanLocal) {
+    if (finalScore?.winner === 'Draw') {
+      subline = `Balanced 2-player game · Refereed by ${personaName}`;
+    }
+  } else if (finalScore && playerColor) {
     if (finalScore.winner === 'Draw') subline = `A perfectly balanced game with ${personaName}.`;
     else if (finalScore.winner === playerColor) subline = `You (${colorName(playerColor)}) prevailed over ${personaName}.`;
     else subline = `${personaName} takes this one. You played ${colorName(playerColor)}.`;
   }
 
-  const accent = finalScore?.winner === 'Draw' ? 'var(--accent-cyan)' : finalScore && playerColor && finalScore.winner !== playerColor ? 'var(--accent-amber)' : 'var(--accent-emerald)';
+  const accent = finalScore?.winner === 'Draw'
+    ? 'var(--accent-cyan)'
+    : isHumanLocal
+      ? 'var(--accent-azure)'
+      : finalScore && playerColor && finalScore.winner !== playerColor
+        ? 'var(--accent-amber)'
+        : 'var(--accent-emerald)';
 
   return (
     <div

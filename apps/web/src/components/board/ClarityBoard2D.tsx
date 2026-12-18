@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BoardSize } from '@dao-of-go/shared';
 import type { BoardCellValue as CellValue, BoardCoord as Coord, BoardStoneSign as StoneColor } from '../../go/boardState';
 import { getGtpColumns, getHoshiPoints, coordKey } from '../../go/boardState';
-import { clampZoom, panLimit, ZOOM_PRESETS, isBoardCoord, isBoardSize, type BoardOverlays } from './boardTypes';
+import { clampZoom, panLimit, ZOOM_PRESETS, isBoardCoord, isBoardSize, RECOMMENDED_TIER_COLORS, type BoardOverlays } from './boardTypes';
 
 interface ClarityBoard2DProps extends BoardOverlays {
   tapResetKey?: string | number;
@@ -385,14 +385,16 @@ export function ClarityBoard2D({
             );
           })}
 
-          {highlightCoords?.map(point => {
+          {highlightCoords?.map((point, index) => {
             if (ghostValid && ghostCoord.col === point.col && ghostCoord.row === point.row) return null;
             const cx = pad + point.col * step;
             const cy = pad + point.row * step;
+            const tierColor = RECOMMENDED_TIER_COLORS[index] ?? RECOMMENDED_TIER_COLORS[2];
+            const isTop = index === 0;
             return (
               <g key={coordKey(point)}>
-                <circle cx={cx} cy={cy} r={step * .44} fill="none" stroke="#080b10" opacity={.7} strokeWidth={4} />
-                <circle cx={cx} cy={cy} r={step * .44} fill="none" stroke="#67e8f9" opacity={.9} strokeWidth={2.2} strokeDasharray="4 3" />
+                <circle cx={cx} cy={cy} r={step * .44} fill="none" stroke="#080b10" opacity={.78} strokeWidth={isTop ? 4.6 : 4} />
+                <circle cx={cx} cy={cy} r={step * .44} fill="none" stroke={tierColor} opacity={isTop ? .96 : .88} strokeWidth={isTop ? 2.8 : 2.2} strokeDasharray={isTop ? undefined : '4 3'} />
               </g>
             );
           })}

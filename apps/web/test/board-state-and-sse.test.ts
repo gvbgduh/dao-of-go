@@ -238,6 +238,18 @@ describe('browser board adapter', () => {
       { col: 5, row: 3 }, // F6
       { col: 3, row: 6 }, // D3
     ]);
+
+    const filteredTurn = {
+      ...legacyTurn,
+      recommendedNextMoves: [
+        { gtpCoord: 'F6', winrate: 0.72, scoreLead: 7.7, visits: 55, pv: ['F6'] },
+        { gtpCoord: 'D3', winrate: 0.25, scoreLead: -14.1, visits: 1, pv: ['D3'] },
+        { gtpCoord: 'G7', winrate: 0.65, scoreLead: 5.4, visits: 12, pv: ['G7'] },
+      ],
+    } as unknown as TurnRecord;
+    expect(extractRecommendedNextMoves(filteredTurn, emptyRules, moves)).toEqual([
+      { col: 5, row: 3 }, // Only #1 F6 survives; 1-visit D3 and 2.3-pt-drop G7 are filtered out.
+    ]);
   });
 });
 

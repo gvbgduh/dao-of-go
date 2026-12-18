@@ -5,9 +5,11 @@ import type {
   EngineMode,
   GameListSummary,
   HumanSLProfile,
+  OpponentMode,
   ProceduralPersona,
   ProvidersListResponse,
   PublicRosterSummary,
+  RemarkStyle,
   RulesetPreset,
   StoneColor,
   ThemeMode,
@@ -15,7 +17,7 @@ import type {
 
 export type AppearanceTheme = 'azure-dark' | 'azure-light';
 
-export type EntryTab = 'flow1' | 'flow2' | 'flow3';
+export type EntryTab = 'flow1' | 'flow2' | 'flow3' | 'local2p';
 
 export type BackdropId =
   | 'starry-void'
@@ -50,6 +52,7 @@ interface MatchSetupProps {
   readonly onCreateGame: (options: {
     readonly boardSize: BoardSize;
     readonly rulesetPreset?: RulesetPreset;
+    readonly opponentMode?: OpponentMode;
     readonly proceduralPersona?: ProceduralPersona | null;
     readonly komi: number;
     readonly handicap: number;
@@ -59,6 +62,7 @@ interface MatchSetupProps {
     readonly explicitRankOverride: HumanSLProfile | null;
     readonly engineMode: EngineMode;
     readonly coachingFrequency: CoachingFrequency;
+    readonly remarkStyle?: RemarkStyle;
     readonly aiConfig: AiProviderConfig;
   }) => void;
 }
@@ -68,6 +72,12 @@ export interface Flow2TutorSetupProps extends MatchSetupProps {
 }
 
 export interface Flow3DuelSetupProps extends MatchSetupProps {
+  readonly defaultBoardSize?: BoardSize;
+  readonly selectedBackdrop: BackdropId;
+  readonly onBackdropChange: (backdrop: BackdropId) => void;
+}
+
+export interface LocalHumanSetupProps extends MatchSetupProps {
   readonly defaultBoardSize?: BoardSize;
   readonly selectedBackdrop: BackdropId;
   readonly onBackdropChange: (backdrop: BackdropId) => void;

@@ -8,6 +8,7 @@ import type {
   GameSettings,
   HumanSLProfile,
   PublicRosterSummary,
+  RemarkStyle,
   ThemeMode,
   UpdateSettingsRequest,
 } from '@dao-of-go/shared';
@@ -26,6 +27,7 @@ interface SettingsDraft {
   readonly rankOverride: HumanSLProfile | '';
   readonly engineMode: EngineMode;
   readonly coachingFrequency: CoachingFrequency;
+  readonly remarkStyle: RemarkStyle;
   readonly theme: ThemeMode;
   readonly spoilersEnabled: boolean;
 }
@@ -39,7 +41,7 @@ const ENGINE_OPTIONS: readonly { readonly value: EngineMode; readonly label: str
 ];
 
 const COACHING_OPTIONS: readonly { readonly value: CoachingFrequency; readonly label: string }[] = [
-  { value: 'active', label: 'Active — tips every turn' },
+  { value: 'active', label: 'Active — comment every turn' },
   { value: 'mistakes_only', label: 'Mistakes only' },
   { value: 'on_demand', label: 'On demand (Ask)' },
 ];
@@ -89,6 +91,7 @@ function draftFromSettings(settings: GameSettings): SettingsDraft {
     rankOverride: settings.explicitRankOverride ?? '',
     engineMode: settings.engineMode,
     coachingFrequency: settings.coachingFrequency,
+    remarkStyle: settings.remarkStyle ?? 'standard',
     theme: settings.theme,
     spoilersEnabled: settings.spoilerSettings.spoilersEnabled,
   };
@@ -226,6 +229,7 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
   } = props;
 
   const settings = snapshot.settings;
+  const isHumanLocal = settings.opponentMode === 'human_local';
   const [openingBaseline] = useState(() => ({ settings, draft: draftFromSettings(settings) }));
   const [edits, setEdits] = useState<Partial<SettingsDraft>>({});
   const dirtyFields: ReadonlySet<keyof SettingsDraft> = new Set(Object.keys(edits) as (keyof SettingsDraft)[]);
@@ -334,6 +338,7 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
     }
     if (dirtyFields.has('engineMode') && draft.engineMode !== settings.engineMode) next.engineMode = draft.engineMode;
     if (dirtyFields.has('coachingFrequency') && draft.coachingFrequency !== settings.coachingFrequency) next.coachingFrequency = draft.coachingFrequency;
+    if (dirtyFields.has('remarkStyle') && draft.remarkStyle !== (settings.remarkStyle ?? 'standard')) next.remarkStyle = draft.remarkStyle;
     if (dirtyFields.has('theme') && draft.theme !== settings.theme) next.theme = draft.theme;
     if (dirtyFields.has('spoilersEnabled') && draft.spoilersEnabled !== settings.spoilerSettings.spoilersEnabled) {
       next.spoilerSettings = { spoilersEnabled: draft.spoilersEnabled };
@@ -414,7 +419,7 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
           <div style={{ flex: 1, minWidth: 0 }}>
             <h2 id="match-settings-title" style={{ margin: 0, fontSize: '1.05rem' }}>Match settings</h2>
             <div style={{ fontSize: '.72rem', color: 'var(--text-muted)', textTransform: 'capitalize' }}>
-              {snapshot.settings.flow === 'tutor' ? 'Flow 2 · Guided Tutor' : snapshot.settings.flow === 'duel' ? 'Flow 3 · Duel' : 'Flow 1 · Codex'} · {snapshot.rules.boardSize}×{snapshot.rules.boardSize}
+              {isHumanLocal ? '2P · Pass & Play' : snapshot.settings.flow === 'tutor' ? 'Flow 2 · Guided Tutor' : snapshot.settings.flow === 'duel' ? 'Flow 3 · Duel' : 'Flow 1 · Codex'} · {snapshot.rules.boardSize}×{snapshot.rules.boardSize}
             </div>
           </div>
           <button type="button" onClick={onClose} aria-label="Close settings" style={{ ...buttonBase, padding: 0, width: 44 }}>✕</button>
@@ -569,29 +574,33 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
             )}
           </Section>
 
-          <Section title="Persona & challenge">
+          <Section title={isHumanLocal ? 'Referee & commentator' : 'Persona & challenge'}>
             <label style={fieldStyle}>
-              Mentor / Opponent
+              {isHumanLocal ? 'Referee / Commentator' : 'Mentor / Opponent'}
               <select value={draft.personaId} onChange={event => update({ personaId: event.target.value })} style={controlStyle}>
-                {currentPersonaMissing && <option value={draft.personaId}>{draft.theme === 'classic' ? (snapshot.settings.flow === 'duel' ? 'Opponent' : 'Mentor') : draft.personaId}</option>}
+                {currentPersonaMissing && <option value={draft.personaId}>{draft.theme === 'classic' ? (isHumanLocal ? 'Referee' : snapshot.settings.flow === 'duel' ? 'Opponent' : 'Mentor') : draft.personaId}</option>}
                 {(activeRoster?.mentors.length ?? 0) > 0 && (
                   <optgroup label="Mentors">
                     {activeRoster?.mentors.map(p => (
-                      <option key={p.id} value={p.id}>{p.name} · {rankLabel(p.humanSLProfile)}</option>
+                      <option key={p.id} value={p.id}>
+                        {isHumanLocal ? p.name : `${p.name} · ${rankLabel(p.humanSLProfile)}`}
+                      </option>
                     ))}
                   </optgroup>
                 )}
                 {(activeRoster?.opponents.length ?? 0) > 0 && (
                   <optgroup label="Opponents">
                     {activeRoster?.opponents.map(p => (
-                      <option key={p.id} value={p.id}>{p.name} · {rankLabel(p.humanSLProfile)}</option>
+                      <option key={p.id} value={p.id}>
+                        {isHumanLocal ? p.name : `${p.name} · ${rankLabel(p.humanSLProfile)}`}
+                      </option>
                     ))}
                   </optgroup>
                 )}
               </select>
             </label>
             {selectedPersona && <p style={noteStyle}>{selectedPersona.title}</p>}
-            {snapshot.settings.flow !== 'duel' && selectedPersona &&
+            {!isHumanLocal && snapshot.settings.flow !== 'duel' && selectedPersona &&
               HUMAN_SL_PROFILES.indexOf(selectedPersona.humanSLProfile) > HUMAN_SL_PROFILES.indexOf('rank_15k') && (
               <button
                 type="button"
@@ -609,25 +618,29 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
                   : (draft.theme === 'classic' ? 'Play gently (Beginner · 18k)' : 'Senior, please go easy on me (18k)')}
               </button>
             )}
-            <label style={fieldStyle}>
-              Rank Override
-              <select
-                value={draft.rankOverride}
-                onChange={event => update({ rankOverride: isRank(event.target.value) ? event.target.value : '' })}
-                style={controlStyle}
-              >
-                <option value="">
-                  Persona Default{selectedPersona ? ` (${rankLabel(selectedPersona.humanSLProfile)})` : ''}
-                </option>
-                {HUMAN_SL_PROFILES.map(profile => (
-                  <option key={profile} value={profile}>{rankLabel(profile)}</option>
-                ))}
-              </select>
-            </label>
-            <p style={noteStyle}>An explicit rank override persists across persona switches. Choose Persona Default to follow each persona's own strength.</p>
+            {!isHumanLocal && (
+              <>
+                <label style={fieldStyle}>
+                  Rank Override
+                  <select
+                    value={draft.rankOverride}
+                    onChange={event => update({ rankOverride: isRank(event.target.value) ? event.target.value : '' })}
+                    style={controlStyle}
+                  >
+                    <option value="">
+                      Persona Default{selectedPersona ? ` (${rankLabel(selectedPersona.humanSLProfile)})` : ''}
+                    </option>
+                    {HUMAN_SL_PROFILES.map(profile => (
+                      <option key={profile} value={profile}>{rankLabel(profile)}</option>
+                    ))}
+                  </select>
+                </label>
+                <p style={noteStyle}>An explicit rank override persists across persona switches. Choose Persona Default to follow each persona's own strength.</p>
+              </>
+            )}
           </Section>
 
-          <Section title="Engine & coaching">
+          <Section title="Engine & commentary">
             <label style={fieldStyle}>
               Engine Mode
               <select
@@ -646,7 +659,7 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
               <p style={{ ...noteStyle, color: 'var(--accent-amber)' }}>KataGo is not detected on this host; the server may fall back to Offline Demo.</p>
             )}
             <label style={fieldStyle}>
-              Coaching Frequency
+              {isHumanLocal ? 'Referee Commentary' : 'Coaching Frequency'}
               <select
                 value={draft.coachingFrequency}
                 onChange={event => {
@@ -659,6 +672,18 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
                 ))}
               </select>
             </label>
+            <Segmented<RemarkStyle>
+              label="Remark Style"
+              value={draft.remarkStyle}
+              options={[
+                { value: 'standard', label: 'Standard' },
+                { value: 'short_subtext', label: 'Short & Witty' },
+              ]}
+              onChange={value => update({ remarkStyle: value })}
+            />
+            <p style={noteStyle}>
+              Short &amp; Witty keeps turn remarks to 1–2 punchy sentences with subtle subtext instead of full commentary.
+            </p>
           </Section>
 
           <Section title="Atmosphere">

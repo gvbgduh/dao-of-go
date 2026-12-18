@@ -282,19 +282,42 @@ function SpeechBubble(props: { readonly speaker: string; readonly align: 'left' 
 }
 
 function CoachingTip({ text }: { readonly text: string }) {
+  const [expanded, setExpanded] = useState(false);
   return (
     <div
       style={{
-        padding: '.3rem .5rem',
         borderRadius: '.45rem',
         borderLeft: '3px solid var(--accent-cyan)',
         background: tint('var(--accent-cyan)', 8),
       }}
     >
-      <div style={{ ...mutedText, fontSize: '.66rem', color: 'var(--accent-cyan)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.06em' }}>
-        Coaching tip
-      </div>
-      <p style={{ ...secondaryText, fontSize: '.78rem' }}>{text}</p>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(v => !v)}
+        style={{
+          ...buttonBase,
+          width: '100%',
+          minHeight: 44,
+          padding: '.25rem .5rem',
+          border: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '.4rem',
+          fontSize: '.72rem',
+          fontWeight: 700,
+          textTransform: 'uppercase',
+          letterSpacing: '.06em',
+          color: 'var(--accent-cyan)',
+          textAlign: 'left',
+        }}
+      >
+        <span>{expanded ? '▾ Hide saved coaching tip' : '▸ Saved coaching tip'}</span>
+      </button>
+      {expanded && (
+        <p style={{ ...secondaryText, fontSize: '.78rem', padding: '0 .5rem .45rem' }}>{text}</p>
+      )}
     </div>
   );
 }
@@ -367,7 +390,12 @@ function GameTimeline(props: TurnTimelinePanelProps) {
     }
     window.dispatchEvent(new CustomEvent(storageKey, { detail: next }));
   }
-  const roleLabel = snapshot.settings.flow === 'duel' ? 'Opponent' : 'Mentor';
+  const isHumanLocal = snapshot.settings.opponentMode === 'human_local';
+  const roleLabel = isHumanLocal
+    ? 'Referee / Commentator'
+    : snapshot.settings.flow === 'duel'
+      ? 'Opponent'
+      : 'Mentor';
   const visibleMoves = useMemo(
     () => getVisibleMovesForDisplay(snapshot.moves, snapshot.turns),
     [snapshot.moves, snapshot.turns],
@@ -475,7 +503,7 @@ function GameTimeline(props: TurnTimelinePanelProps) {
           )}
         </div>
         <div style={{ display: 'flex', flexWrap: 'nowrap', gap: '.25rem', alignItems: 'center', overflowX: 'auto', scrollbarWidth: 'none' }}>
-          <span style={pill('var(--accent-azure)')}>{FLOW_LABELS[snapshot.settings.flow]}</span>
+          <span style={pill('var(--accent-azure)')}>{isHumanLocal ? '2P · Local' : FLOW_LABELS[snapshot.settings.flow]}</span>
           <span style={pill(sse.color)} role="status" aria-label={`Connection ${sse.label}`}>
             <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: sse.color }} />
             {sse.label}
@@ -603,6 +631,7 @@ function GameTimeline(props: TurnTimelinePanelProps) {
               key={item.key}
               turn={item.turn}
               personaName={personaName}
+              isHumanLocal={isHumanLocal}
               previewMoveCount={previewMoveCount}
               onSelect={selectMove}
               onReturnToLive={returnToLive}
@@ -610,7 +639,7 @@ function GameTimeline(props: TurnTimelinePanelProps) {
               onToggleBookmark={toggleBookmark}
             />
           ) : (
-            <AskCard key={item.key} entries={item.entries} personaName={personaName} />
+            <AskCard key={item.key} entries={item.entries} personaName={personaName} isHumanLocal={isHumanLocal} />
           ),
         )}
 
@@ -704,18 +733,20 @@ function ScrubChip(props: {
 function TurnCard(props: {
   readonly turn: TurnRecord;
   readonly personaName: string;
+  readonly isHumanLocal: boolean;
   readonly previewMoveCount: number | null;
   readonly onSelect: (moveCount: number) => void;
   readonly onReturnToLive: () => void;
   readonly isBookmarked: boolean;
   readonly onToggleBookmark: (turnId: string) => void;
 }) {
-  const { turn, personaName, previewMoveCount, onSelect, onReturnToLive, isBookmarked, onToggleBookmark } = props;
+  const { turn, personaName, isHumanLocal, previewMoveCount, onSelect, onReturnToLive, isBookmarked, onToggleBookmark } = props;
   const hidePendingAi = turn.phase === 'narration_pending';
   const targetMove = hidePendingAi ? turn.playerMoveNumber : (turn.aiMoveNumber ?? turn.playerMoveNumber);
   const isPreviewed = previewMoveCount !== null && (previewMoveCount === targetMove || previewMoveCount === turn.playerMoveNumber);
   const failed = turn.phase === 'failed';
   const pending = turn.phase === 'engine_pending' || turn.phase === 'narration_pending';
+  const playerWho = isHumanLocal ? colorName(turn.playerColor) : 'You';
 
   return (
     <article
@@ -767,14 +798,14 @@ function TurnCard(props: {
       </div>
 
       <MoveLine
-        who="You"
+        who={playerWho}
         color={turn.playerColor}
         gtp={turn.playerMoveGtp}
         captures={turn.playerCapturedCount}
         extra={<QualityBadge assessment={turn.playerAssessment} />}
       />
       {turn.playerMessage && (
-        <SpeechBubble speaker="You" align="right" accent="var(--accent-azure)">
+        <SpeechBubble speaker={playerWho} align="right" accent="var(--accent-azure)">
           {turn.playerMessage}
         </SpeechBubble>
       )}
@@ -804,7 +835,7 @@ function TurnCard(props: {
   );
 }
 
-function AskCard(props: { readonly entries: readonly BanterEntry[]; readonly personaName: string }) {
+function AskCard(props: { readonly entries: readonly BanterEntry[]; readonly personaName: string; readonly isHumanLocal: boolean }) {
   return (
     <article
       style={{
@@ -829,7 +860,7 @@ function AskCard(props: { readonly entries: readonly BanterEntry[]; readonly per
         return (
           <div key={entry.entryId} style={{ display: 'flex', flexDirection: 'column', gap: '.35rem' }}>
             <SpeechBubble
-              speaker={isPlayer ? 'You' : entry.speakerName || props.personaName}
+              speaker={isPlayer ? (props.isHumanLocal ? (entry.speakerName || 'Player') : 'You') : entry.speakerName || props.personaName}
               align={isPlayer ? 'right' : 'left'}
               accent={isPlayer ? 'var(--accent-azure)' : 'var(--accent-cyan)'}
             >

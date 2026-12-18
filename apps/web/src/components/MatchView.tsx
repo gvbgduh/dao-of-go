@@ -5,7 +5,7 @@ import { boardCoordToGtp, computeBoardTacticalOverlays, recommendCodexLessonId, 
 import { useGameController } from '../hooks/useGameController';
 import { ClarityBoard2D } from './board/ClarityBoard2D';
 import { GlassGobanScene, type CameraPose, type Metrics } from './board/GlassGobanScene';
-import { THREE_D_ANGLES, ZOOM_PRESETS, type CameraPreset, type ThreeDAnglePreset } from './board/boardTypes';
+import { RECOMMENDED_TIER_COLORS, THREE_D_ANGLES, ZOOM_PRESETS, type CameraPreset, type ThreeDAnglePreset } from './board/boardTypes';
 import { trapDialogTabKey } from './dialogA11y';
 import type { AppearanceTheme, BackdropId } from './entryTypes';
 import { getMatchPersonaName, type MatchSettingsDrawerProps, type QualityTier } from './matchTypes';
@@ -35,6 +35,8 @@ export function MatchView(props: MatchViewProps) {
   const { snapshot, boardView, previewMoveCount, pendingStage } = game;
   const theme = snapshot?.settings.theme;
   const tutorMode = snapshot?.settings.flow === 'tutor';
+  const isHumanLocal = snapshot?.settings.opponentMode === 'human_local';
+  const showLearningAids = tutorMode || isHumanLocal;
   const [libertyPreference, setLibertyPreference] = useState<boolean | null>(null);
   const showLiberties = libertyPreference ?? tutorMode;
   const [showRecommended, setShowRecommended] = useState(false);
@@ -318,19 +320,27 @@ export function MatchView(props: MatchViewProps) {
       'Please give me a structured review of this game: summarize the overall flow, highlight 2-3 pivotal turning points with better coordinates, explain one key habit I should practice next, and share a closing encouraging note.',
     );
   }
+  function requestCoachingTip() {
+    if (!live || !idle) return;
+    if (!isDesktop) setDrawer(true);
+    void game.askQuestion(
+      'Please give me a focused coaching tip on this position: what matters most right now and which 1-2 intersections should I watch?',
+    );
+  }
   const boardPaused = Boolean(props.paused) || settingsOpen || finishedModalOpen || mobileDrawerOpen;
-  const activeHighlightCoords = tutorMode && showRecommended
+  const activeHighlightCoords = showLearningAids && showRecommended
     ? (live ? game.recommendedCoords : game.highlightCoords)
     : [];
   const isScoring = snapshot.phase === 'scoring';
   const playerColor = snapshot.settings.playerColor ?? 'B';
   const minUndoMoves =
+    !isHumanLocal &&
     snapshot.rules.initialPlayer !== playerColor &&
     snapshot.moves[0]?.color === snapshot.rules.initialPlayer
       ? 1
       : 0;
   const canReview = snapshot.moves.length >= 4 || snapshot.phase === 'finished';
-  const showMoreMenu = tutorMode || canReview || (!isSmUp && !isScoring);
+  const showMoreMenu = showLearningAids || canReview || (!isSmUp && !isScoring);
   const sgfUrl = getSgfDownloadUrl(props.gameId);
   const boardProps = { boardRevision: size, board, size, lastMove: boardView.lastMove, ghostCoord,
     playerTurnColor: currentTurn === 'B' ? 1 as const : -1 as const, onSelectCoord: select,
@@ -348,9 +358,18 @@ export function MatchView(props: MatchViewProps) {
     <header inert={finishedModalOpen || undefined} className="fixed inset-x-0 top-0 z-20 flex min-h-[52px] items-center gap-1.5 border-b border-[var(--border-glass)] bg-[var(--bg-header-solid)] px-2 pb-1 pt-[max(0.25rem,env(safe-area-inset-top))] sm:gap-2 sm:px-3 min-w-0">
       {back}
       <div className="min-w-0 flex-1 md:flex md:items-center md:gap-2.5">
-        <strong className="block truncate text-sm leading-tight" title={personaName}>{personaName}</strong>
+        <strong className="block truncate text-sm leading-tight" title={isHumanLocal ? `Black vs. White · Ref: ${personaName}` : personaName}>
+          {isHumanLocal ? 'Black vs. White' : personaName}
+        </strong>
         <div className="flex items-center gap-x-2 truncate text-[11px] leading-tight text-[var(--text-muted)] sm:text-xs">
-          <span>{snapshot.settings.humanSLProfile.replace('rank_', '')}</span>
+          {isHumanLocal ? (
+            <>
+              <span>2P Local</span>
+              <span className="hidden sm:inline truncate max-w-[11rem]" title={personaName}>Ref: {personaName}</span>
+            </>
+          ) : (
+            <span>{snapshot.settings.humanSLProfile.replace('rank_', '')}</span>
+          )}
           <span title="Enemy stones captured so far by Black and White">B {boardView.captures.B} / W {boardView.captures.W}</span>
           <span>M{boardView.moveCount}</span>
           <strong className="capitalize text-[var(--text-primary)]">{live && snapshot.phase !== 'playing' ? snapshot.phase : currentTurn === 'B' ? 'Black' : 'White'}</strong>
@@ -490,9 +509,21 @@ export function MatchView(props: MatchViewProps) {
             </li>
             <li className="flex items-center gap-2">
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-                <circle cx="9" cy="9" r="6" fill="none" stroke="#67e8f9" strokeWidth="2.2" strokeDasharray="3 2" />
+                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDED_TIER_COLORS[0]} strokeWidth="2.6" />
               </svg>
-              <span><strong>Cyan rings:</strong> recommended moves</span>
+              <span><strong>Gold ring:</strong> #1 top recommended move</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
+                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDED_TIER_COLORS[1]} strokeWidth="2.2" strokeDasharray="3 2" />
+              </svg>
+              <span><strong>Purple ring:</strong> #2 strong alternative</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
+                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDED_TIER_COLORS[2]} strokeWidth="2.2" strokeDasharray="3 2" />
+              </svg>
+              <span><strong>Blue ring:</strong> #3 solid alternative</span>
             </li>
             <li className="flex items-center gap-2">
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
@@ -508,16 +539,23 @@ export function MatchView(props: MatchViewProps) {
           id="match-more-menu"
           ref={moreMenuRef}
           role="menu"
-          aria-label={tutorMode ? 'Tutor and match actions' : 'Match actions'}
+          aria-label={showLearningAids ? 'Tutor and match actions' : 'Match actions'}
           className={panel + ' absolute right-2 sm:left-3 sm:right-auto bottom-full mb-2 z-40 grid w-60 max-w-[calc(100vw-1rem)] gap-1 rounded-xl border p-1.5 shadow-xl'}
         >
-          {tutorMode && lastTurn && (
+          {showLearningAids && lastTurn && (
             <button role="menuitem" className={control + ' w-full justify-start'} disabled={!idle || !live} onClick={() => {
               setMoreOpen(false);
+              if (!isDesktop) setDrawer(true);
               void game.askQuestion(
                 `Please explain the tactical reason behind the assessment for Turn ${lastTurn.turnNumber}: ${lastTurn.playerMoveGtp}.`,
               );
             }}>Ask Why (Turn {lastTurn.turnNumber})</button>
+          )}
+          {showLearningAids && (
+            <button role="menuitem" className={control + ' w-full justify-start'} disabled={!idle || !live} onClick={() => {
+              setMoreOpen(false);
+              requestCoachingTip();
+            }}>Coaching Tip</button>
           )}
           {canReview && (
             <button role="menuitem" className={control + ' w-full justify-start'} disabled={!idle || !live} onClick={() => {
@@ -525,7 +563,7 @@ export function MatchView(props: MatchViewProps) {
               requestGameReview();
             }}>Review Game</button>
           )}
-          {tutorMode && props.onOpenCodex && (
+          {showLearningAids && props.onOpenCodex && (
             <button role="menuitem" className={control + ' w-full justify-start'} onClick={() => {
               setMoreOpen(false);
               props.onOpenCodex?.({ section: 'lessons', lessonId: recommended.lessonId, themeMode: theme });
@@ -550,15 +588,18 @@ export function MatchView(props: MatchViewProps) {
           <button className={control} aria-pressed={showLiberties} title="Toggle liberty dots and atari rings" onClick={() => setLibertyPreference(!showLiberties)}>
             Liberties
           </button>
-          {tutorMode && !isScoring && (
-            <button className={control} aria-pressed={showRecommended} title="Toggle KataGo recommended next moves" onClick={() => setShowRecommended(!showRecommended)}>
+          {showLearningAids && !isScoring && (
+            <button className={control} aria-pressed={showRecommended} title="Toggle ranked recommended next moves" onClick={() => setShowRecommended(!showRecommended)}>
               Recommend
             </button>
           )}
-          {tutorMode && !isScoring && (
-            <button className={control} disabled={!playing || !idle || !live} title={theme === 'classic' ? 'Request a gentle hint' : 'Consult Elder for a strategic hint'} onClick={() => void game.askQuestion(
-              'Please give me a gentle strategic nudge for my next move without spoiling a single coordinate right away.',
-            )}>{theme === 'classic' ? 'Hint' : 'Elder'}</button>
+          {showLearningAids && !isScoring && (
+            <button className={control} disabled={!playing || !idle || !live} title={isHumanLocal || theme === 'classic' ? 'Request a gentle hint' : 'Consult Elder for a strategic hint'} onClick={() => {
+              if (!isDesktop) setDrawer(true);
+              void game.askQuestion(
+                'Please give me a gentle strategic nudge for my next move without spoiling a single coordinate right away.',
+              );
+            }}>{isHumanLocal || theme === 'classic' ? 'Hint' : 'Elder'}</button>
           )}
           <div ref={legendRef} className="inline-flex" onMouseEnter={() => setLegendHover(true)} onMouseLeave={() => setLegendHover(false)}>
             <button
@@ -603,7 +644,7 @@ export function MatchView(props: MatchViewProps) {
         </div>
       </div>
       <div className="flex min-w-0 gap-1">
-        <input aria-label="Message or question for AI" placeholder={isScoring ? 'Ask a question about dead stones or scoring' : 'Optional note with Place, or question for Ask'} value={message} onChange={e => setMessage(e.target.value)}
+        <input aria-label={isHumanLocal ? 'Note or question for referee' : 'Message or question for AI'} placeholder={isScoring ? 'Ask a question about dead stones or scoring' : 'Optional note with Place, or question for Ask'} value={message} onChange={e => setMessage(e.target.value)}
           className="min-h-11 min-w-0 flex-1 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-2.5 text-base"/>
         <button className={control + ' min-h-11'} disabled={!trimmed || !idle || !live} title={!live ? 'Return to the live board to ask a question.' : 'Ask a question mid-turn without placing a stone'} onClick={async () => {
           const outgoing = trimmed;
