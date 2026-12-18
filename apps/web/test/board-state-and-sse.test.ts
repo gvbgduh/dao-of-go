@@ -162,6 +162,26 @@ describe('browser board adapter', () => {
       atariCoords: [],
       libertyCoords: [{ col: 1, row: 0 }, { col: 0, row: 1 }],
     });
+
+    // Optimistic stone immediately updates liberty & atari calculations while waiting for the server.
+    const optimisticOverlay = computeBoardTacticalOverlays(
+      adjacent,
+      replay(adjacent, 'pass'),
+      { col: 1, row: 0 },
+      { color: 'W', coord: { col: 1, row: 0 } },
+    );
+    expect(optimisticOverlay.atariCoords).toEqual([{ col: 0, row: 0 }, { col: 1, row: 0 }]);
+    expect(optimisticOverlay.libertyCoords).toEqual([{ col: 2, row: 0 }]);
+
+    const unfocusedOptimistic = computeBoardTacticalOverlays(
+      adjacent,
+      replay(adjacent, 'pass'),
+      null,
+      { color: 'W', coord: { col: 1, row: 0 } },
+    );
+    expect(unfocusedOptimistic.libertyCoords).toEqual(
+      expect.arrayContaining([{ col: 0, row: 1 }, { col: 2, row: 0 }]),
+    );
   });
 
   it('returns empty tactical overlays on an empty board', () => {

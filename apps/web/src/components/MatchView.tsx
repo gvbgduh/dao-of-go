@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProvidersListResponse, PublicRosterSummary, ThemeMode } from '@dao-of-go/shared';
 import { fetchProviders, fetchRoster, getSgfDownloadUrl, probeProviders } from '../api/client';
-import { boardCoordToGtp, computeBoardTacticalOverlays, computeToastDurationMs, countUnreadAiMessages, recommendCodexLessonId, validateLocalMove, type BoardCoord } from '../go/boardState';
+import { boardCoordToGtp, computeBoardTacticalOverlays, computeToastDurationMs, coordKey, countUnreadAiMessages, recommendCodexLessonId, validateLocalMove, type BoardCoord } from '../go/boardState';
 import { useGameController } from '../hooks/useGameController';
 import { ClarityBoard2D } from './board/ClarityBoard2D';
 import { GlassGobanScene, type CameraPose, type Metrics } from './board/GlassGobanScene';
@@ -145,6 +145,7 @@ export function MatchView(props: MatchViewProps) {
     setHover(current => current?.col === coord?.col && current?.row === coord?.row ? current : coord);
   }, []);
   const [ghost, setGhost] = useState<BoardCoord | null>(null);
+  const [inspectCoord, setInspectCoord] = useState<BoardCoord | null>(null);
   const [message, setMessage] = useState('');
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const [drawer, setDrawer] = useState(false);
@@ -265,22 +266,33 @@ export function MatchView(props: MatchViewProps) {
   const legality = useMemo(() => ghost && snapshot?.phase === 'playing' && previewMoveCount === null
     ? validateLocalMove(snapshot.rules, snapshot.moves, ghost) : null, [ghost, snapshot, previewMoveCount]);
 
+  const idle = pendingStage === 'idle' && !updating;
   const live = previewMoveCount === null;
   const playing = live && snapshot?.phase === 'playing';
-  const ghostCoord = playing ? ghost : null;
-  const selected = ghostCoord ?? hover;
+  const ghostCoord = playing && idle ? ghost : null;
+  const selected = ghostCoord ?? inspectCoord ?? hover;
   const rules = snapshot?.rules;
   const moves = snapshot ? game.visibleMoves : undefined;
+  const activeOptimistic = live ? game.optimisticMove : null;
   const tactical = useMemo(() => {
     if (!rules || !moves || (!showLiberties && !tutorMode)) return null;
     const prefix = previewMoveCount === null ? moves : moves.slice(0, previewMoveCount);
-    return computeBoardTacticalOverlays(rules, prefix, showLiberties ? selected : null);
-  }, [rules, moves, previewMoveCount, selected, showLiberties, tutorMode]);
+    return computeBoardTacticalOverlays(rules, prefix, showLiberties ? selected : null, activeOptimistic);
+  }, [rules, moves, previewMoveCount, selected, showLiberties, tutorMode, activeOptimistic]);
+
+  const wasBusyRef = useRef(false);
+  useEffect(() => {
+    if (!showLiberties || (wasBusyRef.current && idle && playing)) {
+      setInspectCoord(null);
+    }
+    wasBusyRef.current = !idle;
+  }, [showLiberties, idle, playing]);
 
   const setPreviewRef = useRef(game.setPreviewMoveCount);
   setPreviewRef.current = game.setPreviewMoveCount;
   const preview = useCallback((count: number | null) => {
     setGhost(null);
+    setInspectCoord(null);
     setHover(null);
     setDrawer(false);
     setPreviewRef.current(count);
@@ -301,7 +313,6 @@ export function MatchView(props: MatchViewProps) {
     {game.error && <button className={control} onClick={() => void game.refreshSnapshot()}>Retry</button>}</main>;
 
   const { size, board, currentTurn } = boardView;
-  const idle = pendingStage === 'idle' && !updating;
   const canRecover = game.localStage === 'idle' &&
     (pendingStage === 'engine_pending' || pendingStage === 'narration_pending');
   const label = selected ? boardCoordToGtp(selected, size) : '';
@@ -312,12 +323,21 @@ export function MatchView(props: MatchViewProps) {
   const recommended = recommendCodexLessonId({
     phase: snapshot.phase, latestTurn: lastTurn, atariCount: tactical?.atariCoords.length ?? 0,
   });
-  const visibleTactics = showLiberties && boardView.moveCount === (previewMoveCount ?? game.visibleMoves.length)
-    ? tactical : null;
+  const visibleTactics = showLiberties ? tactical : null;
   function select(coord: BoardCoord) {
-    if (!idle || !live) return;
-    if (snapshot?.phase === 'scoring' && board[coord.row * size + coord.col]) void update(() => game.toggleDeadStoneGroup(coord));
-    if (playing) setGhost(coord);
+    if (idle && live) {
+      if (snapshot?.phase === 'scoring') {
+        if (board[coord.row * size + coord.col]) void update(() => game.toggleDeadStoneGroup(coord));
+        return;
+      }
+      if (playing) {
+        setInspectCoord(null);
+        setGhost(coord);
+        return;
+      }
+    }
+    if (!showLiberties) return;
+    setInspectCoord(prev => (prev && coordKey(prev) === coordKey(coord) ? null : coord));
   }
   function nudge(dx: number, dy: number) {
     const center = Math.floor(size / 2);
@@ -363,7 +383,7 @@ export function MatchView(props: MatchViewProps) {
   const boardProps = { boardRevision: size, board, size, lastMove: boardView.lastMove, ghostCoord,
     playerTurnColor: currentTurn === 'B' ? 1 as const : -1 as const, onSelectCoord: select,
     libertyCoords: visibleTactics?.libertyCoords, atariCoords: visibleTactics?.atariCoords,
-    interactive: live && idle && snapshot.phase !== 'finished' && !settingsOpen && !props.paused && !mobileDrawerOpen,
+    interactive: !settingsOpen && !props.paused && !mobileDrawerOpen && !finishedModalOpen,
     deadStoneKeys: game.deadStoneKeys, highlightCoords: activeHighlightCoords };
   const timelineProps = { snapshot, roster, personaName, previewMoveCount, onSelectPreviewMoveCount: preview,
     streamingNarration: game.streamingNarration, pendingStage, sseStatus: game.sseStatus, visualMood: game.latestVisualMood };
@@ -721,9 +741,11 @@ export function MatchView(props: MatchViewProps) {
         </div>
         <div className="flex min-w-0 items-center gap-1 sm:ml-auto">
           <span className="mr-auto min-w-0 truncate text-xs sm:mr-1 sm:text-sm" role="status">
-            {stageLabel[pendingStage] || (isScoring
-              ? 'Tap any stone group to mark dead/alive'
-              : label ? label + (legality && !legality.ok ? ' · ' + legality.message : '') : 'Select point')}
+            {stageLabel[pendingStage]
+              ? stageLabel[pendingStage] + (showLiberties && (inspectCoord ?? hover) ? ` · ${boardCoordToGtp((inspectCoord ?? hover)!, size)}` : '')
+              : (isScoring
+                  ? 'Tap any stone group to mark dead/alive'
+                  : label ? label + (legality && !legality.ok ? ' · ' + legality.message : '') : 'Select point')}
           </span>
           {!isScoring && ghostCoord && (
             <button className={control} onClick={() => { setGhost(null); setHover(null); }}>Clear</button>

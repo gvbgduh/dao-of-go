@@ -241,9 +241,16 @@ export function extractRecommendedNextMoves(
 }
 
 export function computeBoardTacticalOverlays(
-  rules: RulesConfig, moves: readonly PlayedMove[], focusCoord: BoardCoord | null,
+  rules: RulesConfig,
+  moves: readonly PlayedMove[],
+  focusCoord: BoardCoord | null,
+  optimisticMove?: { readonly color: StoneColor; readonly coord: BoardCoord } | null,
 ): { readonly atariCoords: readonly BoardCoord[]; readonly libertyCoords: readonly BoardCoord[] } {
-  const board = GoGameSession.replayFromPrefix(rules, moves).getBoard();
+  const session = GoGameSession.replayFromPrefix(rules, moves);
+  if (optimisticMove) {
+    session.playVertex(optimisticMove.color, [optimisticMove.coord.col, optimisticMove.coord.row]);
+  }
+  const board = session.getBoard();
   const focus: [number, number] | null = focusCoord && [focusCoord.col, focusCoord.row];
   const focusedStones = new Set<string>();
   const focusOccupied = focus !== null && isVertexInBounds(focus, rules.boardSize) && Boolean(board.get(focus));
