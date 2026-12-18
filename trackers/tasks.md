@@ -1,5 +1,7 @@
 # Dao of Go — Actionable Tasks Tracker
 
+> Related: [GitHub issues tracker](issues.md) — optional mentor validation, comprehension, historical retrieval, persona memories and journal research; existing priorities remain unchanged.
+
 > **Governance:** Follow subagent/multi-model roles, `docs/` vs. `trackers/` rules, Commit Often, and the **Task & Decision ID Disclosure Rule** in [AGENTS.md](../AGENTS.md). Never write a bare task/decision ID in prose or acceptance criteria without a short parenthetical disclosure.
 
 **Legend:** `Done` | `In Progress` | `Todo` | `Blocked`
