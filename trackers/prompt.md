@@ -71,3 +71,8 @@
 - **Spoiler Mode OFF by Default (`D8 (Spoiler Mode toggle)`):** Keep default docs, bios, and prompts 100% spoiler-free.
 - **Docs vs. Trackers & Sync:** Durable specs in `docs/`, living trackers in `trackers/`, `AGENTS.md === CLAUDE.md` (`cmp -s`), `.gitignore`d `data/` on WSL `ext4`.
 - **Tailscale Safety:** Never touch `:8443`, `:8444`, `:8787`, or `:9119`; `:8445` serves `dao-of-go`.
+
+
+## New approved design handoff — 2026-12-19
+
+Read [historical intelligence design](../docs/historical-intelligence-design.md) and [issues tracker](issues.md) before planning. Owner approved mandatory automatic review after scoring and incremental processing at all applicable levels every game, evolving versioned perception, bounded stale catch-up on game start, and backup of all raw and derived artifacts to a separate private encrypted repo (required for owner, optional for others). First inspect actual WSL SQLite configuration, scoring/review lifecycle, recommendation telemetry and context assembly; propose schema/job/backup design and review under governance. No runtime implementation, local tests or backup repo setup performed in this session. Preserve existing milestone priorities and entertainment-first UX.
