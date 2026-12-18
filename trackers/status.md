@@ -1,5 +1,7 @@
 # Dao of Go — Project Status & Milestones
 
+> Related: [GitHub issues tracker](issues.md) — optional mentor validation, comprehension, historical retrieval, persona memories and journal research; existing priorities remain unchanged.
+
 > **Update Policy:** Update this tracker at the end of every completed task or work session per [AGENTS.md](../AGENTS.md). Keep durable specs in [docs/](../docs/design-overview.md) and living trackers here in `trackers/`. Never write bare task/decision IDs without a short parenthetical disclosure.
 
 **Current Phase:** `M7 (Human vs. Human & Turn Remarks)` **Complete (`M0 (Foundation & design)`–`M7 (Human vs. Human & Turn Remarks)` Done & Live on `:8445`; User Feedback & Physical iPhone/iPad Safari Hardware QA Open)**  
