@@ -1,5 +1,7 @@
 # Current Handoff — Next Session: Live-Play Feedback & Open Polish Items
 
+> Related: [GitHub issues tracker](issues.md) — optional mentor validation, comprehension, historical retrieval, persona memories and journal research; existing priorities remain unchanged.
+
 ## Project State at Handoff (`2026-12-18`)
 
 **Repository:** `/home/gvbgduh/dao-of-go` (`https://github.com/gvbgduh/dao-of-go`, branch `main`, HEAD at `7b20e18` + tracker sync)
