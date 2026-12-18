@@ -5,9 +5,10 @@ import { ApiClientError, fetchRoster, getSgfDownloadUrl, playTurn } from '../src
 import { subscribeGameEvents } from '../src/api/sse';
 import { useGameController } from '../src/hooks/useGameController';
 import {
-  boardCoordToGtp, computeBoardTacticalOverlays, deadVerticesToCoordSet, deriveBoardView,
-  extractHighlightCoords, extractRecommendedNextMoves, getGtpColumns, getHoshiPoints, getVisibleMovesForDisplay,
-  gtpCoordToBoardCoord, mapAiMoodToVisualMood, recommendCodexLessonId, toggleDeadGroup, validateLocalMove,
+  boardCoordToGtp, computeBoardTacticalOverlays, computeToastDurationMs, countUnreadAiMessages,
+  deadVerticesToCoordSet, deriveBoardView, extractHighlightCoords, extractRecommendedNextMoves,
+  getGtpColumns, getHoshiPoints, getVisibleMovesForDisplay, gtpCoordToBoardCoord,
+  mapAiMoodToVisualMood, recommendCodexLessonId, toggleDeadGroup, validateLocalMove,
 } from '../src/go/boardState';
 import type { VisualMoodId } from '../src/go/boardState';
 
@@ -265,6 +266,28 @@ describe('browser board adapter', () => {
       { col: 0, row: 0, tier: 'bad' },
       { col: 8, row: 8, tier: 'blunder' },
     ]);
+  });
+
+  it('scales chat popup duration between 12s and 18s and counts unread AI messages from watermark', () => {
+    expect(computeToastDurationMs('')).toBe(12000);
+    expect(computeToastDurationMs('Short quip.')).toBe(12000);
+    expect(computeToastDurationMs('x'.repeat(100))).toBe(14000);
+    expect(computeToastDurationMs('x'.repeat(500))).toBe(18000);
+
+    const history = [
+      { entryId: 'p1', speakerRole: 'player' as const },
+      { entryId: 'a1', speakerRole: 'ai' as const },
+      { entryId: 's1', speakerRole: 'system' as const },
+      { entryId: 'a2', speakerRole: 'ai' as const },
+      { entryId: 'p2', speakerRole: 'player' as const },
+      { entryId: 'a3', speakerRole: 'ai' as const },
+    ];
+    expect(countUnreadAiMessages(history, null)).toBe(0);
+    expect(countUnreadAiMessages(history, '')).toBe(3);
+    expect(countUnreadAiMessages(history, 'a1')).toBe(2);
+    expect(countUnreadAiMessages(history, 'a2')).toBe(1);
+    expect(countUnreadAiMessages(history, 'a3')).toBe(0);
+    expect(countUnreadAiMessages(history, 'missing_after_undo')).toBe(0);
   });
 });
 

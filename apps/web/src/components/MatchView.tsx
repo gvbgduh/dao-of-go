@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProvidersListResponse, PublicRosterSummary, ThemeMode } from '@dao-of-go/shared';
 import { fetchProviders, fetchRoster, getSgfDownloadUrl, probeProviders } from '../api/client';
-import { boardCoordToGtp, computeBoardTacticalOverlays, recommendCodexLessonId, validateLocalMove, type BoardCoord } from '../go/boardState';
+import { boardCoordToGtp, computeBoardTacticalOverlays, computeToastDurationMs, countUnreadAiMessages, recommendCodexLessonId, validateLocalMove, type BoardCoord } from '../go/boardState';
 import { useGameController } from '../hooks/useGameController';
 import { ClarityBoard2D } from './board/ClarityBoard2D';
 import { GlassGobanScene, type CameraPose, type Metrics } from './board/GlassGobanScene';
@@ -203,13 +203,31 @@ export function MatchView(props: MatchViewProps) {
     }
   }, [snapshot, props.initialReviewMode, game.setPreviewMoveCount]);
   const [hiddenToast, setHiddenToast] = useState('');
-  const latest = snapshot?.eligibleBanterHistory.findLast(entry => entry.speakerRole === 'ai');
+  const [readWatermark, setReadWatermark] = useState<string | null>(null);
+  const aiBanterEntries = useMemo(
+    () => snapshot?.eligibleBanterHistory.filter(entry => entry.speakerRole === 'ai') ?? [],
+    [snapshot?.eligibleBanterHistory],
+  );
+  const latest = aiBanterEntries.at(-1);
+  const unreadCount = snapshot ? countUnreadAiMessages(snapshot.eligibleBanterHistory, readWatermark) : 0;
+  useEffect(() => {
+    if (!snapshot) return;
+    const latestId = latest?.entryId ?? '';
+    const chatVisible = (!isDesktop && drawer) || (isDesktop && rail);
+    if (readWatermark === null || chatVisible) {
+      if (readWatermark !== latestId) setReadWatermark(latestId);
+      return;
+    }
+    if (readWatermark !== '' && !aiBanterEntries.some(entry => entry.entryId === readWatermark)) {
+      setReadWatermark(latestId);
+    }
+  }, [snapshot, aiBanterEntries, latest?.entryId, isDesktop, drawer, rail, readWatermark]);
   useEffect(() => {
     if (!latest) return;
-    if (drawer) { setHiddenToast(latest.entryId); return; }
-    const timer = setTimeout(() => setHiddenToast(latest.entryId), 4500);
+    if (drawer || isDesktop) { setHiddenToast(latest.entryId); return; }
+    const timer = setTimeout(() => setHiddenToast(latest.entryId), computeToastDurationMs(latest.message));
     return () => clearTimeout(timer);
-  }, [latest?.entryId, drawer]);
+  }, [latest?.entryId, latest?.message, drawer, isDesktop]);
   const finishedModalOpen = snapshot?.phase === 'finished' && !dismissed;
   const mobileDrawerOpen = !isDesktop && drawer;
   const drawerWasOpen = useRef(false);
@@ -420,11 +438,33 @@ export function MatchView(props: MatchViewProps) {
                 paused={boardPaused}
                 onHoverCoord={hoverCoord} onWebglError={loseContext} onFps={handleFps}/>}
           {!isDesktop && (
-            <button ref={drawerTriggerRef} className={control + ' absolute left-2 top-2'}
-              onClick={() => setDrawer(true)}>☰ <span className="hidden sm:inline sm:ml-1">Conversation</span><span className="sm:hidden ml-1">Chat</span></button>
+            <button ref={drawerTriggerRef} className={control + ' absolute left-2 top-2 gap-1.5'}
+              onClick={() => setDrawer(true)}>
+              <span aria-hidden="true">☰</span>
+              <span className="hidden sm:inline">Conversation</span>
+              <span className="sm:hidden">Chat</span>
+              {unreadCount > 0 && (
+                <span
+                  aria-label={`${unreadCount} unread message${unreadCount === 1 ? '' : 's'}`}
+                  className="inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--accent-azure)] px-1.5 py-0.5 text-[11px] font-bold leading-none text-[var(--accent-azure-ink)]"
+                >
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
+            </button>
           )}
           {isDesktop && (
-            <button className={control + ' absolute right-2 top-2'} aria-pressed={rail} onClick={() => setRail(!rail)}>{rail ? 'Hide' : 'Show'} timeline</button>
+            <button className={control + ' absolute right-2 top-2 gap-1.5'} aria-pressed={rail} onClick={() => setRail(!rail)}>
+              <span>{rail ? 'Hide' : 'Show'} timeline</span>
+              {!rail && unreadCount > 0 && (
+                <span
+                  aria-label={`${unreadCount} unread message${unreadCount === 1 ? '' : 's'}`}
+                  className="inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--accent-azure)] px-1.5 py-0.5 text-[11px] font-bold leading-none text-[var(--accent-azure-ink)]"
+                >
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
+            </button>
           )}
           <div ref={viewRef} className="absolute bottom-2 right-2 z-10 flex items-center gap-1">
             {(clarity || camera === 'topdown') && (
@@ -469,8 +509,35 @@ export function MatchView(props: MatchViewProps) {
             }}>{!clarity && camera === 'topdown' ? 'Flip to 3D' : 'Top-Down'}</button>
           </div>
           {!isDesktop && latest && hiddenToast !== latest.entryId && !drawer && live && (
-            <button className={panel + ' absolute left-2 right-2 top-14 min-h-11 line-clamp-2 rounded-xl border px-3 py-2 text-left text-sm'}
-              onClick={() => setDrawer(true)}>{latest.message}</button>
+            <div
+              role="region"
+              aria-label="Latest chat message"
+              className={panel + ' absolute left-2 right-2 top-14 z-20 flex items-start gap-1 rounded-xl border p-1 shadow-lg'}
+            >
+              <button
+                type="button"
+                className="min-h-11 flex-1 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-[var(--bg-elevated)]"
+                onClick={() => {
+                  setHiddenToast(latest.entryId);
+                  setReadWatermark(latest.entryId);
+                  setDrawer(true);
+                }}
+              >
+                <span className="line-clamp-4">{latest.message}</span>
+              </button>
+              <button
+                type="button"
+                className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                aria-label="Dismiss chat popup"
+                title="Dismiss and mark read"
+                onClick={() => {
+                  setHiddenToast(latest.entryId);
+                  setReadWatermark(latest.entryId);
+                }}
+              >
+                ✕
+              </button>
+            </div>
           )}
           </div>
         </section>

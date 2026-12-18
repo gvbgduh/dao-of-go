@@ -6,7 +6,7 @@ import {
   DEFAULT_RECOMMENDATION_COUNT,
   gradeRecommendedMoves,
   normalizeRecommendationCount,
-  type AiMood, type AlternativeMove, type BoardSize, type BoardVertex, type GamePhase,
+  type AiMood, type AlternativeMove, type BanterEntry, type BoardSize, type BoardVertex, type GamePhase,
   type PlayedMove, type RulesConfig, type StoneColor, type TurnRecord,
 } from '@dao-of-go/shared';
 import type { BoardHighlightPoint } from '../components/board/boardTypes';
@@ -289,4 +289,20 @@ export function recommendCodexLessonId(input: {
     return { lessonId: 'two-eyes-life', label: 'Two Eyes & Shape' };
   }
   return { lessonId: 'capture-opener', label: 'Codex Basics' };
+}
+
+export function computeToastDurationMs(message: string): number {
+  return Math.min(18000, Math.max(12000, 10000 + message.length * 40));
+}
+
+export function countUnreadAiMessages(
+  entries: readonly Pick<BanterEntry, 'entryId' | 'speakerRole'>[],
+  lastReadEntryId: string | null,
+): number {
+  if (lastReadEntryId === null) return 0;
+  const aiEntries = entries.filter((entry) => entry.speakerRole === 'ai');
+  if (lastReadEntryId === '') return aiEntries.length;
+  const idx = aiEntries.findIndex((entry) => entry.entryId === lastReadEntryId);
+  if (idx === -1) return 0;
+  return aiEntries.length - 1 - idx;
 }
