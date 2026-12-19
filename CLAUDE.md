@@ -54,12 +54,12 @@ Before planning, editing code, or modifying architecture, every agent or contrib
 
 ## Continuous Tracker & Documentation Update Contract
 
-Trackers and affected specs are a mandatory part of every deliverable—not an afterthought. At the end of every completed task or work session:
+Trackers (`trackers/status.md`, `trackers/tasks.md`, and `trackers/prompt.md`) and affected specs are a mandatory part of every deliverable—not an afterthought. Update them **regularly at every intermediate logical checkpoint (after each completed subtask/slice, architecture decision, review round, or migration step—not only at session end)** so context compaction never loses state, and at the end of every work session:
 
 1. Update `trackers/tasks.md` (mark completed tasks `Done`, add newly discovered subtasks, refine acceptance criteria).
 2. Update `trackers/status.md` (advance milestone progress, log verified decisions, update the risk/open-decision register).
-3. Update `trackers/prompt.md` with an accurate continuation handoff: what was finished, what was verified, and the exact best next step.
-4. Update `docs/requirements.md`, `docs/game-overview.md`, `docs/design-overview.md`, or `docs/m1-1-go-stack-analysis.md` whenever scope, flows, schemas, or architecture change.
+3. Update `trackers/prompt.md` regularly with an accurate live continuation handoff: what is finished, what was verified, what changed mid-session, and the exact best next step.
+4. Update `docs/requirements.md`, `docs/game-overview.md`, `docs/design-overview.md`, `docs/historical-intelligence-design.md`, or `docs/m1-1-go-stack-analysis.md` whenever scope, flows, schemas, or architecture change.
 5. Verify `cmp -s AGENTS.md CLAUDE.md` if either governance file was touched.
 6. Verify `git status` contains zero local personal data, secrets, or logs before committing.
 7. **Commit Often:** Make small, focused, verified commits at each logical checkpoint (and push cleanly) rather than letting huge un-committed diffs accumulate.
