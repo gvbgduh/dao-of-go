@@ -32,10 +32,45 @@ export interface MatchViewProps {
   onOpenCodex?: (target?: { readonly section?: 'lessons' | 'pavilion'; readonly lessonId?: string; readonly themeMode?: ThemeMode }) => void;
 }
 
-const control = 'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-2.5 sm:px-3 text-xs sm:text-sm hover:border-[var(--border-strong)] disabled:opacity-45';
+const controlBase = 'min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-2.5 sm:px-3 text-xs sm:text-sm hover:border-[var(--border-strong)] disabled:opacity-45';
+const control = 'inline-flex ' + controlBase;
 const panel = 'border-[var(--border-glass)] bg-[var(--bg-surface-strong)]';
 const directions = [['←', -1, 0, 'left'], ['↑', 0, -1, 'up'], ['↓', 0, 1, 'down'], ['→', 1, 0, 'right']] as const;
-const stageLabel = { idle: '', submitting: 'Placing…', asking: 'Asking…', engine_pending: 'Thinking…', narration_pending: 'Thinking…' };
+
+function getPendingStageLabel(
+  stage: ReturnType<typeof useGameController>['pendingStage'],
+  isHumanLocal: boolean,
+  tutorMode: boolean,
+): string {
+  switch (stage) {
+    case 'submitting':
+      return 'Placing…';
+    case 'engine_pending':
+      return isHumanLocal ? 'Evaluating…' : 'Opponent thinking…';
+    case 'narration_pending':
+      return isHumanLocal ? 'Referee commenting…' : (tutorMode ? 'Mentor responding…' : 'Opponent responding…');
+    case 'asking':
+      return tutorMode ? 'Mentor answering…' : 'Asking…';
+    default:
+      return '';
+  }
+}
+
+function compactLegalityReason(reason: string): string {
+  switch (reason) {
+    case 'occupied': return 'Occupied';
+    case 'ko': return 'Ko';
+    case 'superko': return 'Superko';
+    case 'suicide': return 'Suicide';
+    case 'wrong_turn': return 'Wait';
+    case 'wrong_phase': return 'Paused';
+    case 'out_of_bounds':
+    case 'invalid_coord':
+      return 'Invalid';
+    default:
+      return reason;
+  }
+}
 
 export function MatchView(props: MatchViewProps) {
   const game = useGameController(props.gameId);
@@ -49,21 +84,12 @@ export function MatchView(props: MatchViewProps) {
   const [showRecommended, setShowRecommended] = useState(false);
   const [keyboardInset, setKeyboardInset] = useState(0);
   const [isDesktop, setIsDesktop] = useState(() => matchMedia('(min-width: 1024px)').matches);
-  const [isSmUp, setIsSmUp] = useState(() => matchMedia('(min-width: 640px)').matches);
   useEffect(() => {
     const desk = matchMedia('(min-width: 1024px)');
-    const sm = matchMedia('(min-width: 640px)');
-    const sync = () => {
-      setIsDesktop(desk.matches);
-      setIsSmUp(sm.matches);
-    };
+    const sync = () => setIsDesktop(desk.matches);
     sync();
     desk.addEventListener('change', sync);
-    sm.addEventListener('change', sync);
-    return () => {
-      desk.removeEventListener('change', sync);
-      sm.removeEventListener('change', sync);
-    };
+    return () => desk.removeEventListener('change', sync);
   }, []);
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -431,7 +457,42 @@ export function MatchView(props: MatchViewProps) {
       ? 1
       : 0;
   const canReview = snapshot.moves.length >= 4 || snapshot.phase === 'finished';
-  const showMoreMenu = showLearningAids || canReview || (!isSmUp && !isScoring);
+  const showMoreMenu = showLearningAids || canReview || (!isDesktop && !isScoring);
+  const activeStageLabel = getPendingStageLabel(pendingStage, isHumanLocal, tutorMode);
+  const inspectedCoord = showLiberties ? (inspectCoord ?? hover) : null;
+  let footerStatusText = 'Select point';
+  let footerStatusTone: 'muted' | 'active' | 'legal' | 'illegal' = 'muted';
+  if (activeStageLabel) {
+    footerStatusText = inspectedCoord
+      ? `${activeStageLabel} · ${boardCoordToGtp(inspectedCoord, size)}`
+      : activeStageLabel;
+    footerStatusTone = 'active';
+  } else if (isScoring) {
+    footerStatusText = 'Tap group: dead/alive';
+  } else if (!live) {
+    footerStatusText = `Previewing M${previewMoveCount}`;
+    footerStatusTone = 'active';
+  } else if (ghostCoord) {
+    const coordLabel = boardCoordToGtp(ghostCoord, size);
+    if (legality?.ok) {
+      footerStatusText = `${coordLabel} · Legal`;
+      footerStatusTone = 'legal';
+    } else if (legality && !legality.ok) {
+      footerStatusText = `${coordLabel} · ${compactLegalityReason(legality.reason)}`;
+      footerStatusTone = 'illegal';
+    } else {
+      footerStatusText = coordLabel;
+      footerStatusTone = 'legal';
+    }
+  } else if (inspectCoord) {
+    footerStatusText = `Inspect · ${boardCoordToGtp(inspectCoord, size)}`;
+    footerStatusTone = 'active';
+  } else if (hover) {
+    const hoverLabel = boardCoordToGtp(hover, size);
+    const occupied = board[hover.row * size + hover.col] !== 0;
+    footerStatusText = occupied ? `${hoverLabel} · Occupied` : hoverLabel;
+    footerStatusTone = occupied ? 'illegal' : 'muted';
+  }
   const sgfUrl = getSgfDownloadUrl(props.gameId);
   const boardProps = { boardRevision: size, board, size, lastMove: boardView.lastMove, ghostCoord,
     playerTurnColor: currentTurn === 'B' ? 1 as const : -1 as const, onSelectCoord: select,
@@ -455,15 +516,30 @@ export function MatchView(props: MatchViewProps) {
         <div className="flex items-center gap-x-2 truncate text-[11px] leading-tight text-[var(--text-muted)] sm:text-xs">
           {isHumanLocal ? (
             <>
-              <span>2P Local</span>
+              <span className={activeStageLabel ? 'hidden sm:inline' : ''}>2P Local</span>
               <span className="hidden sm:inline truncate max-w-[11rem]" title={personaName}>Ref: {personaName}</span>
             </>
           ) : (
-            <span>{snapshot.settings.humanSLProfile.replace('rank_', '')}</span>
+            <span className={activeStageLabel ? 'hidden sm:inline' : ''}>{snapshot.settings.humanSLProfile.replace('rank_', '')}</span>
           )}
-          <span title="Enemy stones captured so far by Black and White">B {boardView.captures.B} / W {boardView.captures.W}</span>
-          <span>M{boardView.moveCount}</span>
-          <strong className="capitalize text-[var(--text-primary)]">{live && snapshot.phase !== 'playing' ? snapshot.phase : currentTurn === 'B' ? 'Black' : 'White'}</strong>
+          <span className={activeStageLabel ? 'hidden sm:inline' : ''} title="Enemy stones captured so far by Black and White">B {boardView.captures.B} / W {boardView.captures.W}</span>
+          <span className={activeStageLabel ? 'hidden sm:inline' : ''}>M{boardView.moveCount}</span>
+          {activeStageLabel ? (
+            <span
+              role="status"
+              aria-live="polite"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] sm:text-xs font-semibold text-[var(--accent-cyan)]"
+              style={{
+                borderColor: 'color-mix(in srgb, var(--accent-cyan) 50%, transparent)',
+                background: 'color-mix(in srgb, var(--accent-cyan) 15%, transparent)',
+              }}
+            >
+              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-[var(--accent-cyan)] animate-pulse motion-reduce:animate-none" />
+              <span>{activeStageLabel}</span>
+            </span>
+          ) : (
+            <strong className="capitalize text-[var(--text-primary)]">{live && snapshot.phase !== 'playing' ? snapshot.phase : currentTurn === 'B' ? 'Black' : 'White'}</strong>
+          )}
         </div>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -704,8 +780,18 @@ export function MatchView(props: MatchViewProps) {
           ref={moreMenuRef}
           role="menu"
           aria-label={showLearningAids ? 'Tutor and match actions' : 'Match actions'}
-          className={panel + ' absolute right-2 sm:left-3 sm:right-auto bottom-full mb-2 z-40 grid w-60 max-w-[calc(100vw-1rem)] gap-1 rounded-xl border p-1.5 shadow-xl'}
+          className={panel + ' absolute left-2 sm:left-3 bottom-full mb-2 z-40 grid w-60 max-w-[calc(100vw-1rem)] gap-1 rounded-xl border p-1.5 shadow-xl'}
         >
+          {showLearningAids && !isScoring && (
+            <button role="menuitem" className={controlBase + ' flex lg:hidden w-full justify-start'} disabled={!playing || !idle || !live} onClick={() => {
+              setMoreOpen(false);
+              if (!isDesktop) setDrawer(true);
+              void game.askQuestion(
+                'Please give me a gentle strategic nudge for my next move without spoiling a single coordinate right away.',
+                { recommendationsActive: getAskRecommendationsActive() },
+              );
+            }}>{isHumanLocal || theme === 'classic' ? 'Hint' : 'Consult Elder'}</button>
+          )}
           {showLearningAids && lastTurn && (
             <button role="menuitem" className={control + ' w-full justify-start'} disabled={!idle || !live} onClick={() => {
               setMoreOpen(false);
@@ -736,11 +822,11 @@ export function MatchView(props: MatchViewProps) {
           )}
           {!isScoring && (
             <>
-              <button role="menuitem" className={control + ' w-full justify-start sm:hidden'} disabled={!playing || !idle} onClick={async () => {
+              <button role="menuitem" className={controlBase + ' flex md:hidden w-full justify-start'} disabled={!playing || !idle} onClick={async () => {
                 setMoreOpen(false);
                 if (await game.passTurn(null, getTurnTelemetry())) setGhost(null);
               }}>Pass Turn</button>
-              <button role="menuitem" className={control + ' w-full justify-start sm:hidden'} disabled={!playing || !idle || snapshot.moves.length <= minUndoMoves} onClick={async () => {
+              <button role="menuitem" className={controlBase + ' flex lg:hidden w-full justify-start'} disabled={!playing || !idle || snapshot.moves.length <= minUndoMoves} onClick={async () => {
                 setMoreOpen(false);
                 if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); }
               }}>Undo Last Turn</button>
@@ -748,7 +834,7 @@ export function MatchView(props: MatchViewProps) {
           )}
         </div>
       )}
-      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-1 md:flex-row md:items-center md:justify-between">
         <div role="group" aria-label="Board helpers" className="flex items-center gap-1">
           <button className={control + ' aid-toggle'} aria-pressed={showLiberties} title="Toggle liberty dots and atari rings" onClick={() => setLibertyPreference(!showLiberties)}>
             Liberties
@@ -759,7 +845,7 @@ export function MatchView(props: MatchViewProps) {
             </button>
           )}
           {showLearningAids && !isScoring && (
-            <button className={control} disabled={!playing || !idle || !live} title={isHumanLocal || theme === 'classic' ? 'Request a gentle hint' : 'Consult Elder for a strategic hint'} onClick={() => {
+            <button className={controlBase + ' hidden lg:inline-flex'} disabled={!playing || !idle || !live} title={isHumanLocal || theme === 'classic' ? 'Request a gentle hint' : 'Consult Elder for a strategic hint'} onClick={() => {
               if (!isDesktop) setDrawer(true);
               void game.askQuestion(
                 'Please give me a gentle strategic nudge for my next move without spoiling a single coordinate right away.',
@@ -794,21 +880,30 @@ export function MatchView(props: MatchViewProps) {
             </div>
           )}
         </div>
-        <div className="flex min-w-0 items-center gap-1 sm:ml-auto">
-          <span className="mr-auto min-w-0 truncate text-xs sm:mr-1 sm:text-sm" role="status">
-            {stageLabel[pendingStage]
-              ? stageLabel[pendingStage] + (showLiberties && (inspectCoord ?? hover) ? ` · ${boardCoordToGtp((inspectCoord ?? hover)!, size)}` : '')
-              : (isScoring
-                  ? 'Tap any stone group to mark dead/alive'
-                  : label ? label + (legality && !legality.ok ? ' · ' + legality.message : '') : 'Select point')}
+        <div className="flex min-w-0 items-center gap-1 md:ml-auto">
+          <span
+            role="status"
+            aria-live="polite"
+            className={
+              'mr-auto shrink-0 whitespace-nowrap text-xs sm:text-sm font-medium md:mr-1.5 ' +
+              (footerStatusTone === 'illegal'
+                ? 'text-[var(--accent-rose)]'
+                : footerStatusTone === 'legal'
+                  ? 'text-[var(--accent-emerald)]'
+                  : footerStatusTone === 'active'
+                    ? 'text-[var(--accent-cyan)]'
+                    : 'text-[var(--text-secondary)]')
+            }
+          >
+            {footerStatusText}
           </span>
           {!isScoring && ghostCoord && (
             <button className={control} onClick={() => { setGhost(null); setHover(null); }}>Clear</button>
           )}
           {!isScoring && directions.map(([arrow, dx, dy, direction]) => <button key={direction} aria-label={'Nudge ' + direction} className={control + ' size-11 px-0'} disabled={!playing || !idle}
             onClick={() => nudge(dx, dy)}>{arrow}</button>)}
-          {!isScoring && <button className={control + ' hidden sm:inline-flex'} disabled={!playing || !idle} onClick={async () => { if (await game.passTurn(null, getTurnTelemetry())) setGhost(null); }}>Pass</button>}
-          {!isScoring && <button className={control + ' hidden sm:inline-flex'} disabled={!playing || !idle || snapshot.moves.length <= minUndoMoves} onClick={async () => { if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); } }}>Undo</button>}
+          {!isScoring && <button className={controlBase + ' hidden md:inline-flex'} disabled={!playing || !idle} onClick={async () => { if (await game.passTurn(null, getTurnTelemetry())) setGhost(null); }}>Pass</button>}
+          {!isScoring && <button className={controlBase + ' hidden lg:inline-flex'} disabled={!playing || !idle || snapshot.moves.length <= minUndoMoves} onClick={async () => { if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); } }}>Undo</button>}
         </div>
       </div>
       <div className="flex min-w-0 gap-1">

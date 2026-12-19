@@ -63,14 +63,14 @@
 - **WSL Project Workspace Tip:** Mobile file previews require attaching `\\wsl.localhost\Ubuntu-24.04\home\gvbgduh\dao-of-go` as the active workspace in Antigravity.
 
 ### Primary Focus & Top Priorities
-1. **Live-Play Feedback from Upcoming Unassisted Game (`M8-1 (Recommendation telemetry & unassisted coaching)`):** Gather and address owner feedback from playing with board recommendations OFF (verifying conceptual/directional mentor coaching without coordinate leaks, telemetry accuracy in SQLite `game_turns`, and post-completion auto-backup to `gvbgduh/dao-of-go-backups`), plus any 2P/short-remarks/teammate onboarding feedback.
-2. **Queue & Implement `M9 (Post-Game Review & Historical Intelligence Pipeline)` (`M9-1 (Mentor validation & grounded counterfactuals)`–`M9-5 (Player comprehension journal & replay)`):** Build on the live `SQLITE_SCHEMA_VERSION = 2` tables (`artifacts`, `artifact_heads`, `artifact_dependencies`, `artifacts_fts`, `journal_entries`, `jobs`) per [historical intelligence design](../docs/historical-intelligence-design.md) and [issues.md](./issues.md):
+1. **Checkpoint 0 Shipped (`2026-12-19`):** Owner unassisted live-play UX feedback logged under `M8-1 (Recommendation telemetry & unassisted coaching)` (dramatic improvement; conceptual coaching as future default even with recommendations ON remains **undecided** pending further play and `M9-1 (Mentor validation & grounded counterfactuals)` validation). Implemented **Astra 6.3** iPad `MatchView` status & header thinking indicator fix (`apps/web/src/components/MatchView.tsx`), verified live on `:5179` / `:8445` and via isolated Playwright (`CP0_PLAYWRIGHT_ALL_PASSED`).
+2. **Implement `M9 (Post-Game Review & Historical Intelligence Pipeline)` (`M9-1 (Mentor validation & grounded counterfactuals)`–`M9-5 (Player comprehension journal & replay)`):** Build on the live `SQLITE_SCHEMA_VERSION = 2` tables (`artifacts`, `artifact_heads`, `artifact_dependencies`, `artifacts_fts`, `journal_entries`, `jobs`) per [historical intelligence design](../docs/historical-intelligence-design.md) and [issues.md](./issues.md) across Checkpoints 1–3:
    - `M9-1 (Mentor validation & grounded counterfactuals)`
    - `M9-2 (Comprehension tracking & transfer mastery)`
    - `M9-3 (Longitudinal feedback & shared retrieval)`
    - `M9-4 (Fellow Daoist relationships & memories)`
    - `M9-5 (Player comprehension journal & replay)`
-3. **Physical iPhone / iPad Safari Hardware QA (`M3-5 (Responsive polish & mobile frame-time QA)`):** Verify real-device Safari on live `:8445` (top-blur fix after re-pinning PWA, docked collapsible scoring bar, playing White, toast scrolling/dismissal, backup status drawer, and `19×19` frame times `p95 <= 33 ms`).
+3. **Physical iPhone / iPad Safari Hardware QA (`M3-5 (Responsive polish & mobile frame-time QA)`):** Verify real-device Safari on live `:8445` (top-blur fix after re-pinning PWA, new iPad header thinking pill & footer status readout, docked collapsible scoring bar, playing White, toast scrolling/dismissal, backup status drawer, and `19×19` frame times `p95 <= 33 ms`).
 4. **Bundle & Content Polish (`M6-3 (OSS contributor onboarding)`, `M5-2b (Scriptures Pavilion: reading, slang, history & wisdom)`):** Code-split the `~1.47 MB` Vite Three.js bundle chunk (`vite build` warning), keep `codex`/`agy` probes healthy with `claude`/`kimi` disabled, keep `D8 (Spoiler Mode toggle)` OFF by default, and review `who-let-him-cultivate-immortal-ensemble` against primary novel sources.
 
 ### Latest Verification Baseline (`2026-12-19`)
