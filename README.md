@@ -70,6 +70,14 @@ You can change those choices independently.
 
 ## Screenshots
 
+### Full-Sized 19×19 Crystal-Glass Goban
+
+<p align="center">
+  <img src="docs/screenshots/desktop-match-19x19.png" alt="Desktop 19 by 19 Guided Cultivation match on the Starry Sky backdrop with chamfered crystal bezel, translucent stones and Turn Timeline" width="960" />
+  <br />
+  <sub><b>Desktop · 19×19 Classical Board</b> · Chamfered crystal-glass bezel, corner filigree, opponent presence and full-game Turn Timeline.</sub>
+</p>
+
 ### Sanctuary Hall
 
 <p align="center">
@@ -78,7 +86,7 @@ You can change those choices independently.
   <sub><b>Sanctuary Hall</b> · Choose a lesson, practice with a mentor, challenge a fellow Daoist, play a friend or resume a saved game.</sub>
 </p>
 
-### Guided Cultivation
+### Guided Cultivation (9×9)
 
 <p align="center">
   <img src="docs/screenshots/desktop-match-9x9-tutor.png" alt="Desktop 9 by 9 Guided Cultivation match with graded recommendation rings, liberty dots and the Turn Timeline" width="960" />
@@ -257,7 +265,8 @@ No streaks, compulsory lessons or rank targets. If you enjoy playing 9×9, there
 | [Requirements](docs/requirements.md) | Product goals, requirements and scope |
 | [Game overview](docs/game-overview.md) | Play modes, rules, turn loop and themes |
 | [Technical design](docs/design-overview.md) | Rendering, Go engine, AI orchestration and deployment |
-| [Backend services and SQLite schema](docs/backend-services-and-schema.md) | Relational ER diagram, `GameService`, HTTP and SSE contracts, turn processing and backup |
+| [Backend services](docs/backend-services.md) | `GameService`, HTTP and SSE contracts, turn processing, scoring and backup orchestration |
+| [SQLite schema](docs/sqlite-schema.md) | Relational `v2` ER diagram, `STRICT` tables, PRAGMAs, indexes, serialization and integrity checks |
 | [Historical intelligence](docs/historical-intelligence-design.md) | Post-game review, memory, retrieval and recovery architecture |
 | [Go stack analysis](docs/m1-1-go-stack-analysis.md) | Rules libraries, engine selection and technical trade-offs |
 | [Fellow Daoists](docs/fellow-daoists-roster.md) | Character roster and spoiler-safety design |

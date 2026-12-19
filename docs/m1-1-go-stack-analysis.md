@@ -1,6 +1,6 @@
 # `M1-1 (Go rules & assessor analysis)` — Locked Architecture & Pros/Cons
 
-> **Status:** **Locked** following `M1-5 (Cross-model design review)` (`Carbon`, `Opus 5.5`, `Sonnet 5.5`) and founder decisions (`2026-12-06`). **Historical Baseline Note:** This document preserves the `2026-12-06` architecture evaluation verbatim (`Node v22.23.1`, Chinese-only v0 scoring, planned `better-sqlite3`). All subsequent implementation upgrades have shipped: **`Node.js >= 26.13.1`** (`D7 (Backend runtime: Node vs Deno)`), five rulesets in `M6-4 (Additional Go rulesets: AGA & Japanese)` (`chinese`, `aga`, `japanese`, `new_zealand`, `tromp_taylor`), and built-in `node:sqlite` (`SQLITE_SCHEMA_VERSION = 2`) in `M8-2 (Relational SQLite migration)` (see [backend-services-and-schema.md](./backend-services-and-schema.md)).
+> **Status:** **Locked** following `M1-5 (Cross-model design review)` (`Carbon`, `Opus 5.5`, `Sonnet 5.5`) and founder decisions (`2026-12-06`). **Historical Baseline Note:** This document preserves the `2026-12-06` architecture evaluation verbatim (`Node v22.23.1`, Chinese-only v0 scoring, planned `better-sqlite3`). All subsequent implementation upgrades have shipped: **`Node.js >= 26.13.1`** (`D7 (Backend runtime: Node vs Deno)`), five rulesets in `M6-4 (Additional Go rulesets: AGA & Japanese)` (`chinese`, `aga`, `japanese`, `new_zealand`, `tromp_taylor`), and built-in `node:sqlite` (`SQLITE_SCHEMA_VERSION = 2`) in `M8-2 (Relational SQLite migration)` (see [sqlite-schema.md](./sqlite-schema.md) and [backend-services.md](./backend-services.md)).
 
 ---
 

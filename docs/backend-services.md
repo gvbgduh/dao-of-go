@@ -1,24 +1,24 @@
-# Dao of Go — Backend Services, Runtime Flows & SQLite Schema
+# Dao of Go — Backend Services & Runtime Flows
 
-> **Document Role:** Durable implementation-level reference for the backend service topology, HTTP/SSE contracts, relational SQLite `v2` schema, turn/ask/undo/scoring lifecycles, and private GitHub LFS backup & verification pipeline. Companion to [design-overview.md](./design-overview.md) and [historical-intelligence-design.md](./historical-intelligence-design.md).
+> **Document Role:** Durable implementation-level specification for the backend service topology, `GameService` coordinator, HTTP/SSE API contracts, two-stage turn & unassisted coaching execution, scoring/undo/ask lifecycles, and optional private backup orchestration. See [sqlite-schema.md](./sqlite-schema.md) for the relational SQLite `v2` schema and ER diagram, [design-overview.md](./design-overview.md) for frontend/engine architecture, and [historical-intelligence-design.md](./historical-intelligence-design.md) for planned post-game memory pipelines.
 >
 > **Implementation Status:**
-> - **Implemented & Live (`M0 (Foundation & design)` – `M8 (Telemetry, Relational SQLite & Private Backup)`):** `createAppServer`, `GameService`, `SseHub`, `KataGoSupervisor`, `OfflineDemoEngineAdapter`, `AiOrchestrator`, `SqliteGameRepository` (`v2` `STRICT` schema + `v1 -> v2` live migration), `JsonFileGameRepository`, and `BackupService` (optional private Git LFS backup + `npm run backup:verify`).
+> - **Implemented & Live (`M0 (Foundation & design)` – `M8 (Telemetry, Relational SQLite & Private Backup)`):** `createAppServer`, `GameService`, `SseHub`, `KataGoSupervisor`, `OfflineDemoEngineAdapter`, `AiOrchestrator`, `SqliteGameRepository` ([sqlite-schema.md](./sqlite-schema.md)), `JsonFileGameRepository`, and `BackupService` (optional private Git backup + `npm run backup:verify`).
 > - **Planned (`M9 (Historical intelligence pipeline)`):** Post-scoring review queue trigger, worker lease execution over `jobs`, incremental map-reduce pipelines publishing to `artifacts` / `artifact_heads` / `artifact_dependencies` / `artifacts_fts`, player journal UI over `journal_entries`, and progressive retrieval into `AiOrchestrator`.
 
 ---
 
 ## 1. Backend Service Topology & What `GameService` Does
 
-`GameService` (`apps/server/src/http/game-service.ts`) is the central backend coordinator invoked by every game-scoped HTTP handler in `createAppServer` (`apps/server/src/http/server.ts`). HTTP handlers never mutate Go boards, run engine queries, or write SQLite directly: `server.ts` enforces the `256 KiB` JSON body limit, validates `Tailscale-User-Login` allowlists, serves static SPA assets from `DAO_OF_GO_STATIC_DIR`, and delegates all domain work to `GameService`.
+`GameService` (`apps/server/src/http/game-service.ts`) is the central backend coordinator invoked by every game-scoped HTTP handler in `createAppServer` (`apps/server/src/http/server.ts`). HTTP handlers never mutate Go boards, run engine queries, or write storage directly: `server.ts` enforces the `256 KiB` JSON body limit, validates `Tailscale-User-Login` allowlists, serves static SPA assets from `DAO_OF_GO_STATIC_DIR`, and delegates all domain work to `GameService`.
 
 `GameService` orchestrates five backend collaborators:
 
 1. **Deterministic Go Rules & Engine Assessment (`@dao-of-go/go-core`):** Replays and validates moves via `GoGameSession` (positional superko, captures, ruleset presets, Chinese/Japanese/AGA/NZ/Tromp-Taylor scoring via `proposeDeadGroupsFromOwnership` and `confirmAndScoreDeadProposal`) and queries `KataGoSupervisor` (`Human-SL` policy sampling, position analysis, post-AI `recommendedNextMoves`, background `ponderPosition`, dead-stone ownership) or the zero-binary `OfflineDemoEngineAdapter` fallback.
 2. **AI Narrative & Coaching (`AiOrchestrator`):** Invokes `apps/server/src/ai/orchestrator.ts` (`narrateTurn`, `narrateCommentTurn`, `answerQuestion`, `probeHarnesses`) backed by `buildMaxContextPrompt` (`apps/server/src/ai/prompt-builder.ts`) and local CLI/Ollama/BYOK/Offline Demo providers.
-3. **Durable Persistence (`GameRepository`):** Commits state via `SqliteGameRepository` (`apps/server/src/repository/sqlite-repository.ts`) or `JsonFileGameRepository` (`apps/server/src/repository/json-file-repository.ts`), enforcing `expectedGameRevision` compare-and-swap (CAS), `requestId` idempotency, `attemptId` worker fencing, two-stage turn commits (`engine_pending -> narration_pending -> complete`), and SGF export.
+3. **Durable Persistence (`GameRepository`):** Commits state via `SqliteGameRepository` (`apps/server/src/repository/sqlite-repository.ts`, schema documented in [sqlite-schema.md](./sqlite-schema.md)) or `JsonFileGameRepository` (`apps/server/src/repository/json-file-repository.ts`), enforcing `expectedGameRevision` compare-and-swap (CAS), `requestId` idempotency, `attemptId` worker fencing, two-stage turn commits (`engine_pending -> narration_pending -> complete`), and SGF export.
 4. **Resumable Real-Time Streaming (`SseHub`):** Coordinates with `apps/server/src/http/sse-hub.ts` to reserve monotonic `eventId` values, persist `latestEventId` before broadcast, maintain per-game `256`-event ring buffers, and replay missed events on `Last-Event-ID` / `?afterEventId=` reconnects.
-5. **Private Snapshot Backup (`BackupService`):** Triggers non-blocking post-completion backups (`scheduleBackup('game_completed')`) and startup/game-start catch-up (`catchUpIfNeeded`) via `apps/server/src/backup/backup-service.ts`.
+5. **Private Snapshot Backup (`BackupService`):** Triggers non-blocking post-completion backups (`scheduleBackup('game_completed')`) and startup/game-start catch-up (`catchUpIfNeeded`) via `apps/server/src/backup/backup-service.ts` when `DAO_OF_GO_BACKUP_REPO` and `DAO_OF_GO_BACKUP_AUTO=true` are enabled.
 
 ### Cross-Cutting Projection Boundary (Theme & Spoiler Isolation)
 
@@ -53,7 +53,7 @@ flowchart TB
         AI["AiOrchestrator + buildMaxContextPrompt"]
         REPO["SqliteGameRepository / JsonFileGameRepository"]
         SSE["SseHub (Per-Game Ring Buffer & Streams)"]
-        BAK["BackupService (Single-Flight Git LFS Snapshots)"]
+        BAK["BackupService (Single-Flight Git LFS / Git Snapshots)"]
     end
 
     subgraph Storage["Durable Storage & Remote"]
@@ -116,291 +116,7 @@ flowchart TB
 
 ---
 
-## 2. Relational SQLite `v2` Schema (`SQLITE_SCHEMA_VERSION = 2`)
-
-When `DAO_OF_GO_STORAGE=sqlite`, `SqliteGameRepository` (`apps/server/src/repository/sqlite-repository.ts`) opens `data/dao-of-go.sqlite` via Node 26 built-in `node:sqlite` (`DatabaseSync`). Before opening the file, `openDatabase()` ensures the database file exists with private `0o600` permissions and executes `SQLITE_CONNECTION_PRAGMAS` (`apps/server/src/repository/sqlite-schema.ts`):
-
-- `PRAGMA busy_timeout = 5000;`
-- `PRAGMA journal_mode = WAL;`
-- `PRAGMA synchronous = FULL;`
-- `PRAGMA foreign_keys = ON;`
-
-All in-process writes and read transactions serialize through `queueDatabaseWork` so `DatabaseSync` busy-waits never deadlock across async boundaries; mutations run inside `BEGIN IMMEDIATE ... COMMIT` transactions and `loadGame` reads inside `BEGIN ... COMMIT` atomic snapshots.
-
-### Entity-Relationship Diagram
-
-```mermaid
-erDiagram
-    schema_migrations {
-        INTEGER version PK
-        TEXT applied_at
-    }
-
-    games {
-        TEXT game_id PK
-        INTEGER schema_version
-        INTEGER revision
-        TEXT phase
-        TEXT terminal_reason
-        TEXT flow
-        TEXT opponent_mode
-        INTEGER board_size
-        TEXT ruleset_preset
-        REAL komi
-        INTEGER handicap
-        TEXT persona_id
-        TEXT human_sl_profile
-        TEXT explicit_rank_override
-        TEXT player_color
-        TEXT engine_mode
-        TEXT theme
-        INTEGER spoilers_enabled
-        TEXT coaching_frequency
-        TEXT remark_style
-        INTEGER recommendation_count
-        TEXT ai_provider_id
-        TEXT ai_model
-        TEXT ai_thinking_level
-        TEXT winner
-        REAL margin
-        INTEGER move_count
-        INTEGER latest_event_id
-        TEXT rules_json
-        TEXT settings_extra_json
-        TEXT dead_stones_json
-        TEXT final_score_json
-        TEXT revision_checkpoints_json
-        TEXT created_at
-        TEXT updated_at
-    }
-
-    game_moves {
-        TEXT game_id PK, FK "-> games.game_id ON DELETE CASCADE"
-        INTEGER move_number PK
-        TEXT color
-        INTEGER vertex_x
-        INTEGER vertex_y
-        TEXT sgf_coord
-        TEXT gtp_coord
-        INTEGER is_pass
-        INTEGER captured_count
-    }
-
-    game_turns {
-        TEXT game_id PK, FK "-> games.game_id ON DELETE CASCADE"
-        TEXT turn_id PK
-        INTEGER seq
-        INTEGER turn_number
-        TEXT request_id
-        TEXT attempt_id
-        INTEGER pre_turn_revision
-        INTEGER game_revision
-        TEXT phase
-        TEXT player_color
-        INTEGER player_move_number
-        TEXT player_move_gtp
-        TEXT player_move_sgf
-        INTEGER player_captured_count
-        TEXT player_message
-        TEXT ai_color
-        INTEGER ai_move_number
-        TEXT ai_move_gtp
-        TEXT ai_move_sgf
-        INTEGER ai_captured_count
-        TEXT selected_candidate_id
-        TEXT ai_message
-        TEXT ai_mood
-        TEXT ai_coaching
-        INTEGER fallback_used
-        TEXT fallback_reason
-        TEXT player_move_quality
-        REAL player_score_loss
-        REAL player_winrate_before
-        REAL player_winrate_after
-        REAL player_score_lead_before
-        REAL player_score_lead_after
-        REAL player_root_score_swing
-        REAL player_human_policy
-        INTEGER player_visits
-        INTEGER player_move_visits
-        INTEGER player_is_self_atari
-        INTEGER player_is_ko_capture
-        INTEGER player_adjacent_atari_count
-        TEXT player_unknown_reason
-        INTEGER rec_available
-        INTEGER rec_shown_at_commit
-        INTEGER rec_revealed_during_turn
-        INTEGER rec_count_shown
-        INTEGER rec_matched_shown_coord
-        TEXT rec_move_source
-        TEXT rec_telemetry_source
-        TEXT rec_shown_coords_json
-        TEXT player_assessment_detail_json
-        TEXT ai_assessment_detail_json
-        TEXT recommended_next_moves_json
-        TEXT candidate_shortlist_json
-        TEXT null_fields_json
-        TEXT created_at
-        TEXT updated_at
-    }
-
-    banter_entries {
-        TEXT game_id PK, FK "-> games.game_id ON DELETE CASCADE"
-        INTEGER seq PK
-        TEXT entry_id
-        INTEGER turn_number
-        TEXT turn_id
-        INTEGER game_revision
-        TEXT speaker_role
-        TEXT speaker_name
-        TEXT message
-        TEXT mood
-        TEXT coaching
-        TEXT theme
-        TEXT persona_id
-        INTEGER contains_reminiscence_lore
-        TEXT provider_id
-        TEXT model
-        INTEGER fallback_used
-        TEXT fallback_reason
-        TEXT null_fields_json
-        TEXT created_at
-    }
-
-    artifacts {
-        TEXT artifact_id PK
-        TEXT category "UNIQUE(category, scope_key, version)"
-        TEXT scope_key "UNIQUE(category, scope_key, version)"
-        INTEGER version "UNIQUE(category, scope_key, version)"
-        INTEGER parent_version
-        TEXT game_id
-        INTEGER game_rev
-        REAL confidence
-        TEXT coverage
-        TEXT model_meta
-        TEXT theme
-        INTEGER spoiler_eligible
-        TEXT summary
-        TEXT payload
-        TEXT created_at
-    }
-
-    artifact_heads {
-        TEXT category PK
-        TEXT scope_key PK
-        TEXT artifact_id FK "-> artifacts.artifact_id ON DELETE CASCADE"
-        INTEGER version
-        TEXT updated_at
-    }
-
-    artifact_dependencies {
-        TEXT artifact_id PK, FK "-> artifacts.artifact_id ON DELETE CASCADE"
-        TEXT source_game_id PK
-        INTEGER source_game_rev PK
-        TEXT source_artifact_id
-    }
-
-    artifacts_fts {
-        TEXT artifact_id "Virtual FTS5 UNINDEXED (logical)"
-        TEXT category "Virtual FTS5 indexed"
-        TEXT scope_key "Virtual FTS5 indexed"
-        TEXT summary "Virtual FTS5 indexed"
-    }
-
-    journal_entries {
-        TEXT entry_id PK
-        TEXT game_id
-        INTEGER move_no
-        TEXT source_artifact_id
-        TEXT concept_tags
-        TEXT board_snapshot
-        TEXT relevant_dialogue
-        TEXT player_note
-        TEXT mentor_reflection
-        INTEGER confirmed_by_player
-        TEXT theme
-        INTEGER spoiler_eligible
-        TEXT created_at
-        TEXT updated_at
-    }
-
-    jobs {
-        TEXT job_id PK
-        TEXT idempotency_key UK
-        TEXT kind
-        TEXT game_id
-        INTEGER game_rev
-        TEXT status
-        INTEGER attempts
-        INTEGER max_attempts
-        TEXT run_after
-        TEXT lease_until
-        TEXT lease_token
-        TEXT error
-        TEXT payload
-        TEXT created_at
-        TEXT updated_at
-    }
-
-    backup_meta {
-        TEXT key PK
-        INTEGER value_int
-    }
-
-    backup_runs {
-        TEXT run_id PK
-        TEXT trigger
-        TEXT status
-        TEXT started_at
-        TEXT finished_at
-        TEXT snapshot_sha256
-        INTEGER integrity_ok
-        INTEGER games_count
-        INTEGER turns_count
-        INTEGER artifacts_count
-        INTEGER journal_count
-        INTEGER db_bytes
-        INTEGER change_generation
-        TEXT commit_sha
-        TEXT error
-    }
-
-    games ||--o{ game_moves : "has"
-    games ||--o{ game_turns : "has"
-    games ||--o{ banter_entries : "has"
-    artifacts ||--o{ artifact_heads : "referenced by (app invariant 1 head)"
-    artifacts ||--o{ artifact_dependencies : "depends on"
-    artifacts ||--o| artifacts_fts : "indexed in (repo-synced, no SQL FK)"
-```
-
-### Table, Index & Round-Trip Reference
-
-All `12` relational tables are `STRICT`, accompanied by `1` virtual FTS5 table (`artifacts_fts`, whose column types shown above are conceptual—FTS5 does not enforce SQL `STRICT` storage classes):
-
-| Group | Table | Primary Key | Foreign Keys / Constraints | Secondary Indexes & Notes |
-| --- | --- | --- | --- | --- |
-| **Core Live Game** | `schema_migrations` | `version` | — | Records `SQLITE_SCHEMA_VERSION = 2` |
-| **Core Live Game** | `games` | `game_id` | — | Canonical game header, `revision`, `latest_event_id`, `rules_json`, `settings_extra_json`, `dead_stones_json`, `final_score_json`, `revision_checkpoints_json` |
-| **Core Live Game** | `game_moves` | `(game_id, move_number)` | `game_id -> games(game_id) ON DELETE CASCADE` | Ordered stone/pass move prefix (`vertex_x`, `vertex_y`, `sgf_coord`, `gtp_coord`, `is_pass`, `captured_count`) |
-| **Core Live Game** | `game_turns` | `(game_id, turn_id)` | `game_id -> games(game_id) ON DELETE CASCADE` | `idx_game_turns_game_seq` on `(game_id, seq)`; `idx_game_turns_quality_rec` on `(player_move_quality, rec_shown_at_commit)`; stores flattened `player_*` assessment & `rec_*` telemetry columns |
-| **Core Live Game** | `banter_entries` | `(game_id, seq)` | `game_id -> games(game_id) ON DELETE CASCADE` | `idx_banter_persona_theme_lore` on `(persona_id, theme, contains_reminiscence_lore)` |
-| **Intelligence & Jobs** *(schema live via `M8-2 (Relational SQLite migration)`; workers planned in `M9 (Historical intelligence pipeline)`)* | `artifacts` | `artifact_id` | `UNIQUE(category, scope_key, version)` | Immutable versioned derived artifacts with `parent_version`, `confidence`, `coverage`, `model_meta`, `theme`, `spoiler_eligible` |
-| **Intelligence & Jobs** | `artifact_heads` | `(category, scope_key)` | `artifact_id -> artifacts(artifact_id) ON DELETE CASCADE` | Atomic latest-pointer table updated alongside `artifacts` inserts or `rollbackArtifactHead` |
-| **Intelligence & Jobs** | `artifact_dependencies` | `(artifact_id, source_game_id, source_game_rev)` | `artifact_id -> artifacts(artifact_id) ON DELETE CASCADE` | Tracks `(source_game_id, source_game_rev, source_artifact_id)` lineage |
-| **Intelligence & Jobs** | `artifacts_fts` | Virtual FTS5 | `artifact_id UNINDEXED` | `tokenize='porter unicode61'`; `searchArtifactsFts` joins back to `artifacts` ordered by `bm25(artifacts_fts)` |
-| **Intelligence & Jobs** | `journal_entries` | `entry_id` | — | Stores `concept_tags`, `player_note`, `mentor_reflection`, `confirmed_by_player`, `theme`, `spoiler_eligible` |
-| **Intelligence & Jobs** | `jobs` | `job_id` | `idempotency_key UNIQUE NOT NULL` | `idx_jobs_status_run_after` on `(status, run_after)`; supports lease fencing via `lease_until` + `lease_token` |
-| **Backup & Tracking** | `backup_meta` | `key` | — | Seeds `change_generation = 0`; incremented atomically on every game/artifact/journal/job write |
-| **Backup & Tracking** | `backup_runs` | `run_id` | — | Audits `trigger`, `status`, `snapshot_sha256`, `integrity_ok`, table counts, `db_bytes`, `change_generation`, `commit_sha`, `error` |
-
-**Lossless Round-Trip Guarantees (`SqliteGameRepository`):**
-- **Deduplicated `rules_json`:** `rules_json` is persisted once per game in `games`. `serializeAssessmentDetail` strips redundant `assessment.rules` from `player_assessment_detail_json` and `ai_assessment_detail_json` when `isDeepStrictEqual(assessment.rules, game.rules)` holds; `deserializeAssessmentDetail` restores `rules` from the game's canonical `rules_json`.
-- **Optional Settings & Explicit `null` Preservation:** `settings_extra_json` records `presentOptionalKeys`, `proceduralPersona`, `extraFields`, `__aiConfigExtra`, and `__spoilerExtra` so optional keys are never silently invented or dropped. `null_fields_json` on `game_turns` and `banter_entries` distinguishes explicit `null` properties (e.g., `fallbackReason: null`, `recMatchedShownCoord: null`, `coaching: null`, `model: null`) from omitted (`undefined`) properties.
-- **Atomic Reads & Verified `v1 -> v2` Upgrade:** `loadGame` runs inside an atomic `BEGIN ... COMMIT` transaction. Legacy `v1` JSON-blob tables (`games_legacy_v1`) are migrated inside a single `BEGIN IMMEDIATE` transaction that re-reads each game via `readGameWithDb` and asserts `isDeepStrictEqual(verified, game)` before dropping the legacy table.
-
----
-
-## 3. Flow 1: Two-Stage Durable Turn & Unassisted Coaching Lifecycle
+## 2. Flow 1: Two-Stage Durable Turn & Unassisted Coaching Lifecycle
 
 Client telemetry (`apps/web/src/go/recommendationTelemetry.ts`) tracks whether recommendations were revealed during the active turn (`syncTurnExposure` accumulates `revealedDuringTurn`, `maxCountShown`, and deduplicated `shownCoords` union per `makeTurnExposureKey(gameId, moveCount, phase)`), then `buildTurnRecommendationTelemetry` attaches `recommendationTelemetry` to `POST /api/games/:gameId/turns`. (When legacy or API callers omit `recommendationTelemetry`, `recommendationsActive` defaults to `true`; otherwise `GameService` uses `recommendationTelemetry.shownAtCommit` as the turn-commit visibility signal, distinct from earlier `revealedDuringTurn` exposure.)
 
@@ -463,7 +179,7 @@ sequenceDiagram
 
 ---
 
-## 4. Flow 2: Game Phase State Machine, `Ask`, `Undo` & Scoring
+## 3. Flow 2: Game Phase State Machine, `Ask`, `Undo` & Scoring
 
 Only three persistent board phases exist (`playing`, `scoring`, and `finished`). Dead-group review (`propose` / `set_dead`) happens inside the `scoring` phase (`review_dead` below is a conceptual substate):
 
@@ -497,7 +213,7 @@ stateDiagram-v2
 
 ---
 
-## 5. Flow 3: Resumable SSE & Reconnect Sync
+## 4. Flow 3: Resumable SSE & Reconnect Sync
 
 `SseHub` (`apps/server/src/http/sse-hub.ts`) tracks per-game `nextEventId` (pre-reserved monotonically), `committedEventId` (highest published watermark), a bounded `256`-event ring buffer, and active `ServerResponse` sockets.
 
@@ -549,9 +265,9 @@ sequenceDiagram
 
 ---
 
-## 6. Flow 4: Private GitHub Backup, Integrity Verification & Recovery Readiness
+## 5. Flow 4: Private GitHub Backup, Integrity Verification & Recovery Readiness
 
-`BackupService` (`apps/server/src/backup/backup-service.ts`) is optional and disabled when `DAO_OF_GO_BACKUP_REPO` is unset. When enabled, it backs up the entire SQLite database (games, moves, turns, banter, artifacts, journal, jobs, and run logs) to a separate private GitHub repository (`<owner>/<private-backup-repo>`) as plain **unencrypted** snapshots (`dao-of-go.sqlite`, `manifest.json`, `.gitattributes` on `main`). **Git LFS is recommended** (`git-lfs` installed); if `git-lfs` is unavailable on PATH, `BackupService` falls back to committing ordinary Git objects without `.gitattributes`. Because snapshots are unencrypted and can contain sensitive player notes or chat text, operators must independently verify repository privacy.
+`BackupService` (`apps/server/src/backup/backup-service.ts`) is optional and disabled when `DAO_OF_GO_BACKUP_REPO` is unset. When enabled, it backs up the entire SQLite database (games, moves, turns, banter, artifacts, journal, jobs, and run logs; see [sqlite-schema.md](./sqlite-schema.md)) to a separate private GitHub repository (`<owner>/<private-backup-repo>`) as plain **unencrypted** snapshots (`dao-of-go.sqlite`, `manifest.json`, `.gitattributes` on `main`). **Git LFS is recommended** (`git-lfs` installed); if `git-lfs` is unavailable on PATH, `BackupService` falls back to committing ordinary Git objects without `.gitattributes`. Because snapshots are unencrypted and can contain sensitive player notes or chat text, operators must independently verify repository privacy.
 
 - **Triggers & Single-Flight Coalescing:** Manual runs (`POST /api/backup/run` or `npm run backup`) run whenever `DAO_OF_GO_BACKUP_REPO` is set. Automatic background triggers — post-`finalize` (`scheduleBackup('game_completed')`), server start (`startup_catchup`), and game creation (`game_start_catchup` via `catchUpIfNeeded` when `lastRun?.status === 'failed'` or `backup_meta.change_generation` exceeds `lastSuccess.changeGeneration`) — run **only when both `DAO_OF_GO_BACKUP_REPO` is set and `DAO_OF_GO_BACKUP_AUTO=true`**. Concurrent runs coalesce into `activePromise` plus at most one `queuedPromise` (`rerunRequested`), serialized across processes via `${worktreeDir}.lock` (`wx`, `0o600`, `15s` timeout, `10m` / dead-PID stale recovery).
 - **Safety & Privacy Guards:** `assertSafeBackupRemoteUrl` forbids `github.com/gvbgduh/dao-of-go`, rejects query/hash fragments, and blocks local filesystem paths unless `allowLocalMirror` is `true`. `assertPrivateGitHubRepoIfCheckable` queries `gh repo view <ownerRepo> --json isPrivate` and aborts if `isPrivate === false` — however, if `gh` is unavailable, unauthenticated, or offline, it continues with URL checks cleanly, so operators must confirm repository visibility themselves before uploading unencrypted snapshots. `assertExistingWorktreeOwnership` requires `.dao-of-go-backup-worktree` (excluded via `.git/info/exclude`) before reusing a non-empty worktree, and `assertPushUrlMatches` verifies `origin` push URL before `git push`.
@@ -601,9 +317,9 @@ sequenceDiagram
 
 ---
 
-## 7. Planned Extension Boundary (`M9 (Historical intelligence pipeline)`)
+## 6. Planned Extension Boundary (`M9 (Historical intelligence pipeline)`)
 
-> **Status Note (`M9 (Historical intelligence pipeline)`):** **Planned — NOT yet implemented.** The SQLite `v2` tables (`artifacts`, `artifact_heads`, `artifact_dependencies`, `artifacts_fts`, `journal_entries`, `jobs`) and repository helpers (`publishArtifact`, `getArtifactHead`, `rollbackArtifactHead`, `searchArtifactsFts`, `upsertJournalEntry`, `listJournalEntries`, `enqueueJob`, `leaseNextJob`, `completeJob`, `failJob`) are already provisioned in `M8-2 (Relational SQLite migration)`. The triggers, worker loop, map-reduce stages, UI, and benchmarks below remain to be built in `M9 (Historical intelligence pipeline)`.
+> **Status Note (`M9 (Historical intelligence pipeline)`):** **Planned — NOT yet implemented.** The SQLite `v2` tables and repository helpers (`publishArtifact`, `getArtifactHead`, `rollbackArtifactHead`, `searchArtifactsFts`, `upsertJournalEntry`, `listJournalEntries`, `enqueueJob`, `leaseNextJob`, `completeJob`, `failJob`) are already provisioned in [sqlite-schema.md](./sqlite-schema.md). The triggers, worker loop, map-reduce stages, UI, and benchmarks below remain to be built in `M9 (Historical intelligence pipeline)`.
 
 ```mermaid
 flowchart LR
