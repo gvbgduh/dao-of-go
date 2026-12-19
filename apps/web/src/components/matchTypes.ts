@@ -4,6 +4,7 @@ import type {
   GameSnapshot,
   ProvidersListResponse,
   PublicRosterSummary,
+  TurnRecord,
   UpdateSettingsRequest,
 } from '@dao-of-go/shared';
 import type { SseStatus } from '../api/sse';
@@ -47,6 +48,7 @@ export interface TurnTimelinePanelProps {
   readonly sseStatus: SseStatus;
   readonly visualMood: VisualMoodId;
   readonly onCycleMood?: () => void;
+  readonly onSaveToJournal?: (turn: TurnRecord) => void;
   readonly onClose?: () => void;
 }
 

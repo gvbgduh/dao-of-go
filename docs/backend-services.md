@@ -3,8 +3,7 @@
 > **Document Role:** Durable implementation-level specification for the backend service topology, `GameService` coordinator, HTTP/SSE API contracts, two-stage turn & unassisted coaching execution, scoring/undo/ask lifecycles, and optional private backup orchestration. See [sqlite-schema.md](./sqlite-schema.md) for the relational SQLite `v2` schema and ER diagram, [design-overview.md](./design-overview.md) for frontend/engine architecture, and [historical-intelligence-design.md](./historical-intelligence-design.md) for planned post-game memory pipelines.
 >
 > **Implementation Status:**
-> - **Implemented & Live (`M0 (Foundation & design)` – `M8 (Telemetry, Relational SQLite & Private Backup)`):** `createAppServer`, `GameService`, `SseHub`, `KataGoSupervisor`, `OfflineDemoEngineAdapter`, `AiOrchestrator`, `SqliteGameRepository` ([sqlite-schema.md](./sqlite-schema.md)), `JsonFileGameRepository`, and `BackupService` (optional private Git backup + `npm run backup:verify`).
-> - **Planned (`M9 (Historical intelligence pipeline)`):** Post-scoring review queue trigger, worker lease execution over `jobs`, incremental map-reduce pipelines publishing to `artifacts` / `artifact_heads` / `artifact_dependencies` / `artifacts_fts`, player journal UI over `journal_entries`, and progressive retrieval into `AiOrchestrator`.
+> - **Implemented & Live (`M0 (Foundation & design)` – `M9 (Historical intelligence pipeline)`):** `createAppServer`, `GameService`, `SseHub`, `KataGoSupervisor`, `OfflineDemoEngineAdapter`, `AiOrchestrator`, `SqliteGameRepository` ([sqlite-schema.md](./sqlite-schema.md)), `JsonFileGameRepository`, `BackupService` (optional private Git backup + `npm run backup:verify`), and `IntelligenceService` (`DeterministicExtractor`, `MentorValidator`, `ComprehensionTracker`, `PersonaMemoryService`, `ProgressiveRetrievalService`).
 
 ---
 
@@ -19,6 +18,7 @@
 3. **Durable Persistence (`GameRepository`):** Commits state via `SqliteGameRepository` (`apps/server/src/repository/sqlite-repository.ts`, schema documented in [sqlite-schema.md](./sqlite-schema.md)) or `JsonFileGameRepository` (`apps/server/src/repository/json-file-repository.ts`), enforcing `expectedGameRevision` compare-and-swap (CAS), `requestId` idempotency, `attemptId` worker fencing, two-stage turn commits (`engine_pending -> narration_pending -> complete`), and SGF export.
 4. **Resumable Real-Time Streaming (`SseHub`):** Coordinates with `apps/server/src/http/sse-hub.ts` to reserve monotonic `eventId` values, persist `latestEventId` before broadcast, maintain per-game `256`-event ring buffers, and replay missed events on `Last-Event-ID` / `?afterEventId=` reconnects.
 5. **Private Snapshot Backup (`BackupService`):** Triggers non-blocking post-completion backups (`scheduleBackup('game_completed')`) and startup/game-start catch-up (`catchUpIfNeeded`) via `apps/server/src/backup/backup-service.ts` when `DAO_OF_GO_BACKUP_REPO` and `DAO_OF_GO_BACKUP_AUTO=true` are enabled.
+6. **Historical Intelligence & Player Journal (`IntelligenceService`):** Enqueues idempotent post-scoring review jobs on game finalization and startup catch-up (`catchUpStaleReviews`), cancels/cleans up stale jobs on pre-finish `undo` or `delete`, materializes lease-fenced artifacts (`commitFencedArtifactsAndCompleteJob`), serves progressive FTS5 + artifact context packs into `buildMaxContextPrompt`, and exposes optional review, comprehension exercise, persona memory, and player journal endpoints when running on `SqliteGameRepository` (gracefully returning `501 IntelligenceNotConfigured` under JSON storage).
 
 ### Cross-Cutting Projection Boundary (Theme & Spoiler Isolation)
 
@@ -101,16 +101,27 @@ flowchart TB
 | `/api/games/:gameId/settings` | `PATCH` | After Tailscale allowlist | Updates persona, rank override, theme, `D8 (Spoiler Mode toggle)`, engine/AI config, or pre-move `rulesetPreset` |
 | `/api/games/:gameId/sgf` | `GET` | After Tailscale allowlist | Exports downloadable SGF (`Content-Type: application/x-go-sgf; charset=utf-8`) |
 | `/api/games/:gameId/events` | `GET` | After Tailscale allowlist | Opens a resumable `text/event-stream` SSE response (`Last-Event-ID` or `?afterEventId=`) |
+| `/api/intelligence/overview` | `GET` | After Tailscale allowlist | Returns longitudinal comprehension rubric, mastery summary, job queue counts, and storage/intelligence readiness (`?theme=xianxia\|classic&spoilers=true\|false`) |
+| `/api/intelligence/games/:gameId/review` | `GET` | After Tailscale allowlist | Returns projected post-game review artifact (`status`: `pending` / `running` / `ready` / `failed`), `perceptionDelta`, turning points, and mentor journal candidates |
+| `/api/intelligence/games/:gameId/review/retry` | `POST` | After Tailscale allowlist | Requeues and wakes `IntelligenceService` worker for a finished game review |
+| `/api/intelligence/progress-review` | `POST` | After Tailscale allowlist | Runs progressive Tier 0/1/2 synthesis across completed games, returning longitudinal coaching narrative, representative moments, and retrieval telemetry (`estimatedTokens`, `latencyMs`) |
+| `/api/intelligence/memories` | `GET` | After Tailscale allowlist | Lists persisted `persona_memory` artifacts projected for `theme` & `D8 (Spoiler Mode toggle)` |
+| `/api/intelligence/memories/:personaId` | `GET`, `PATCH` | After Tailscale allowlist | Reads or updates persona memory controls (`disabled`, `editMemory`, `suppressMemoryId`, `restoreMemoryId`, `deleteMemoryId`) |
+| `/api/intelligence/exercises/generate` | `POST` | After Tailscale allowlist | Issues a server-registered `PublicComprehensionExercise` (stripping engine sound answers over HTTP) |
+| `/api/intelligence/exercises/evaluate` | `POST` | After Tailscale allowlist | Evaluates player coordinate/explanation against server-issued `exerciseId` with idempotent single-award mastery evidence |
+| `/api/journal` | `GET`, `POST` | After Tailscale allowlist | Lists projected `journal_entries` or creates a player-owned / promoted comprehension note |
+| `/api/journal/:entryId` | `PATCH`, `DELETE` | After Tailscale allowlist | Confirms, edits, or deletes a journal entry via `patchJournalEntry` |
 
 | HTTP Status | Error Codes / Conditions | Response Notes |
 | --- | --- | --- |
 | `400` | `InvalidJsonError`, `HttpValidationError`, `InvalidGameIdError`, `InvalidSseCursorError`, `AiShortlistPreconditionError`, `BackupNotConfigured` | `{ error, code }` |
 | `403` | `Forbidden` | `Tailscale-User-Login` missing or absent from `allowedTailscaleUsers` |
-| `404` | `GameNotFoundError`, unknown API/static routes | `{ error, code }` or `{ error: 'Not found' }` |
+| `404` | `GameNotFoundError`, `JournalEntryNotFound`, `ExerciseNotFoundError`, unknown API/static routes | `{ error, code }` or `{ error: 'Not found' }` |
 | `405` | Unsupported HTTP method on matched route | `{ error: 'Method not allowed' }` |
-| `409` | `RevisionConflictError`, `SupersededAttemptError`, `IdempotencyMismatchError`, `InvalidTurnStateError` | Includes fresh projected `snapshot` (`{ error, code, snapshot }`) for client resync |
+| `409` | `RevisionConflictError`, `SupersededAttemptError`, `IdempotencyMismatchError`, `InvalidTurnStateError`, `ArtifactConcurrencyError`, `FencedCommitStaleError`, `ExerciseStaleError` | Includes fresh projected `snapshot` on game revision conflicts (`{ error, code, snapshot }`) |
 | `413` | `PayloadTooLargeError` | JSON body `> 256 KiB`; responds with `Connection: close` |
 | `500` | Unhandled server exception (`InternalError`) | Generic error message; never leaks internal stack/secrets |
+| `501` | `IntelligenceNotConfigured` | Returned by `/api/intelligence/*` & `/api/journal*` when `DAO_OF_GO_STORAGE=json` |
 | `502` | Manual backup failure on `POST /api/backup/run` | Includes `BackupStatusResponse` fields (when readable) + `error` (`lastRun.error`, sanitized when recorded by `BackupService`, or fallback error message) |
 | `503` | Server shutting down (`closing === true`) | `{ error: 'Server is shutting down' }` with `Connection: close` |
 
@@ -317,25 +328,25 @@ sequenceDiagram
 
 ---
 
-## 6. Planned Extension Boundary (`M9 (Historical intelligence pipeline)`)
+## 6. Historical Intelligence Pipeline (`M9 (Historical intelligence pipeline)`)
 
-> **Status Note (`M9 (Historical intelligence pipeline)`):** **Planned — NOT yet implemented.** The SQLite `v2` tables and repository helpers (`publishArtifact`, `getArtifactHead`, `rollbackArtifactHead`, `searchArtifactsFts`, `upsertJournalEntry`, `listJournalEntries`, `enqueueJob`, `leaseNextJob`, `completeJob`, `failJob`) are already provisioned in [sqlite-schema.md](./sqlite-schema.md). The triggers, worker loop, map-reduce stages, UI, and benchmarks below remain to be built in `M9 (Historical intelligence pipeline)`.
+> **Status Note (`M9 (Historical intelligence pipeline)`):** **Implemented & Active on SQLite storage.** Built directly over the SQLite `v2` tables ([sqlite-schema.md](./sqlite-schema.md)) across `apps/server/src/intelligence/` (`deterministic-extractor.ts`, `comprehension.ts`, `persona-memory.ts`, `retrieval.ts`, `pipeline-service.ts`, `mentor-validator.ts`), HTTP API routes, and optional frontend `InsightsView`. Under JSON storage (`DAO_OF_GO_STORAGE=json`), intelligence and journal routes return `501 IntelligenceNotConfigured`.
 
 ```mermaid
 flowchart LR
-    FIN["finalize + Game-Start Freshness Check"] -->|"enqueueJob (idempotency_key)"| Q["jobs Table (Lease-Fenced: lease_until, lease_token)"]
-    Q -->|"M9-1 (Mentor validation & grounded counterfactuals)"| MAP["Map: Extract Per-Game Evidence"]
-    MAP -->|"M9-3 (Longitudinal feedback & shared retrieval)"| RED["Reduce: Merge Prior Artifact Heads + New Evidence"]
-    RED -->|"M9-2 (Comprehension tracking & transfer mastery)"| PUB["publishArtifact (Atomic TX)"]
-    RED -->|"M9-4 (Fellow Daoist relationships & memories)"| PUB
+    FIN["finalize + Startup/Game-Start Catch-Up"] -->|"enqueueJob (idempotency_key)"| Q["jobs Table (Lease-Fenced: lease_until, lease_token)"]
+    Q -->|"M9-1 (Mentor validation & grounded counterfactuals)"| MAP["Map: DeterministicExtractor + Blind/Grounded Checks"]
+    MAP -->|"M9-3 (Longitudinal feedback & shared retrieval)"| RED["Reduce: Incremental State + Perception Delta"]
+    RED -->|"M9-2 (Comprehension tracking & transfer mastery) & M9-4 (Fellow Daoist relationships & memories)"| PUB["commitFencedArtifactsAndCompleteJob (Single Atomic TX)"]
     PUB --> ART["artifacts + artifact_heads + artifact_dependencies + artifacts_fts"]
-    USR["Player-Confirmed Insight + Anchor"] -->|"M9-5 (Player comprehension journal & replay): upsertJournalEntry"| JRN["journal_entries"]
-    ART -->|"Progressive retrieval"| RET["Compact Context Packs & FTS5 Retrieval"]
-    JRN -->|"Explicit replay context"| RET
-    RET -->|"Filtered by theme & D8 (Spoiler Mode toggle)"| ORCH["AiOrchestrator + buildMaxContextPrompt"]
+    USR["Player Insight + Anchor"] -->|"M9-5 (Player comprehension journal & replay): upsertJournalEntry / patchJournalEntry"| JRN["journal_entries"]
+    ART -->|"Progressive Tier 0/1/2 retrieval"| RET["Compact Context Packs & CJK-Safe FTS5"]
+    JRN -->|"Explicit opt-in + destination privacy check"| RET
+    RET -->|"Filtered by theme, D8 (Spoiler Mode toggle), & <historical_data>"| ORCH["AiOrchestrator + buildMaxContextPrompt"]
 ```
 
-- **Post-Scoring Review Queue & Mentor Validation (`M9-1 (Mentor validation & grounded counterfactuals)`):** Enqueue idempotent jobs on `finalize` (and bounded catch-up on game start) via `enqueueJob` / `leaseNextJob` with `lease_token` fencing, plus blind vs. engine-grounded explanation and counterfactual checks.
-- **Comprehension Evidence & Unassisted Transfer (`M9-2 (Comprehension tracking & transfer mastery)`):** Materialize versioned concept evidence and transfer rollups via `publishArtifact` while separating unassisted (`recommendationsActive = false`) from assisted turns.
-- **Incremental Map-Reduce & Progressive Retrieval (`M9-3 (Longitudinal feedback & shared retrieval)`):** Retrieve compact `artifact_heads` context packs first, expand via `searchArtifactsFts` (`porter unicode61`) and `artifact_dependencies` lineage only when needed, enforce theme + `D8 (Spoiler Mode toggle)` filters before model exposure, and benchmark against full-history baselines.
-- **Persona Memories & Player Journal (`M9-4 (Fellow Daoist relationships & memories)`, `M9-5 (Player comprehension journal & replay)`):** Derive persona-scoped relationship memories and optional journal candidates in `artifacts` while keeping player-confirmed `journal_entries` authoritative and backed up via `M8-3 (Private backup verification)`.
+- **Lease-Fenced Worker & Atomic Commits (`M9-1 (Mentor validation & grounded counterfactuals)`):** `GameService.handleScoring('finalize')` and server startup `catchUpStaleReviews({ maxGames: 2 })` enqueue idempotent jobs into `jobs`. Workers renew leases (`renewJobLease`), validate `lease_token`/`lease_until >= nowIso`, and atomically publish `game_review`, `comprehension_rollup`, `tendency_rollup`, `persona_memory`, `journal_candidate`, `context_pack`, and `perception_delta` artifacts plus complete the job in a single transaction (`commitFencedArtifactsAndCompleteJob`, throwing `FencedCommitStaleError` on lost leases). Pre-finish `undo` and `delete` cancel active jobs and prune stale artifacts.
+- **Deterministic Extraction & Mentor Grounding (`M9-1 (Mentor validation & grounded counterfactuals)`):** `mentor-validator.ts` verifies blind vs. engine-grounded board facts (pre/post-move enemy orientation, liberty counts, local stone colors) and counterfactual claims, verified via `npm run validate:mentor` (`avgFactualAccuracy: 1.0`, `avgGroundingScore: 1.0`, `0` unsupported claims across the 8-position synthetic corpus).
+- **Comprehension, Unassisted Transfer & Server-Issued Exercises (`M9-2 (Comprehension tracking & transfer mastery)`):** `comprehension.ts` scores `GO_CONCEPT_RUBRIC` evidence using evaluated observation denominators while separating unassisted (`recommendationsActive = false`) from assisted turns. `POST /api/intelligence/exercises/generate` issues `PublicComprehensionExercise` (with engine sound coordinates stripped) and `POST /api/intelligence/exercises/evaluate` verifies against server-held state with single-award idempotency preserved across artifact rebuilds.
+- **Incremental Map-Reduce, Security Boundaries & Longitudinal Retrieval (`M9-3 (Longitudinal feedback & shared retrieval)`):** `ProgressiveRetrievalService` starts with compact `context_pack` artifacts (Tier 0) and expands via `searchArtifactsFts` (including CJK ideograph / `劫` / `ko` support and dedupe-before-cap) + provenance only when needed, benchmarked via `npm run benchmark:intelligence` (`parity.passed: true`, `71.5%` token reduction). Live prompt injection wraps retrieved history inside `<historical_data>` untrusted-data boundaries (retrying compaction without history before dropping current-game turns), projects `theme` and `D8 (Spoiler Mode toggle)` before exposure, and restricts private player notes on external LLM providers unless `DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM=true` (`shouldSharePrivateHistoryWithProvider`).
+- **Persona Memories & Optional Player Journal (`M9-4 (Fellow Daoist relationships & memories)`, `M9-5 (Player comprehension journal & replay)`):** `persona-memory.ts` maintains durable suppression/deletion tombstones (`deletedMemoryIds`/`suppressedMemoryIds`), callback rotation, and user enable/disable toggles. Player-owned `journal_entries` survive game deletions (`source_artifact_id` cleared on delete) and support `?game=<id>&review=1&move=<n>` replay deep-links inside the optional `InsightsView` UI.

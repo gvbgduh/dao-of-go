@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ProvidersListResponse, PublicRosterSummary, ThemeMode } from '@dao-of-go/shared';
+import {
+  GO_CONCEPT_RUBRIC,
+  type GoConceptId,
+  type ProvidersListResponse,
+  type PublicRosterSummary,
+  type ThemeMode,
+  type TurnRecord,
+} from '@dao-of-go/shared';
 import { fetchProviders, fetchRoster, getSgfDownloadUrl, probeProviders } from '../api/client';
+import { createJournalEntry } from '../api/intelligence';
 import { boardCoordToGtp, computeBoardTacticalOverlays, computeToastDurationMs, coordKey, countUnreadAiMessages, recommendCodexLessonId, validateLocalMove, type BoardCoord } from '../go/boardState';
 import {
   areRecommendationsActiveForAsk,
@@ -23,6 +31,7 @@ import { TurnTimelinePanel } from './TurnTimelinePanel';
 export interface MatchViewProps {
   gameId: string;
   initialReviewMode?: boolean;
+  initialMoveNumber?: number;
   appearance: AppearanceTheme;
   onAppearanceChange: (appearance: AppearanceTheme) => void;
   backdrop: BackdropId;
@@ -233,9 +242,60 @@ export function MatchView(props: MatchViewProps) {
     reviewInitialized.current = true;
     if (props.initialReviewMode) {
       if (snapshot.phase === 'finished') setDismissed(true);
-      game.setPreviewMoveCount(snapshot.moves.length);
+      const targetMove =
+        props.initialMoveNumber !== undefined && Number.isInteger(props.initialMoveNumber)
+          ? Math.max(0, Math.min(snapshot.moves.length, props.initialMoveNumber))
+          : snapshot.moves.length;
+      game.setPreviewMoveCount(targetMove);
     }
-  }, [snapshot, props.initialReviewMode, game.setPreviewMoveCount]);
+  }, [snapshot, props.initialReviewMode, props.initialMoveNumber, game.setPreviewMoveCount]);
+
+  interface JournalDraftState {
+    readonly turn: TurnRecord;
+    readonly note: string;
+    readonly conceptTags: readonly GoConceptId[];
+    readonly saving: boolean;
+    readonly error: string | null;
+  }
+  const [journalDraft, setJournalDraft] = useState<JournalDraftState | null>(null);
+  const [journalSavedNotice, setJournalSavedNotice] = useState('');
+  const journalDialogRef = useRef<HTMLDivElement>(null);
+  const journalReturnFocusRef = useRef<HTMLElement | null>(null);
+  const openSaveToJournal = useCallback((turn: TurnRecord) => {
+    if (document.activeElement instanceof HTMLElement) {
+      journalReturnFocusRef.current = document.activeElement;
+    }
+    setJournalSavedNotice('');
+    setJournalDraft({
+      turn,
+      note: `Move ${turn.playerMoveNumber} (${turn.playerColor} ${turn.playerMoveGtp}): `,
+      conceptTags: [],
+      saving: false,
+      error: null,
+    });
+  }, []);
+  const closeSaveToJournal = useCallback(() => {
+    setJournalDraft(null);
+  }, []);
+  useEffect(() => {
+    if (!journalDraft) {
+      const prev = journalReturnFocusRef.current;
+      journalReturnFocusRef.current = null;
+      if (prev?.isConnected) prev.focus();
+      return;
+    }
+    journalDialogRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setJournalDraft(null);
+        return;
+      }
+      if (journalDialogRef.current) trapDialogTabKey(event, journalDialogRef.current);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [Boolean(journalDraft)]);
   const [hiddenToast, setHiddenToast] = useState('');
   const [readWatermark, setReadWatermark] = useState<string | null>(null);
   const aiBanterEntries = useMemo(
@@ -497,11 +557,12 @@ export function MatchView(props: MatchViewProps) {
   const boardProps = { boardRevision: size, board, size, lastMove: boardView.lastMove, ghostCoord,
     playerTurnColor: currentTurn === 'B' ? 1 as const : -1 as const, onSelectCoord: select,
     libertyCoords: visibleTactics?.libertyCoords, atariCoords: visibleTactics?.atariCoords,
-    interactive: !settingsOpen && !props.paused && !mobileDrawerOpen && !finishedModalOpen,
+    interactive: !settingsOpen && !props.paused && !mobileDrawerOpen && !finishedModalOpen && !journalDraft,
     deadStoneKeys: game.deadStoneKeys, highlightCoords: activeHighlightCoords };
   const timelineProps = { snapshot, roster, personaName, previewMoveCount, onSelectPreviewMoveCount: preview,
-    streamingNarration: game.streamingNarration, pendingStage, sseStatus: game.sseStatus, visualMood: game.latestVisualMood };
-  const backgroundInert = settingsOpen || mobileDrawerOpen || undefined;
+    streamingNarration: game.streamingNarration, pendingStage, sseStatus: game.sseStatus, visualMood: game.latestVisualMood,
+    onSaveToJournal: openSaveToJournal };
+  const backgroundInert = settingsOpen || mobileDrawerOpen || Boolean(journalDraft) || undefined;
 
   return <main className="flex h-dvh w-full min-w-0 flex-col overflow-x-clip bg-[var(--bg-canvas)] text-[var(--text-primary)]"
     style={keyboardInset > 0 ? { paddingBottom: keyboardInset + 44, overflowY: 'auto' } : undefined}>
@@ -554,7 +615,7 @@ export function MatchView(props: MatchViewProps) {
     </header>
     <div aria-hidden="true" className="shrink-0 h-[calc(49px+max(0.25rem,env(safe-area-inset-top)))]" />
     {(game.error || serviceError) && <div role="alert" inert={finishedModalOpen || undefined} className="flex items-center gap-2 px-2 py-1 text-xs text-[var(--accent-rose)]">{game.error || serviceError} <button className={control} onClick={() => { game.clearError(); setServiceError(''); }}>Dismiss</button></div>}
-    {game.notice && <p role="status" inert={finishedModalOpen || undefined} className="px-2 py-0.5 text-xs text-[var(--text-secondary)]">{game.notice}</p>}
+    {(game.notice || journalSavedNotice) && <p role="status" inert={finishedModalOpen || undefined} className="px-2 py-0.5 text-xs text-[var(--text-secondary)]">{journalSavedNotice || game.notice}</p>}
     {!live && <button inert={finishedModalOpen || undefined} className={control + ' mx-2 my-1'} onClick={() => preview(null)}>Viewing Move {previewMoveCount} / {game.visibleMoves.length} · Return to Live</button>}
     {canRecover && <div inert={finishedModalOpen || undefined} className={panel + ' flex flex-wrap items-center gap-2 border-b px-2 py-1'}>
       <span role="status" className="text-xs sm:text-sm">A saved turn is waiting to finish.</span>
@@ -955,5 +1016,113 @@ export function MatchView(props: MatchViewProps) {
     <MatchSettingsDrawer {...props} open={settingsOpen} onClose={closeSettings} snapshot={snapshot} roster={roster}
       providersInfo={providersInfo} probingProviders={probing} onProbeProviders={probe} saving={!idle} onSaveSettings={saveSettings}
       quality={quality} onQualityChange={setQuality} sgfUrl={sgfUrl} metrics={!clarity ? diagnosticsMetrics : null}/>
+    {journalDraft && snapshot && (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3"
+        onClick={(event) => { if (event.target === event.currentTarget && !journalDraft.saving) closeSaveToJournal(); }}
+      >
+        <div
+          ref={journalDialogRef}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Save move note to Comprehension Journal"
+          className={panel + ' w-full max-w-lg rounded-2xl border p-4 shadow-2xl outline-none space-y-3'}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              Save Turn {journalDraft.turn.turnNumber} (Move {journalDraft.turn.playerMoveNumber} · {journalDraft.turn.playerMoveGtp})
+            </h2>
+            <button type="button" className={control} disabled={journalDraft.saving} onClick={closeSaveToJournal}>Close</button>
+          </div>
+          {journalDraft.turn.aiMessage && (
+            <p className="rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] p-2 text-xs text-[var(--text-secondary)] line-clamp-3">
+              {personaName}: {journalDraft.turn.aiMessage}
+            </p>
+          )}
+          <div className="space-y-1">
+            <span className="text-xs font-semibold text-[var(--text-muted)]">Concept tags (optional)</span>
+            <div className="flex flex-wrap gap-1.5">
+              {GO_CONCEPT_RUBRIC.map((concept) => {
+                const selectedTag = journalDraft.conceptTags.includes(concept.id);
+                return (
+                  <button
+                    key={concept.id}
+                    type="button"
+                    aria-pressed={selectedTag}
+                    onClick={() => {
+                      setJournalDraft((curr) => curr ? ({
+                        ...curr,
+                        conceptTags: selectedTag
+                          ? curr.conceptTags.filter((id) => id !== concept.id)
+                          : [...curr.conceptTags, concept.id].slice(0, 5),
+                      }) : curr);
+                    }}
+                    className={
+                      'min-h-11 rounded-lg border px-2.5 text-xs font-medium transition ' +
+                      (selectedTag
+                        ? 'border-[var(--accent-cyan)] bg-[var(--accent-azure-soft)] text-[var(--accent-cyan)]'
+                        : 'border-[var(--border-glass)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]')
+                    }
+                  >
+                    {theme === 'classic' ? concept.classicLabel : concept.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <label className="grid gap-1 text-xs font-semibold text-[var(--text-muted)]">
+            Your comprehension note
+            <textarea
+              rows={3}
+              value={journalDraft.note}
+              onChange={(event) => {
+                const val = event.target.value;
+                setJournalDraft((curr) => (curr ? { ...curr, note: val, error: null } : curr));
+              }}
+              className="w-full rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] p-2.5 text-sm font-normal text-[var(--text-primary)]"
+              placeholder="Write what you noticed about liberties, shape, or whole-board priority..."
+            />
+          </label>
+          {journalDraft.error && (
+            <p role="alert" className="text-xs text-[var(--accent-rose)]">{journalDraft.error}</p>
+          )}
+          <div className="flex justify-end gap-2">
+            <button type="button" className={control} disabled={journalDraft.saving} onClick={closeSaveToJournal}>Cancel</button>
+            <button
+              type="button"
+              disabled={journalDraft.saving || !journalDraft.note.trim()}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--accent-azure)] bg-[var(--accent-azure)] px-4 text-sm font-semibold text-[var(--accent-azure-ink)] hover:brightness-110 disabled:opacity-50"
+              onClick={async () => {
+                const trimmedNote = journalDraft.note.trim();
+                if (!trimmedNote) return;
+                setJournalDraft((curr) => (curr ? { ...curr, saving: true, error: null } : curr));
+                try {
+                  await createJournalEntry({
+                    gameId: snapshot.gameId,
+                    moveNo: journalDraft.turn.playerMoveNumber,
+                    conceptTags: journalDraft.conceptTags,
+                    relevantDialogue: journalDraft.turn.aiMessage ?? null,
+                    playerNote: trimmedNote,
+                    confirmedByPlayer: true,
+                    theme: snapshot.settings.theme,
+                    spoilerEligible:
+                      snapshot.settings.theme === 'xianxia' &&
+                      snapshot.settings.spoilerSettings.spoilersEnabled === true,
+                  });
+                  setJournalSavedNotice(`Saved Move ${journalDraft.turn.playerMoveNumber} to Comprehension Journal.`);
+                  setJournalDraft(null);
+                } catch (err) {
+                  const errMsg = err instanceof Error ? err.message : 'Failed to save journal entry';
+                  setJournalDraft((curr) => (curr ? { ...curr, saving: false, error: errMsg } : curr));
+                }
+              }}
+            >
+              {journalDraft.saving ? 'Saving…' : 'Save Note'}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
   </main>;
 }

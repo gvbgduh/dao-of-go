@@ -309,6 +309,7 @@ function GameTimeline(props: TurnTimelinePanelProps) {
     sseStatus,
     visualMood,
     onCycleMood,
+    onSaveToJournal,
     onClose,
   } = props;
 
@@ -596,6 +597,7 @@ function GameTimeline(props: TurnTimelinePanelProps) {
               onReturnToLive={returnToLive}
               isBookmarked={bookmarks.includes(item.turn.turnId)}
               onToggleBookmark={toggleBookmark}
+              onSaveToJournal={onSaveToJournal}
             />
           ) : (
             <AskCard key={item.key} entries={item.entries} personaName={personaName} isHumanLocal={isHumanLocal} />
@@ -697,8 +699,9 @@ function TurnCard(props: {
   readonly onReturnToLive: () => void;
   readonly isBookmarked: boolean;
   readonly onToggleBookmark: (turnId: string) => void;
+  readonly onSaveToJournal?: (turn: TurnRecord) => void;
 }) {
-  const { turn, personaName, isHumanLocal, previewMoveCount, onSelect, onReturnToLive, isBookmarked, onToggleBookmark } = props;
+  const { turn, personaName, isHumanLocal, previewMoveCount, onSelect, onReturnToLive, isBookmarked, onToggleBookmark, onSaveToJournal } = props;
   const hidePendingAi = turn.phase === 'narration_pending';
   const targetMove = hidePendingAi ? turn.playerMoveNumber : (turn.aiMoveNumber ?? turn.playerMoveNumber);
   const isPreviewed = previewMoveCount !== null && (previewMoveCount === targetMove || previewMoveCount === turn.playerMoveNumber);
@@ -753,6 +756,20 @@ function TurnCard(props: {
         >
           {isBookmarked ? '★' : '☆'}
         </button>
+        {onSaveToJournal && (
+          <button
+            type="button"
+            aria-label={`Save turn ${turn.turnNumber} to journal`}
+            title="Save move note to Comprehension Journal"
+            onClick={(event) => {
+              event.stopPropagation();
+              onSaveToJournal(turn);
+            }}
+            style={{ ...buttonBase, minHeight: 44, minWidth: 44, padding: '0 .55rem', borderRadius: '.45rem', fontSize: '.72rem', fontWeight: 600 }}
+          >
+            Journal
+          </button>
+        )}
       </div>
 
       <MoveLine

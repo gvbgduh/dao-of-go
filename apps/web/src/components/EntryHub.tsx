@@ -16,13 +16,14 @@ export interface EntryHubProps {
   readonly initialSetupFlow?: SetupFlow | null;
   readonly initialBoardSize?: BoardSize;
   readonly onOpenCodex?: (target?: CodexTarget) => void;
+  readonly onOpenInsights?: (target?: { readonly tab?: 'reviews' | 'progress' | 'memories' | 'journal'; readonly gameId?: string }) => void;
   readonly themeMode?: ThemeMode;
   readonly onThemeModeChange?: (theme: ThemeMode) => void;
   appearance: AppearanceTheme;
   onAppearanceChange: (value: AppearanceTheme) => void;
   backdrop: BackdropId;
   onBackdropChange: (value: BackdropId) => void;
-  onOpenGame: (id: string, review: boolean) => void;
+  onOpenGame: (id: string, review: boolean, moveNumber?: number) => void;
 }
 
 function message(error: unknown) {
@@ -189,6 +190,11 @@ export function EntryHub(props: EntryHubProps) {
       <div className="hall-controls"><button onClick={() => props.onAppearanceChange(props.appearance === 'azure-dark' ? 'azure-light' : 'azure-dark')}>
         Azure {props.appearance === 'azure-dark' ? 'Dark' : 'Light'} Pavilion</button>
         <button aria-label={'Prose theme: ' + theme + '. Switch theme'} onClick={() => setTheme(classic ? 'xianxia' : 'classic')}>{classic ? 'Classic' : 'Xianxia'}</button>
+        {props.onOpenInsights && (
+          <button type="button" onClick={() => props.onOpenInsights?.({ tab: 'reviews' })}>
+            {classic ? 'Study Insights & Journal' : 'Chronicle & Journal'}
+          </button>
+        )}
         <span className="readiness">KataGo {kata === null ? 'unknown' : kata ? 'ready' : 'offline'} · {cliCount === undefined ? 'CLI unknown' : cliCount + ' CLI ready'}</span></div></header>
     <h1>{classic ? 'Go study hall' : 'Sanctuary Hall'}</h1>
     <nav className="portal-grid" aria-label="Choose a flow">{portals.map(({ id, badge, title, hint, Icon }) =>
@@ -227,6 +233,8 @@ export function EntryHub(props: EntryHubProps) {
         : activeSetup === 'local2p' ? <LocalHumanSetup {...shared} defaultBoardSize={props.initialBoardSize ?? 9} selectedBackdrop={props.backdrop} onBackdropChange={props.onBackdropChange} onCreateGame={options => start('duel', options)}/>
         : <Flow3DuelSetup {...shared} defaultBoardSize={props.initialBoardSize} selectedBackdrop={props.backdrop} onBackdropChange={props.onBackdropChange} onCreateGame={options => start('duel', options)}/>}
     </section>}<aside><SavedGamesLedger games={games} loading={loading} error={gamesError} roster={roster} themeMode={theme}
-      onRefresh={() => setRefresh(n => n + 1)} onContinueGame={(id: string) => props.onOpenGame(id, false)} onReviewGame={(id: string) => props.onOpenGame(id, true)} onDeleteGame={handleDeleteGame}/></aside></div>
+      onRefresh={() => setRefresh(n => n + 1)} onContinueGame={(id: string) => props.onOpenGame(id, false)} onReviewGame={(id: string) => props.onOpenGame(id, true)}
+      onOpenInsights={props.onOpenInsights ? (id: string) => props.onOpenInsights?.({ tab: 'reviews', gameId: id }) : undefined}
+      onDeleteGame={handleDeleteGame}/></aside></div>
   </main>;
 }

@@ -3,6 +3,7 @@ import type { BoardSize, ThemeMode } from '@dao-of-go/shared';
 import { MatchView } from './components/MatchView';
 import { EntryHub } from './components/EntryHub';
 import { CodexView } from './components/codex/CodexView';
+import { InsightsView, type InsightsTab } from './components/InsightsView';
 import { backdrops } from './components/Flow2TutorSetup';
 import type { AppearanceTheme, BackdropId } from './components/entryTypes';
 
@@ -27,10 +28,29 @@ function preference(key: string) {
 function selection() {
   const query = new URLSearchParams(location.search);
   const game = query.get('game');
-  const view = !game && query.get('view') === 'codex' ? 'codex' : null;
+  const moveRaw = query.get('move');
+  const parsedMove = moveRaw !== null && /^\d+$/.test(moveRaw) ? Number(moveRaw) : undefined;
+  const move = parsedMove !== undefined && Number.isSafeInteger(parsedMove) && parsedMove >= 0 ? parsedMove : undefined;
+  const viewParam = query.get('view');
+  const view = !game && (viewParam === 'codex' || viewParam === 'insights') ? viewParam : null;
   const section = query.get('section') === 'pavilion' ? 'pavilion' : 'lessons';
   const lesson = query.get('lesson') ?? undefined;
-  return { id: game, review: query.get('review') === '1', view, section, lesson } as const;
+  const tabParam = query.get('tab');
+  const insightsTab: InsightsTab | undefined =
+    tabParam === 'reviews' || tabParam === 'progress' || tabParam === 'memories' || tabParam === 'journal'
+      ? tabParam
+      : undefined;
+  const insightsGameId = query.get('focusGame') ?? undefined;
+  return {
+    id: game,
+    review: query.get('review') === '1',
+    move,
+    view,
+    section,
+    lesson,
+    insightsTab,
+    insightsGameId,
+  } as const;
 }
 
 export function App() {
@@ -107,26 +127,40 @@ export function App() {
     return () => window.removeEventListener('popstate', sync);
   }, []);
 
-  function navigate(next: { id?: string | null; review?: boolean; view?: 'codex' | null; section?: 'lessons' | 'pavilion'; lessonId?: string }) {
+  function navigate(next: {
+    id?: string | null;
+    review?: boolean;
+    move?: number;
+    view?: 'codex' | 'insights' | null;
+    section?: 'lessons' | 'pavilion';
+    lessonId?: string;
+    insightsTab?: InsightsTab;
+    insightsGameId?: string;
+  }) {
     const url = new URL(location.href);
+    url.searchParams.delete('game');
+    url.searchParams.delete('review');
+    url.searchParams.delete('move');
+    url.searchParams.delete('view');
+    url.searchParams.delete('section');
+    url.searchParams.delete('lesson');
+    url.searchParams.delete('tab');
+    url.searchParams.delete('focusGame');
+
     if (next.id) {
       url.searchParams.set('game', next.id);
-      if (next.review) url.searchParams.set('review', '1'); else url.searchParams.delete('review');
-      url.searchParams.delete('view');
-      url.searchParams.delete('section');
-      url.searchParams.delete('lesson');
+      if (next.review) url.searchParams.set('review', '1');
+      if (next.move !== undefined && Number.isInteger(next.move) && next.move >= 0) {
+        url.searchParams.set('move', String(next.move));
+      }
     } else if (next.view === 'codex') {
-      url.searchParams.delete('game');
-      url.searchParams.delete('review');
       url.searchParams.set('view', 'codex');
-      if (next.section) url.searchParams.set('section', next.section); else url.searchParams.delete('section');
-      if (next.lessonId) url.searchParams.set('lesson', next.lessonId); else url.searchParams.delete('lesson');
-    } else {
-      url.searchParams.delete('game');
-      url.searchParams.delete('review');
-      url.searchParams.delete('view');
-      url.searchParams.delete('section');
-      url.searchParams.delete('lesson');
+      if (next.section) url.searchParams.set('section', next.section);
+      if (next.lessonId) url.searchParams.set('lesson', next.lessonId);
+    } else if (next.view === 'insights') {
+      url.searchParams.set('view', 'insights');
+      if (next.insightsTab) url.searchParams.set('tab', next.insightsTab);
+      if (next.insightsGameId) url.searchParams.set('focusGame', next.insightsGameId);
     }
     setMatchCodex(null);
     history.pushState(null, '', url);
@@ -144,9 +178,10 @@ export function App() {
       <>
         <div inert={Boolean(matchCodex) || undefined} className="h-dvh w-full min-w-0">
           <MatchView
-            key={route.id + '/' + route.review}
+            key={route.id + '/' + route.review + '/' + (route.move ?? '')}
             gameId={route.id}
             initialReviewMode={route.review}
+            initialMoveNumber={route.move}
             appearance={appearance}
             onAppearanceChange={setAppearance}
             backdrop={backdrop}
@@ -209,6 +244,25 @@ export function App() {
     );
   }
 
+  if (route.view === 'insights') {
+    return (
+      <InsightsView
+        appearance={appearance}
+        onAppearanceChange={setAppearance}
+        themeMode={themeMode}
+        onThemeModeChange={setThemeMode}
+        initialTab={route.insightsTab}
+        initialGameId={route.insightsGameId}
+        onBack={() => {
+          setHubPreset((prev) => ({ flow: null, key: prev.key + 1 }));
+          navigate({ id: null, view: null });
+        }}
+        onOpenGame={(id, review, move) => navigate({ id, review, move })}
+        onOpenCodex={(target) => navigate({ view: 'codex', section: target?.section, lessonId: target?.lessonId })}
+      />
+    );
+  }
+
   return (
     <EntryHub
       key={hubPreset.key}
@@ -221,7 +275,10 @@ export function App() {
       backdrop={backdrop}
       onBackdropChange={setBackdrop}
       onOpenCodex={(target) => navigate({ view: 'codex', section: target?.section, lessonId: target?.lessonId })}
-      onOpenGame={(id, review) => navigate({ id, review })}
+      onOpenInsights={(target) =>
+        navigate({ view: 'insights', insightsTab: target?.tab, insightsGameId: target?.gameId })
+      }
+      onOpenGame={(id, review, move) => navigate({ id, review, move })}
     />
   );
 }

@@ -33,7 +33,7 @@ export function apiUrl(path: string, baseUrl = ''): string {
   return baseUrl.replace(/\/+$/, '') + path;
 }
 
-async function request<T>(
+export async function apiRequest<T>(
   path: string, options?: ApiOptions, method = 'GET', body?: object,
 ): Promise<T> {
   const response = await fetch(apiUrl(path, options?.baseUrl), {
@@ -51,6 +51,8 @@ async function request<T>(
   }
   return response.json() as Promise<T>;
 }
+
+const request = apiRequest;
 
 export function fetchHealth(options?: ApiOptions): Promise<HealthResponse> {
   return request('/api/health', options);

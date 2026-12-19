@@ -1,10 +1,10 @@
 # Historical Intelligence, Post-Game Review & Durable Memory
 
-> Approved product/architecture direction, 2026-12-19. Following **Carbon** (`gemini-4-carbon-medium`) and **Astra 6.3** (`gpt-6.3-astra`) reviews, the owner approved and shipped the foundation slice: `M8-1 (Recommendation telemetry & unassisted coaching)`, `M8-2 (Relational SQLite migration)`, and `M8-3 (Private backup verification)`. Post-game intelligence pipelines, UI surfaces, and benchmarks for `M9 (Historical intelligence pipeline)` (GitHub issues `#1`–`#5`) remain to be implemented. Companion to [design overview](design-overview.md), [backend services](backend-services.md), [SQLite schema](sqlite-schema.md), and [requirements](requirements.md); operational tracking and host deployment records live in [trackers/status.md](../trackers/status.md) and [issues](../trackers/issues.md).
+> Approved product/architecture direction, 2026-12-19 (Implementation shipped across `M8 (Telemetry, Relational SQLite & Private Backup)` Checkpoints and `M9 (Post-Game Review & Historical Intelligence Pipeline)` Checkpoints 1–3). Following **Carbon** (`gemini-4-carbon-medium`), **Astra 6.3** (`gpt-6.3-astra`), and **Sol 6.2** (`gpt-6.2-sol`) reviews, the foundation (`M8-1 (Recommendation telemetry & unassisted coaching)`, `M8-2 (Relational SQLite migration)`, `M8-3 (Private backup verification)`) and the full `M9 (Historical intelligence pipeline)` stack (GitHub issues `#1`–`#5` covering `M9-1 (Mentor validation & grounded counterfactuals)` through `M9-5 (Player comprehension journal & replay)`) are implemented, tested, benchmarked, and live on `SQLITE_SCHEMA_VERSION = 2`. Companion to [design overview](design-overview.md), [backend services](backend-services.md), [SQLite schema](sqlite-schema.md), and [requirements](requirements.md); operational tracking and host deployment records live in [trackers/status.md](../trackers/status.md) and [issues](../trackers/issues.md).
 
 ## Final approved architecture — at a glance
 
-The following combines the implemented `M8-1 (Recommendation telemetry & unassisted coaching)` / `M8-2 (Relational SQLite migration)` / `M8-3 (Private backup verification)` foundation with the target `M9 (Historical intelligence pipeline)` logical flow (not a claim that `M9 (Historical intelligence pipeline)` pipelines are already shipped). Categories are logical outputs; `M8-2 (Relational SQLite migration)` provisions the core `v2` relational tables while `M9 (Historical intelligence pipeline)` workers, hierarchy depth, and evaluation remain open. Note that current automated backups run on game finalization and startup/game-start catch-up independently of the planned `M9 (Historical intelligence pipeline)` queue.
+The following architecture combines the `M8-1 (Recommendation telemetry & unassisted coaching)` / `M8-2 (Relational SQLite migration)` / `M8-3 (Private backup verification)` foundation with the shipped `M9 (Historical intelligence pipeline)` execution flow (`IntelligenceService`, `DeterministicExtractor`, `MentorValidator`, `ComprehensionTracker`, `PersonaMemoryService`, `ProgressiveRetrievalService`, HTTP `/api/intelligence/*` & `/api/journal*` routes, and the optional `InsightsView` UI). Automated backups continue to run independently on game finalization and startup/game-start catch-up.
 
 ```mermaid
 flowchart TD
@@ -43,7 +43,7 @@ flowchart TD
 
 | Decision | Approved contract |
 | --- | --- |
-| Trigger | Every completed scored game; equivalent finalization for other terminal outcomes (`M9 (Historical intelligence pipeline)` review queue trigger pending) |
+| Trigger | Every completed scored game and equivalent terminal outcome (`IntelligenceService` enqueues `post_game_review` on finalization + bounded startup/game-start catch-up) |
 | Review | Automatic generation mandatory; reading optional; next game non-blocking |
 | Processing | Every applicable category and level after each game; explicit no-op when unchanged |
 | History | Append evidence and version interpretations; preserve unchanged analyses |
@@ -55,7 +55,7 @@ flowchart TD
 | Backup | All raw and derived data (`games`, `game_moves`, `game_turns`, `banter_entries`, `artifacts`, `artifact_heads`, `artifact_dependencies`, `journal_entries`, `jobs`, `backup_meta`, `backup_runs`) via online snapshot |
 | Destination | Separate private GitHub repository (`<owner>/<private-backup-repo>` for owner deployments) storing plain unencrypted Git LFS snapshots recommended (`dao-of-go.sqlite`, `manifest.json`, `.gitattributes` on `main`, with ordinary Git fallback if LFS is unavailable); optional and disabled by default unless `DAO_OF_GO_BACKUP_REPO` is set (and `DAO_OF_GO_BACKUP_AUTO=true` for auto triggers) |
 | Recovery | Clone + Git LFS checkout + SHA-256 verification (`npm run backup:verify` / `verifyClonedBackupRepo`) validates snapshots without mutating live DB; manual restore replaces SQLite from verified clone before recomputation |
-| Open engineering choices | `M9 (Historical intelligence pipeline)` hierarchy depth, model routing, comprehension thresholds, prompt budgets, backup retention pruning, and retrieval benchmarks |
+| Implementation & ongoing tuning | Shipped in `M9 (Historical intelligence pipeline)` (`avgFactualAccuracy: 1.0`, `avgGroundingScore: 1.0`, `71.5%` retrieval token reduction across progressive Tiers 0/1/2, `0` schema bumps); future tuning covers hierarchy depth, backup retention pruning, and live playtesting feedback |
 
 ## 1. Purpose and boundaries
 Entertainment through character banter and comprehension through play, not rank, win rate, deadlines or compulsory lessons. Assisted 9×9 play is a complete experience; larger boards and existing flows remain supported. Deterministic Go rules and KataGo remain authoritative for board facts and engine estimates; LLMs interpret evidence, never invent tactical facts or claim engine estimates prove strategic causation. No required Scripture Pavilion or roster expansion.

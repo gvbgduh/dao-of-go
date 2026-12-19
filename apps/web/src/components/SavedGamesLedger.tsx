@@ -1,5 +1,11 @@
 import { useState, type CSSProperties } from 'react';
-import type { FlowId, GameListSummary, PublicRosterSummary, ThemeMode } from '@dao-of-go/shared';
+import type {
+  FlowId,
+  GameListSummary,
+  GameReviewStatus,
+  PublicRosterSummary,
+  ThemeMode,
+} from '@dao-of-go/shared';
 import { getSgfDownloadUrl } from '../api/client';
 import type { SavedGamesLedgerProps } from './entryTypes';
 
@@ -78,20 +84,40 @@ function Badge({ label, tone }: { readonly label: string; readonly tone: string 
   );
 }
 
+function reviewStatusBadge(
+  reviewStatus: GameReviewStatus | undefined,
+): { readonly label: string; readonly tone: string } | null {
+  switch (reviewStatus) {
+    case 'ready':
+      return { label: 'Review Ready', tone: '--accent-emerald' };
+    case 'pending':
+    case 'running':
+      return { label: 'Reviewing…', tone: '--accent-cyan' };
+    case 'failed':
+      return { label: 'Review Failed', tone: '--accent-rose' };
+    case 'stale':
+      return { label: 'Review Stale', tone: '--accent-amber' };
+    default:
+      return null;
+  }
+}
+
 function LedgerRow({
-  game, roster, themeMode, onContinueGame, onReviewGame, onDeleteGame,
+  game, roster, themeMode, onContinueGame, onReviewGame, onOpenInsights, onDeleteGame,
 }: {
   readonly game: GameListSummary;
   readonly roster: PublicRosterSummary | null;
   readonly themeMode: ThemeMode;
   readonly onContinueGame: (gameId: string) => void;
   readonly onReviewGame: (gameId: string) => void;
+  readonly onOpenInsights?: (gameId: string) => void;
   readonly onDeleteGame?: (gameId: string) => Promise<void> | void;
 }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const isHumanLocal = game.opponentMode === 'human_local';
   const status = statusBadge(game);
+  const reviewBadge = reviewStatusBadge(game.reviewStatus);
   const role = isHumanLocal ? 'Referee' : game.flow === 'duel' ? 'Opponent' : 'Mentor';
   const personaName = resolvePersonaName(roster, game.personaId, themeMode === 'classic' ? role : game.personaId);
   const active = game.status === 'playing' || game.status === 'scoring';
@@ -117,6 +143,7 @@ function LedgerRow({
           </span>
           <Badge label={status.label} tone={status.tone} />
           <Badge label={isHumanLocal ? '2P Local' : flowLabel(game.flow, themeMode)} tone="--accent-azure" />
+          {reviewBadge && <Badge label={reviewBadge.label} tone={reviewBadge.tone} />}
         </div>
         <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-sm text-[color:var(--text-secondary)]">
           <span>{`${game.boardSize}×${game.boardSize}`}</span>
@@ -143,6 +170,15 @@ function LedgerRow({
         <button type="button" onClick={() => onReviewGame(game.gameId)} className={secondaryButton}>
           Review
         </button>
+        {onOpenInsights && game.phase === 'finished' && (
+          <button
+            type="button"
+            onClick={() => onOpenInsights(game.gameId)}
+            className={secondaryButton}
+          >
+            Insights
+          </button>
+        )}
         <a
           href={getSgfDownloadUrl(game.gameId)}
           download={`${game.gameId}.sgf`}
@@ -188,7 +224,7 @@ function LedgerRow({
 }
 
 export function SavedGamesLedger({
-  games, loading, error, roster, themeMode, onRefresh, onContinueGame, onReviewGame, onDeleteGame,
+  games, loading, error, roster, themeMode, onRefresh, onContinueGame, onReviewGame, onOpenInsights, onDeleteGame,
 }: SavedGamesLedgerProps) {
   const xianxia = themeMode === 'xianxia';
 
@@ -237,6 +273,7 @@ export function SavedGamesLedger({
             themeMode={themeMode}
             onContinueGame={onContinueGame}
             onReviewGame={onReviewGame}
+            onOpenInsights={onOpenInsights}
             onDeleteGame={onDeleteGame}
           />
         ))}
