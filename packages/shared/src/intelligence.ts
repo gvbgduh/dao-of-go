@@ -301,6 +301,7 @@ export interface JournalCandidateItem {
   readonly suggestedReflection: string;
   readonly engineEvidence: string;
   readonly promotedEntryId?: string | null;
+  readonly dismissed?: boolean;
 }
 
 export interface JournalCandidateArtifactPayload {
@@ -522,6 +523,7 @@ export interface EvaluateExerciseRequest {
 
 export interface JournalListResponse {
   readonly entries: readonly JournalEntryRecord[];
+  readonly candidates?: readonly JournalCandidateItem[];
 }
 
 export interface CreateJournalEntryRequest {

@@ -209,7 +209,7 @@ export async function createConfiguredServer(
   }
   if (intelligenceService) {
     app.server.once('listening', () => {
-      void intelligenceService.catchUpStaleReviews({ maxGames: 2 }).catch((err: unknown) => {
+      void intelligenceService.catchUpStaleReviews({ maxGames: 50 }).catch((err: unknown) => {
         console.warn('Could not catch up stale post-game reviews on startup:', err);
       });
     });

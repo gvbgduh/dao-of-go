@@ -685,6 +685,13 @@ describe('Intelligence, Persona Memory, Exercise & Journal HTTP API', () => {
     expect(preReview.body.candidates.length).toBeGreaterThanOrEqual(1);
     const candidate = preReview.body.candidates[0]!;
 
+    // Agent-generated unpromoted candidate is also surfaced directly on GET /api/journal
+    const preJournal = await jsonRequest<JournalListResponse>(
+      `${baseUrl}/api/journal?gameId=${encodeURIComponent(finishedGameId)}&theme=xianxia&spoilers=false`,
+    );
+    expect(preJournal.status).toBe(200);
+    expect((preJournal.body.candidates ?? []).some((c) => c.candidateId === candidate.candidateId)).toBe(true);
+
     // Promote candidate to confirmed journal entry
     const createdEntry = await jsonRequest<{ entry: JournalEntryRecord }>(`${baseUrl}/api/journal`, {
       method: 'POST',
@@ -986,5 +993,82 @@ describe('Intelligence, Persona Memory, Exercise & Journal HTTP API', () => {
     );
     expect(retryReview.status).toBe(400);
     expect(retryReview.body.code).toBe('IntelligenceNotConfigured');
+
+    const catchUpJson = await jsonRequest<ApiErrorResponse>(
+      `${baseUrl}/api/intelligence/catch-up`,
+      { method: 'POST' },
+    );
+    expect(catchUpJson.status).toBe(400);
+    expect(catchUpJson.body.code).toBe('IntelligenceNotConfigured');
+
+    const dismissJson = await jsonRequest<ApiErrorResponse>(
+      `${baseUrl}/api/journal/candidates/dismiss`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ gameId: 'some-game', candidateId: 'cand-1' }),
+      },
+    );
+    expect(dismissJson.status).toBe(400);
+    expect(dismissJson.body.code).toBe('IntelligenceNotConfigured');
+  });
+
+  it('queues stale finished reviews via POST /api/intelligence/catch-up and dismisses agent journal candidates', async () => {
+    const { baseUrl, intelligenceService, repo } = await startSqliteServer();
+    const gId = 'intel-catchup-and-dismiss-game';
+    await createAndFinishSyntheticGame(baseUrl, { gameId: gId });
+
+    // Cancel auto-enqueued job before worker runs so catch-up must pick up the unreviewed finished game
+    await repo.cancelJobsForGame(gId, 'test reset before catch-up');
+
+    const beforeCatchUp = await jsonRequest<GameReviewStatusResponse>(
+      `${baseUrl}/api/intelligence/games/${gId}/review`,
+    );
+    expect(beforeCatchUp.status).toBe(200);
+    expect(beforeCatchUp.body.status).toBe('idle');
+
+    const catchUpRes = await jsonRequest<{ enqueued: number }>(
+      `${baseUrl}/api/intelligence/catch-up`,
+      { method: 'POST' },
+    );
+    expect(catchUpRes.status).toBe(200);
+    expect(catchUpRes.body.enqueued).toBe(1);
+
+    await intelligenceService.processAllPendingJobs();
+
+    const afterCatchUp = await jsonRequest<GameReviewStatusResponse>(
+      `${baseUrl}/api/intelligence/games/${gId}/review`,
+    );
+    expect(afterCatchUp.status).toBe(200);
+    expect(afterCatchUp.body.status).toBe('ready');
+    expect(afterCatchUp.body.candidates.length).toBeGreaterThanOrEqual(1);
+    const cand = afterCatchUp.body.candidates[0]!;
+
+    const journalBeforeDismiss = await jsonRequest<JournalListResponse>(
+      `${baseUrl}/api/journal?gameId=${encodeURIComponent(gId)}&theme=xianxia&spoilers=false`,
+    );
+    expect(journalBeforeDismiss.status).toBe(200);
+    expect((journalBeforeDismiss.body.candidates ?? []).some((c) => c.candidateId === cand.candidateId)).toBe(true);
+
+    const dismissRes = await jsonRequest<{ dismissed: true }>(
+      `${baseUrl}/api/journal/candidates/dismiss`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ gameId: gId, candidateId: cand.candidateId }),
+      },
+    );
+    expect(dismissRes.status).toBe(200);
+    expect(dismissRes.body).toEqual({ dismissed: true });
+
+    const journalAfterDismiss = await jsonRequest<JournalListResponse>(
+      `${baseUrl}/api/journal?gameId=${encodeURIComponent(gId)}&theme=xianxia&spoilers=false`,
+    );
+    expect(journalAfterDismiss.status).toBe(200);
+    expect((journalAfterDismiss.body.candidates ?? []).some((c) => c.candidateId === cand.candidateId)).toBe(false);
+
+    const reviewAfterDismiss = await jsonRequest<GameReviewStatusResponse>(
+      `${baseUrl}/api/intelligence/games/${gId}/review`,
+    );
+    expect(reviewAfterDismiss.status).toBe(200);
+    expect(reviewAfterDismiss.body.candidates.some((c) => c.candidateId === cand.candidateId)).toBe(false);
   });
 });

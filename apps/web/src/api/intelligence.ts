@@ -22,6 +22,16 @@ export function fetchIntelligenceOverview(
   return apiRequest<IntelligenceOverviewResponse>('/api/intelligence/overview', options);
 }
 
+export function triggerReviewCatchUp(
+  options?: ApiOptions,
+): Promise<{ readonly enqueued: number }> {
+  return apiRequest<{ readonly enqueued: number }>(
+    '/api/intelligence/catch-up',
+    options,
+    'POST',
+  );
+}
+
 export function fetchGameReviewStatus(
   gameId: string,
   params?: { readonly theme?: ThemeMode; readonly spoilersEnabled?: boolean },
@@ -148,5 +158,18 @@ export function deleteJournalEntry(
     `/api/journal/${encodeURIComponent(entryId)}`,
     options,
     'DELETE',
+  );
+}
+
+export function dismissJournalCandidate(
+  gameId: string,
+  candidateId: string,
+  options?: ApiOptions,
+): Promise<{ readonly dismissed: true }> {
+  return apiRequest<{ readonly dismissed: true }>(
+    '/api/journal/candidates/dismiss',
+    options,
+    'POST',
+    { gameId, candidateId },
   );
 }

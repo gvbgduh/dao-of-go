@@ -252,6 +252,18 @@ export class IntelligenceService {
         continue;
       }
 
+      if (latestJob && latestJob.gameRev === summary.gameRevision && latestJob.status === 'cancelled') {
+        await this.repo.requeueJob(latestJob.jobId, {
+          expectedStatuses: ['cancelled'],
+          expectedGameRev: summary.gameRevision,
+        });
+        if (this.autoStartWorker && !this.closing) {
+          this.scheduleDrain();
+        }
+        enqueued += 1;
+        continue;
+      }
+
       await this.enqueuePostGameReview(summary.gameId, summary.gameRevision, 'catch_up');
       enqueued += 1;
     }
@@ -1171,6 +1183,30 @@ export class IntelligenceService {
     throw new Error(`Exceeded atomic commit retries for game "${game.gameId}"`);
   }
 
+  private projectJournalCandidate(
+    cand: JournalCandidateItem,
+    sourceTheme: ThemeMode,
+    effectiveTheme: ThemeMode,
+    allowSpoilers: boolean,
+  ): JournalCandidateItem {
+    const dialogueOk =
+      !cand.relevantDialogue ||
+      (effectiveTheme === sourceTheme || effectiveTheme === 'xianxia') &&
+        this.projectTextAllowed(cand.relevantDialogue, effectiveTheme, allowSpoilers);
+    const reflectionOk = this.projectTextAllowed(
+      cand.suggestedReflection,
+      effectiveTheme,
+      allowSpoilers,
+    );
+    return {
+      ...cand,
+      relevantDialogue: dialogueOk ? cand.relevantDialogue : '',
+      suggestedReflection: reflectionOk
+        ? cand.suggestedReflection
+        : `Examine move ${cand.moveNumber} (${cand.coord}) in relation to board balance.`,
+    };
+  }
+
   private projectTextAllowed(text: string, theme: ThemeMode, allowSpoilers: boolean): boolean {
     if (theme === 'classic' && textContainsXianxiaTerms(text)) return false;
     if (!allowSpoilers && containsSpoilerOrLoreTerms(text, this.catalog)) return false;
@@ -1222,24 +1258,11 @@ export class IntelligenceService {
       }
     }
 
-    const candidates: JournalCandidateItem[] = (rawCandPayload?.candidates ?? []).map((cand) => {
-      const dialogueOk =
-        !cand.relevantDialogue ||
-        (effectiveTheme === rawReview?.theme || effectiveTheme === 'xianxia') &&
-          this.projectTextAllowed(cand.relevantDialogue, effectiveTheme, allowSpoilers);
-      const reflectionOk = this.projectTextAllowed(
-        cand.suggestedReflection,
-        effectiveTheme,
-        allowSpoilers,
+    const candidates: JournalCandidateItem[] = (rawCandPayload?.candidates ?? [])
+      .filter((cand) => cand.dismissed !== true)
+      .map((cand) =>
+        this.projectJournalCandidate(cand, rawReview?.theme ?? game.settings.theme, effectiveTheme, allowSpoilers),
       );
-      return {
-        ...cand,
-        relevantDialogue: dialogueOk ? cand.relevantDialogue : '',
-        suggestedReflection: reflectionOk
-          ? cand.suggestedReflection
-          : `Examine move ${cand.moveNumber} (${cand.coord}) in relation to board balance.`,
-      };
-    });
 
     const completeForRev =
       reviewArt !== null &&
@@ -1783,14 +1806,92 @@ export class IntelligenceService {
     readonly spoilersEnabled?: boolean;
   }): Promise<JournalListResponse> {
     const theme = filter?.theme;
+    const effectiveTheme: ThemeMode = theme ?? 'xianxia';
     const allowSpoilers = theme !== 'classic' && filter?.spoilersEnabled === true;
-    const entries = await this.repo.listJournalEntries({
-      gameId: filter?.gameId,
-      ...(theme !== undefined ? { theme } : {}),
-      ...(allowSpoilers ? {} : { spoilerEligible: false }),
-      limit: 100,
-    });
-    return { entries };
+    const [entries, candHeads] = await Promise.all([
+      this.repo.listJournalEntries({
+        gameId: filter?.gameId,
+        ...(theme !== undefined ? { theme } : {}),
+        ...(allowSpoilers ? {} : { spoilerEligible: false }),
+        limit: 100,
+      }),
+      this.repo.listArtifactHeads({
+        category: 'journal_candidate',
+        ...(filter?.gameId ? { scopeKeyPrefix: `game:${filter.gameId}` } : {}),
+      }),
+    ]);
+
+    const orderedHeads = [...candHeads].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const candArtifacts = await Promise.all(orderedHeads.map((h) => this.repo.getArtifact(h.artifactId)));
+    const seenCandidateIds = new Set<string>();
+    const candidates: JournalCandidateItem[] = [];
+    for (const art of candArtifacts) {
+      if (!art) continue;
+      if (filter?.gameId && art.gameId !== filter.gameId) continue;
+      if (!allowSpoilers && art.spoilerEligible) continue;
+      const parsed = safeJsonParse<JournalCandidateArtifactPayload>(art.payload);
+      if (!parsed) continue;
+      for (const cand of parsed.candidates) {
+        if (cand.promotedEntryId || cand.dismissed === true) continue;
+        if (seenCandidateIds.has(cand.candidateId)) continue;
+        seenCandidateIds.add(cand.candidateId);
+        candidates.push(this.projectJournalCandidate(cand, art.theme, effectiveTheme, allowSpoilers));
+        if (candidates.length >= 50) break;
+      }
+      if (candidates.length >= 50) break;
+    }
+
+    return { entries, candidates };
+  }
+
+  async dismissJournalCandidate(
+    gameId: string,
+    candidateId: string,
+  ): Promise<{ readonly dismissed: true }> {
+    const scopeKey = `game:${gameId}`;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const candHead = await this.repo.getArtifactHead('journal_candidate', scopeKey);
+      const candArt = candHead ? await this.repo.getArtifact(candHead.artifactId) : null;
+      const candPayload = candArt
+        ? safeJsonParse<JournalCandidateArtifactPayload>(candArt.payload)
+        : null;
+      const matched = candPayload?.candidates.find((c) => c.candidateId === candidateId);
+      if (!candHead || !candArt || !candPayload || !matched) {
+        throw new JournalValidationError(
+          `Journal candidate "${candidateId}" not found for game "${gameId}"`,
+        );
+      }
+      if (matched.dismissed === true) {
+        return { dismissed: true };
+      }
+      const updatedCandidates = candPayload.candidates.map((c) =>
+        c.candidateId === candidateId ? { ...c, dismissed: true } : c,
+      );
+      try {
+        await this.repo.publishArtifact({
+          category: 'journal_candidate',
+          scopeKey,
+          gameId,
+          gameRev: candArt.gameRev,
+          theme: candArt.theme,
+          spoilerEligible: candArt.spoilerEligible,
+          modelMeta: INTELLIGENCE_PROMPT_VERSION,
+          summary: `Dismissed journal candidate ${candidateId}`,
+          payload: JSON.stringify({ gameId, candidates: updatedCandidates }),
+          dependencies: [{ sourceGameId: gameId, sourceGameRev: candArt.gameRev ?? 1 }],
+          expectedHeadVersion: candHead.version,
+        });
+        return { dismissed: true };
+      } catch (err) {
+        if (err instanceof ArtifactConcurrencyError && attempt < 2) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new JournalValidationError(
+      `Failed to dismiss journal candidate "${candidateId}" due to concurrent update`,
+    );
   }
 
   async createJournalEntry(req: CreateJournalEntryRequest): Promise<JournalEntryRecord> {

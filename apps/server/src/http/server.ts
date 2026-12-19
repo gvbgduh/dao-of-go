@@ -451,6 +451,23 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
           return;
         }
 
+        if (pathname === '/api/intelligence/catch-up') {
+          if (method !== 'POST') {
+            sendJson(res, 405, { error: 'Method not allowed' });
+            return;
+          }
+          if (!intelligenceService) {
+            sendJson(res, 400, {
+              error: 'Historical intelligence requires SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
+              code: 'IntelligenceNotConfigured',
+            } satisfies ApiErrorResponse);
+            return;
+          }
+          const enqueued = await intelligenceService.catchUpStaleReviews({ maxGames: 50 });
+          sendJson(res, 200, { enqueued });
+          return;
+        }
+
         if (pathname === '/api/intelligence/progress-review') {
           if (method !== 'POST') {
             sendJson(res, 405, { error: 'Method not allowed' });
@@ -721,6 +738,47 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             return;
           }
           sendJson(res, 405, { error: 'Method not allowed' });
+          return;
+        }
+
+        if (pathname === '/api/journal/candidates/dismiss') {
+          if (method !== 'POST') {
+            sendJson(res, 405, { error: 'Method not allowed' });
+            return;
+          }
+          if (!intelligenceService) {
+            sendJson(res, 400, {
+              error: 'Comprehension journal requires SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
+              code: 'IntelligenceNotConfigured',
+            } satisfies ApiErrorResponse);
+            return;
+          }
+          const body = (await readJsonBody(req)) as { gameId?: unknown; candidateId?: unknown };
+          if (typeof body.gameId !== 'string' || !body.gameId.trim() || body.gameId.length > 200) {
+            throw new HttpValidationError('gameId must be a non-empty string <= 200 chars');
+          }
+          if (
+            typeof body.candidateId !== 'string' ||
+            !body.candidateId.trim() ||
+            body.candidateId.length > 240
+          ) {
+            throw new HttpValidationError('candidateId must be a non-empty string <= 240 chars');
+          }
+          try {
+            sendJson(
+              res,
+              200,
+              await intelligenceService.dismissJournalCandidate(
+                body.gameId.trim(),
+                body.candidateId.trim(),
+              ),
+            );
+          } catch (err) {
+            if (err instanceof JournalValidationError) {
+              throw new HttpValidationError(err.message);
+            }
+            throw err;
+          }
           return;
         }
 
