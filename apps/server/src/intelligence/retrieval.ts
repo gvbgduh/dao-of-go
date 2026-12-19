@@ -29,28 +29,46 @@ import type { SqliteGameRepository } from '../repository/sqlite-repository.js';
 import { isMoveSound } from './deterministic-extractor.js';
 import {
   buildPersonaMemoryScopeKey,
-  selectMemoryBulletsForPrompt,
+  selectMemoriesForPrompt,
 } from './persona-memory.js';
 
 export function buildTendencyArtifact(
   reviews: readonly GameReviewArtifactPayload[],
   prev: TendencyArtifactPayload | null,
+  previousRevisionKey?: string | null,
 ): {
   readonly payload: TendencyArtifactPayload;
   readonly changed: boolean;
   readonly whyChanged: string;
+  readonly revisionKey: string;
 } {
-  const gameIds = reviews.map((r) => r.gameId);
+  const uniqueByGame = new Map<string, GameReviewArtifactPayload>();
+  for (const rev of reviews) {
+    const existing = uniqueByGame.get(rev.gameId);
+    if (!existing || rev.gameRevision >= existing.gameRevision) {
+      uniqueByGame.set(rev.gameId, rev);
+    }
+  }
+  const dedupedReviews = Array.from(uniqueByGame.values());
+  const gameIds = dedupedReviews.map((r) => r.gameId);
+  const revisionKey = dedupedReviews
+    .map((r) => `${r.gameId}:${r.gameRevision}`)
+    .sort()
+    .join('|');
+
   if (
     prev &&
-    prev.gamesAnalyzed === reviews.length &&
-    prev.gameIds.length === gameIds.length &&
-    prev.gameIds.every((id, idx) => id === gameIds[idx])
+    prev.gamesAnalyzed === dedupedReviews.length &&
+    ((previousRevisionKey !== undefined && previousRevisionKey === revisionKey) ||
+      (previousRevisionKey === undefined &&
+        prev.gameIds.length === gameIds.length &&
+        prev.gameIds.every((id, idx) => id === gameIds[idx])))
   ) {
     return {
       payload: prev,
       changed: false,
       whyChanged: 'No reviewed game additions or revisions changed global tendencies',
+      revisionKey,
     };
   }
 
@@ -81,20 +99,27 @@ export function buildTendencyArtifact(
 
   const conceptTotals = new Map<GoConceptId, { slips: number; sound: number; obs: number }>();
 
-  for (const rev of reviews) {
+  for (const rev of dedupedReviews) {
     const rm = rev.recommendationMetrics;
     totalEvaluatedTurns += rm.evaluatedTurns;
     assistedTurns += rm.assistedTurns;
     unassistedTurns += rm.unassistedTurns;
     unknownRecTurns += rm.unknownTurns;
 
-    if (rm.avgScoreLossAssisted !== null && rm.assistedTurns > 0) {
-      assistedLossSum += rm.avgScoreLossAssisted * rm.assistedTurns;
-      assistedLossCount += rm.assistedTurns;
+    const assistedMeasured =
+      rm.assistedMeasuredTurns ??
+      (rm.avgScoreLossAssisted !== null && rm.evaluatedTurns > 0 ? Math.min(rm.assistedTurns, rm.evaluatedTurns) : 0);
+    const unassistedMeasured =
+      rm.unassistedMeasuredTurns ??
+      (rm.avgScoreLossUnassisted !== null && rm.evaluatedTurns > 0 ? Math.min(rm.unassistedTurns, rm.evaluatedTurns) : 0);
+
+    if (rm.avgScoreLossAssisted !== null && assistedMeasured > 0) {
+      assistedLossSum += rm.avgScoreLossAssisted * assistedMeasured;
+      assistedLossCount += assistedMeasured;
     }
-    if (rm.avgScoreLossUnassisted !== null && rm.unassistedTurns > 0) {
-      unassistedLossSum += rm.avgScoreLossUnassisted * rm.unassistedTurns;
-      unassistedLossCount += rm.unassistedTurns;
+    if (rm.avgScoreLossUnassisted !== null && unassistedMeasured > 0) {
+      unassistedLossSum += rm.avgScoreLossUnassisted * unassistedMeasured;
+      unassistedLossCount += unassistedMeasured;
     }
 
     const bucket = byRank.get(rev.humanSLProfile) ?? {
@@ -112,15 +137,15 @@ export function buildTendencyArtifact(
     bucket.evaluatedTurns += rm.evaluatedTurns;
     bucket.assistedTurns += rm.assistedTurns;
     bucket.unassistedTurns += rm.unassistedTurns;
-    if (rm.avgScoreLossUnassisted !== null && rm.unassistedTurns > 0) {
-      bucket.unassistedLossSum += rm.avgScoreLossUnassisted * rm.unassistedTurns;
-      bucket.unassistedLossCount += rm.unassistedTurns;
-      bucket.lossSum += rm.avgScoreLossUnassisted * rm.unassistedTurns;
-      bucket.lossCount += rm.unassistedTurns;
+    if (rm.avgScoreLossUnassisted !== null && unassistedMeasured > 0) {
+      bucket.unassistedLossSum += rm.avgScoreLossUnassisted * unassistedMeasured;
+      bucket.unassistedLossCount += unassistedMeasured;
+      bucket.lossSum += rm.avgScoreLossUnassisted * unassistedMeasured;
+      bucket.lossCount += unassistedMeasured;
     }
-    if (rm.avgScoreLossAssisted !== null && rm.assistedTurns > 0) {
-      bucket.lossSum += rm.avgScoreLossAssisted * rm.assistedTurns;
-      bucket.lossCount += rm.assistedTurns;
+    if (rm.avgScoreLossAssisted !== null && assistedMeasured > 0) {
+      bucket.lossSum += rm.avgScoreLossAssisted * assistedMeasured;
+      bucket.lossCount += assistedMeasured;
     }
     bucket.soundTurns += rm.independentSoundTurns + rm.explicitAcceptedTurns;
     byRank.set(rev.humanSLProfile, bucket);
@@ -173,15 +198,15 @@ export function buildTendencyArtifact(
   const independentDecisionTrend =
     unassistedTurns === 0
       ? 'No unassisted (recommendations OFF) turns recorded yet in reviewed games.'
-      : `Across ${unassistedTurns} unassisted turns (${reviews.length} games), average unassisted loss is ${avgScoreLossUnassisted ?? 'n/a'} pts.`;
+      : `Across ${unassistedTurns} unassisted turns (${dedupedReviews.length} games), average unassisted loss is ${avgScoreLossUnassisted ?? 'n/a'} pts.`;
 
   const uncertaintyNote =
-    reviews.length < 3 || totalEvaluatedTurns < 20
-      ? `Small sample (${reviews.length} reviewed games, ${totalEvaluatedTurns} evaluated turns); treat patterns as tentative.`
-      : `Based on ${reviews.length} games (${unassistedTurns} unassisted, ${assistedTurns} assisted, ${unknownRecTurns} unknown telemetry); assisted and unassisted turns are evaluated separately.`;
+    dedupedReviews.length < 3 || totalEvaluatedTurns < 20
+      ? `Small sample (${dedupedReviews.length} reviewed games, ${totalEvaluatedTurns} evaluated turns); treat patterns as tentative.`
+      : `Based on ${dedupedReviews.length} games (${unassistedTurns} unassisted, ${assistedTurns} assisted, ${unknownRecTurns} unknown telemetry); assisted and unassisted turns are evaluated separately.`;
 
   const narrativeSummary = [
-    `Reviewed ${reviews.length} completed game(s).`,
+    `Reviewed ${dedupedReviews.length} completed game(s).`,
     independentDecisionTrend,
     recurringMistakeConcepts.length > 0
       ? `Focus areas: ${recurringMistakeConcepts.join(', ')}.`
@@ -189,12 +214,12 @@ export function buildTendencyArtifact(
   ].join(' ');
 
   const whyChanged = prev
-    ? `Recomputed tendencies across ${reviews.length} games (was ${prev.gamesAnalyzed})`
-    : `Initialized tendency profile from ${reviews.length} reviewed game(s)`;
+    ? `Recomputed tendencies across ${dedupedReviews.length} games (was ${prev.gamesAnalyzed})`
+    : `Initialized tendency profile from ${dedupedReviews.length} reviewed game(s)`;
 
   return {
     payload: {
-      gamesAnalyzed: reviews.length,
+      gamesAnalyzed: dedupedReviews.length,
       gameIds,
       totalEvaluatedTurns,
       assistedTurns,
@@ -212,6 +237,7 @@ export function buildTendencyArtifact(
     },
     changed: true,
     whyChanged,
+    revisionKey,
   };
 }
 
@@ -222,6 +248,55 @@ function parseArtifactPayload<T>(artifact: ArtifactRecord | null): T | null {
   } catch {
     return null;
   }
+}
+
+export function assembleContextPackPayload(input: {
+  readonly personaId: string;
+  readonly theme: ThemeMode;
+  readonly spoilersEnabled: boolean;
+  readonly tendency: TendencyArtifactPayload | null;
+  readonly concepts: readonly ConceptComprehensionPayload[];
+  readonly personaMemory: PersonaMemoryArtifactPayload | null;
+  readonly journalEntries: readonly JournalEntryRecord[];
+}): ContextPackArtifactPayload {
+  const allowSpoilers = input.theme === 'xianxia' && input.spoilersEnabled === true;
+  const playerTendencyBullets = input.tendency
+    ? [input.tendency.narrativeSummary, input.tendency.uncertaintyNote]
+    : [];
+
+  const conceptFocusBullets = [...input.concepts]
+    .sort((a, b) => (a.unassistedSoundRate ?? 1) - (b.unassistedSoundRate ?? 1))
+    .slice(0, 3)
+    .map((c) => {
+      const entry = GO_CONCEPT_RUBRIC.find((r) => r.id === c.conceptId);
+      const name = input.theme === 'classic' ? (entry?.classicLabel ?? c.conceptId) : (entry?.label ?? c.conceptId);
+      return `${name}: stage=${c.stage}, unassisted=${c.unassistedSamples}, assisted=${c.assistedSamples}, coverage=${c.coverage}`;
+    });
+
+  const memSelected = selectMemoriesForPrompt(input.personaMemory, 3);
+  const personaMemoryBullets = memSelected.bullets;
+  const confirmedJournalBullets = input.journalEntries.map(
+    (j) => `[Move ${j.moveNo ?? '?'}] ${j.playerNote.slice(0, 140)}`,
+  );
+
+  const summaryText = [
+    ...playerTendencyBullets,
+    ...conceptFocusBullets,
+    ...personaMemoryBullets,
+    ...confirmedJournalBullets,
+  ].join('\n');
+
+  return {
+    personaId: input.personaId,
+    theme: input.theme,
+    spoilerEligible: allowSpoilers,
+    generatedFromGameIds: input.tendency?.gameIds ?? [],
+    playerTendencyBullets,
+    conceptFocusBullets,
+    personaMemoryBullets,
+    confirmedJournalBullets,
+    tokenEstimate: estimateTokens(summaryText),
+  };
 }
 
 export async function buildContextPack(input: {
@@ -265,42 +340,32 @@ export async function buildContextPack(input: {
     limit: 4,
   });
 
-  const playerTendencyBullets = tendency
-    ? [tendency.narrativeSummary, tendency.uncertaintyNote]
-    : [];
-
-  const conceptFocusBullets = [...concepts]
-    .sort((a, b) => (a.unassistedSoundRate ?? 1) - (b.unassistedSoundRate ?? 1))
-    .slice(0, 3)
-    .map((c) => {
-      const entry = GO_CONCEPT_RUBRIC.find((r) => r.id === c.conceptId);
-      const name = input.theme === 'classic' ? (entry?.classicLabel ?? c.conceptId) : (entry?.label ?? c.conceptId);
-      return `${name}: stage=${c.stage}, unassisted=${c.unassistedSamples}, assisted=${c.assistedSamples}, coverage=${c.coverage}`;
-    });
-
-  const personaMemoryBullets = selectMemoryBulletsForPrompt(personaMemory, 3);
-  const confirmedJournalBullets = journalEntries.map(
-    (j) => `[Move ${j.moveNo ?? '?'}] ${j.playerNote.slice(0, 140)}`,
-  );
-
-  const summaryText = [
-    ...playerTendencyBullets,
-    ...conceptFocusBullets,
-    ...personaMemoryBullets,
-    ...confirmedJournalBullets,
-  ].join('\n');
-
-  return {
+  return assembleContextPackPayload({
     personaId: input.personaId,
     theme: input.theme,
-    spoilerEligible: allowSpoilers,
-    generatedFromGameIds: tendency?.gameIds ?? [],
-    playerTendencyBullets,
-    conceptFocusBullets,
-    personaMemoryBullets,
-    confirmedJournalBullets,
-    tokenEstimate: estimateTokens(summaryText),
-  };
+    spoilersEnabled: allowSpoilers,
+    tendency,
+    concepts,
+    personaMemory,
+    journalEntries,
+  });
+}
+
+function truncateToTokenCap(text: string, maxTokens: number): string {
+  if (estimateTokens(text) <= maxTokens) return text;
+  const codepoints = Array.from(text);
+  let low = 0;
+  let high = codepoints.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const candidate = codepoints.slice(0, mid).join('');
+    if (estimateTokens(candidate) <= maxTokens) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return codepoints.slice(0, low).join('');
 }
 
 function sanitizeHistoryText(
@@ -322,13 +387,16 @@ export async function retrieveHistoricalContext(input: {
   readonly spoilersEnabled: boolean;
   readonly queryText?: string | null;
   readonly maxTokens?: number;
+  readonly includePrivateNotes?: boolean;
 }): Promise<{
   readonly text: string;
   readonly tierUsed: 'context_pack' | 'structured_heads' | 'fts_expanded' | 'raw_fallback';
   readonly estimatedTokens: number;
   readonly artifactsConsulted: number;
+  readonly surfacedMemoryIds: readonly string[];
 }> {
   const allowSpoilers = input.theme === 'xianxia' && input.spoilersEnabled === true;
+  const includePrivateNotes = input.includePrivateNotes !== false;
   const maxTokens = input.maxTokens ?? 480;
   const packScope = buildPersonaMemoryScopeKey({
     personaId: input.personaId,
@@ -339,12 +407,30 @@ export async function retrieveHistoricalContext(input: {
   const sections: string[] = [];
   let tierUsed: 'context_pack' | 'structured_heads' | 'fts_expanded' | 'raw_fallback' = 'context_pack';
   let artifactsConsulted = 0;
+  let surfacedMemoryIds: readonly string[] = [];
 
-  // Tier 0: precomputed context_pack head matching exact theme + spoiler eligibility
-  const packHead = await input.repo.getArtifactHead('context_pack', packScope);
+  // Read live confirmed journal entries & persona memories so edits/deletes take effect immediately.
+  const [packHead, liveMemHead, liveJournal] = await Promise.all([
+    input.repo.getArtifactHead('context_pack', packScope),
+    input.repo.getArtifactHead('persona_memory', packScope),
+    includePrivateNotes
+      ? input.repo.listJournalEntries({
+          confirmedOnly: true,
+          theme: input.theme,
+          ...(allowSpoilers ? {} : { spoilerEligible: false }),
+          limit: 4,
+        })
+      : Promise.resolve([]),
+  ]);
+
   const packPayload = packHead
     ? parseArtifactPayload<ContextPackArtifactPayload>(await input.repo.getArtifact(packHead.artifactId))
     : null;
+  const liveMemPayload = liveMemHead
+    ? parseArtifactPayload<PersonaMemoryArtifactPayload>(await input.repo.getArtifact(liveMemHead.artifactId))
+    : null;
+  const selectedMemories = selectMemoriesForPrompt(liveMemPayload, 3);
+  surfacedMemoryIds = selectedMemories.memoryIds;
 
   if (packPayload) {
     artifactsConsulted += 1;
@@ -354,11 +440,15 @@ export async function retrieveHistoricalContext(input: {
     if (packPayload.conceptFocusBullets.length > 0) {
       sections.push('Concept progress: ' + packPayload.conceptFocusBullets.join(' | '));
     }
-    if (packPayload.personaMemoryBullets.length > 0) {
-      sections.push('Shared persona callbacks: ' + packPayload.personaMemoryBullets.join(' | '));
+    const memBullets = liveMemHead ? selectedMemories.bullets : (includePrivateNotes ? packPayload.personaMemoryBullets : []);
+    if (memBullets.length > 0 && includePrivateNotes) {
+      sections.push('Shared persona callbacks: ' + memBullets.join(' | '));
     }
-    if (packPayload.confirmedJournalBullets.length > 0) {
-      sections.push('Confirmed player journal notes: ' + packPayload.confirmedJournalBullets.join(' | '));
+    if (liveJournal.length > 0 && includePrivateNotes) {
+      sections.push(
+        'Confirmed player journal notes: ' +
+          liveJournal.map((j) => `[Move ${j.moveNo ?? '?'}] ${j.playerNote.slice(0, 140)}`).join(' | '),
+      );
     }
   } else {
     // Tier 1: structured heads fallback if no precomputed pack yet
@@ -377,39 +467,56 @@ export async function retrieveHistoricalContext(input: {
       artifactsConsulted += dynamicPack.conceptFocusBullets.length;
       sections.push('Concept progress: ' + dynamicPack.conceptFocusBullets.join(' | '));
     }
-    if (dynamicPack.personaMemoryBullets.length > 0) {
+    if (selectedMemories.bullets.length > 0 && includePrivateNotes) {
       artifactsConsulted += 1;
-      sections.push('Shared persona callbacks: ' + dynamicPack.personaMemoryBullets.join(' | '));
+      sections.push('Shared persona callbacks: ' + selectedMemories.bullets.join(' | '));
     }
-    if (dynamicPack.confirmedJournalBullets.length > 0) {
-      sections.push('Confirmed player journal notes: ' + dynamicPack.confirmedJournalBullets.join(' | '));
+    if (liveJournal.length > 0 && includePrivateNotes) {
+      sections.push(
+        'Confirmed player journal notes: ' +
+          liveJournal.map((j) => `[Move ${j.moveNo ?? '?'}] ${j.playerNote.slice(0, 140)}`).join(' | '),
+      );
     }
   }
 
+  const trimmedQuery = input.queryText?.trim() ?? '';
+  const queryEligible =
+    trimmedQuery.length >= 2 || /\p{Unified_Ideograph}/u.test(trimmedQuery);
+
   // Tier 2: FTS5 expansion over active heads when a player query asks about prior moments
-  if (input.queryText && input.queryText.trim().length >= 3) {
-    const ftsHits = await input.repo.searchArtifactsFts(input.queryText, {
+  if (queryEligible) {
+    const ftsCandidates = await input.repo.searchArtifactsFts(trimmedQuery, {
       headsOnly: true,
       theme: input.theme,
       ...(allowSpoilers ? {} : { spoilerEligible: false }),
-      limit: 4,
+      limit: 20,
     });
-    if (ftsHits.length > 0) {
+    if (ftsCandidates.length > 0) {
       const games = await input.repo.listGames();
-      const finishedIds = new Set(
-        games.filter((g) => g.phase === 'finished').map((g) => g.gameId),
+      const finishedById = new Map(
+        games.filter((g) => g.phase === 'finished').map((g) => [g.gameId, g]),
       );
-      const activeHits = ftsHits.filter((a) => {
-        if (
-          (a.category === 'game_review' ||
-            a.category === 'journal_candidate' ||
-            a.category === 'perception_delta') &&
-          a.gameId !== null
-        ) {
-          return finishedIds.has(a.gameId);
-        }
-        return true;
-      });
+      const activeHits = ftsCandidates
+        .filter((a) => {
+          if (
+            (a.category === 'persona_memory' || a.category === 'context_pack') &&
+            !a.scopeKey.startsWith(`${input.personaId}:`)
+          ) {
+            return false;
+          }
+          if (
+            (a.category === 'game_review' ||
+              a.category === 'journal_candidate' ||
+              a.category === 'perception_delta') &&
+            a.gameId !== null
+          ) {
+            const game = finishedById.get(a.gameId);
+            return game !== undefined && game.gameRevision === a.gameRev;
+          }
+          return true;
+        })
+        .slice(0, 4);
+
       if (activeHits.length > 0) {
         tierUsed = 'fts_expanded';
         artifactsConsulted += activeHits.length;
@@ -424,10 +531,12 @@ export async function retrieveHistoricalContext(input: {
   }
 
   // Tier 3: bounded raw fallback ONLY if artifacts yielded nothing and query is non-empty
-  if (sections.length === 0 && input.queryText && input.queryText.trim().length >= 3) {
+  if (sections.length === 0 && queryEligible && includePrivateNotes) {
     tierUsed = 'raw_fallback';
     const games = await input.repo.listGames();
-    const recent = games.filter((g) => g.phase === 'finished').slice(0, 2);
+    const recent = games
+      .filter((g) => g.phase === 'finished' && (input.theme !== 'classic' || g.theme !== 'xianxia'))
+      .slice(0, 2);
     const notes: string[] = [];
     for (const g of recent) {
       const full = await input.repo.loadGame(g.gameId);
@@ -435,9 +544,15 @@ export async function retrieveHistoricalContext(input: {
         full.banterHistory.map((b) => ({ ...b, id: b.entryId })),
         allowSpoilers ? { spoilersEnabled: true } : DEFAULT_SPOILER_SETTINGS,
         input.theme,
+      ).filter(
+        (b) =>
+          (input.theme !== 'classic' || b.theme !== 'xianxia') &&
+          [b.speakerName, b.message, b.coaching ?? ''].every((frag) =>
+            sanitizeHistoryText(frag, input.catalog, input.theme, allowSpoilers),
+          ),
       );
       const lastAi = eligible.findLast((b) => b.speakerRole === 'ai');
-      if (lastAi && sanitizeHistoryText(lastAi.message, input.catalog, input.theme, allowSpoilers)) {
+      if (lastAi) {
         notes.push(`${full.rules.boardSize}x${full.rules.boardSize} (${full.gameId}): ${lastAi.message.slice(0, 140)}`);
       }
     }
@@ -454,16 +569,14 @@ export async function retrieveHistoricalContext(input: {
     safeLines.pop();
     text = safeLines.join('\n');
   }
-  if (estimateTokens(text) > maxTokens) {
-    const charCap = Math.max(120, Math.floor((maxTokens - 8) * 2.5));
-    text = text.slice(0, charCap);
-  }
+  text = truncateToTokenCap(text, maxTokens);
 
   return {
     text,
     tierUsed,
     estimatedTokens: text ? estimateTokens(text) : 0,
     artifactsConsulted,
+    surfacedMemoryIds: includePrivateNotes ? surfacedMemoryIds : [],
   };
 }
 
@@ -479,20 +592,35 @@ export async function buildLongitudinalProgressReview(input: {
   const allowSpoilers = theme === 'xianxia' && input.request.spoilersEnabled === true;
 
   const allGames = await input.repo.listGames();
-  const targetGameIds =
+  const gameSummaryById = new Map(allGames.map((g) => [g.gameId, g]));
+  const rawTargets =
     input.request.gameIds && input.request.gameIds.length > 0
       ? input.request.gameIds
       : allGames.filter((g) => g.phase === 'finished').map((g) => g.gameId);
+  const targetGameIds = Array.from(new Set(rawTargets));
 
   const selectedReviews: GameReviewArtifactPayload[] = [];
+  const missingReviewIds: string[] = [];
+
   for (const gid of targetGameIds) {
+    const summaryRow = gameSummaryById.get(gid);
+    if (!summaryRow || summaryRow.phase !== 'finished') {
+      missingReviewIds.push(gid);
+      continue;
+    }
     const head = await input.repo.getArtifactHead('game_review', `game:${gid}`);
-    if (!head) continue;
-    const art = await input.repo.getArtifact(head.artifactId);
+    const art = head ? await input.repo.getArtifact(head.artifactId) : null;
     const payload = parseArtifactPayload<GameReviewArtifactPayload>(art);
-    if (!payload) continue;
-    if (theme === 'classic' && payload.theme === 'xianxia') {
-      // Project safely without leaking xianxia prose.
+    if (!payload || !art || art.gameRev !== summaryRow.gameRevision) {
+      missingReviewIds.push(gid);
+      continue;
+    }
+    if (theme === 'classic' && (payload.theme === 'xianxia' || !sanitizeHistoryText(payload.mentorSummary, input.catalog, theme, allowSpoilers))) {
+      selectedReviews.push({
+        ...payload,
+        mentorSummary: `Match on ${payload.boardSize}x${payload.boardSize}: ${payload.recommendationMetrics.unassistedTurns} unassisted, ${payload.recommendationMetrics.assistedTurns} assisted turns.`,
+      });
+    } else if (!allowSpoilers && !sanitizeHistoryText(payload.mentorSummary, input.catalog, theme, allowSpoilers)) {
       selectedReviews.push({
         ...payload,
         mentorSummary: `Match on ${payload.boardSize}x${payload.boardSize}: ${payload.recommendationMetrics.unassistedTurns} unassisted, ${payload.recommendationMetrics.assistedTurns} assisted turns.`,
@@ -502,22 +630,33 @@ export async function buildLongitudinalProgressReview(input: {
     }
   }
 
+  let rawCoveredCount = 0;
+  let rawAssisted = 0;
+  let rawUnassisted = 0;
+  const rawMoments: GameTurningPoint[] = [];
+  const stillMissingIds: string[] = [];
+
   if (selectedReviews.length === 0 && targetGameIds.length > 0) {
-    // Fallback to direct turn scan if no review artifacts exist yet.
-    let assisted = 0;
-    let unassisted = 0;
-    const moments: GameTurningPoint[] = [];
-    for (const gid of targetGameIds.slice(0, 5)) {
+    for (const gid of missingReviewIds.slice(0, 25)) {
+      const summaryRow = gameSummaryById.get(gid);
+      if (!summaryRow || summaryRow.phase !== 'finished') {
+        stillMissingIds.push(gid);
+        continue;
+      }
       const game = await input.repo.loadGame(gid).catch(() => null);
-      if (!game) continue;
+      if (!game || game.phase !== 'finished') {
+        stillMissingIds.push(gid);
+        continue;
+      }
+      rawCoveredCount += 1;
       for (const turn of game.turns) {
         const rt = turn.recommendationTelemetry;
         if (rt && rt.source !== 'unknown') {
-          if (rt.shownAtCommit || rt.revealedDuringTurn) assisted += 1;
-          else unassisted += 1;
+          if (rt.shownAtCommit || rt.revealedDuringTurn) rawAssisted += 1;
+          else rawUnassisted += 1;
         }
-        if ((turn.playerAssessment?.scoreLoss ?? 0) >= 1.5 && moments.length < 3) {
-          moments.push({
+        if ((turn.playerAssessment?.scoreLoss ?? 0) >= 1.5 && rawMoments.length < 3) {
+          rawMoments.push({
             turnId: turn.turnId,
             turnNumber: turn.turnNumber,
             moveNumber: turn.playerMoveNumber,
@@ -534,14 +673,15 @@ export async function buildLongitudinalProgressReview(input: {
         }
       }
     }
-    const summary = `Scanned ${targetGameIds.length} game(s) without precomputed review artifacts (${unassisted} unassisted, ${assisted} assisted turns). Run or retry game review generation for richer concept synthesis.`;
+    const summary = `Scanned ${rawCoveredCount} finished game(s) without precomputed review artifacts (${rawUnassisted} unassisted, ${rawAssisted} assisted turns${stillMissingIds.length > 0 ? `; ${stillMissingIds.length} unavailable/unfinished` : ''}). Run or retry game review generation for richer concept synthesis.`;
     return {
-      gamesCovered: targetGameIds.length,
-      assistedTurns: assisted,
-      unassistedTurns: unassisted,
+      gamesCovered: rawCoveredCount,
+      ...(stillMissingIds.length > 0 ? { missingGameIds: stillMissingIds } : {}),
+      assistedTurns: rawAssisted,
+      unassistedTurns: rawUnassisted,
       summary,
       byDifficulty: [],
-      representativeMoments: moments,
+      representativeMoments: rawMoments,
       uncertaintyNote: 'Precomputed artifacts are missing for selected games; raw fallback used.',
       llmSynthesized: false,
       retrievalStats: {
@@ -559,6 +699,9 @@ export async function buildLongitudinalProgressReview(input: {
     .slice(0, 4);
 
   let summary = tendency.narrativeSummary;
+  if (missingReviewIds.length > 0) {
+    summary += ` (${missingReviewIds.length} selected game(s) skipped because they are unfinished, deleted, or stale.)`;
+  }
   let llmSynthesized = false;
 
   if (
@@ -612,6 +755,7 @@ export async function buildLongitudinalProgressReview(input: {
 
   return {
     gamesCovered: selectedReviews.length,
+    ...(missingReviewIds.length > 0 ? { missingGameIds: missingReviewIds } : {}),
     assistedTurns: tendency.assistedTurns,
     unassistedTurns: tendency.unassistedTurns,
     summary,

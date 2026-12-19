@@ -138,6 +138,23 @@ describe('mentor-validator & synthetic corpus', () => {
       ),
     ).toBe(true);
 
+    // Wrong stone color claimed on occupied stone (B4 holds White, not Black)
+    const wrongColorAudit = verifyBoardClaims(
+      lifeSession,
+      'There is already a black stone at B4.',
+      lifePos.topAlternatives,
+    );
+    expect(
+      wrongColorAudit.contradictedClaims.some(
+        (c) => c.claimType === 'coord_occupied' && c.coord === 'B4',
+      ),
+    ).toBe(true);
+
+    // Unchecked prose (no parsed claims) flags unchecked: true and lower grounding when lacking claims
+    const emptyAudit = verifyBoardClaims(lifeSession, 'No coordinates mentioned here.');
+    expect(emptyAudit.claimCount).toBe(0);
+    expect(emptyAudit.unchecked).toBe(true);
+
     // 4. False capture claim & illegal PV sequence
     const falseCaptureAndPvAudit = verifyBoardClaims(
       lifeSession,

@@ -2,23 +2,44 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import {
+  getDefaultMentor,
+  GO_CONCEPT_IDS,
   projectPublicRosterSummary,
+  type AiProviderConfig,
   type ApiErrorResponse,
   type AskQuestionRequest,
   type BackupStatusResponse,
   type CreateGameRequest,
+  type CreateJournalEntryRequest,
   type DeleteGameResponse,
+  type EvaluateExerciseRequest,
   type GamesListResponse,
+  type GenerateExerciseRequest,
+  type GoConceptId,
   type HealthResponse,
+  type IntelligenceOverviewResponse,
+  type JournalListResponse,
+  type PersonaMemoriesResponse,
   type PlayTurnRequest,
   type ProbesListResponse,
+  type ProgressReviewRequest,
+  type PublicComprehensionExercise,
   type ScoringRequest,
   type SnapshotResponse,
+  type ThemeMode,
   type UndoTurnRequest,
+  type UpdateJournalEntryRequest,
+  type UpdatePersonaMemoryRequest,
   type UpdateSettingsRequest,
 } from '@dao-of-go/shared';
 import type { KataGoSupervisor } from '@dao-of-go/go-core/katago';
 import type { BackupService } from '../backup/backup-service.js';
+import {
+  ExerciseNotFoundError,
+  ExerciseStaleError,
+  JournalValidationError,
+  type IntelligenceService,
+} from '../intelligence/index.js';
 import {
   GameNotFoundError,
   IdempotencyMismatchError,
@@ -60,6 +81,7 @@ export interface CreateAppServerOptions {
   readonly sseHub: SseHub;
   readonly kataGo?: KataGoSupervisor | null;
   readonly backupService?: BackupService | null;
+  readonly intelligenceService?: IntelligenceService | null;
   readonly storage?: 'json' | 'sqlite';
   readonly dbIntegrityOk?: boolean;
   readonly allowedTailscaleUsers?: readonly string[];
@@ -221,7 +243,13 @@ async function serveStatic(
 }
 
 export function createAppServer(options: CreateAppServerOptions): AppServerInstance {
-  const { gameService, sseHub, kataGo = null, backupService = gameService.backupService ?? null } = options;
+  const {
+    gameService,
+    sseHub,
+    kataGo = null,
+    backupService = gameService.backupService ?? null,
+    intelligenceService = gameService.intelligenceService ?? null,
+  } = options;
   const allowlist = new Set(
     (options.allowedTailscaleUsers ?? []).map((u) => u.trim().toLowerCase()).filter(Boolean),
   );
@@ -401,7 +429,495 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
           return;
         }
 
+        if (pathname === '/api/intelligence/overview') {
+          if (method !== 'GET') {
+            sendJson(res, 405, { error: 'Method not allowed' });
+            return;
+          }
+          if (!intelligenceService) {
+            sendJson(res, 200, {
+              storageSupported: false,
+              pendingJobsCount: 0,
+              failedJobsCount: 0,
+              reviewedGamesCount: 0,
+              concepts: [],
+              tendency: null,
+              recentDeltas: [],
+              gamesWithReviewStatus: [],
+            } satisfies IntelligenceOverviewResponse);
+            return;
+          }
+          sendJson(res, 200, await intelligenceService.getOverview());
+          return;
+        }
+
+        if (pathname === '/api/intelligence/progress-review') {
+          if (method !== 'POST') {
+            sendJson(res, 405, { error: 'Method not allowed' });
+            return;
+          }
+          if (!intelligenceService) {
+            sendJson(res, 400, {
+              error: 'Historical intelligence requires SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
+              code: 'IntelligenceNotConfigured',
+            } satisfies ApiErrorResponse);
+            return;
+          }
+          const body = (await readJsonBody(req)) as ProgressReviewRequest;
+          if (body.theme !== undefined && body.theme !== 'xianxia' && body.theme !== 'classic') {
+            throw new HttpValidationError('theme must be xianxia or classic');
+          }
+          if (body.spoilersEnabled !== undefined && typeof body.spoilersEnabled !== 'boolean') {
+            throw new HttpValidationError('spoilersEnabled must be a boolean');
+          }
+          if (body.useLlm !== undefined && typeof body.useLlm !== 'boolean') {
+            throw new HttpValidationError('useLlm must be a boolean');
+          }
+          if (
+            body.gameIds !== undefined &&
+            (!Array.isArray(body.gameIds) ||
+              body.gameIds.length > 50 ||
+              body.gameIds.some((id) => typeof id !== 'string' || !id.trim()))
+          ) {
+            throw new HttpValidationError('gameIds must be an array of up to 50 non-empty gameId strings');
+          }
+          const statuses = body.useLlm
+            ? gameService.orchestrator
+                .listProviderStatuses()
+                .filter((p) => p.enabled && p.providerId !== 'offline_demo')
+            : [];
+          const activeProvider =
+            statuses.find((p) => p.providerId === 'ollama_local') ?? statuses[0];
+          const aiConfig: AiProviderConfig | undefined = activeProvider
+            ? {
+                providerId: activeProvider.providerId,
+                model: activeProvider.defaultModel,
+                thinkingLevel: null,
+              }
+            : undefined;
+          sendJson(res, 200, await intelligenceService.generateProgressReview(body, aiConfig));
+          return;
+        }
+
+        if (pathname === '/api/intelligence/memories') {
+          if (method !== 'GET') {
+            sendJson(res, 405, { error: 'Method not allowed' });
+            return;
+          }
+          const personaId = parsedUrl.searchParams.get('personaId')?.trim() || getDefaultMentor(gameService.catalog).id;
+          const theme = parsedUrl.searchParams.get('theme') ?? 'xianxia';
+          const spoilers = parsedUrl.searchParams.get('spoilers') ?? 'false';
+          if (theme !== 'xianxia' && theme !== 'classic') {
+            throw new HttpValidationError('theme must be xianxia or classic');
+          }
+          if (spoilers !== 'true' && spoilers !== 'false') {
+            throw new HttpValidationError('spoilers must be true or false');
+          }
+          if (!intelligenceService) {
+            sendJson(res, 200, {
+              personaId,
+              theme,
+              spoilersEnabled: false,
+              payload: null,
+            } satisfies PersonaMemoriesResponse);
+            return;
+          }
+          sendJson(
+            res,
+            200,
+            await intelligenceService.getPersonaMemories(personaId, theme, spoilers === 'true'),
+          );
+          return;
+        }
+
+        if (pathname === '/api/intelligence/exercises/generate') {
+          if (method !== 'POST') {
+            sendJson(res, 405, { error: 'Method not allowed' });
+            return;
+          }
+          if (!intelligenceService) {
+            sendJson(res, 400, {
+              error: 'Comprehension exercises require SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
+              code: 'IntelligenceNotConfigured',
+            } satisfies ApiErrorResponse);
+            return;
+          }
+          const body = (await readJsonBody(req)) as GenerateExerciseRequest;
+          if (body.conceptId !== undefined && !GO_CONCEPT_IDS.includes(body.conceptId)) {
+            throw new HttpValidationError(`Invalid conceptId "${String(body.conceptId)}"`);
+          }
+          if (
+            body.kind !== undefined &&
+            body.kind !== 'recognition' &&
+            body.kind !== 'explanation' &&
+            body.kind !== 'discovery' &&
+            body.kind !== 'transfer'
+          ) {
+            throw new HttpValidationError('Invalid exercise kind');
+          }
+          if (body.gameId !== undefined && (typeof body.gameId !== 'string' || !body.gameId.trim())) {
+            throw new HttpValidationError('gameId must be a non-empty string');
+          }
+          const exercise = await intelligenceService.generateExercise(body);
+          if (!exercise) {
+            sendJson(res, 200, { exercise: null });
+            return;
+          }
+          const { expectedSoundCoords: _omittedAnswerKey, ...publicExercise } = exercise;
+          sendJson(res, 200, { exercise: publicExercise satisfies PublicComprehensionExercise });
+          return;
+        }
+
+        if (pathname === '/api/intelligence/exercises/evaluate') {
+          if (method !== 'POST') {
+            sendJson(res, 405, { error: 'Method not allowed' });
+            return;
+          }
+          if (!intelligenceService) {
+            sendJson(res, 400, {
+              error: 'Comprehension exercises require SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
+              code: 'IntelligenceNotConfigured',
+            } satisfies ApiErrorResponse);
+            return;
+          }
+          const body = (await readJsonBody(req)) as Partial<EvaluateExerciseRequest>;
+          const rawId =
+            typeof body.exerciseId === 'string' && body.exerciseId.trim()
+              ? body.exerciseId.trim()
+              : '';
+          if (!rawId || rawId.length > 200) {
+            throw new HttpValidationError('exerciseId must be a non-empty string <= 200 chars');
+          }
+          if (typeof body.explanationText !== 'string' || !body.explanationText.trim()) {
+            throw new HttpValidationError('explanationText must be a non-empty string');
+          }
+          if (body.explanationText.length > 4000) {
+            throw new HttpValidationError('explanationText exceeds 4000 characters');
+          }
+          if (
+            body.selectedCoord !== undefined &&
+            body.selectedCoord !== null &&
+            (typeof body.selectedCoord !== 'string' || body.selectedCoord.length > 12)
+          ) {
+            throw new HttpValidationError('selectedCoord must be a short string or null');
+          }
+          try {
+            sendJson(
+              res,
+              200,
+              await intelligenceService.evaluateIssuedExercise({
+                exerciseId: rawId,
+                selectedCoord: body.selectedCoord,
+                explanationText: body.explanationText,
+              }),
+            );
+          } catch (err) {
+            if (err instanceof ExerciseNotFoundError) {
+              sendJson(res, 404, { error: err.message, code: err.name });
+              return;
+            }
+            if (err instanceof ExerciseStaleError) {
+              sendJson(res, 409, { error: err.message, code: err.name });
+              return;
+            }
+            throw err;
+          }
+          return;
+        }
+
+        if (pathname === '/api/journal') {
+          if (method === 'GET') {
+            const gameId = parsedUrl.searchParams.get('gameId')?.trim() || undefined;
+            const themeParam = parsedUrl.searchParams.get('theme');
+            const spoilersParam = parsedUrl.searchParams.get('spoilers');
+            let theme: ThemeMode | undefined;
+            if (themeParam !== null) {
+              if (themeParam !== 'xianxia' && themeParam !== 'classic') {
+                throw new HttpValidationError('theme must be xianxia or classic');
+              }
+              theme = themeParam;
+            }
+            if (spoilersParam !== null && spoilersParam !== 'true' && spoilersParam !== 'false') {
+              throw new HttpValidationError('spoilers must be true or false');
+            }
+            if (!intelligenceService) {
+              sendJson(res, 200, { entries: [] } satisfies JournalListResponse);
+              return;
+            }
+            sendJson(
+              res,
+              200,
+              await intelligenceService.listJournal({
+                gameId,
+                theme,
+                spoilersEnabled: spoilersParam === 'true',
+              }),
+            );
+            return;
+          }
+          if (method === 'POST') {
+            if (!intelligenceService) {
+              sendJson(res, 400, {
+                error: 'Comprehension journal requires SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
+                code: 'IntelligenceNotConfigured',
+              } satisfies ApiErrorResponse);
+              return;
+            }
+            const body = (await readJsonBody(req)) as unknown as CreateJournalEntryRequest;
+            if (typeof body.playerNote !== 'string' || !body.playerNote.trim()) {
+              throw new HttpValidationError('playerNote must be a non-empty string');
+            }
+            if (body.playerNote.length > 4000) {
+              throw new HttpValidationError('playerNote exceeds 4000 characters');
+            }
+            const optShortStrings: Array<[string, unknown, number]> = [
+              ['gameId', body.gameId, 200],
+              ['sourceArtifactId', body.sourceArtifactId, 200],
+              ['candidateId', body.candidateId, 240],
+              ['boardSnapshot', body.boardSnapshot, 20_000],
+              ['relevantDialogue', body.relevantDialogue, 4000],
+              ['mentorReflection', body.mentorReflection, 4000],
+            ];
+            for (const [field, val, maxLen] of optShortStrings) {
+              if (val !== undefined && val !== null) {
+                if (typeof val !== 'string' || val.length > maxLen) {
+                  throw new HttpValidationError(`${field} must be a string <= ${maxLen} chars or null`);
+                }
+              }
+            }
+            if (body.confirmedByPlayer !== undefined && typeof body.confirmedByPlayer !== 'boolean') {
+              throw new HttpValidationError('confirmedByPlayer must be a boolean');
+            }
+            if (body.theme !== undefined && body.theme !== 'xianxia' && body.theme !== 'classic') {
+              throw new HttpValidationError('theme must be xianxia or classic');
+            }
+            if (body.spoilerEligible !== undefined && typeof body.spoilerEligible !== 'boolean') {
+              throw new HttpValidationError('spoilerEligible must be a boolean');
+            }
+            if (
+              body.moveNo !== undefined &&
+              body.moveNo !== null &&
+              (!Number.isInteger(body.moveNo) || body.moveNo < 0)
+            ) {
+              throw new HttpValidationError('moveNo must be a non-negative integer or null');
+            }
+            if (
+              body.conceptTags !== undefined &&
+              (!Array.isArray(body.conceptTags) ||
+                body.conceptTags.length > 10 ||
+                body.conceptTags.some((t) => typeof t !== 'string' || !t.trim() || t.length > 100))
+            ) {
+              throw new HttpValidationError('conceptTags must be an array of up to 10 short non-empty strings');
+            }
+            try {
+              const entry = await intelligenceService.createJournalEntry(body);
+              sendJson(res, 201, { entry });
+            } catch (err) {
+              if (err instanceof JournalValidationError) {
+                throw new HttpValidationError(err.message);
+              }
+              throw err;
+            }
+            return;
+          }
+          sendJson(res, 405, { error: 'Method not allowed' });
+          return;
+        }
+
         const segments = pathname.split('/').filter(Boolean);
+
+        if (segments.length === 4 && segments[0] === 'api' && segments[1] === 'intelligence' && segments[2] === 'memories') {
+          let personaId: string;
+          try {
+            personaId = decodeURIComponent(segments[3]!);
+          } catch {
+            throw new HttpValidationError('Malformed personaId path segment');
+          }
+          if (method !== 'PATCH') {
+            sendJson(res, 405, { error: 'Method not allowed' });
+            return;
+          }
+          if (!intelligenceService) {
+            sendJson(res, 400, {
+              error: 'Persona memories require SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
+              code: 'IntelligenceNotConfigured',
+            } satisfies ApiErrorResponse);
+            return;
+          }
+          const body = (await readJsonBody(req)) as UpdatePersonaMemoryRequest;
+          if (body.theme !== undefined && body.theme !== 'xianxia' && body.theme !== 'classic') {
+            throw new HttpValidationError('theme must be xianxia or classic');
+          }
+          if (body.spoilersEnabled !== undefined && typeof body.spoilersEnabled !== 'boolean') {
+            throw new HttpValidationError('spoilersEnabled must be a boolean');
+          }
+          if (body.disabled !== undefined && typeof body.disabled !== 'boolean') {
+            throw new HttpValidationError('disabled must be a boolean');
+          }
+          for (const field of ['suppressMemoryId', 'restoreMemoryId', 'deleteMemoryId'] as const) {
+            const val = body[field];
+            if (val !== undefined && (typeof val !== 'string' || !val.trim() || val.length > 200)) {
+              throw new HttpValidationError(`${field} must be a non-empty string <= 200 chars`);
+            }
+          }
+          if (body.editMemory !== undefined) {
+            if (
+              !body.editMemory ||
+              typeof body.editMemory.memoryId !== 'string' ||
+              !body.editMemory.memoryId.trim() ||
+              body.editMemory.memoryId.length > 200 ||
+              typeof body.editMemory.summary !== 'string' ||
+              !body.editMemory.summary.trim() ||
+              body.editMemory.summary.length > 1000
+            ) {
+              throw new HttpValidationError('editMemory requires memoryId and non-empty summary <= 1000 chars');
+            }
+          }
+          sendJson(res, 200, await intelligenceService.updatePersonaMemory(personaId, body));
+          return;
+        }
+
+        if (
+          (segments.length === 5 || segments.length === 6) &&
+          segments[0] === 'api' &&
+          segments[1] === 'intelligence' &&
+          segments[2] === 'games' &&
+          segments[4] === 'review'
+        ) {
+          let decodedGameId: string;
+          try {
+            decodedGameId = decodeURIComponent(segments[3]!);
+          } catch {
+            throw new HttpValidationError('Malformed gameId path segment');
+          }
+          targetGameId = decodedGameId;
+          if (segments.length === 5) {
+            if (method !== 'GET') {
+              sendJson(res, 405, { error: 'Method not allowed' });
+              return;
+            }
+            const themeParam = parsedUrl.searchParams.get('theme');
+            const spoilersParam = parsedUrl.searchParams.get('spoilers');
+            let reviewTheme: ThemeMode | undefined;
+            if (themeParam !== null) {
+              if (themeParam !== 'xianxia' && themeParam !== 'classic') {
+                throw new HttpValidationError('theme must be xianxia or classic');
+              }
+              reviewTheme = themeParam;
+            }
+            if (spoilersParam !== null && spoilersParam !== 'true' && spoilersParam !== 'false') {
+              throw new HttpValidationError('spoilers must be true or false');
+            }
+            if (!intelligenceService) {
+              await gameService.getSnapshot(decodedGameId);
+              sendJson(res, 200, {
+                gameId: decodedGameId,
+                status: 'idle',
+                job: null,
+                review: null,
+                candidates: [],
+                perceptionDelta: null,
+                staleReason: 'Requires SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
+              });
+              return;
+            }
+            sendJson(
+              res,
+              200,
+              await intelligenceService.getGameReviewStatus(decodedGameId, {
+                ...(reviewTheme !== undefined ? { theme: reviewTheme } : {}),
+                ...(spoilersParam !== null ? { spoilersEnabled: spoilersParam === 'true' } : {}),
+              }),
+            );
+            return;
+          }
+          if (segments.length === 6 && segments[5] === 'retry') {
+            if (method !== 'POST') {
+              sendJson(res, 405, { error: 'Method not allowed' });
+              return;
+            }
+            if (!intelligenceService) {
+              sendJson(res, 400, {
+                error: 'Post-game review requires SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
+                code: 'IntelligenceNotConfigured',
+              } satisfies ApiErrorResponse);
+              return;
+            }
+            try {
+              sendJson(res, 200, await intelligenceService.retryGameReview(decodedGameId));
+            } catch (err) {
+              if (err instanceof GameNotFoundError) throw err;
+              throw new HttpValidationError(err instanceof Error ? err.message : 'Cannot retry review');
+            }
+            return;
+          }
+        }
+
+        if (segments.length === 3 && segments[0] === 'api' && segments[1] === 'journal') {
+          let entryId: string;
+          try {
+            entryId = decodeURIComponent(segments[2]!);
+          } catch {
+            throw new HttpValidationError('Malformed entryId path segment');
+          }
+          if (!intelligenceService) {
+            sendJson(res, 400, {
+              error: 'Comprehension journal requires SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
+              code: 'IntelligenceNotConfigured',
+            } satisfies ApiErrorResponse);
+            return;
+          }
+          if (method === 'PATCH') {
+            const body = (await readJsonBody(req)) as UpdateJournalEntryRequest;
+            if (
+              body.playerNote !== undefined &&
+              (typeof body.playerNote !== 'string' || !body.playerNote.trim() || body.playerNote.length > 4000)
+            ) {
+              throw new HttpValidationError('playerNote must be a non-empty string <= 4000 chars');
+            }
+            if (
+              body.mentorReflection !== undefined &&
+              body.mentorReflection !== null &&
+              (typeof body.mentorReflection !== 'string' || body.mentorReflection.length > 4000)
+            ) {
+              throw new HttpValidationError('mentorReflection must be a string <= 4000 chars or null');
+            }
+            if (
+              body.conceptTags !== undefined &&
+              (!Array.isArray(body.conceptTags) ||
+                body.conceptTags.length > 10 ||
+                body.conceptTags.some((t) => typeof t !== 'string' || !t.trim() || t.length > 100))
+            ) {
+              throw new HttpValidationError('conceptTags must be an array of up to 10 short non-empty strings');
+            }
+            if (body.confirmedByPlayer !== undefined && typeof body.confirmedByPlayer !== 'boolean') {
+              throw new HttpValidationError('confirmedByPlayer must be a boolean');
+            }
+            try {
+              const entry = await intelligenceService.updateJournalEntry(entryId, body);
+              sendJson(res, 200, { entry });
+            } catch (err) {
+              if (err instanceof Error && err.message.includes('not found')) {
+                sendJson(res, 404, { error: err.message, code: 'JournalEntryNotFound' });
+                return;
+              }
+              throw err;
+            }
+            return;
+          }
+          if (method === 'DELETE') {
+            const deleted = await intelligenceService.deleteJournalEntry(entryId);
+            if (!deleted) {
+              sendJson(res, 404, { error: `Journal entry "${entryId}" not found`, code: 'JournalEntryNotFound' });
+              return;
+            }
+            sendJson(res, 200, { deleted: true, entryId });
+            return;
+          }
+          sendJson(res, 405, { error: 'Method not allowed' });
+          return;
+        }
+
         if (segments.length === 3 && segments[0] === 'api' && segments[1] === 'games') {
           let decodedGameId: string;
           try {

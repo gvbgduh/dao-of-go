@@ -215,6 +215,13 @@ export class AnthropicRestProvider implements AiProvider {
   }
 
   async executeJson(request: AiJsonPromptRequest): Promise<string> {
-    return this.requestRaw(request.aiConfig, request.prompt);
+    const schemaHint = JSON.stringify(request.outputSchema);
+    const wrappedPrompt = [
+      'Return ONLY a valid single JSON object matching this exact JSON Schema (no markdown fences, no extra text):',
+      schemaHint,
+      '',
+      request.prompt,
+    ].join('\n');
+    return this.requestRaw(request.aiConfig, wrappedPrompt);
   }
 }

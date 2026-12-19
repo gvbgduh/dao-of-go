@@ -932,6 +932,14 @@ describe('M9 Intelligence Pipeline', () => {
     expect(soundEval.uncertaintyAcknowledged).toBe(true);
     expect(soundEval.awardedEvidenceType).toBe('explanation');
 
+    // Re-submitting the same exerciseId does NOT double-award evidence.
+    const dupEval = await service.evaluateExercise({
+      exercise: exercise!,
+      selectedCoord: 'E4',
+      explanationText: 'Perhaps E4 protects the cutting seam and connects our stones cleanly.',
+    });
+    expect(dupEval.awardedEvidenceType).toBeNull();
+
     // Factual claim check catches illegal/occupied move claims (D4 is already occupied before move 3)
     const bogusEval = await service.evaluateExercise({
       exercise: exercise!,

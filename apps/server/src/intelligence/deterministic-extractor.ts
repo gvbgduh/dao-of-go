@@ -107,12 +107,13 @@ export function classifyMoveConcepts(input: {
     concepts.add('ko_tactics');
   }
   if (
-    pa?.tacticalFacts.isSelfAtari ||
-    (pa?.tacticalFacts.adjacentAtariCount ?? 0) > 0 ||
-    (pa?.tacticalFacts.placedGroupLiberties ?? 99) <= 2 ||
-    turn.playerCapturedCount > 0 ||
-    summary.includes('atari') ||
-    summary.includes('libert')
+    !isPass &&
+    (pa?.tacticalFacts.isSelfAtari ||
+      (pa?.tacticalFacts.adjacentAtariCount ?? 0) > 0 ||
+      (pa !== null && pa.tacticalFacts.placedGroupLiberties <= 2) ||
+      turn.playerCapturedCount > 0 ||
+      summary.includes('atari') ||
+      summary.includes('libert'))
   ) {
     concepts.add('liberties_atari');
   }
@@ -139,7 +140,11 @@ export function classifyMoveConcepts(input: {
     summary.includes('eye') ||
     summary.includes('vital') ||
     summary.includes('alive') ||
-    (moveNumber > openingCutoff && (pa?.tacticalFacts.placedGroupLiberties ?? 99) <= 2 && turn.playerCapturedCount === 0)
+    (!isPass &&
+      pa !== null &&
+      moveNumber > openingCutoff &&
+      pa.tacticalFacts.placedGroupLiberties <= 2 &&
+      turn.playerCapturedCount === 0)
   ) {
     concepts.add('life_death_eyes');
   }
@@ -272,6 +277,9 @@ export function extractGameEvidence(
       unassistedSoundCount: number;
       assistedObservations: number;
       assistedSoundCount: number;
+      evaluatedObservations: number;
+      unassistedEvaluatedObservations: number;
+      assistedEvaluatedObservations: number;
       exampleMoveNumbers: number[];
     }
   >();
@@ -280,6 +288,9 @@ export function extractGameEvidence(
 
   for (const turn of game.turns) {
     const pa = turn.playerAssessment;
+    const isEvaluated = Boolean(
+      pa && pa.unknownReason !== 'offline_demo' && pa.unknownReason !== 'no_katago',
+    );
     const rt = turn.recommendationTelemetry;
     const assisted: boolean | null =
       rt === undefined || rt.source === 'unknown'
@@ -289,7 +300,7 @@ export function extractGameEvidence(
     const explicitAccepted =
       assisted === true &&
       (rt?.moveSource === 'recommendation_chip' || rt?.matchedShownCoord === true);
-    const sound = isMoveSound(turn);
+    const sound = isEvaluated && isMoveSound(turn);
     const independentSound = assisted === false && sound;
 
     if (assisted === true) {
@@ -302,7 +313,7 @@ export function extractGameEvidence(
       unknownTurns += 1;
     }
 
-    if (pa && pa.unknownReason !== 'offline_demo' && pa.unknownReason !== 'no_katago') {
+    if (isEvaluated && pa) {
       evaluatedTurns += 1;
       if (pa.scoreLoss !== null) {
         if (assisted === true) {
@@ -321,10 +332,11 @@ export function extractGameEvidence(
       turn,
     });
     const isSlip =
-      pa?.moveQuality === 'mistake' ||
-      pa?.moveQuality === 'blunder' ||
-      pa?.moveQuality === 'inaccuracy' ||
-      (pa?.scoreLoss ?? 0) >= 1.5;
+      isEvaluated &&
+      (pa?.moveQuality === 'mistake' ||
+        pa?.moveQuality === 'blunder' ||
+        pa?.moveQuality === 'inaccuracy' ||
+        (pa?.scoreLoss ?? 0) >= 1.5);
 
     for (const conceptId of concepts) {
       const bucket = conceptStats.get(conceptId) ?? {
@@ -335,16 +347,22 @@ export function extractGameEvidence(
         unassistedSoundCount: 0,
         assistedObservations: 0,
         assistedSoundCount: 0,
+        evaluatedObservations: 0,
+        unassistedEvaluatedObservations: 0,
+        assistedEvaluatedObservations: 0,
         exampleMoveNumbers: [],
       };
       bucket.observations += 1;
+      if (isEvaluated) bucket.evaluatedObservations += 1;
       if (sound) bucket.soundCount += 1;
       if (isSlip) bucket.slipCount += 1;
       if (assisted === false) {
         bucket.unassistedObservations += 1;
+        if (isEvaluated) bucket.unassistedEvaluatedObservations += 1;
         if (sound) bucket.unassistedSoundCount += 1;
       } else if (assisted === true) {
         bucket.assistedObservations += 1;
+        if (isEvaluated) bucket.assistedEvaluatedObservations += 1;
         if (sound) bucket.assistedSoundCount += 1;
       }
       if (bucket.exampleMoveNumbers.length < 4) {
@@ -415,11 +433,30 @@ export function extractGameEvidence(
       assisted: t.assisted,
     }));
 
+  const curatedPersona = catalog ? getPersonaById(catalog, game.settings.personaId) : null;
+  const personaDisplayName =
+    theme === 'classic'
+      ? (game.settings.proceduralPersona?.classicCounterpartName ??
+          curatedPersona?.classicCounterpartName ??
+          game.settings.personaId)
+      : (game.settings.proceduralPersona?.name ?? curatedPersona?.name ?? game.settings.personaId);
+
   const eligibleBanter = filterEligibleHistory(
     game.banterHistory.map((b) => ({ ...b, id: b.entryId })),
     spoilerSettings,
     theme,
-  ).filter((b) => isBanterEligibleForExtraction(b.message, theme, spoilersAllowed, catalog));
+  ).filter(
+    (b) =>
+      (theme !== 'classic' || b.theme !== 'xianxia') &&
+      [b.speakerName, b.message, b.coaching ?? ''].every((fragment) =>
+        isBanterEligibleForExtraction(fragment, theme, spoilersAllowed, catalog),
+      ),
+  );
+
+  const safeSpeakerLabel = (entry: { readonly speakerRole: string; readonly speakerName: string }) => {
+    if (entry.speakerRole === 'ai') return personaDisplayName;
+    return theme === 'classic' ? 'Player' : entry.speakerName;
+  };
 
   const journalCandidates: JournalCandidateItem[] = [];
   const usedMoves = new Set<number>();
@@ -437,7 +474,7 @@ export function extractGameEvidence(
       coord: tp.coord,
       conceptTags: tp.concepts,
       boardSnapshot: snapshotsByMoveNumber.get(tp.moveNumber) ?? '{}',
-      relevantDialogue: banterLine ? `${banterLine.speakerName}: ${banterLine.message}` : '',
+      relevantDialogue: banterLine ? `${safeSpeakerLabel(banterLine)}: ${banterLine.message}` : '',
       suggestedReflection: `At move ${tp.moveNumber} (${tp.color} ${tp.coord}), examine ${tp.concepts[0] ?? 'shape'}: ${tp.tacticalSummary}.${altNote}`,
       engineEvidence: `quality=${tp.moveQuality ?? 'unknown'}, scoreLoss=${tp.scoreLoss !== null ? tp.scoreLoss.toFixed(1) : 'n/a'}${bestAlt ? `, topAlt=${bestAlt}` : ''}`,
       promotedEntryId: null,
@@ -455,20 +492,12 @@ export function extractGameEvidence(
       coord: sm.coord,
       conceptTags: sm.concepts,
       boardSnapshot: snapshotsByMoveNumber.get(sm.moveNumber) ?? '{}',
-      relevantDialogue: banterLine ? `${banterLine.speakerName}: ${banterLine.message}` : '',
+      relevantDialogue: banterLine ? `${safeSpeakerLabel(banterLine)}: ${banterLine.message}` : '',
       suggestedReflection: `Good intuition at move ${sm.moveNumber} (${sm.color} ${sm.coord}): ${sm.tacticalSummary}.`,
       engineEvidence: `quality=${sm.moveQuality ?? 'good'}, scoreLoss=${sm.scoreLoss !== null ? sm.scoreLoss.toFixed(1) : '0.0'}`,
       promotedEntryId: null,
     });
   }
-
-  const curatedPersona = catalog ? getPersonaById(catalog, game.settings.personaId) : null;
-  const personaDisplayName =
-    theme === 'classic'
-      ? (game.settings.proceduralPersona?.classicCounterpartName ??
-          curatedPersona?.classicCounterpartName ??
-          game.settings.personaId)
-      : (game.settings.proceduralPersona?.name ?? curatedPersona?.name ?? game.settings.personaId);
 
   const personaMoments: PersonaMemoryItem[] = [];
   const finalLabel = formatFinalResultLabel(game);
@@ -530,6 +559,9 @@ export function extractGameEvidence(
       unassistedSoundCount: stats.unassistedSoundCount,
       assistedObservations: stats.assistedObservations,
       assistedSoundCount: stats.assistedSoundCount,
+      evaluatedObservations: stats.evaluatedObservations,
+      unassistedEvaluatedObservations: stats.unassistedEvaluatedObservations,
+      assistedEvaluatedObservations: stats.assistedEvaluatedObservations,
       exampleMoveNumbers: stats.exampleMoveNumbers,
     }),
   );
@@ -545,6 +577,8 @@ export function extractGameEvidence(
     unknownTurns,
     explicitAcceptedTurns,
     independentSoundTurns,
+    assistedMeasuredTurns: assistedLossCount,
+    unassistedMeasuredTurns: unassistedLossCount,
     avgScoreLossAssisted: avgLossAssisted,
     avgScoreLossUnassisted: avgLossUnassisted,
   };

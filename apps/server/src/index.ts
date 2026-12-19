@@ -8,6 +8,7 @@ import { loadCuratedRosterFromDisk } from './ai/fellow-daoists-bridge.js';
 import { loadProbeCache, saveProbeCache } from './ai/isolation-probe.js';
 import { AiOrchestrator } from './ai/orchestrator.js';
 import { BackupService } from './backup/index.js';
+import { IntelligenceService } from './intelligence/index.js';
 import {
   createAppServer,
   GameService,
@@ -34,6 +35,7 @@ export interface ServerBootstrapOptions {
   readonly backupWorktreeDir?: string;
   readonly autoBackupEnabled?: boolean;
   readonly allowLocalMirror?: boolean;
+  readonly autoStartIntelligenceWorker?: boolean;
 }
 
 async function accessibleFile(value: unknown, mode = fs.constants.R_OK): Promise<string | null> {
@@ -135,6 +137,16 @@ export async function createConfiguredServer(
       console.warn('Could not discover AI provider models on startup:', err);
     });
   }
+  const intelligenceService =
+    repo instanceof SqliteGameRepository
+      ? new IntelligenceService({
+          repo,
+          catalog,
+          orchestrator,
+          backupService,
+          autoStartWorker: options?.autoStartIntelligenceWorker ?? true,
+        })
+      : null;
   const sseHub = new SseHub();
   const gameService = new GameService({
     repo,
@@ -143,6 +155,7 @@ export async function createConfiguredServer(
     sseHub,
     kataGo,
     backupService,
+    intelligenceService,
   });
 
   const envUsers = (process.env.TAILSCALE_ALLOWED_USERS ?? '')
@@ -174,6 +187,7 @@ export async function createConfiguredServer(
     sseHub,
     kataGo,
     backupService,
+    intelligenceService,
     storage,
     dbIntegrityOk,
     allowedTailscaleUsers: options?.allowedTailscaleUsers ?? envUsers,
@@ -193,11 +207,19 @@ export async function createConfiguredServer(
       backupService.catchUpIfNeeded('startup_catchup');
     });
   }
-  if (repo instanceof SqliteGameRepository || backupService) {
+  if (intelligenceService) {
+    app.server.once('listening', () => {
+      void intelligenceService.catchUpStaleReviews({ maxGames: 2 }).catch((err: unknown) => {
+        console.warn('Could not catch up stale post-game reviews on startup:', err);
+      });
+    });
+  }
+  if (repo instanceof SqliteGameRepository || backupService || intelligenceService) {
     return {
       ...app,
       async close() {
         await app.close();
+        await intelligenceService?.close();
         await backupService?.waitForIdle();
         if (repo instanceof SqliteGameRepository) {
           await repo.close();

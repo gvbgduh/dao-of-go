@@ -154,6 +154,24 @@ function deserializeAssessmentDetail(
   } as TurnAssessment;
 }
 
+export class ArtifactConcurrencyError extends Error {
+  readonly category: ArtifactCategory;
+  readonly scopeKey: string;
+  constructor(category: ArtifactCategory, scopeKey: string, message: string) {
+    super(message);
+    this.name = 'ArtifactConcurrencyError';
+    this.category = category;
+    this.scopeKey = scopeKey;
+  }
+}
+
+export class FencedCommitStaleError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FencedCommitStaleError';
+  }
+}
+
 export interface ArtifactDependencyInput {
   readonly sourceGameId: string;
   readonly sourceGameRev: number;
@@ -175,6 +193,19 @@ export interface PublishArtifactInput {
   readonly payload: string;
   readonly dependencies?: readonly ArtifactDependencyInput[];
   readonly createdAt?: string;
+  readonly expectedHeadVersion?: number | null;
+}
+
+export interface CommitFencedArtifactsInput {
+  readonly jobId: string;
+  readonly leaseToken: string;
+  readonly nowIso?: string;
+  readonly expectedGame?: {
+    readonly gameId: string;
+    readonly expectedRev: number;
+    readonly requiredPhase: GamePhase;
+  };
+  readonly artifacts: readonly PublishArtifactInput[];
 }
 
 export interface ArtifactDependencyRecord {
@@ -192,6 +223,7 @@ export interface ListArtifactHeadsFilter {
 export interface SearchArtifactsFtsOptions {
   readonly category?: ArtifactCategory;
   readonly scopeKey?: string;
+  readonly scopeKeyPrefix?: string;
   readonly spoilerEligible?: boolean;
   readonly theme?: ThemeMode;
   readonly headsOnly?: boolean;
@@ -220,6 +252,19 @@ export interface UpsertJournalEntryInput {
   readonly spoilerEligible: boolean;
   readonly createdAt?: string;
   readonly updatedAt?: string;
+}
+
+export interface PatchJournalEntryInput {
+  readonly conceptTags?: readonly string[];
+  readonly playerNote?: string;
+  readonly mentorReflection?: string | null;
+  readonly confirmedByPlayer?: boolean;
+  readonly updatedAt?: string;
+}
+
+export interface RequeueJobOptions {
+  readonly expectedGameRev?: number | null;
+  readonly expectedStatuses?: readonly JobStatus[];
 }
 
 export interface ListJournalEntriesFilter {
@@ -1102,6 +1147,22 @@ export class SqliteGameRepository extends GameRepositoryBase {
       );
     }
 
+    if (game.phase !== 'finished') {
+      database
+        .prepare(`
+          UPDATE jobs
+          SET status = 'cancelled',
+              lease_until = NULL,
+              lease_token = NULL,
+              error = 'Invalidated by game phase change',
+              updated_at = ?
+          WHERE game_id = ?
+            AND kind = 'post_game_review'
+            AND status IN ('pending', 'running', 'failed')
+        `)
+        .run(game.updatedAt || new Date().toISOString(), game.gameId);
+    }
+
     this.bumpChangeGenerationWithDb(database);
   }
 
@@ -1142,6 +1203,25 @@ export class SqliteGameRepository extends GameRepositoryBase {
     if (info.changes === 0) {
       throw new GameNotFoundError(gameId);
     }
+    const nowIso = new Date().toISOString();
+    this.database!
+      .prepare(`
+        UPDATE jobs
+        SET status = 'cancelled',
+            lease_until = NULL,
+            lease_token = NULL,
+            error = 'Invalidated by game deleted',
+            updated_at = ?
+        WHERE game_id = ?
+          AND status IN ('pending', 'running', 'failed')
+      `)
+      .run(nowIso, gameId);
+    this.database!.prepare('DELETE FROM artifact_heads WHERE scope_key = ?').run(`game:${gameId}`);
+    this.database!
+      .prepare(
+        'UPDATE journal_entries SET source_artifact_id = NULL, updated_at = ? WHERE game_id = ? AND source_artifact_id IS NOT NULL',
+      )
+      .run(nowIso, gameId);
     this.bumpChangeGenerationWithDb(this.database!);
   }
 
@@ -1419,109 +1499,198 @@ export class SqliteGameRepository extends GameRepositoryBase {
     });
   }
 
+  private publishArtifactWithDb(
+    database: DatabaseSync,
+    input: PublishArtifactInput,
+  ): ArtifactRecord {
+    const maxRow = database
+      .prepare('SELECT MAX(version) AS max_ver FROM artifacts WHERE category = ? AND scope_key = ?')
+      .get(input.category, input.scopeKey) as { max_ver: unknown } | undefined;
+    const headRow = database
+      .prepare('SELECT version FROM artifact_heads WHERE category = ? AND scope_key = ?')
+      .get(input.category, input.scopeKey) as { version: unknown } | undefined;
+
+    const currentHeadVersion =
+      headRow?.version !== undefined && headRow.version !== null ? Number(headRow.version) : null;
+    if (input.expectedHeadVersion !== undefined && currentHeadVersion !== input.expectedHeadVersion) {
+      throw new ArtifactConcurrencyError(
+        input.category,
+        input.scopeKey,
+        `Artifact head conflict for ${input.category}/${input.scopeKey}: expected v${input.expectedHeadVersion ?? 'none'}, found v${currentHeadVersion ?? 'none'}`,
+      );
+    }
+
+    const maxVer = maxRow?.max_ver !== null && maxRow?.max_ver !== undefined ? Number(maxRow.max_ver) : 0;
+    const nextVersion = maxVer + 1;
+    const parentVersion =
+      currentHeadVersion !== null
+        ? currentHeadVersion
+        : maxVer > 0
+          ? maxVer
+          : null;
+
+    const artifactId = input.artifactId ?? `art_${crypto.randomUUID()}`;
+    const createdAt = input.createdAt ?? new Date().toISOString();
+    const theme = input.theme ?? 'xianxia';
+    const spoilerEligible = input.spoilerEligible ? 1 : 0;
+    const summary = input.summary ?? '';
+
+    database
+      .prepare(`
+        INSERT INTO artifacts (
+          artifact_id, category, scope_key, version, parent_version, game_id, game_rev,
+          confidence, coverage, model_meta, theme, spoiler_eligible, summary, payload, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        artifactId,
+        input.category,
+        input.scopeKey,
+        nextVersion,
+        parentVersion,
+        input.gameId ?? null,
+        input.gameRev ?? null,
+        input.confidence ?? null,
+        input.coverage ?? null,
+        input.modelMeta ?? null,
+        theme,
+        spoilerEligible,
+        summary,
+        input.payload,
+        createdAt,
+      );
+
+    database
+      .prepare(`
+        INSERT INTO artifact_heads (category, scope_key, artifact_id, version, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(category, scope_key) DO UPDATE SET
+          artifact_id = excluded.artifact_id,
+          version = excluded.version,
+          updated_at = excluded.updated_at
+      `)
+      .run(input.category, input.scopeKey, artifactId, nextVersion, createdAt);
+
+    if (input.dependencies && input.dependencies.length > 0) {
+      const dedupedDeps = new Map<string, ArtifactDependencyInput>();
+      for (const dep of input.dependencies) {
+        const key = `${dep.sourceGameId}:${dep.sourceGameRev}`;
+        const prev = dedupedDeps.get(key);
+        if (!prev || (!prev.sourceArtifactId && dep.sourceArtifactId)) {
+          dedupedDeps.set(key, dep);
+        }
+      }
+      const depStmt = database.prepare(`
+        INSERT INTO artifact_dependencies (
+          artifact_id, source_game_id, source_game_rev, source_artifact_id
+        ) VALUES (?, ?, ?, ?)
+      `);
+      for (const dep of dedupedDeps.values()) {
+        depStmt.run(
+          artifactId,
+          dep.sourceGameId,
+          dep.sourceGameRev,
+          dep.sourceArtifactId ?? null,
+        );
+      }
+    }
+
+    database
+      .prepare(
+        'INSERT INTO artifacts_fts (artifact_id, category, scope_key, summary) VALUES (?, ?, ?, ?)',
+      )
+      .run(artifactId, input.category, input.scopeKey, summary);
+
+    const row = database
+      .prepare('SELECT * FROM artifacts WHERE artifact_id = ?')
+      .get(artifactId) as Record<string, unknown>;
+    return mapArtifactRow(row);
+  }
+
   async publishArtifact(input: PublishArtifactInput): Promise<ArtifactRecord> {
     return queueDatabaseWork(async () => {
       const database = await this.openDatabase();
       database.exec('BEGIN IMMEDIATE');
       try {
-        const maxRow = database
-          .prepare('SELECT MAX(version) AS max_ver FROM artifacts WHERE category = ? AND scope_key = ?')
-          .get(input.category, input.scopeKey) as { max_ver: unknown } | undefined;
-        const headRow = database
-          .prepare('SELECT version FROM artifact_heads WHERE category = ? AND scope_key = ?')
-          .get(input.category, input.scopeKey) as { version: unknown } | undefined;
+        const record = this.publishArtifactWithDb(database, input);
+        this.bumpChangeGenerationWithDb(database);
+        database.exec('COMMIT');
+        return record;
+      } catch (error) {
+        if (database.isTransaction) database.exec('ROLLBACK');
+        throw error;
+      }
+    });
+  }
 
-        const maxVer = maxRow?.max_ver !== null && maxRow?.max_ver !== undefined ? Number(maxRow.max_ver) : 0;
-        const nextVersion = maxVer + 1;
-        const parentVersion =
-          headRow?.version !== undefined && headRow.version !== null
-            ? Number(headRow.version)
-            : maxVer > 0
-              ? maxVer
-              : null;
-
-        const artifactId = input.artifactId ?? `art_${crypto.randomUUID()}`;
-        const createdAt = input.createdAt ?? new Date().toISOString();
-        const theme = input.theme ?? 'xianxia';
-        const spoilerEligible = input.spoilerEligible ? 1 : 0;
-        const summary = input.summary ?? '';
-
-        database
-          .prepare(`
-            INSERT INTO artifacts (
-              artifact_id, category, scope_key, version, parent_version, game_id, game_rev,
-              confidence, coverage, model_meta, theme, spoiler_eligible, summary, payload, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `)
-          .run(
-            artifactId,
-            input.category,
-            input.scopeKey,
-            nextVersion,
-            parentVersion,
-            input.gameId ?? null,
-            input.gameRev ?? null,
-            input.confidence ?? null,
-            input.coverage ?? null,
-            input.modelMeta ?? null,
-            theme,
-            spoilerEligible,
-            summary,
-            input.payload,
-            createdAt,
-          );
-
-        database
-          .prepare(`
-            INSERT INTO artifact_heads (category, scope_key, artifact_id, version, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(category, scope_key) DO UPDATE SET
-              artifact_id = excluded.artifact_id,
-              version = excluded.version,
-              updated_at = excluded.updated_at
-          `)
-          .run(input.category, input.scopeKey, artifactId, nextVersion, createdAt);
-
-        if (input.dependencies && input.dependencies.length > 0) {
-          const dedupedDeps = new Map<string, ArtifactDependencyInput>();
-          for (const dep of input.dependencies) {
-            const key = `${dep.sourceGameId}:${dep.sourceGameRev}`;
-            const prev = dedupedDeps.get(key);
-            if (!prev || (!prev.sourceArtifactId && dep.sourceArtifactId)) {
-              dedupedDeps.set(key, dep);
+  async commitFencedArtifactsAndCompleteJob(
+    input: CommitFencedArtifactsInput,
+  ): Promise<{ readonly artifacts: readonly ArtifactRecord[]; readonly job: BackgroundJobRecord }> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const nowIso = input.nowIso ?? new Date().toISOString();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const jobRow = database
+          .prepare('SELECT status, lease_token, lease_until, game_id, game_rev FROM jobs WHERE job_id = ?')
+          .get(input.jobId) as
+          | {
+              status: unknown;
+              lease_token: unknown;
+              lease_until: unknown;
+              game_id: unknown;
+              game_rev: unknown;
             }
+          | undefined;
+        if (!jobRow) {
+          throw new Error(`Job "${input.jobId}" not found`);
+        }
+        const expired =
+          jobRow.lease_until !== null && String(jobRow.lease_until) < nowIso;
+        if (String(jobRow.status) !== 'running' || jobRow.lease_token !== input.leaseToken || expired) {
+          throw new Error(`Job lease lost for "${input.jobId}"`);
+        }
+
+        if (input.expectedGame) {
+          const gameRow = database
+            .prepare('SELECT phase, revision FROM games WHERE game_id = ?')
+            .get(input.expectedGame.gameId) as { phase: unknown; revision: unknown } | undefined;
+          if (!gameRow) {
+            throw new FencedCommitStaleError(`Game "${input.expectedGame.gameId}" was deleted`);
           }
-          const depStmt = database.prepare(`
-            INSERT INTO artifact_dependencies (
-              artifact_id, source_game_id, source_game_rev, source_artifact_id
-            ) VALUES (?, ?, ?, ?)
-          `);
-          for (const dep of dedupedDeps.values()) {
-            depStmt.run(
-              artifactId,
-              dep.sourceGameId,
-              dep.sourceGameRev,
-              dep.sourceArtifactId ?? null,
+          if (
+            String(gameRow.phase) !== input.expectedGame.requiredPhase ||
+            Number(gameRow.revision) !== input.expectedGame.expectedRev
+          ) {
+            throw new FencedCommitStaleError(
+              `Game "${input.expectedGame.gameId}" changed (phase=${String(gameRow.phase)}, rev=${Number(gameRow.revision)})`,
             );
           }
         }
 
+        const published: ArtifactRecord[] = [];
+        for (const artInput of input.artifacts) {
+          published.push(this.publishArtifactWithDb(database, artInput));
+        }
+
         database
           .prepare(
-            'INSERT INTO artifacts_fts (artifact_id, category, scope_key, summary) VALUES (?, ?, ?, ?)',
+            "UPDATE jobs SET status = 'completed', lease_until = NULL, lease_token = NULL, error = NULL, updated_at = ? WHERE job_id = ?",
           )
-          .run(artifactId, input.category, input.scopeKey, summary);
-
+          .run(nowIso, input.jobId);
         this.bumpChangeGenerationWithDb(database);
 
-        const row = database
-          .prepare('SELECT * FROM artifacts WHERE artifact_id = ?')
-          .get(artifactId) as Record<string, unknown>;
+        const completedJobRow = database
+          .prepare('SELECT * FROM jobs WHERE job_id = ?')
+          .get(input.jobId) as Record<string, unknown>;
         database.exec('COMMIT');
-        return mapArtifactRow(row);
-      } catch (error) {
+        return {
+          artifacts: published,
+          job: mapJobRow(completedJobRow),
+        };
+      } catch (err) {
         if (database.isTransaction) database.exec('ROLLBACK');
-        throw error;
+        throw err;
       }
     });
   }
@@ -1720,9 +1889,10 @@ export class SqliteGameRepository extends GameRepositoryBase {
     query: string,
     options?: SearchArtifactsFtsOptions,
   ): Promise<readonly ArtifactRecord[]> {
-    const tokens = query.trim().match(/[\p{L}\p{N}_]{2,}/gu);
-    if (!tokens || tokens.length === 0) return [];
-    const safeMatchQuery = Array.from(new Set(tokens.slice(0, 12)))
+    const rawTokens = query.trim().match(/[\p{L}\p{N}_]{2,}|\p{Unified_Ideograph}/gu);
+    if (!rawTokens || rawTokens.length === 0) return [];
+    const safeMatchQuery = Array.from(new Set(rawTokens))
+      .slice(0, 12)
       .map((token) => `"${token}"`)
       .join(' OR ');
     return queueDatabaseWork(async () => {
@@ -1737,6 +1907,11 @@ export class SqliteGameRepository extends GameRepositoryBase {
       if (options?.scopeKey !== undefined) {
         conditions.push('a.scope_key = ?');
         params.push(options.scopeKey);
+      }
+      if (options?.scopeKeyPrefix !== undefined) {
+        const escaped = options.scopeKeyPrefix.replace(/[\\%_]/g, '\\$&');
+        conditions.push("a.scope_key LIKE ? ESCAPE '\\'");
+        params.push(`${escaped}%`);
       }
       if (options?.spoilerEligible !== undefined) {
         conditions.push('a.spoiler_eligible = ?');
@@ -1821,6 +1996,55 @@ export class SqliteGameRepository extends GameRepositoryBase {
       } catch (error) {
         if (database.isTransaction) database.exec('ROLLBACK');
         throw error;
+      }
+    });
+  }
+
+  async patchJournalEntry(
+    entryId: string,
+    patch: PatchJournalEntryInput,
+  ): Promise<JournalEntryRecord> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const updatedAt = patch.updatedAt ?? new Date().toISOString();
+      const sets: string[] = ['updated_at = ?'];
+      const params: Array<string | number | null> = [updatedAt];
+
+      if (patch.conceptTags !== undefined) {
+        sets.push('concept_tags = ?');
+        params.push(JSON.stringify(patch.conceptTags));
+      }
+      if (patch.playerNote !== undefined) {
+        sets.push('player_note = ?');
+        params.push(patch.playerNote);
+      }
+      if (patch.mentorReflection !== undefined) {
+        sets.push('mentor_reflection = ?');
+        params.push(patch.mentorReflection);
+      }
+      if (patch.confirmedByPlayer !== undefined) {
+        sets.push('confirmed_by_player = ?');
+        params.push(patch.confirmedByPlayer ? 1 : 0);
+      }
+      params.push(entryId);
+
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const info = database
+          .prepare(`UPDATE journal_entries SET ${sets.join(', ')} WHERE entry_id = ?`)
+          .run(...params);
+        if (Number(info.changes) === 0) {
+          throw new Error(`Journal entry "${entryId}" not found`);
+        }
+        this.bumpChangeGenerationWithDb(database);
+        const row = database
+          .prepare('SELECT * FROM journal_entries WHERE entry_id = ?')
+          .get(entryId) as Record<string, unknown>;
+        database.exec('COMMIT');
+        return mapJournalEntryRow(row);
+      } catch (err) {
+        if (database.isTransaction) database.exec('ROLLBACK');
+        throw err;
       }
     });
   }
@@ -1936,10 +2160,94 @@ export class SqliteGameRepository extends GameRepositoryBase {
     });
   }
 
-  async requeueJob(jobId: string): Promise<BackgroundJobRecord> {
+  async getLatestJobsByGame(
+    gameIds: readonly string[],
+    kind: string,
+  ): Promise<ReadonlyMap<string, BackgroundJobRecord>> {
+    if (gameIds.length === 0) return new Map();
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const uniqueIds = Array.from(new Set(gameIds));
+      const placeholders = uniqueIds.map(() => '?').join(', ');
+      const rows = database
+        .prepare(`
+          SELECT * FROM (
+            SELECT *,
+              ROW_NUMBER() OVER (PARTITION BY game_id ORDER BY created_at DESC, rowid DESC) AS rn
+            FROM jobs
+            WHERE kind = ? AND game_id IN (${placeholders})
+          ) WHERE rn = 1
+        `)
+        .all(kind, ...uniqueIds) as Array<Record<string, unknown>>;
+      const out = new Map<string, BackgroundJobRecord>();
+      for (const row of rows) {
+        const job = mapJobRow(row);
+        if (job.gameId) out.set(job.gameId, job);
+      }
+      return out;
+    });
+  }
+
+  async getJobStatusCounts(
+    kind: string,
+  ): Promise<Record<JobStatus, number>> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const rows = database
+        .prepare('SELECT status, COUNT(*) AS cnt FROM jobs WHERE kind = ? GROUP BY status')
+        .all(kind) as Array<{ status: unknown; cnt: unknown }>;
+      const counts: Record<JobStatus, number> = {
+        pending: 0,
+        running: 0,
+        completed: 0,
+        failed: 0,
+        cancelled: 0,
+      };
+      for (const row of rows) {
+        const status = String(row.status) as JobStatus;
+        if (Object.hasOwn(counts, status)) {
+          counts[status] = Number(row.cnt);
+        }
+      }
+      return counts;
+    });
+  }
+
+  async getEarliestRunnableOrExpiredJobIso(kind: string): Promise<string | null> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const row = database
+        .prepare(`
+          SELECT MIN(next_at) AS earliest_iso FROM (
+            SELECT run_after AS next_at FROM jobs
+            WHERE kind = ? AND status = 'pending' AND attempts < max_attempts
+            UNION ALL
+            SELECT lease_until AS next_at FROM jobs
+            WHERE kind = ? AND status = 'running' AND lease_until IS NOT NULL AND attempts < max_attempts
+          )
+        `)
+        .get(kind, kind) as { earliest_iso: unknown } | undefined;
+      return row?.earliest_iso !== null && row?.earliest_iso !== undefined
+        ? String(row.earliest_iso)
+        : null;
+    });
+  }
+
+  async requeueJob(jobId: string, options?: RequeueJobOptions): Promise<BackgroundJobRecord> {
     return queueDatabaseWork(async () => {
       const database = await this.openDatabase();
       const nowIso = new Date().toISOString();
+      const conditions = ['job_id = ?'];
+      const params: Array<string | number> = [nowIso, nowIso, jobId];
+      if (options?.expectedStatuses && options.expectedStatuses.length > 0) {
+        const placeholders = options.expectedStatuses.map(() => '?').join(', ');
+        conditions.push(`status IN (${placeholders})`);
+        params.push(...options.expectedStatuses);
+      }
+      if (options?.expectedGameRev !== undefined && options.expectedGameRev !== null) {
+        conditions.push('game_rev = ?');
+        params.push(options.expectedGameRev);
+      }
       database.exec('BEGIN IMMEDIATE');
       try {
         const info = database
@@ -1952,11 +2260,11 @@ export class SqliteGameRepository extends GameRepositoryBase {
                 lease_token = NULL,
                 error = NULL,
                 updated_at = ?
-            WHERE job_id = ?
+            WHERE ${conditions.join(' AND ')}
           `)
-          .run(nowIso, nowIso, jobId);
-        if (info.changes === 0) {
-          throw new Error(`Job "${jobId}" not found`);
+          .run(...params);
+        if (Number(info.changes) === 0) {
+          throw new Error(`Job "${jobId}" not eligible for requeue`);
         }
         this.bumpChangeGenerationWithDb(database);
         const row = database
@@ -2136,6 +2444,38 @@ export class SqliteGameRepository extends GameRepositoryBase {
     });
   }
 
+  async renewJobLease(
+    jobId: string,
+    leaseToken: string,
+    leaseDurationMs = 60_000,
+    nowIsoArg?: string,
+  ): Promise<boolean> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const nowIso = nowIsoArg ?? new Date().toISOString();
+      const nextLeaseUntil = new Date(Date.parse(nowIso) + leaseDurationMs).toISOString();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const info = database
+          .prepare(`
+            UPDATE jobs
+            SET lease_until = ?,
+                updated_at = ?
+            WHERE job_id = ?
+              AND status = 'running'
+              AND lease_token = ?
+              AND (lease_until IS NULL OR lease_until >= ?)
+          `)
+          .run(nextLeaseUntil, nowIso, jobId, leaseToken, nowIso);
+        database.exec('COMMIT');
+        return Number(info.changes) > 0;
+      } catch (err) {
+        if (database.isTransaction) database.exec('ROLLBACK');
+        throw err;
+      }
+    });
+  }
+
   async completeJob(
     jobId: string,
     leaseTokenOrOptions?: string | CompleteJobOptions,
@@ -2160,14 +2500,16 @@ export class SqliteGameRepository extends GameRepositoryBase {
       database.exec('BEGIN IMMEDIATE');
       try {
         const existing = database
-          .prepare('SELECT status, lease_token FROM jobs WHERE job_id = ?')
-          .get(jobId) as { status: unknown; lease_token: unknown } | undefined;
+          .prepare('SELECT status, lease_token, lease_until FROM jobs WHERE job_id = ?')
+          .get(jobId) as { status: unknown; lease_token: unknown; lease_until: unknown } | undefined;
         if (!existing) {
           throw new Error(`Job "${jobId}" not found`);
         }
+        const expired =
+          existing.lease_until !== null && String(existing.lease_until) < updatedAt;
         if (
           leaseToken !== undefined &&
-          (String(existing.status) !== 'running' || existing.lease_token !== leaseToken)
+          (String(existing.status) !== 'running' || existing.lease_token !== leaseToken || expired)
         ) {
           throw new Error(`Job lease lost for "${jobId}"`);
         }
@@ -2214,21 +2556,29 @@ export class SqliteGameRepository extends GameRepositoryBase {
       database.exec('BEGIN IMMEDIATE');
       try {
         const existing = database
-          .prepare('SELECT status, attempts, max_attempts, lease_token FROM jobs WHERE job_id = ?')
+          .prepare('SELECT status, attempts, max_attempts, lease_token, lease_until FROM jobs WHERE job_id = ?')
           .get(jobId) as
-          | { status: unknown; attempts: unknown; max_attempts: unknown; lease_token: unknown }
+          | {
+              status: unknown;
+              attempts: unknown;
+              max_attempts: unknown;
+              lease_token: unknown;
+              lease_until: unknown;
+            }
           | undefined;
         if (!existing) {
           throw new Error(`Job "${jobId}" not found`);
         }
+        const resolvedNowIso = nowIso ?? new Date().toISOString();
+        const expired =
+          existing.lease_until !== null && String(existing.lease_until) < resolvedNowIso;
         if (
           leaseToken !== undefined &&
-          (String(existing.status) !== 'running' || existing.lease_token !== leaseToken)
+          (String(existing.status) !== 'running' || existing.lease_token !== leaseToken || expired)
         ) {
           throw new Error(`Job lease lost for "${jobId}"`);
         }
 
-        const resolvedNowIso = nowIso ?? new Date().toISOString();
         const attempts = Number(existing.attempts);
         const maxAttempts = Number(existing.max_attempts);
         const shouldRetry = attempts < maxAttempts;

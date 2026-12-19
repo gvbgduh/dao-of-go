@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
+import { gtpToVertex } from '@dao-of-go/go-core';
 import type {
   AiProviderConfig,
   ArtifactRecord,
+  AwardedExerciseEvidenceRecord,
   BackgroundJobRecord,
   ComprehensionExercise,
   ComprehensionExerciseEvaluation,
@@ -18,6 +20,7 @@ import type {
   GenerateExerciseRequest,
   IntelligenceOverviewResponse,
   JournalCandidateArtifactPayload,
+  JournalCandidateItem,
   JournalEntryRecord,
   JournalListResponse,
   PerceptionDeltaArtifactPayload,
@@ -33,9 +36,18 @@ import type {
   UpdatePersonaMemoryRequest,
 } from '@dao-of-go/shared';
 import { getPersonaById } from '@dao-of-go/shared';
+import {
+  containsSpoilerOrLoreTerms,
+  textContainsXianxiaTerms,
+} from '../ai/fellow-daoists-bridge.js';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
 import type { BackupService } from '../backup/backup-service.js';
-import type { SqliteGameRepository } from '../repository/sqlite-repository.js';
+import {
+  ArtifactConcurrencyError,
+  FencedCommitStaleError,
+  type PublishArtifactInput,
+  type SqliteGameRepository,
+} from '../repository/sqlite-repository.js';
 import { GameNotFoundError } from '../repository/types.js';
 import {
   evaluateComprehensionResponse,
@@ -49,6 +61,7 @@ import {
   reducePersonaMemories,
 } from './persona-memory.js';
 import {
+  assembleContextPackPayload,
   buildContextPack,
   buildLongitudinalProgressReview,
   buildTendencyArtifact,
@@ -57,12 +70,54 @@ import {
 
 export const INTELLIGENCE_PROMPT_VERSION = 'm9-pipeline-v1';
 
+const GTP_COORD_TOKEN_RE = /\b([A-HJ-T](?:1[0-9]|[1-9]))\b/g;
+
+export class ExerciseNotFoundError extends Error {
+  constructor(exerciseId: string) {
+    super(`Exercise "${exerciseId}" not found or expired; please generate a fresh exercise.`);
+    this.name = 'ExerciseNotFoundError';
+  }
+}
+
+export class ExerciseStaleError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ExerciseStaleError';
+  }
+}
+
+export class JournalValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'JournalValidationError';
+  }
+}
+
 function safeJsonParse<T>(raw: string): T | null {
   try {
     return JSON.parse(raw) as T;
   } catch {
     return null;
   }
+}
+
+function hasOutOfBoundsCoordClaim(text: string, boardSize: 9 | 13 | 19): boolean {
+  for (const match of text.matchAll(GTP_COORD_TOKEN_RE)) {
+    const coord = match[1];
+    if (!coord) continue;
+    try {
+      gtpToVertex(coord, boardSize);
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+interface IssuedExerciseRecord {
+  readonly exercise: ComprehensionExercise;
+  readonly sourceGameRev: number;
+  awarded: boolean;
 }
 
 export interface IntelligenceServiceOptions {
@@ -79,7 +134,9 @@ export class IntelligenceService {
   readonly orchestrator?: AiOrchestrator;
   readonly backupService: BackupService | null;
   private readonly autoStartWorker: boolean;
+  private readonly issuedExercises = new Map<string, IssuedExerciseRecord>();
   private drainPromise: Promise<void> | null = null;
+  private nextWakeTimer: ReturnType<typeof setTimeout> | null = null;
   private rerunDrain = false;
   private closing = false;
 
@@ -93,8 +150,18 @@ export class IntelligenceService {
 
   async close(): Promise<void> {
     this.closing = true;
+    if (this.nextWakeTimer) {
+      clearTimeout(this.nextWakeTimer);
+      this.nextWakeTimer = null;
+    }
     while (this.drainPromise) {
       await this.drainPromise.catch(() => {});
+    }
+  }
+
+  wakeWorker(): void {
+    if (this.autoStartWorker && !this.closing) {
+      this.scheduleDrain();
     }
   }
 
@@ -123,15 +190,45 @@ export class IntelligenceService {
       throw new Error(`Game "${gameId}" is in phase "${game.phase}", not finished`);
     }
     const existingJob = await this.repo.getLatestJobForGame(gameId, 'post_game_review');
-    if (existingJob && (existingJob.status === 'failed' || existingJob.status === 'cancelled') && existingJob.gameRev === game.gameRevision) {
-      await this.repo.requeueJob(existingJob.jobId);
-      if (this.autoStartWorker && !this.closing) {
-        this.scheduleDrain();
+    if (
+      existingJob &&
+      (existingJob.status === 'failed' || existingJob.status === 'cancelled') &&
+      existingJob.gameRev === game.gameRevision
+    ) {
+      try {
+        await this.repo.requeueJob(existingJob.jobId, {
+          expectedStatuses: ['failed', 'cancelled'],
+          expectedGameRev: game.gameRevision,
+        });
+        if (this.autoStartWorker && !this.closing) {
+          this.scheduleDrain();
+        }
+      } catch {
+        await this.enqueuePostGameReview(gameId, game.gameRevision, 'manual_retry');
       }
     } else {
       await this.enqueuePostGameReview(gameId, game.gameRevision, 'manual_retry');
     }
     return this.getGameReviewStatus(gameId);
+  }
+
+  private async isReviewCompleteForGame(gameId: string, gameRevision: number): Promise<boolean> {
+    const scopeKey = `game:${gameId}`;
+    const [reviewHead, deltaHead] = await Promise.all([
+      this.repo.getArtifactHead('game_review', scopeKey),
+      this.repo.getArtifactHead('perception_delta', scopeKey),
+    ]);
+    if (!reviewHead || !deltaHead) return false;
+    const [reviewArt, deltaArt] = await Promise.all([
+      this.repo.getArtifact(reviewHead.artifactId),
+      this.repo.getArtifact(deltaHead.artifactId),
+    ]);
+    return (
+      reviewArt !== null &&
+      deltaArt !== null &&
+      reviewArt.gameRev === gameRevision &&
+      deltaArt.gameRev === gameRevision
+    );
   }
 
   async catchUpStaleReviews(options?: { readonly maxGames?: number }): Promise<number> {
@@ -144,10 +241,7 @@ export class IntelligenceService {
       if (enqueued >= maxGames) break;
       if (summary.phase !== 'finished') continue;
 
-      const head = await this.repo.getArtifactHead('game_review', `game:${summary.gameId}`);
-      const headArtifact = head ? await this.repo.getArtifact(head.artifactId) : null;
-      const isFresh = headArtifact !== null && headArtifact.gameRev === summary.gameRevision;
-      if (isFresh) continue;
+      if (await this.isReviewCompleteForGame(summary.gameId, summary.gameRevision)) continue;
 
       const latestJob = await this.repo.getLatestJobForGame(summary.gameId, 'post_game_review');
       if (
@@ -162,6 +256,8 @@ export class IntelligenceService {
       enqueued += 1;
     }
 
+    // Wake worker even if pre-existing persisted pending/expired jobs need draining.
+    this.wakeWorker();
     return enqueued;
   }
 
@@ -176,7 +272,6 @@ export class IntelligenceService {
     const dependentArtifacts = await this.repo.listArtifactsDependingOnGame(gameId);
     if (dependentArtifacts.length === 0) return;
 
-    // Recompute global rollups (tendency, concept, context_pack) cleanly from remaining finished games.
     await this.reconcileDerivedHeadsAfterInvalidation(gameId, reason);
   }
 
@@ -188,6 +283,7 @@ export class IntelligenceService {
     const activeFinished = allGames.filter(
       (g) => g.phase === 'finished' && g.gameId !== invalidatedGameId,
     );
+    const activeSummaryById = new Map(activeFinished.map((g) => [g.gameId, g]));
 
     const activeReviews: GameReviewArtifactPayload[] = [];
     for (const summary of activeFinished) {
@@ -230,16 +326,34 @@ export class IntelligenceService {
       });
     }
 
-    // Reconcile concept heads cleanly across remaining active finished games.
+    // Reconcile concept heads across surviving finished games AND surviving awarded exercise evidence.
     const conceptHeads = await this.repo.listArtifactHeads({ category: 'concept' });
     const loadedActiveGames = await Promise.all(
       activeFinished.map((s) => this.repo.loadGame(s.gameId).catch(() => null)),
     );
-    const validGames = loadedActiveGames.filter((g): g is StoredGame => g !== null);
+    const validGames = loadedActiveGames.filter(
+      (g): g is StoredGame =>
+        g !== null &&
+        g.phase === 'finished' &&
+        activeSummaryById.get(g.gameId)?.gameRevision === g.gameRevision,
+    );
 
     for (const head of conceptHeads) {
       const deps = await this.repo.getArtifactDependencies(head.artifactId);
-      if (!deps.some((d) => d.sourceGameId === invalidatedGameId)) continue;
+      const prevArt = await this.repo.getArtifact(head.artifactId);
+      const prevPayload = prevArt
+        ? safeJsonParse<ConceptComprehensionPayload>(prevArt.payload)
+        : null;
+      const survivingExercises = (prevPayload?.awardedExercises ?? []).filter(
+        (ex) =>
+          ex.sourceGameId !== invalidatedGameId &&
+          activeSummaryById.get(ex.sourceGameId)?.gameRevision === ex.sourceGameRev,
+      );
+      const dependedOnInvalidated =
+        deps.some((d) => d.sourceGameId === invalidatedGameId) ||
+        (prevPayload?.awardedExercises ?? []).some((e) => e.sourceGameId === invalidatedGameId);
+
+      if (!dependedOnInvalidated) continue;
 
       const conceptId = head.scopeKey.replace(/^concept:/, '');
       let accum: ConceptComprehensionPayload | null = null;
@@ -256,7 +370,10 @@ export class IntelligenceService {
             moveNumber: t.moveNumber,
             coord: t.coord,
             assisted: t.assisted,
-            sound: t.moveQuality === 'brilliant' || t.moveQuality === 'good',
+            sound:
+              t.moveQuality === 'brilliant' ||
+              t.moveQuality === 'good' ||
+              ((t.scoreLoss ?? 99) <= 0.8 && t.moveQuality !== 'mistake' && t.moveQuality !== 'blunder'),
             kind: 'play',
             note: t.tacticalSummary,
           }));
@@ -266,6 +383,28 @@ export class IntelligenceService {
           evidenceSnippets: snippets,
         }).next;
         newDeps.push({ sourceGameId: g.gameId, sourceGameRev: g.gameRevision });
+      }
+
+      for (const ex of survivingExercises) {
+        accum = reduceConceptComprehension(accum, {
+          gameId: ex.sourceGameId,
+          observation: {
+            conceptId: prevPayload?.conceptId ?? (conceptId as ConceptComprehensionPayload['conceptId']),
+            observations: 0,
+            soundCount: 0,
+            slipCount: 0,
+            unassistedObservations: 0,
+            unassistedSoundCount: 0,
+            assistedObservations: 0,
+            assistedSoundCount: 0,
+            exampleMoveNumbers: [ex.snippet.moveNumber],
+          },
+          evidenceSnippets: [ex.snippet],
+          explanationEvidenceDelta: ex.awardedType === 'explanation' ? 1 : 0,
+          transferEvidenceDelta: ex.awardedType === 'transfer' ? 1 : 0,
+          awardedExerciseRecord: ex,
+        }).next;
+        newDeps.push({ sourceGameId: ex.sourceGameId, sourceGameRev: ex.sourceGameRev });
       }
 
       if (accum) {
@@ -346,11 +485,25 @@ export class IntelligenceService {
       });
     }
 
-    // Refresh any context_pack heads cleanly.
+    // Refresh any context_pack heads that referenced the invalidated game OR whose dependencies need update.
+    await this.refreshAllContextPacks(invalidatedGameId, reason);
+  }
+
+  private async refreshAllContextPacks(
+    invalidatedGameId?: string,
+    reason?: 'undo' | 'deleted' | 'journal_updated',
+  ): Promise<void> {
     const packHeads = await this.repo.listArtifactHeads({ category: 'context_pack' });
     for (const head of packHeads) {
       const deps = await this.repo.getArtifactDependencies(head.artifactId);
-      if (!deps.some((d) => d.sourceGameId === invalidatedGameId)) continue;
+      if (invalidatedGameId && reason !== 'journal_updated') {
+        const hasDep = deps.some((d) => d.sourceGameId === invalidatedGameId);
+        const packArtPre = await this.repo.getArtifact(head.artifactId);
+        const prevPackPre = packArtPre
+          ? safeJsonParse<ContextPackArtifactPayload>(packArtPre.payload)
+          : null;
+        if (!hasDep && !prevPackPre?.generatedFromGameIds.includes(invalidatedGameId)) continue;
+      }
       const art = await this.repo.getArtifact(head.artifactId);
       const prevPack = art ? safeJsonParse<ContextPackArtifactPayload>(art.payload) : null;
       if (!prevPack) continue;
@@ -360,21 +513,48 @@ export class IntelligenceService {
         theme: prevPack.theme,
         spoilersEnabled: prevPack.spoilerEligible,
       });
+      const nextDeps = invalidatedGameId
+        ? deps.filter((d) => d.sourceGameId !== invalidatedGameId)
+        : deps;
       await this.repo.publishArtifact({
         category: 'context_pack',
         scopeKey: head.scopeKey,
         theme: prevPack.theme,
         spoilerEligible: prevPack.spoilerEligible,
         modelMeta: INTELLIGENCE_PROMPT_VERSION,
-        summary: `Reconciled context pack for ${prevPack.personaId} after ${reason} of ${invalidatedGameId}`,
+        summary: `Refreshed context pack for ${prevPack.personaId}${reason ? ` (${reason})` : ''}`,
         payload: JSON.stringify(rebuilt),
-        dependencies: deps.filter((d) => d.sourceGameId !== invalidatedGameId),
+        dependencies: nextDeps.map((d) => ({
+          sourceGameId: d.sourceGameId,
+          sourceGameRev: d.sourceGameRev,
+          sourceArtifactId: d.sourceArtifactId,
+        })),
       });
     }
   }
 
+  private async scheduleNextWakeup(): Promise<void> {
+    if (this.closing || !this.autoStartWorker) return;
+    if (this.nextWakeTimer) {
+      clearTimeout(this.nextWakeTimer);
+      this.nextWakeTimer = null;
+    }
+    const earliestIso = await this.repo.getEarliestRunnableOrExpiredJobIso('post_game_review').catch(() => null);
+    if (!earliestIso || this.closing) return;
+    const delayMs = Math.max(50, Math.min(300_000, Date.parse(earliestIso) - Date.now() + 50));
+    this.nextWakeTimer = setTimeout(() => {
+      this.nextWakeTimer = null;
+      this.scheduleDrain();
+    }, delayMs);
+    this.nextWakeTimer.unref();
+  }
+
   private scheduleDrain(): void {
     if (this.closing) return;
+    if (this.nextWakeTimer) {
+      clearTimeout(this.nextWakeTimer);
+      this.nextWakeTimer = null;
+    }
     if (this.drainPromise) {
       this.rerunDrain = true;
       return;
@@ -383,12 +563,18 @@ export class IntelligenceService {
       try {
         do {
           this.rerunDrain = false;
-          await this.processAllPendingJobs(8);
+          const processed = await this.processAllPendingJobs(8);
+          if (processed >= 8 && !this.closing) {
+            this.rerunDrain = true;
+          }
         } while (this.rerunDrain && !this.closing);
       } catch (err) {
         console.warn('[dao-of-go] Intelligence worker error:', err);
       } finally {
         this.drainPromise = null;
+        if (!this.closing && this.autoStartWorker) {
+          void this.scheduleNextWakeup();
+        }
       }
     })();
   }
@@ -408,61 +594,92 @@ export class IntelligenceService {
     readonly nowIso?: string;
     readonly leaseDurationMs?: number;
   }): Promise<boolean> {
+    const leaseDurationMs = options?.leaseDurationMs ?? 60_000;
     const job = await this.repo.leaseNextJob({
       kinds: ['post_game_review'],
       nowIso: options?.nowIso,
-      leaseDurationMs: options?.leaseDurationMs ?? 60_000,
+      leaseDurationMs,
     });
     if (!job) return false;
 
+    const renewIntervalMs = Math.max(1_000, Math.floor(leaseDurationMs / 3));
+    const renewTimer =
+      options?.nowIso === undefined
+        ? setInterval(() => {
+            void this.repo
+              .renewJobLease(job.jobId, job.leaseToken, leaseDurationMs)
+              .catch(() => {});
+          }, renewIntervalMs)
+        : null;
+    renewTimer?.unref();
+
     try {
-      await this.runPostGameReviewJob(job.jobId, job.gameId, job.gameRev);
-      await this.repo.completeJob(job.jobId, { leaseToken: job.leaseToken });
-      this.backupService?.scheduleBackup('intelligence_updated');
+      const committed = await this.runPostGameReviewJob(
+        job.jobId,
+        job.leaseToken,
+        job.gameId,
+        job.gameRev,
+        options?.nowIso,
+      );
+      if (!committed) {
+        await this.repo.completeJob(job.jobId, {
+          leaseToken: job.leaseToken,
+          nowIso: options?.nowIso,
+        });
+      }
+      if (committed) {
+        this.backupService?.scheduleBackup('intelligence_updated');
+      }
       return true;
     } catch (err) {
+      if (err instanceof FencedCommitStaleError) {
+        return true;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       const retryDelayMs = Math.min(300_000, 5_000 * 2 ** Math.max(0, job.attempts - 1));
-      await this.repo.failJob(job.jobId, msg, {
-        leaseToken: job.leaseToken,
-        retryDelayMs,
-      });
+      await this.repo
+        .failJob(job.jobId, msg, {
+          leaseToken: job.leaseToken,
+          nowIso: options?.nowIso,
+          retryDelayMs,
+        })
+        .catch(() => {});
       return true;
+    } finally {
+      if (renewTimer) clearInterval(renewTimer);
     }
   }
 
   private async runPostGameReviewJob(
-    _jobId: string,
+    jobId: string,
+    leaseToken: string,
     gameId: string | null,
-    _expectedRev: number | null,
-  ): Promise<void> {
+    expectedRev: number | null,
+    nowIso?: string,
+  ): Promise<boolean> {
     if (!gameId) throw new Error('post_game_review job missing gameId');
 
     let game: StoredGame;
     try {
       game = await this.repo.loadGame(gameId);
     } catch (err) {
-      if (err instanceof GameNotFoundError) return;
+      if (err instanceof GameNotFoundError) return false;
       throw err;
     }
-    if (game.phase !== 'finished') return;
+    if (game.phase !== 'finished') return false;
+    if (expectedRev !== null && game.gameRevision !== expectedRev) {
+      throw new FencedCommitStaleError(
+        `Job for game "${gameId}" targeted rev ${expectedRev}, current is ${game.gameRevision}`,
+      );
+    }
 
-    const reviewScopeKey = `game:${game.gameId}`;
-    const existingReviewHead = await this.repo.getArtifactHead('game_review', reviewScopeKey);
-    const existingReviewArt = existingReviewHead
-      ? await this.repo.getArtifact(existingReviewHead.artifactId)
-      : null;
-
-    if (existingReviewArt && existingReviewArt.gameRev === game.gameRevision) {
-      // Explicit idempotent no-op for unchanged canonical revision.
-      return;
+    if (await this.isReviewCompleteForGame(game.gameId, game.gameRevision)) {
+      return false;
     }
 
     const extracted = extractGameEvidence(game, this.catalog);
     const allowSpoilers =
       game.settings.theme === 'xianxia' && game.settings.spoilerSettings.spoilersEnabled === true;
-    const gameDep = { sourceGameId: game.gameId, sourceGameRev: game.gameRevision };
-    const deltas: PerceptionDeltaItem[] = [];
 
     let mentorSummary = extracted.deterministicSummary;
     let llmSynthesized = false;
@@ -499,7 +716,7 @@ export class IntelligenceService {
         extractLeakageText: (d) => d.mentorSummary,
       });
 
-      if (llmOutcome.ok) {
+      if (llmOutcome.ok && !hasOutOfBoundsCoordClaim(llmOutcome.data.mentorSummary, game.rules.boardSize)) {
         mentorSummary = llmOutcome.data.mentorSummary;
         llmSynthesized = true;
         modelMeta = `${llmOutcome.providerId}:${llmOutcome.model ?? 'default'}`;
@@ -526,218 +743,8 @@ export class IntelligenceService {
       promptVersion: INTELLIGENCE_PROMPT_VERSION,
     };
 
-    const publishedReview = await this.repo.publishArtifact({
-      category: 'game_review',
-      scopeKey: reviewScopeKey,
-      gameId: game.gameId,
-      gameRev: game.gameRevision,
-      confidence: extracted.recommendationMetrics.evaluatedTurns > 0 ? 0.88 : 0.45,
-      coverage: extracted.recommendationMetrics.evaluatedTurns >= 10 ? 'solid' : 'sparse',
-      modelMeta: modelMeta ?? INTELLIGENCE_PROMPT_VERSION,
-      theme: game.settings.theme,
-      spoilerEligible: allowSpoilers,
-      summary: mentorSummary,
-      payload: JSON.stringify(reviewPayload),
-      dependencies: [gameDep],
-    });
-    deltas.push({
-      category: 'game_review',
-      scopeKey: reviewScopeKey,
-      action: existingReviewHead ? 'updated' : 'created',
-      previousVersion: existingReviewHead?.version ?? null,
-      newVersion: publishedReview.version,
-      whyChanged: `Generated post-game review for game ${game.gameId} (rev ${game.gameRevision})`,
-    });
-
-    // Publish journal_candidate artifact (separate from player-confirmed journal_entries).
-    const candScopeKey = `game:${game.gameId}`;
-    const prevCandHead = await this.repo.getArtifactHead('journal_candidate', candScopeKey);
-    const candPayload: JournalCandidateArtifactPayload = {
-      gameId: game.gameId,
-      candidates: extracted.journalCandidates,
-    };
-    const publishedCand = await this.repo.publishArtifact({
-      category: 'journal_candidate',
-      scopeKey: candScopeKey,
-      gameId: game.gameId,
-      gameRev: game.gameRevision,
-      confidence: 0.75,
-      coverage: extracted.journalCandidates.length > 0 ? 'emerging' : 'sparse',
-      modelMeta: INTELLIGENCE_PROMPT_VERSION,
-      theme: game.settings.theme,
-      spoilerEligible: allowSpoilers,
-      summary: `${extracted.journalCandidates.length} optional journal candidate(s) from ${game.gameId}`,
-      payload: JSON.stringify(candPayload),
-      dependencies: [gameDep, { ...gameDep, sourceArtifactId: publishedReview.artifactId }],
-    });
-    deltas.push({
-      category: 'journal_candidate',
-      scopeKey: candScopeKey,
-      action: prevCandHead ? 'updated' : 'created',
-      previousVersion: prevCandHead?.version ?? null,
-      newVersion: publishedCand.version,
-      whyChanged: `Extracted ${extracted.journalCandidates.length} non-intrusive journal candidate(s)`,
-    });
-
-    // Incremental REDUCE: Concept comprehension per observed concept.
-    for (const obs of extracted.conceptObservations) {
-      const scopeKey = `concept:${obs.conceptId}`;
-      const prevHead = await this.repo.getArtifactHead('concept', scopeKey);
-      const prevArt = prevHead ? await this.repo.getArtifact(prevHead.artifactId) : null;
-      const prevPayload = prevArt
-        ? safeJsonParse<ConceptComprehensionPayload>(prevArt.payload)
-        : null;
-      const prevDeps = prevArt ? await this.repo.getArtifactDependencies(prevArt.artifactId) : [];
-
-      if (prevDeps.some((d) => d.sourceGameId === game.gameId && d.sourceGameRev === game.gameRevision)) {
-        deltas.push({
-          category: 'concept',
-          scopeKey,
-          action: 'noop',
-          previousVersion: prevHead?.version ?? null,
-          newVersion: prevHead?.version ?? 0,
-          whyChanged: `Already incorporated game ${game.gameId} rev ${game.gameRevision}`,
-        });
-        continue;
-      }
-
-      const snippets: ConceptEvidenceSnippet[] = extracted.turnEvidences
-        .filter((t) => t.concepts.includes(obs.conceptId))
-        .slice(0, 3)
-        .map((t) => ({
-          gameId: game.gameId,
-          moveNumber: t.moveNumber,
-          coord: t.coord,
-          assisted: t.assisted,
-          sound:
-            t.moveQuality === 'brilliant' ||
-            t.moveQuality === 'good' ||
-            ((t.scoreLoss ?? 99) <= 0.8 && t.moveQuality !== 'mistake' && t.moveQuality !== 'blunder'),
-          kind: 'play',
-          note: t.tacticalSummary,
-        }));
-
-      const reduced = reduceConceptComprehension(prevPayload, {
-        gameId: game.gameId,
-        observation: obs,
-        evidenceSnippets: snippets,
-      });
-
-      if (!reduced.changed && prevHead) {
-        deltas.push({
-          category: 'concept',
-          scopeKey,
-          action: 'noop',
-          previousVersion: prevHead.version,
-          newVersion: prevHead.version,
-          whyChanged: reduced.whyChanged,
-        });
-        continue;
-      }
-
-      const publishedConcept = await this.repo.publishArtifact({
-        category: 'concept',
-        scopeKey,
-        gameId: game.gameId,
-        gameRev: game.gameRevision,
-        confidence: reduced.next.confidence,
-        coverage: reduced.next.coverage,
-        modelMeta: INTELLIGENCE_PROMPT_VERSION,
-        theme: 'classic',
-        spoilerEligible: false,
-        summary: `${obs.conceptId}: stage=${reduced.next.stage} (${reduced.next.unassistedSamples} unassisted, ${reduced.next.assistedSamples} assisted)`,
-        payload: JSON.stringify(reduced.next),
-        dependencies: [
-          ...prevDeps.map((d) => ({
-            sourceGameId: d.sourceGameId,
-            sourceGameRev: d.sourceGameRev,
-            sourceArtifactId: d.sourceArtifactId,
-          })),
-          { ...gameDep, sourceArtifactId: publishedReview.artifactId },
-        ],
-      });
-      deltas.push({
-        category: 'concept',
-        scopeKey,
-        action: prevHead ? 'updated' : 'created',
-        previousVersion: prevHead?.version ?? null,
-        newVersion: publishedConcept.version,
-        whyChanged: reduced.whyChanged,
-      });
-    }
-
-    // Incremental REDUCE: Global tendency profile across active game_review heads.
-    const reviewHeads = await this.repo.listArtifactHeads({ category: 'game_review' });
-    const allReviews: GameReviewArtifactPayload[] = [];
-    const reviewDeps: Array<{ sourceGameId: string; sourceGameRev: number; sourceArtifactId: string }> = [];
-    for (const rh of reviewHeads) {
-      const art = await this.repo.getArtifact(rh.artifactId);
-      const parsed = art ? safeJsonParse<GameReviewArtifactPayload>(art.payload) : null;
-      if (parsed && art) {
-        allReviews.push(parsed);
-        reviewDeps.push({
-          sourceGameId: parsed.gameId,
-          sourceGameRev: parsed.gameRevision,
-          sourceArtifactId: art.artifactId,
-        });
-      }
-    }
-    const prevTendencyHead = await this.repo.getArtifactHead('tendency', 'global');
-    const prevTendencyArt = prevTendencyHead
-      ? await this.repo.getArtifact(prevTendencyHead.artifactId)
-      : null;
-    const prevTendency = prevTendencyArt
-      ? safeJsonParse<TendencyArtifactPayload>(prevTendencyArt.payload)
-      : null;
-
-    const tendencyReduced = buildTendencyArtifact(allReviews, prevTendency);
-    if (tendencyReduced.changed || !prevTendencyHead) {
-      const publishedTendency = await this.repo.publishArtifact({
-        category: 'tendency',
-        scopeKey: 'global',
-        gameId: game.gameId,
-        gameRev: game.gameRevision,
-        confidence: allReviews.length >= 3 ? 0.85 : 0.45,
-        coverage: allReviews.length >= 3 ? 'solid' : 'sparse',
-        modelMeta: INTELLIGENCE_PROMPT_VERSION,
-        theme: 'classic',
-        spoilerEligible: false,
-        summary: tendencyReduced.payload.narrativeSummary,
-        payload: JSON.stringify(tendencyReduced.payload),
-        dependencies: reviewDeps,
-      });
-      deltas.push({
-        category: 'tendency',
-        scopeKey: 'global',
-        action: prevTendencyHead ? 'updated' : 'created',
-        previousVersion: prevTendencyHead?.version ?? null,
-        newVersion: publishedTendency.version,
-        whyChanged: tendencyReduced.whyChanged,
-      });
-    } else {
-      deltas.push({
-        category: 'tendency',
-        scopeKey: 'global',
-        action: 'noop',
-        previousVersion: prevTendencyHead.version,
-        newVersion: prevTendencyHead.version,
-        whyChanged: tendencyReduced.whyChanged,
-      });
-    }
-
-    // Incremental REDUCE: Persona-scoped memories (strictly separated by personaId, theme, spoilerEligible).
-    const personaScope = {
-      personaId: game.settings.personaId,
-      theme: game.settings.theme,
-      spoilerEligible: allowSpoilers,
-    };
-    const memScopeKey = buildPersonaMemoryScopeKey(personaScope);
-    const prevMemHead = await this.repo.getArtifactHead('persona_memory', memScopeKey);
-    const prevMemArt = prevMemHead ? await this.repo.getArtifact(prevMemHead.artifactId) : null;
-    const prevMemPayload = prevMemArt
-      ? safeJsonParse<PersonaMemoryArtifactPayload>(prevMemArt.payload)
-      : null;
-    const prevMemDeps = prevMemArt ? await this.repo.getArtifactDependencies(prevMemArt.artifactId) : [];
+    const reviewScopeKey = `game:${game.gameId}`;
+    const gameDep = { sourceGameId: game.gameId, sourceGameRev: game.gameRevision };
 
     const curatedPersona = getPersonaById(this.catalog, game.settings.personaId);
     const personaDisplayName =
@@ -748,144 +755,497 @@ export class IntelligenceService {
         : (game.settings.proceduralPersona?.name ??
             curatedPersona?.name ??
             game.settings.personaId);
-
-    const memReduced = reducePersonaMemories(
-      prevMemPayload,
-      {
-        gameId: game.gameId,
-        moments: extracted.personaMoments,
-        personaDisplayName,
-      },
-      personaScope,
-    );
-    if (memReduced.changed) {
-      const publishedMem = await this.repo.publishArtifact({
-        category: 'persona_memory',
-        scopeKey: memScopeKey,
-        gameId: game.gameId,
-        gameRev: game.gameRevision,
-        confidence: 0.85,
-        coverage: memReduced.next.memories.length >= 3 ? 'solid' : 'sparse',
-        modelMeta: INTELLIGENCE_PROMPT_VERSION,
-        theme: game.settings.theme,
-        spoilerEligible: allowSpoilers,
-        summary: memReduced.next.relationshipSummary,
-        payload: JSON.stringify(memReduced.next),
-        dependencies: [
-          ...prevMemDeps.map((d) => ({
-            sourceGameId: d.sourceGameId,
-            sourceGameRev: d.sourceGameRev,
-            sourceArtifactId: d.sourceArtifactId,
-          })),
-          gameDep,
-        ],
-      });
-      deltas.push({
-        category: 'persona_memory',
-        scopeKey: memScopeKey,
-        action: prevMemHead ? 'updated' : 'created',
-        previousVersion: prevMemHead?.version ?? null,
-        newVersion: publishedMem.version,
-        whyChanged: memReduced.whyChanged,
-      });
-    } else {
-      deltas.push({
-        category: 'persona_memory',
-        scopeKey: memScopeKey,
-        action: 'noop',
-        previousVersion: prevMemHead?.version ?? null,
-        newVersion: prevMemHead?.version ?? 0,
-        whyChanged: memReduced.whyChanged,
-      });
-    }
-
-    // Incremental REDUCE: Compact context_pack for future game retrieval.
-    const prevPackHead = await this.repo.getArtifactHead('context_pack', memScopeKey);
-    const prevPackArt = prevPackHead ? await this.repo.getArtifact(prevPackHead.artifactId) : null;
-    const prevPackPayload = prevPackArt ? safeJsonParse<Record<string, unknown>>(prevPackArt.payload) : null;
-    const nextPack = await buildContextPack({
-      repo: this.repo,
+    const personaScope = {
       personaId: game.settings.personaId,
       theme: game.settings.theme,
-      spoilersEnabled: allowSpoilers,
-    });
-    const packSerialized = JSON.stringify(nextPack);
-    if (prevPackHead && prevPackPayload && JSON.stringify(prevPackPayload) === packSerialized) {
-      deltas.push({
-        category: 'context_pack',
-        scopeKey: memScopeKey,
-        action: 'noop',
-        previousVersion: prevPackHead.version,
-        newVersion: prevPackHead.version,
-        whyChanged: 'Context pack unchanged',
-      });
-    } else {
-      const publishedPack = await this.repo.publishArtifact({
-        category: 'context_pack',
-        scopeKey: memScopeKey,
-        gameId: game.gameId,
-        gameRev: game.gameRevision,
-        confidence: 0.85,
-        coverage: nextPack.generatedFromGameIds.length >= 2 ? 'solid' : 'sparse',
-        modelMeta: INTELLIGENCE_PROMPT_VERSION,
-        theme: game.settings.theme,
-        spoilerEligible: allowSpoilers,
-        summary: `Context pack for ${personaDisplayName} (${nextPack.generatedFromGameIds.length} games)`,
-        payload: packSerialized,
-        dependencies: reviewDeps,
-      });
-      deltas.push({
-        category: 'context_pack',
-        scopeKey: memScopeKey,
-        action: prevPackHead ? 'updated' : 'created',
-        previousVersion: prevPackHead?.version ?? null,
-        newVersion: publishedPack.version,
-        whyChanged: `Published updated compact context pack (~${nextPack.tokenEstimate} tokens)`,
-      });
+      spoilerEligible: allowSpoilers,
+    };
+    const memScopeKey = buildPersonaMemoryScopeKey(personaScope);
+
+    // Retry fenced atomic commit cleanly on optimistic head-version conflict (up to 3x).
+    for (let commitAttempt = 0; commitAttempt < 3; commitAttempt += 1) {
+      try {
+        const batch: PublishArtifactInput[] = [];
+        const deltas: PerceptionDeltaItem[] = [];
+        const reviewArtifactId = `art_${crypto.randomUUID()}`;
+
+        const [
+          existingReviewHead,
+          prevCandHead,
+          allGames,
+          reviewHeads,
+          prevTendencyHead,
+          prevMemHead,
+          prevPackHead,
+          existingConceptHeads,
+          journalEntriesForPack,
+        ] = await Promise.all([
+          this.repo.getArtifactHead('game_review', reviewScopeKey),
+          this.repo.getArtifactHead('journal_candidate', reviewScopeKey),
+          this.repo.listGames(),
+          this.repo.listArtifactHeads({ category: 'game_review' }),
+          this.repo.getArtifactHead('tendency', 'global'),
+          this.repo.getArtifactHead('persona_memory', memScopeKey),
+          this.repo.getArtifactHead('context_pack', memScopeKey),
+          this.repo.listArtifactHeads({ category: 'concept' }),
+          this.repo.listJournalEntries({
+            confirmedOnly: true,
+            theme: game.settings.theme,
+            ...(allowSpoilers ? {} : { spoilerEligible: false }),
+            limit: 4,
+          }),
+        ]);
+        const prevDeltaHead = await this.repo.getArtifactHead('perception_delta', reviewScopeKey);
+
+        batch.push({
+          artifactId: reviewArtifactId,
+          category: 'game_review',
+          scopeKey: reviewScopeKey,
+          gameId: game.gameId,
+          gameRev: game.gameRevision,
+          confidence: extracted.recommendationMetrics.evaluatedTurns > 0 ? 0.88 : 0.45,
+          coverage: extracted.recommendationMetrics.evaluatedTurns >= 10 ? 'solid' : 'sparse',
+          modelMeta: modelMeta ?? INTELLIGENCE_PROMPT_VERSION,
+          theme: game.settings.theme,
+          spoilerEligible: allowSpoilers,
+          summary: mentorSummary,
+          payload: JSON.stringify(reviewPayload),
+          dependencies: [gameDep],
+          expectedHeadVersion: existingReviewHead?.version ?? null,
+        });
+        deltas.push({
+          category: 'game_review',
+          scopeKey: reviewScopeKey,
+          action: existingReviewHead ? 'updated' : 'created',
+          previousVersion: existingReviewHead?.version ?? null,
+          newVersion: (existingReviewHead?.version ?? 0) + 1,
+          whyChanged: `Generated post-game review for game ${game.gameId} (rev ${game.gameRevision})`,
+        });
+
+        const candPayload: JournalCandidateArtifactPayload = {
+          gameId: game.gameId,
+          candidates: extracted.journalCandidates,
+        };
+        batch.push({
+          category: 'journal_candidate',
+          scopeKey: reviewScopeKey,
+          gameId: game.gameId,
+          gameRev: game.gameRevision,
+          confidence: 0.75,
+          coverage: extracted.journalCandidates.length > 0 ? 'emerging' : 'sparse',
+          modelMeta: INTELLIGENCE_PROMPT_VERSION,
+          theme: game.settings.theme,
+          spoilerEligible: allowSpoilers,
+          summary: `${extracted.journalCandidates.length} optional journal candidate(s) from ${game.gameId}`,
+          payload: JSON.stringify(candPayload),
+          dependencies: [gameDep, { ...gameDep, sourceArtifactId: reviewArtifactId }],
+          expectedHeadVersion: prevCandHead?.version ?? null,
+        });
+        deltas.push({
+          category: 'journal_candidate',
+          scopeKey: reviewScopeKey,
+          action: prevCandHead ? 'updated' : 'created',
+          previousVersion: prevCandHead?.version ?? null,
+          newVersion: (prevCandHead?.version ?? 0) + 1,
+          whyChanged: `Extracted ${extracted.journalCandidates.length} non-intrusive journal candidate(s)`,
+        });
+
+        // Hydrate concept heads in-memory so context_pack matches the atomic commit.
+        const conceptPayloadMap = new Map<string, ConceptComprehensionPayload>();
+        for (const ch of existingConceptHeads) {
+          const art = await this.repo.getArtifact(ch.artifactId);
+          const parsed = art ? safeJsonParse<ConceptComprehensionPayload>(art.payload) : null;
+          if (parsed) conceptPayloadMap.set(ch.scopeKey, parsed);
+        }
+
+        for (const obs of extracted.conceptObservations) {
+          const scopeKey = `concept:${obs.conceptId}`;
+          const prevHead = existingConceptHeads.find((h) => h.scopeKey === scopeKey) ?? null;
+          const prevArt = prevHead ? await this.repo.getArtifact(prevHead.artifactId) : null;
+          const prevPayload = conceptPayloadMap.get(scopeKey) ?? null;
+          const prevDeps = prevArt ? await this.repo.getArtifactDependencies(prevArt.artifactId) : [];
+
+          if (prevDeps.some((d) => d.sourceGameId === game.gameId && d.sourceGameRev === game.gameRevision)) {
+            deltas.push({
+              category: 'concept',
+              scopeKey,
+              action: 'noop',
+              previousVersion: prevHead?.version ?? null,
+              newVersion: prevHead?.version ?? 0,
+              whyChanged: `Already incorporated game ${game.gameId} rev ${game.gameRevision}`,
+            });
+            continue;
+          }
+
+          const snippets: ConceptEvidenceSnippet[] = extracted.turnEvidences
+            .filter((t) => t.concepts.includes(obs.conceptId))
+            .slice(0, 3)
+            .map((t) => ({
+              gameId: game.gameId,
+              moveNumber: t.moveNumber,
+              coord: t.coord,
+              assisted: t.assisted,
+              sound:
+                t.moveQuality === 'brilliant' ||
+                t.moveQuality === 'good' ||
+                ((t.scoreLoss ?? 99) <= 0.8 && t.moveQuality !== 'mistake' && t.moveQuality !== 'blunder'),
+              kind: 'play',
+              note: t.tacticalSummary,
+            }));
+
+          const reduced = reduceConceptComprehension(prevPayload, {
+            gameId: game.gameId,
+            observation: obs,
+            evidenceSnippets: snippets,
+          });
+
+          if (!reduced.changed && prevHead) {
+            deltas.push({
+              category: 'concept',
+              scopeKey,
+              action: 'noop',
+              previousVersion: prevHead.version,
+              newVersion: prevHead.version,
+              whyChanged: reduced.whyChanged,
+            });
+            continue;
+          }
+
+          conceptPayloadMap.set(scopeKey, reduced.next);
+          batch.push({
+            category: 'concept',
+            scopeKey,
+            gameId: game.gameId,
+            gameRev: game.gameRevision,
+            confidence: reduced.next.confidence,
+            coverage: reduced.next.coverage,
+            modelMeta: INTELLIGENCE_PROMPT_VERSION,
+            theme: 'classic',
+            spoilerEligible: false,
+            summary: `${obs.conceptId}: stage=${reduced.next.stage} (${reduced.next.unassistedSamples} unassisted, ${reduced.next.assistedSamples} assisted)`,
+            payload: JSON.stringify(reduced.next),
+            dependencies: [
+              ...prevDeps.map((d) => ({
+                sourceGameId: d.sourceGameId,
+                sourceGameRev: d.sourceGameRev,
+                sourceArtifactId: d.sourceArtifactId,
+              })),
+              { ...gameDep, sourceArtifactId: reviewArtifactId },
+            ],
+            expectedHeadVersion: prevHead?.version ?? null,
+          });
+          deltas.push({
+            category: 'concept',
+            scopeKey,
+            action: prevHead ? 'updated' : 'created',
+            previousVersion: prevHead?.version ?? null,
+            newVersion: (prevHead?.version ?? 0) + 1,
+            whyChanged: reduced.whyChanged,
+          });
+        }
+
+        // Pool ONLY currently finished games whose revision matches the game_review artifact (excluding stale undone heads).
+        const liveFinishedById = new Map(
+          allGames.filter((g) => g.phase === 'finished').map((g) => [g.gameId, g]),
+        );
+        const allReviews: GameReviewArtifactPayload[] = [reviewPayload];
+        const reviewDeps: Array<{ sourceGameId: string; sourceGameRev: number; sourceArtifactId: string }> = [
+          { ...gameDep, sourceArtifactId: reviewArtifactId },
+        ];
+        for (const rh of reviewHeads) {
+          if (rh.scopeKey === reviewScopeKey) continue;
+          const art = await this.repo.getArtifact(rh.artifactId);
+          const parsed = art ? safeJsonParse<GameReviewArtifactPayload>(art.payload) : null;
+          if (!parsed || !art) continue;
+          const summary = liveFinishedById.get(parsed.gameId);
+          if (!summary || summary.gameRevision !== parsed.gameRevision) continue;
+          allReviews.push(parsed);
+          reviewDeps.push({
+            sourceGameId: parsed.gameId,
+            sourceGameRev: parsed.gameRevision,
+            sourceArtifactId: art.artifactId,
+          });
+        }
+
+        const prevTendencyArt = prevTendencyHead
+          ? await this.repo.getArtifact(prevTendencyHead.artifactId)
+          : null;
+        const prevTendency = prevTendencyArt
+          ? safeJsonParse<TendencyArtifactPayload>(prevTendencyArt.payload)
+          : null;
+        const prevTendencyDeps = prevTendencyArt
+          ? await this.repo.getArtifactDependencies(prevTendencyArt.artifactId)
+          : [];
+        const prevTendencyRevKey = prevTendencyDeps
+          .map((d) => `${d.sourceGameId}:${d.sourceGameRev}`)
+          .sort()
+          .join('|');
+
+        const tendencyReduced = buildTendencyArtifact(
+          allReviews,
+          prevTendency,
+          prevTendencyArt ? prevTendencyRevKey : undefined,
+        );
+        const nextTendencyPayload = tendencyReduced.payload;
+        if (tendencyReduced.changed || !prevTendencyHead) {
+          batch.push({
+            category: 'tendency',
+            scopeKey: 'global',
+            gameId: game.gameId,
+            gameRev: game.gameRevision,
+            confidence: allReviews.length >= 3 ? 0.85 : 0.45,
+            coverage: allReviews.length >= 3 ? 'solid' : 'sparse',
+            modelMeta: INTELLIGENCE_PROMPT_VERSION,
+            theme: 'classic',
+            spoilerEligible: false,
+            summary: nextTendencyPayload.narrativeSummary,
+            payload: JSON.stringify(nextTendencyPayload),
+            dependencies: reviewDeps,
+            expectedHeadVersion: prevTendencyHead?.version ?? null,
+          });
+          deltas.push({
+            category: 'tendency',
+            scopeKey: 'global',
+            action: prevTendencyHead ? 'updated' : 'created',
+            previousVersion: prevTendencyHead?.version ?? null,
+            newVersion: (prevTendencyHead?.version ?? 0) + 1,
+            whyChanged: tendencyReduced.whyChanged,
+          });
+        } else {
+          deltas.push({
+            category: 'tendency',
+            scopeKey: 'global',
+            action: 'noop',
+            previousVersion: prevTendencyHead.version,
+            newVersion: prevTendencyHead.version,
+            whyChanged: tendencyReduced.whyChanged,
+          });
+        }
+
+        const prevMemArt = prevMemHead ? await this.repo.getArtifact(prevMemHead.artifactId) : null;
+        const prevMemPayload = prevMemArt
+          ? safeJsonParse<PersonaMemoryArtifactPayload>(prevMemArt.payload)
+          : null;
+        const prevMemDeps = prevMemArt ? await this.repo.getArtifactDependencies(prevMemArt.artifactId) : [];
+
+        const memReduced = reducePersonaMemories(
+          prevMemPayload,
+          {
+            gameId: game.gameId,
+            moments: extracted.personaMoments,
+            personaDisplayName,
+          },
+          personaScope,
+        );
+        const nextPersonaMemory = memReduced.changed ? memReduced.next : prevMemPayload;
+        if (memReduced.changed) {
+          batch.push({
+            category: 'persona_memory',
+            scopeKey: memScopeKey,
+            gameId: game.gameId,
+            gameRev: game.gameRevision,
+            confidence: 0.85,
+            coverage: memReduced.next.memories.length >= 3 ? 'solid' : 'sparse',
+            modelMeta: INTELLIGENCE_PROMPT_VERSION,
+            theme: game.settings.theme,
+            spoilerEligible: allowSpoilers,
+            summary: memReduced.next.relationshipSummary,
+            payload: JSON.stringify(memReduced.next),
+            dependencies: [
+              ...prevMemDeps.map((d) => ({
+                sourceGameId: d.sourceGameId,
+                sourceGameRev: d.sourceGameRev,
+                sourceArtifactId: d.sourceArtifactId,
+              })),
+              gameDep,
+            ],
+            expectedHeadVersion: prevMemHead?.version ?? null,
+          });
+          deltas.push({
+            category: 'persona_memory',
+            scopeKey: memScopeKey,
+            action: prevMemHead ? 'updated' : 'created',
+            previousVersion: prevMemHead?.version ?? null,
+            newVersion: (prevMemHead?.version ?? 0) + 1,
+            whyChanged: memReduced.whyChanged,
+          });
+        } else {
+          deltas.push({
+            category: 'persona_memory',
+            scopeKey: memScopeKey,
+            action: 'noop',
+            previousVersion: prevMemHead?.version ?? null,
+            newVersion: prevMemHead?.version ?? 0,
+            whyChanged: memReduced.whyChanged,
+          });
+        }
+
+        const prevPackArt = prevPackHead ? await this.repo.getArtifact(prevPackHead.artifactId) : null;
+        const prevPackPayload = prevPackArt ? safeJsonParse<Record<string, unknown>>(prevPackArt.payload) : null;
+        const nextPack = assembleContextPackPayload({
+          personaId: game.settings.personaId,
+          theme: game.settings.theme,
+          spoilersEnabled: allowSpoilers,
+          tendency: nextTendencyPayload,
+          concepts: Array.from(conceptPayloadMap.values()),
+          personaMemory: nextPersonaMemory,
+          journalEntries: journalEntriesForPack,
+        });
+        const packSerialized = JSON.stringify(nextPack);
+        if (prevPackHead && prevPackPayload && JSON.stringify(prevPackPayload) === packSerialized) {
+          deltas.push({
+            category: 'context_pack',
+            scopeKey: memScopeKey,
+            action: 'noop',
+            previousVersion: prevPackHead.version,
+            newVersion: prevPackHead.version,
+            whyChanged: 'Context pack unchanged',
+          });
+        } else {
+          batch.push({
+            category: 'context_pack',
+            scopeKey: memScopeKey,
+            gameId: game.gameId,
+            gameRev: game.gameRevision,
+            confidence: 0.85,
+            coverage: nextPack.generatedFromGameIds.length >= 2 ? 'solid' : 'sparse',
+            modelMeta: INTELLIGENCE_PROMPT_VERSION,
+            theme: game.settings.theme,
+            spoilerEligible: allowSpoilers,
+            summary: `Context pack for ${personaDisplayName} (${nextPack.generatedFromGameIds.length} games)`,
+            payload: packSerialized,
+            dependencies: reviewDeps,
+            expectedHeadVersion: prevPackHead?.version ?? null,
+          });
+          deltas.push({
+            category: 'context_pack',
+            scopeKey: memScopeKey,
+            action: prevPackHead ? 'updated' : 'created',
+            previousVersion: prevPackHead?.version ?? null,
+            newVersion: (prevPackHead?.version ?? 0) + 1,
+            whyChanged: `Published updated compact context pack (~${nextPack.tokenEstimate} tokens)`,
+          });
+        }
+
+        const deltaPayload: PerceptionDeltaArtifactPayload = {
+          gameId: game.gameId,
+          gameRevision: game.gameRevision,
+          changes: deltas,
+        };
+        batch.push({
+          category: 'perception_delta',
+          scopeKey: reviewScopeKey,
+          gameId: game.gameId,
+          gameRev: game.gameRevision,
+          confidence: 1,
+          coverage: 'solid',
+          modelMeta: INTELLIGENCE_PROMPT_VERSION,
+          theme: game.settings.theme,
+          spoilerEligible: allowSpoilers,
+          summary: `Perception delta for ${game.gameId} (${deltas.filter((d) => d.action !== 'noop').length} updates, ${deltas.filter((d) => d.action === 'noop').length} noop)`,
+          payload: JSON.stringify(deltaPayload),
+          dependencies: [gameDep],
+          expectedHeadVersion: prevDeltaHead?.version ?? null,
+        });
+
+        await this.repo.commitFencedArtifactsAndCompleteJob({
+          jobId,
+          leaseToken,
+          nowIso,
+          expectedGame: {
+            gameId: game.gameId,
+            expectedRev: game.gameRevision,
+            requiredPhase: 'finished',
+          },
+          artifacts: batch,
+        });
+        return true;
+      } catch (err) {
+        if (err instanceof ArtifactConcurrencyError && commitAttempt < 2) {
+          continue;
+        }
+        throw err;
+      }
     }
 
-    // Record perception_delta provenance artifact.
-    const deltaPayload: PerceptionDeltaArtifactPayload = {
-      gameId: game.gameId,
-      gameRevision: game.gameRevision,
-      changes: deltas,
-    };
-    await this.repo.publishArtifact({
-      category: 'perception_delta',
-      scopeKey: reviewScopeKey,
-      gameId: game.gameId,
-      gameRev: game.gameRevision,
-      confidence: 1,
-      coverage: 'solid',
-      modelMeta: INTELLIGENCE_PROMPT_VERSION,
-      theme: game.settings.theme,
-      spoilerEligible: allowSpoilers,
-      summary: `Perception delta for ${game.gameId} (${deltas.filter((d) => d.action !== 'noop').length} updates, ${deltas.filter((d) => d.action === 'noop').length} noop)`,
-      payload: JSON.stringify(deltaPayload),
-      dependencies: [gameDep],
-    });
+    throw new Error(`Exceeded atomic commit retries for game "${game.gameId}"`);
   }
 
-  async getGameReviewStatus(gameId: string): Promise<GameReviewStatusResponse> {
+  private projectTextAllowed(text: string, theme: ThemeMode, allowSpoilers: boolean): boolean {
+    if (theme === 'classic' && textContainsXianxiaTerms(text)) return false;
+    if (!allowSpoilers && containsSpoilerOrLoreTerms(text, this.catalog)) return false;
+    return true;
+  }
+
+  async getGameReviewStatus(
+    gameId: string,
+    projectionOptions?: { readonly theme?: ThemeMode; readonly spoilersEnabled?: boolean },
+  ): Promise<GameReviewStatusResponse> {
     const game = await this.repo.loadGame(gameId);
     const scopeKey = `game:${gameId}`;
     const job = await this.repo.getLatestJobForGame(gameId, 'post_game_review');
 
-    const reviewHead = await this.repo.getArtifactHead('game_review', scopeKey);
-    const reviewArt = reviewHead ? await this.repo.getArtifact(reviewHead.artifactId) : null;
-    const review = reviewArt ? safeJsonParse<GameReviewArtifactPayload>(reviewArt.payload) : null;
-
-    const candHead = await this.repo.getArtifactHead('journal_candidate', scopeKey);
-    const candArt = candHead ? await this.repo.getArtifact(candHead.artifactId) : null;
-    const candPayload = candArt
+    const [reviewHead, candHead, deltaHead] = await Promise.all([
+      this.repo.getArtifactHead('game_review', scopeKey),
+      this.repo.getArtifactHead('journal_candidate', scopeKey),
+      this.repo.getArtifactHead('perception_delta', scopeKey),
+    ]);
+    const [reviewArt, candArt, deltaArt] = await Promise.all([
+      reviewHead ? this.repo.getArtifact(reviewHead.artifactId) : Promise.resolve(null),
+      candHead ? this.repo.getArtifact(candHead.artifactId) : Promise.resolve(null),
+      deltaHead ? this.repo.getArtifact(deltaHead.artifactId) : Promise.resolve(null),
+    ]);
+    const rawReview = reviewArt ? safeJsonParse<GameReviewArtifactPayload>(reviewArt.payload) : null;
+    const rawCandPayload = candArt
       ? safeJsonParse<JournalCandidateArtifactPayload>(candArt.payload)
       : null;
-
-    const deltaHead = await this.repo.getArtifactHead('perception_delta', scopeKey);
-    const deltaArt = deltaHead ? await this.repo.getArtifact(deltaHead.artifactId) : null;
     const perceptionDelta = deltaArt
       ? safeJsonParse<PerceptionDeltaArtifactPayload>(deltaArt.payload)
       : null;
+
+    const effectiveTheme: ThemeMode = projectionOptions?.theme ?? game.settings.theme;
+    const allowSpoilers =
+      effectiveTheme === 'xianxia' &&
+      (projectionOptions?.spoilersEnabled ?? game.settings.spoilerSettings.spoilersEnabled) === true;
+
+    let review: GameReviewArtifactPayload | null = rawReview;
+    if (rawReview) {
+      const needSummaryMask =
+        !this.projectTextAllowed(rawReview.mentorSummary, effectiveTheme, allowSpoilers) ||
+        (effectiveTheme === 'classic' && rawReview.theme === 'xianxia');
+      if (needSummaryMask) {
+        review = {
+          ...rawReview,
+          theme: effectiveTheme,
+          mentorSummary: `Match summary (${rawReview.boardSize}x${rawReview.boardSize}): ${rawReview.recommendationMetrics.unassistedTurns} unassisted turns, ${rawReview.recommendationMetrics.assistedTurns} assisted turns.`,
+        };
+      }
+    }
+
+    const candidates: JournalCandidateItem[] = (rawCandPayload?.candidates ?? []).map((cand) => {
+      const dialogueOk =
+        !cand.relevantDialogue ||
+        (effectiveTheme === rawReview?.theme || effectiveTheme === 'xianxia') &&
+          this.projectTextAllowed(cand.relevantDialogue, effectiveTheme, allowSpoilers);
+      const reflectionOk = this.projectTextAllowed(
+        cand.suggestedReflection,
+        effectiveTheme,
+        allowSpoilers,
+      );
+      return {
+        ...cand,
+        relevantDialogue: dialogueOk ? cand.relevantDialogue : '',
+        suggestedReflection: reflectionOk
+          ? cand.suggestedReflection
+          : `Examine move ${cand.moveNumber} (${cand.coord}) in relation to board balance.`,
+      };
+    });
+
+    const completeForRev =
+      reviewArt !== null &&
+      deltaArt !== null &&
+      reviewArt.gameRev === game.gameRevision &&
+      deltaArt.gameRev === game.gameRevision;
 
     let status: GameReviewStatus = 'idle';
     let staleReason: string | null = null;
@@ -897,7 +1257,7 @@ export class IntelligenceService {
       } else {
         status = 'idle';
       }
-    } else if (reviewArt && reviewArt.gameRev === game.gameRevision) {
+    } else if (completeForRev) {
       status = 'ready';
     } else if (job && job.gameRev === game.gameRevision) {
       if (job.status === 'running') status = 'running';
@@ -917,7 +1277,7 @@ export class IntelligenceService {
       status,
       job,
       review,
-      candidates: candPayload?.candidates ?? [],
+      candidates,
       perceptionDelta,
       staleReason,
     };
@@ -926,65 +1286,65 @@ export class IntelligenceService {
   async getReviewStatusesForGames(
     games: readonly GameListSummary[],
   ): Promise<ReadonlyMap<string, GameReviewStatus>> {
-    const heads = await this.repo.listArtifactHeads({ category: 'game_review' });
-    const headMap = new Map(heads.map((h) => [h.scopeKey, h]));
-    const jobs = await this.repo.listJobs({ kind: 'post_game_review', limit: 200 });
-    const jobByGame = new Map<string, BackgroundJobRecord>();
-    for (const j of jobs) {
-      if (j.gameId && !jobByGame.has(j.gameId)) {
-        jobByGame.set(j.gameId, j);
-      }
-    }
+    const [reviewHeads, deltaHeads, latestJobs] = await Promise.all([
+      this.repo.listArtifactHeads({ category: 'game_review' }),
+      this.repo.listArtifactHeads({ category: 'perception_delta' }),
+      this.repo.getLatestJobsByGame(
+        games.map((g) => g.gameId),
+        'post_game_review',
+      ),
+    ]);
+    const headMap = new Map(reviewHeads.map((h) => [h.scopeKey, h]));
+    const deltaMap = new Map(deltaHeads.map((h) => [h.scopeKey, h]));
 
     const out = new Map<string, GameReviewStatus>();
     for (const g of games) {
-      const head = headMap.get(`game:${g.gameId}`);
-      const job = jobByGame.get(g.gameId);
+      const scopeKey = `game:${g.gameId}`;
+      const head = headMap.get(scopeKey);
+      const deltaHead = deltaMap.get(scopeKey);
+      const job = latestJobs.get(g.gameId);
       if (g.phase !== 'finished') {
         out.set(g.gameId, head ? 'stale' : 'idle');
         continue;
       }
-      if (head) {
-        const art = await this.repo.getArtifact(head.artifactId);
-        if (art && art.gameRev === g.gameRevision) {
+      if (head && deltaHead) {
+        const [art, deltaArt] = await Promise.all([
+          this.repo.getArtifact(head.artifactId),
+          this.repo.getArtifact(deltaHead.artifactId),
+        ]);
+        if (art && deltaArt && art.gameRev === g.gameRevision && deltaArt.gameRev === g.gameRevision) {
           out.set(g.gameId, 'ready');
           continue;
         }
-        if (job && job.gameRev === g.gameRevision && (job.status === 'running' || job.status === 'pending' || job.status === 'failed')) {
-          out.set(g.gameId, job.status === 'running' ? 'running' : job.status === 'pending' ? 'pending' : 'failed');
-          continue;
-        }
-        out.set(g.gameId, 'stale');
-        continue;
       }
-      if (job && job.gameRev === g.gameRevision) {
+      if (
+        job &&
+        job.gameRev === g.gameRevision &&
+        (job.status === 'running' || job.status === 'pending' || job.status === 'failed')
+      ) {
         out.set(
           g.gameId,
-          job.status === 'running'
-            ? 'running'
-            : job.status === 'pending'
-              ? 'pending'
-              : job.status === 'failed'
-                ? 'failed'
-                : 'idle',
+          job.status === 'running' ? 'running' : job.status === 'pending' ? 'pending' : 'failed',
         );
-      } else {
-        out.set(g.gameId, 'idle');
+        continue;
       }
+      out.set(g.gameId, head ? 'stale' : 'idle');
     }
     return out;
   }
 
   async getOverview(): Promise<IntelligenceOverviewResponse> {
-    const [heads, jobs, games] = await Promise.all([
+    const [heads, jobCounts, games] = await Promise.all([
       this.repo.listArtifactHeads(),
-      this.repo.listJobs({ kind: 'post_game_review', limit: 200 }),
+      this.repo.getJobStatusCounts('post_game_review'),
       this.repo.listGames(),
     ]);
 
     const concepts: ConceptComprehensionPayload[] = [];
     let tendency: TendencyArtifactPayload | null = null;
     const recentDeltas: PerceptionDeltaArtifactPayload[] = [];
+    const liveFinishedIds = new Set(games.filter((g) => g.phase === 'finished').map((g) => g.gameId));
+    const liveRevById = new Map(games.map((g) => [g.gameId, g.gameRevision]));
 
     for (const h of heads) {
       if (h.category === 'concept') {
@@ -997,7 +1357,13 @@ export class IntelligenceService {
       } else if (h.category === 'perception_delta' && recentDeltas.length < 10) {
         const art = await this.repo.getArtifact(h.artifactId);
         const parsed = art ? safeJsonParse<PerceptionDeltaArtifactPayload>(art.payload) : null;
-        if (parsed) recentDeltas.push(parsed);
+        if (
+          parsed &&
+          liveFinishedIds.has(parsed.gameId) &&
+          liveRevById.get(parsed.gameId) === parsed.gameRevision
+        ) {
+          recentDeltas.push(parsed);
+        }
       }
     }
 
@@ -1009,8 +1375,8 @@ export class IntelligenceService {
 
     return {
       storageSupported: true,
-      pendingJobsCount: jobs.filter((j) => j.status === 'pending' || j.status === 'running').length,
-      failedJobsCount: jobs.filter((j) => j.status === 'failed').length,
+      pendingJobsCount: jobCounts.pending + jobCounts.running,
+      failedJobsCount: jobCounts.failed,
       reviewedGamesCount: gamesWithReviewStatus.filter((g) => g.status === 'ready').length,
       concepts,
       tendency,
@@ -1022,6 +1388,7 @@ export class IntelligenceService {
   async getPromptContext(
     game: StoredGame,
     queryText?: string | null,
+    options?: { readonly includePrivateNotes?: boolean },
   ): Promise<string | null> {
     try {
       const retrieved = await retrieveHistoricalContext({
@@ -1032,7 +1399,53 @@ export class IntelligenceService {
         spoilersEnabled: game.settings.spoilerSettings.spoilersEnabled,
         queryText,
         maxTokens: 450,
+        includePrivateNotes: options?.includePrivateNotes,
       });
+
+      if (retrieved.surfacedMemoryIds.length > 0 && options?.includePrivateNotes !== false) {
+        const allowSpoilers =
+          game.settings.theme === 'xianxia' &&
+          game.settings.spoilerSettings.spoilersEnabled === true;
+        const memScopeKey = buildPersonaMemoryScopeKey({
+          personaId: game.settings.personaId,
+          theme: game.settings.theme,
+          spoilerEligible: allowSpoilers,
+        });
+        const memHead = await this.repo.getArtifactHead('persona_memory', memScopeKey);
+        const memArt = memHead ? await this.repo.getArtifact(memHead.artifactId) : null;
+        const memPayload = memArt
+          ? safeJsonParse<PersonaMemoryArtifactPayload>(memArt.payload)
+          : null;
+        const memDeps = memArt ? await this.repo.getArtifactDependencies(memArt.artifactId) : [];
+        if (
+          memPayload &&
+          memHead &&
+          JSON.stringify(memPayload.lastSurfacedMemoryIds) !== JSON.stringify(retrieved.surfacedMemoryIds)
+        ) {
+          const rotated: PersonaMemoryArtifactPayload = {
+            ...memPayload,
+            lastSurfacedMemoryIds: retrieved.surfacedMemoryIds,
+          };
+          await this.repo
+            .publishArtifact({
+              category: 'persona_memory',
+              scopeKey: memScopeKey,
+              theme: game.settings.theme,
+              spoilerEligible: allowSpoilers,
+              modelMeta: INTELLIGENCE_PROMPT_VERSION,
+              summary: rotated.relationshipSummary,
+              payload: JSON.stringify(rotated),
+              dependencies: memDeps.map((d) => ({
+                sourceGameId: d.sourceGameId,
+                sourceGameRev: d.sourceGameRev,
+                sourceArtifactId: d.sourceArtifactId,
+              })),
+              expectedHeadVersion: memHead.version,
+            })
+            .catch(() => {});
+        }
+      }
+
       return retrieved.text.trim() ? retrieved.text : null;
     } catch {
       return null;
@@ -1069,51 +1482,64 @@ export class IntelligenceService {
     const effectiveSpoilers = theme === 'xianxia' && req.spoilersEnabled === true;
     const scope = { personaId, theme, spoilerEligible: effectiveSpoilers };
     const scopeKey = buildPersonaMemoryScopeKey(scope);
-    const head = await this.repo.getArtifactHead('persona_memory', scopeKey);
-    const art = head ? await this.repo.getArtifact(head.artifactId) : null;
-    const current = art ? safeJsonParse<PersonaMemoryArtifactPayload>(art.payload) : null;
-    const prevDeps = art ? await this.repo.getArtifactDependencies(art.artifactId) : [];
 
-    const updated = applyPersonaMemoryMutation(current, scope, req);
-    await this.repo.publishArtifact({
-      category: 'persona_memory',
-      scopeKey,
-      theme,
-      spoilerEligible: effectiveSpoilers,
-      modelMeta: INTELLIGENCE_PROMPT_VERSION,
-      summary: updated.relationshipSummary,
-      payload: JSON.stringify(updated),
-      dependencies: prevDeps.map((d) => ({
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const head = await this.repo.getArtifactHead('persona_memory', scopeKey);
+      const art = head ? await this.repo.getArtifact(head.artifactId) : null;
+      const current = art ? safeJsonParse<PersonaMemoryArtifactPayload>(art.payload) : null;
+      const prevDeps = art ? await this.repo.getArtifactDependencies(art.artifactId) : [];
+
+      const updated = applyPersonaMemoryMutation(current, scope, req);
+      const mappedDeps = prevDeps.map((d) => ({
         sourceGameId: d.sourceGameId,
         sourceGameRev: d.sourceGameRev,
         sourceArtifactId: d.sourceArtifactId,
-      })),
-    });
+      }));
+      try {
+        await this.repo.publishArtifact({
+          category: 'persona_memory',
+          scopeKey,
+          theme,
+          spoilerEligible: effectiveSpoilers,
+          modelMeta: INTELLIGENCE_PROMPT_VERSION,
+          summary: updated.relationshipSummary,
+          payload: JSON.stringify(updated),
+          dependencies: mappedDeps,
+          expectedHeadVersion: head?.version ?? null,
+        });
+      } catch (err) {
+        if (err instanceof ArtifactConcurrencyError && attempt < 2) {
+          continue;
+        }
+        throw err;
+      }
 
-    // Rebuild context pack for this persona scope so future dialogue immediately reflects player edits/disables.
-    const rebuiltPack = await buildContextPack({
-      repo: this.repo,
-      personaId,
-      theme,
-      spoilersEnabled: effectiveSpoilers,
-    });
-    await this.repo.publishArtifact({
-      category: 'context_pack',
-      scopeKey,
-      theme,
-      spoilerEligible: effectiveSpoilers,
-      modelMeta: INTELLIGENCE_PROMPT_VERSION,
-      summary: `Updated context pack for ${personaId} after memory edit`,
-      payload: JSON.stringify(rebuiltPack),
-      dependencies: [],
-    });
+      const rebuiltPack = await buildContextPack({
+        repo: this.repo,
+        personaId,
+        theme,
+        spoilersEnabled: effectiveSpoilers,
+      });
+      await this.repo.publishArtifact({
+        category: 'context_pack',
+        scopeKey,
+        theme,
+        spoilerEligible: effectiveSpoilers,
+        modelMeta: INTELLIGENCE_PROMPT_VERSION,
+        summary: `Updated context pack for ${personaId} after memory edit`,
+        payload: JSON.stringify(rebuiltPack),
+        dependencies: mappedDeps,
+      });
 
-    return {
-      personaId,
-      theme,
-      spoilersEnabled: effectiveSpoilers,
-      payload: updated,
-    };
+      return {
+        personaId,
+        theme,
+        spoilersEnabled: effectiveSpoilers,
+        payload: updated,
+      };
+    }
+
+    throw new Error(`Exceeded optimistic retry limit updating persona memory "${personaId}"`);
   }
 
   async generateProgressReview(
@@ -1129,90 +1555,226 @@ export class IntelligenceService {
     });
   }
 
+  private rememberIssuedExercise(exercise: ComprehensionExercise, sourceGameRev: number): void {
+    this.issuedExercises.set(exercise.exerciseId, {
+      exercise,
+      sourceGameRev,
+      awarded: false,
+    });
+    if (this.issuedExercises.size > 500) {
+      const oldestKey = this.issuedExercises.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.issuedExercises.delete(oldestKey);
+      }
+    }
+  }
+
   async generateExercise(req: GenerateExerciseRequest): Promise<ComprehensionExercise | null> {
     const games = await this.repo.listGames();
-    const targetIds = req.gameId ? [req.gameId] : games.slice(0, 8).map((g) => g.gameId);
+    const targetSummaries = req.gameId
+      ? games.filter((g) => g.gameId === req.gameId)
+      : games.filter((g) => g.phase === 'finished').slice(0, 8);
     const loaded: StoredGame[] = [];
-    for (const id of targetIds) {
-      const g = await this.repo.loadGame(id).catch(() => null);
+    for (const summary of targetSummaries) {
+      const g = await this.repo.loadGame(summary.gameId).catch(() => null);
       if (g) loaded.push(g);
     }
-    return generateComprehensionExercise(loaded, {
+    const generated = generateComprehensionExercise(loaded, {
       conceptId: req.conceptId,
       gameId: req.gameId,
       kind: req.kind,
     });
+    if (generated) {
+      const source = loaded.find((g) => g.gameId === generated.sourceGameId);
+      this.rememberIssuedExercise(generated, source?.gameRevision ?? 1);
+    }
+    return generated;
+  }
+
+  async evaluateIssuedExercise(input: {
+    readonly exerciseId: string;
+    readonly selectedCoord?: string | null;
+    readonly explanationText: string;
+    readonly aiConfig?: AiProviderConfig;
+  }): Promise<ComprehensionExerciseEvaluation> {
+    const issued = this.issuedExercises.get(input.exerciseId);
+    if (!issued) {
+      throw new ExerciseNotFoundError(input.exerciseId);
+    }
+    const sourceGame = await this.repo.loadGame(issued.exercise.sourceGameId).catch(() => null);
+    if (!sourceGame || sourceGame.gameRevision !== issued.sourceGameRev) {
+      this.issuedExercises.delete(input.exerciseId);
+      throw new ExerciseStaleError(
+        `Source game "${issued.exercise.sourceGameId}" changed or was deleted since exercise generation`,
+      );
+    }
+
+    const evaluation = await this.evaluateExerciseInternal({
+      exercise: issued.exercise,
+      sourceGameRev: issued.sourceGameRev,
+      alreadyAwardedInMemory: issued.awarded,
+      selectedCoord: input.selectedCoord,
+      explanationText: input.explanationText,
+      aiConfig: input.aiConfig,
+    });
+    if (evaluation.awardedEvidenceType !== null) {
+      issued.awarded = true;
+    }
+    return evaluation;
   }
 
   async evaluateExercise(
     req: EvaluateExerciseRequest,
     aiConfig?: AiProviderConfig,
   ): Promise<ComprehensionExerciseEvaluation> {
-    const evaluation = await evaluateComprehensionResponse({
-      exercise: req.exercise,
-      selectedCoord: req.selectedCoord,
-      explanationText: req.explanationText,
-      orchestrator: this.orchestrator,
-      aiConfig,
-    });
-
-    // Record explanation/transfer mastery evidence when earned without polluting raw game turns.
-    if (evaluation.awardedEvidenceType) {
-      const scopeKey = `concept:${req.exercise.conceptId}`;
-      const prevHead = await this.repo.getArtifactHead('concept', scopeKey);
-      const prevArt = prevHead ? await this.repo.getArtifact(prevHead.artifactId) : null;
-      const prevPayload = prevArt
-        ? safeJsonParse<ConceptComprehensionPayload>(prevArt.payload)
-        : null;
-      const prevDeps = prevArt ? await this.repo.getArtifactDependencies(prevArt.artifactId) : [];
-
-      const snippet: ConceptEvidenceSnippet = {
-        gameId: req.exercise.sourceGameId,
-        moveNumber: req.exercise.sourceMoveNumber,
-        coord: evaluation.selectedCoord ?? req.exercise.expectedSoundCoords[0] ?? 'pass',
-        assisted: false,
-        sound: evaluation.soundChoice,
-        kind: evaluation.awardedEvidenceType === 'explanation' ? 'explanation' : 'exercise',
-        note: req.explanationText.slice(0, 120),
-      };
-
-      const reduced = reduceConceptComprehension(prevPayload, {
-        gameId: req.exercise.sourceGameId,
-        observation: {
-          conceptId: req.exercise.conceptId,
-          observations: 0,
-          soundCount: 0,
-          slipCount: 0,
-          unassistedObservations: 0,
-          unassistedSoundCount: 0,
-          assistedObservations: 0,
-          assistedSoundCount: 0,
-          exampleMoveNumbers: [req.exercise.sourceMoveNumber],
-        },
-        evidenceSnippets: [snippet],
-        explanationEvidenceDelta: evaluation.awardedEvidenceType === 'explanation' ? 1 : 0,
-        transferEvidenceDelta: evaluation.awardedEvidenceType === 'transfer' ? 1 : 0,
-      });
-
-      await this.repo.publishArtifact({
-        category: 'concept',
-        scopeKey,
-        confidence: reduced.next.confidence,
-        coverage: reduced.next.coverage,
-        modelMeta: INTELLIGENCE_PROMPT_VERSION,
-        theme: 'classic',
-        spoilerEligible: false,
-        summary: `${req.exercise.conceptId}: updated from ${evaluation.awardedEvidenceType} exercise`,
-        payload: JSON.stringify(reduced.next),
-        dependencies: prevDeps.map((d) => ({
-          sourceGameId: d.sourceGameId,
-          sourceGameRev: d.sourceGameRev,
-          sourceArtifactId: d.sourceArtifactId,
-        })),
+    if (req.exerciseId && !req.exercise) {
+      return this.evaluateIssuedExercise({
+        exerciseId: req.exerciseId,
+        selectedCoord: req.selectedCoord,
+        explanationText: req.explanationText,
+        aiConfig,
       });
     }
+    const targetId = req.exerciseId ?? req.exercise?.exerciseId;
+    if (!targetId) {
+      throw new ExerciseNotFoundError('(missing exerciseId)');
+    }
+    const issued = this.issuedExercises.get(targetId);
+    if (issued) {
+      return this.evaluateIssuedExercise({
+        exerciseId: targetId,
+        selectedCoord: req.selectedCoord,
+        explanationText: req.explanationText,
+        aiConfig,
+      });
+    }
+    if (!req.exercise) {
+      throw new ExerciseNotFoundError(targetId);
+    }
+    const sourceGame = await this.repo.loadGame(req.exercise.sourceGameId).catch(() => null);
+    return this.evaluateExerciseInternal({
+      exercise: req.exercise,
+      sourceGameRev: sourceGame?.gameRevision ?? 1,
+      alreadyAwardedInMemory: false,
+      selectedCoord: req.selectedCoord,
+      explanationText: req.explanationText,
+      aiConfig,
+    });
+  }
 
-    return evaluation;
+  private async evaluateExerciseInternal(input: {
+    readonly exercise: ComprehensionExercise;
+    readonly sourceGameRev: number;
+    readonly alreadyAwardedInMemory: boolean;
+    readonly selectedCoord?: string | null;
+    readonly explanationText: string;
+    readonly aiConfig?: AiProviderConfig;
+  }): Promise<ComprehensionExerciseEvaluation> {
+    const rawEval = await evaluateComprehensionResponse({
+      exercise: input.exercise,
+      selectedCoord: input.selectedCoord,
+      explanationText: input.explanationText,
+      orchestrator: this.orchestrator,
+      aiConfig: input.aiConfig,
+    });
+
+    if (input.alreadyAwardedInMemory) {
+      return {
+        ...rawEval,
+        awardedEvidenceType: null,
+        feedback: `${rawEval.feedback} (This exercise attempt already recorded comprehension evidence.)`,
+      };
+    }
+
+    if (rawEval.awardedEvidenceType) {
+      const scopeKey = `concept:${input.exercise.conceptId}`;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const prevHead = await this.repo.getArtifactHead('concept', scopeKey);
+        const prevArt = prevHead ? await this.repo.getArtifact(prevHead.artifactId) : null;
+        const prevPayload = prevArt
+          ? safeJsonParse<ConceptComprehensionPayload>(prevArt.payload)
+          : null;
+        const prevDeps = prevArt ? await this.repo.getArtifactDependencies(prevArt.artifactId) : [];
+
+        if (prevPayload?.awardedExercises?.some((e) => e.exerciseId === input.exercise.exerciseId)) {
+          return {
+            ...rawEval,
+            awardedEvidenceType: null,
+            feedback: `${rawEval.feedback} (This exercise attempt already recorded comprehension evidence.)`,
+          };
+        }
+
+        const snippet: ConceptEvidenceSnippet = {
+          gameId: input.exercise.sourceGameId,
+          moveNumber: input.exercise.sourceMoveNumber,
+          coord: rawEval.selectedCoord ?? input.exercise.expectedSoundCoords[0] ?? 'pass',
+          assisted: false,
+          sound: rawEval.soundChoice,
+          kind: rawEval.awardedEvidenceType === 'explanation' ? 'explanation' : 'exercise',
+          note: input.explanationText.slice(0, 120),
+        };
+        const awardedRecord: AwardedExerciseEvidenceRecord = {
+          exerciseId: input.exercise.exerciseId,
+          sourceGameId: input.exercise.sourceGameId,
+          sourceGameRev: input.sourceGameRev,
+          awardedType: rawEval.awardedEvidenceType,
+          snippet,
+        };
+
+        const reduced = reduceConceptComprehension(prevPayload, {
+          gameId: input.exercise.sourceGameId,
+          observation: {
+            conceptId: input.exercise.conceptId,
+            observations: 0,
+            soundCount: 0,
+            slipCount: 0,
+            unassistedObservations: 0,
+            unassistedSoundCount: 0,
+            assistedObservations: 0,
+            assistedSoundCount: 0,
+            exampleMoveNumbers: [input.exercise.sourceMoveNumber],
+          },
+          evidenceSnippets: [snippet],
+          explanationEvidenceDelta: rawEval.awardedEvidenceType === 'explanation' ? 1 : 0,
+          transferEvidenceDelta: rawEval.awardedEvidenceType === 'transfer' ? 1 : 0,
+          awardedExerciseRecord: awardedRecord,
+        });
+
+        try {
+          await this.repo.publishArtifact({
+            category: 'concept',
+            scopeKey,
+            confidence: reduced.next.confidence,
+            coverage: reduced.next.coverage,
+            modelMeta: INTELLIGENCE_PROMPT_VERSION,
+            theme: 'classic',
+            spoilerEligible: false,
+            summary: `${input.exercise.conceptId}: updated from ${rawEval.awardedEvidenceType} exercise`,
+            payload: JSON.stringify(reduced.next),
+            dependencies: [
+              ...prevDeps.map((d) => ({
+                sourceGameId: d.sourceGameId,
+                sourceGameRev: d.sourceGameRev,
+                sourceArtifactId: d.sourceArtifactId,
+              })),
+              {
+                sourceGameId: input.exercise.sourceGameId,
+                sourceGameRev: input.sourceGameRev,
+              },
+            ],
+            expectedHeadVersion: prevHead?.version ?? null,
+          });
+          break;
+        } catch (err) {
+          if (err instanceof ArtifactConcurrencyError && attempt < 2) {
+            continue;
+          }
+          throw err;
+        }
+      }
+    }
+
+    return rawEval;
   }
 
   async listJournal(filter?: {
@@ -1233,13 +1795,48 @@ export class IntelligenceService {
 
   async createJournalEntry(req: CreateJournalEntryRequest): Promise<JournalEntryRecord> {
     const entryId = `jrn_${crypto.randomUUID()}`;
-    const theme = req.theme ?? 'xianxia';
-    const spoilerEligible = theme === 'xianxia' && req.spoilerEligible === true;
+    let theme: ThemeMode = req.theme ?? 'xianxia';
+    let spoilerEligible = theme === 'xianxia' && req.spoilerEligible === true;
+    let sourceArtifactId: string | null = req.sourceArtifactId ?? null;
+    let candArt: ArtifactRecord | null = null;
+    let candPayload: JournalCandidateArtifactPayload | null = null;
+
+    if (req.gameId) {
+      const sourceGame = await this.repo.loadGame(req.gameId).catch(() => null);
+      if (req.candidateId) {
+        if (!sourceGame) {
+          throw new JournalValidationError(`Cannot promote candidate for missing game "${req.gameId}"`);
+        }
+        const scopeKey = `game:${req.gameId}`;
+        const candHead = await this.repo.getArtifactHead('journal_candidate', scopeKey);
+        candArt = candHead ? await this.repo.getArtifact(candHead.artifactId) : null;
+        candPayload = candArt
+          ? safeJsonParse<JournalCandidateArtifactPayload>(candArt.payload)
+          : null;
+        const matchedCand = candPayload?.candidates.find((c) => c.candidateId === req.candidateId);
+        if (!candArt || !candPayload || !matchedCand) {
+          throw new JournalValidationError(
+            `Journal candidate "${req.candidateId}" not found for game "${req.gameId}"`,
+          );
+        }
+        // Inherit source artifact ID & classification from the canonical candidate/game.
+        sourceArtifactId = candArt.artifactId;
+        theme = candArt.theme;
+        spoilerEligible = candArt.theme === 'xianxia' && candArt.spoilerEligible;
+      } else if (sourceGame) {
+        // Clamp caller flags to at most the source game's classification when Classic.
+        if (sourceGame.settings.theme === 'classic') {
+          theme = req.theme ?? 'classic';
+          if (theme === 'classic') spoilerEligible = false;
+        }
+      }
+    }
+
     const entry = await this.repo.upsertJournalEntry({
       entryId,
       gameId: req.gameId ?? null,
       moveNo: req.moveNo ?? null,
-      sourceArtifactId: req.sourceArtifactId ?? null,
+      sourceArtifactId,
       conceptTags: req.conceptTags ?? [],
       boardSnapshot: req.boardSnapshot ?? null,
       relevantDialogue: req.relevantDialogue ?? null,
@@ -1250,30 +1847,27 @@ export class IntelligenceService {
       spoilerEligible,
     });
 
-    if (req.gameId && req.candidateId) {
+    if (req.gameId && req.candidateId && candArt && candPayload) {
       const scopeKey = `game:${req.gameId}`;
-      const candHead = await this.repo.getArtifactHead('journal_candidate', scopeKey);
-      const candArt = candHead ? await this.repo.getArtifact(candHead.artifactId) : null;
-      const candPayload = candArt
-        ? safeJsonParse<JournalCandidateArtifactPayload>(candArt.payload)
-        : null;
-      if (candPayload) {
-        const updatedCandidates = candPayload.candidates.map((c) =>
-          c.candidateId === req.candidateId ? { ...c, promotedEntryId: entry.entryId } : c,
-        );
-        await this.repo.publishArtifact({
-          category: 'journal_candidate',
-          scopeKey,
-          gameId: req.gameId,
-          gameRev: candArt?.gameRev ?? null,
-          theme,
-          spoilerEligible,
-          modelMeta: INTELLIGENCE_PROMPT_VERSION,
-          summary: `Promoted journal candidate ${req.candidateId} -> ${entry.entryId}`,
-          payload: JSON.stringify({ gameId: req.gameId, candidates: updatedCandidates }),
-          dependencies: candArt ? [{ sourceGameId: req.gameId, sourceGameRev: candArt.gameRev ?? 1 }] : [],
-        });
-      }
+      const updatedCandidates = candPayload.candidates.map((c) =>
+        c.candidateId === req.candidateId ? { ...c, promotedEntryId: entry.entryId } : c,
+      );
+      await this.repo.publishArtifact({
+        category: 'journal_candidate',
+        scopeKey,
+        gameId: req.gameId,
+        gameRev: candArt.gameRev,
+        theme: candArt.theme,
+        spoilerEligible: candArt.spoilerEligible,
+        modelMeta: INTELLIGENCE_PROMPT_VERSION,
+        summary: `Promoted journal candidate ${req.candidateId} -> ${entry.entryId}`,
+        payload: JSON.stringify({ gameId: req.gameId, candidates: updatedCandidates }),
+        dependencies: [{ sourceGameId: req.gameId, sourceGameRev: candArt.gameRev ?? 1 }],
+      });
+    }
+
+    if (entry.confirmedByPlayer) {
+      await this.refreshAllContextPacks(undefined, 'journal_updated').catch(() => {});
     }
 
     return entry;
@@ -1283,30 +1877,22 @@ export class IntelligenceService {
     entryId: string,
     req: UpdateJournalEntryRequest,
   ): Promise<JournalEntryRecord> {
-    const existing = await this.repo.getJournalEntry(entryId);
-    if (!existing) {
-      throw new Error(`Journal entry "${entryId}" not found`);
-    }
-    return this.repo.upsertJournalEntry({
-      entryId: existing.entryId,
-      gameId: existing.gameId,
-      moveNo: existing.moveNo,
-      sourceArtifactId: existing.sourceArtifactId,
-      conceptTags: req.conceptTags ?? existing.conceptTags,
-      boardSnapshot: existing.boardSnapshot,
-      relevantDialogue: existing.relevantDialogue,
-      playerNote: req.playerNote !== undefined ? req.playerNote.trim() : existing.playerNote,
-      mentorReflection:
-        req.mentorReflection !== undefined ? req.mentorReflection : existing.mentorReflection,
-      confirmedByPlayer: req.confirmedByPlayer ?? existing.confirmedByPlayer,
-      theme: existing.theme,
-      spoilerEligible: existing.spoilerEligible,
-      createdAt: existing.createdAt,
+    const updated = await this.repo.patchJournalEntry(entryId, {
+      ...(req.conceptTags !== undefined ? { conceptTags: req.conceptTags } : {}),
+      ...(req.playerNote !== undefined ? { playerNote: req.playerNote.trim() } : {}),
+      ...(req.mentorReflection !== undefined ? { mentorReflection: req.mentorReflection?.trim() ?? null } : {}),
+      ...(req.confirmedByPlayer !== undefined ? { confirmedByPlayer: req.confirmedByPlayer } : {}),
     });
+    await this.refreshAllContextPacks(undefined, 'journal_updated').catch(() => {});
+    return updated;
   }
 
   async deleteJournalEntry(entryId: string): Promise<boolean> {
-    return this.repo.deleteJournalEntry(entryId);
+    const deleted = await this.repo.deleteJournalEntry(entryId);
+    if (deleted) {
+      await this.refreshAllContextPacks(undefined, 'journal_updated').catch(() => {});
+    }
+    return deleted;
   }
 }
 

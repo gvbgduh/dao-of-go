@@ -129,6 +129,8 @@ export interface GameRecommendationMetrics {
   readonly unknownTurns: number;
   readonly explicitAcceptedTurns: number;
   readonly independentSoundTurns: number;
+  readonly assistedMeasuredTurns?: number;
+  readonly unassistedMeasuredTurns?: number;
   readonly avgScoreLossAssisted: number | null;
   readonly avgScoreLossUnassisted: number | null;
 }
@@ -170,6 +172,9 @@ export interface GameConceptObservation {
   readonly unassistedSoundCount: number;
   readonly assistedObservations: number;
   readonly assistedSoundCount: number;
+  readonly evaluatedObservations?: number;
+  readonly unassistedEvaluatedObservations?: number;
+  readonly assistedEvaluatedObservations?: number;
   readonly exampleMoveNumbers: readonly number[];
 }
 
@@ -203,6 +208,14 @@ export interface ConceptEvidenceSnippet {
   readonly note: string;
 }
 
+export interface AwardedExerciseEvidenceRecord {
+  readonly exerciseId: string;
+  readonly sourceGameId: string;
+  readonly sourceGameRev: number;
+  readonly awardedType: 'recognition' | 'explanation' | 'discovery' | 'transfer';
+  readonly snippet: ConceptEvidenceSnippet;
+}
+
 export interface ConceptComprehensionPayload {
   readonly conceptId: GoConceptId;
   readonly stage: ComprehensionStage;
@@ -217,6 +230,7 @@ export interface ConceptComprehensionPayload {
   readonly distinctGameIds: readonly string[];
   readonly explanationEvidenceCount: number;
   readonly transferEvidenceCount: number;
+  readonly awardedExercises?: readonly AwardedExerciseEvidenceRecord[];
   readonly recentEvidence: readonly ConceptEvidenceSnippet[];
   readonly whyChanged: string;
 }
@@ -270,6 +284,8 @@ export interface PersonaMemoryArtifactPayload {
   readonly spoilerEligible: boolean;
   readonly disabled: boolean;
   readonly memories: readonly PersonaMemoryItem[];
+  readonly deletedMemoryIds?: readonly string[];
+  readonly suppressedMemoryIds?: readonly string[];
   readonly relationshipSummary: string;
   readonly lastSurfacedMemoryIds: readonly string[];
 }
@@ -348,6 +364,8 @@ export interface BoardClaimAudit {
   readonly mentionedCoords: readonly string[];
   readonly verifiedClaims: readonly VerifiedBoardClaim[];
   readonly contradictedClaims: readonly VerifiedBoardClaim[];
+  readonly claimCount?: number;
+  readonly unchecked?: boolean;
   readonly factualAccuracy: number;
   readonly referencedEngineEvidence: boolean;
 }
@@ -408,11 +426,14 @@ export interface ComprehensionExercise {
   readonly novelVariationNote?: string;
 }
 
+export type PublicComprehensionExercise = Omit<ComprehensionExercise, 'expectedSoundCoords'>;
+
 export interface ComprehensionExerciseEvaluation {
   readonly exerciseId: string;
   readonly conceptId: GoConceptId;
   readonly selectedCoord?: string | null;
   readonly soundChoice: boolean;
+  readonly expectedSoundCoords?: readonly string[];
   readonly factualErrors: readonly string[];
   readonly conceptualAlignment: number;
   readonly uncertaintyAcknowledged: boolean;
@@ -454,6 +475,7 @@ export interface ProgressReviewRequest {
 
 export interface ProgressReviewResponse {
   readonly gamesCovered: number;
+  readonly missingGameIds?: readonly string[];
   readonly assistedTurns: number;
   readonly unassistedTurns: number;
   readonly summary: string;
@@ -492,7 +514,8 @@ export interface GenerateExerciseRequest {
 }
 
 export interface EvaluateExerciseRequest {
-  readonly exercise: ComprehensionExercise;
+  readonly exerciseId?: string;
+  readonly exercise?: ComprehensionExercise;
   readonly selectedCoord?: string | null;
   readonly explanationText: string;
 }

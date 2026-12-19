@@ -38,21 +38,32 @@ export function reducePersonaMemories(
     };
   }
 
+  const deletedSet = new Set(prev?.deletedMemoryIds ?? []);
+  const suppressedSet = new Set(prev?.suppressedMemoryIds ?? []);
   const existing = prev?.memories ?? [];
   const byId = new Map<string, PersonaMemoryItem>();
   for (const item of existing) {
-    byId.set(item.memoryId, item);
+    if (!deletedSet.has(item.memoryId)) {
+      byId.set(
+        item.memoryId,
+        suppressedSet.has(item.memoryId) ? { ...item, suppressed: true } : item,
+      );
+    }
   }
 
   let addedCount = 0;
   for (const candidate of incoming.moments) {
+    if (deletedSet.has(candidate.memoryId)) continue;
     const prior = byId.get(candidate.memoryId);
     if (prior) {
       // Never overwrite player edits or suppression flags.
       if (prior.editedByPlayer || prior.suppressed) continue;
       if (prior.summary === candidate.summary) continue;
     }
-    byId.set(candidate.memoryId, candidate);
+    const hydrated = suppressedSet.has(candidate.memoryId)
+      ? { ...candidate, suppressed: true }
+      : candidate;
+    byId.set(candidate.memoryId, hydrated);
     addedCount += 1;
   }
 
@@ -82,6 +93,8 @@ export function reducePersonaMemories(
       spoilerEligible: scope.spoilerEligible,
       disabled: prev?.disabled ?? false,
       memories: merged,
+      ...(deletedSet.size > 0 ? { deletedMemoryIds: Array.from(deletedSet) } : {}),
+      ...(suppressedSet.size > 0 ? { suppressedMemoryIds: Array.from(suppressedSet) } : {}),
       relationshipSummary,
       lastSurfacedMemoryIds: prev?.lastSurfacedMemoryIds ?? [],
     },
@@ -106,6 +119,9 @@ export function applyPersonaMemoryMutation(
   };
 
   let nextMemories = [...base.memories];
+  const deletedSet = new Set(base.deletedMemoryIds ?? []);
+  const suppressedSet = new Set(base.suppressedMemoryIds ?? []);
+
   if (mutation.editMemory) {
     const { memoryId, summary } = mutation.editMemory;
     nextMemories = nextMemories.map((m) =>
@@ -115,16 +131,20 @@ export function applyPersonaMemoryMutation(
     );
   }
   if (mutation.suppressMemoryId) {
+    suppressedSet.add(mutation.suppressMemoryId);
     nextMemories = nextMemories.map((m) =>
       m.memoryId === mutation.suppressMemoryId ? { ...m, suppressed: true } : m,
     );
   }
   if (mutation.restoreMemoryId) {
+    suppressedSet.delete(mutation.restoreMemoryId);
     nextMemories = nextMemories.map((m) =>
       m.memoryId === mutation.restoreMemoryId ? { ...m, suppressed: false } : m,
     );
   }
   if (mutation.deleteMemoryId) {
+    deletedSet.add(mutation.deleteMemoryId);
+    suppressedSet.delete(mutation.deleteMemoryId);
     nextMemories = nextMemories.filter((m) => m.memoryId !== mutation.deleteMemoryId);
   }
 
@@ -140,7 +160,26 @@ export function applyPersonaMemoryMutation(
     ...base,
     disabled,
     memories: nextMemories,
+    deletedMemoryIds: Array.from(deletedSet),
+    suppressedMemoryIds: Array.from(suppressedSet),
     relationshipSummary,
+  };
+}
+
+export function selectMemoriesForPrompt(
+  payload: PersonaMemoryArtifactPayload | null,
+  maxItems = 3,
+): { readonly bullets: readonly string[]; readonly memoryIds: readonly string[] } {
+  if (!payload || payload.disabled) return { bullets: [], memoryIds: [] };
+  const active = payload.memories.filter((m) => !m.suppressed);
+  if (active.length === 0) return { bullets: [], memoryIds: [] };
+  const recentSet = new Set(payload.lastSurfacedMemoryIds);
+  const fresh = active.filter((m) => !recentSet.has(m.memoryId));
+  const pool = fresh.length > 0 ? fresh : active;
+  const chosen = pool.slice(-maxItems);
+  return {
+    bullets: chosen.map((m) => `[${m.factVsFiction}] ${m.summary}`),
+    memoryIds: chosen.map((m) => m.memoryId),
   };
 }
 
@@ -148,13 +187,5 @@ export function selectMemoryBulletsForPrompt(
   payload: PersonaMemoryArtifactPayload | null,
   maxItems = 3,
 ): readonly string[] {
-  if (!payload || payload.disabled) return [];
-  const active = payload.memories.filter((m) => !m.suppressed);
-  if (active.length === 0) return [];
-  const recentSet = new Set(payload.lastSurfacedMemoryIds);
-  const fresh = active.filter((m) => !recentSet.has(m.memoryId));
-  const pool = fresh.length > 0 ? fresh : active;
-  return pool
-    .slice(-maxItems)
-    .map((m) => `[${m.factVsFiction}] ${m.summary}`);
+  return selectMemoriesForPrompt(payload, maxItems).bullets;
 }

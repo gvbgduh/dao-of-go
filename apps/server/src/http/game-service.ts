@@ -72,6 +72,12 @@ import {
 import { shouldCommentTurn } from '../ai/prompt-builder.js';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
 import type { BackupService } from '../backup/backup-service.js';
+import type { IntelligenceService } from '../intelligence/index.js';
+
+function shouldSharePrivateHistoryWithProvider(providerId: AiProviderConfig['providerId']): boolean {
+  if (providerId === 'offline_demo' || providerId === 'ollama_local') return true;
+  return process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM === 'true';
+}
 import type { GameRepository } from '../repository/types.js';
 import {
   IdempotencyMismatchError,
@@ -104,6 +110,7 @@ export interface GameServiceOptions {
   readonly kataGo?: KataGoSupervisor | null;
   readonly offlineAdapter?: OfflineDemoEngineAdapter;
   readonly backupService?: BackupService | null;
+  readonly intelligenceService?: IntelligenceService | null;
 }
 
 const VALID_FLOWS: readonly FlowId[] = ['codex', 'tutor', 'duel'];
@@ -233,6 +240,7 @@ export class GameService {
   readonly kataGo: KataGoSupervisor | null;
   readonly offlineAdapter: OfflineDemoEngineAdapter;
   readonly backupService: BackupService | null;
+  readonly intelligenceService: IntelligenceService | null;
   private readonly activeEngineGames = new Map<string, number>();
 
   constructor(options: GameServiceOptions) {
@@ -243,6 +251,7 @@ export class GameService {
     this.kataGo = options.kataGo ?? null;
     this.offlineAdapter = options.offlineAdapter ?? new OfflineDemoEngineAdapter();
     this.backupService = options.backupService ?? null;
+    this.intelligenceService = options.intelligenceService ?? null;
   }
 
   private assertNonNegRevision(rev: unknown, label = 'expectedGameRevision'): number {
@@ -461,7 +470,14 @@ export class GameService {
   }
 
   async listGames(): Promise<readonly GameListSummary[]> {
-    return this.repo.listGames();
+    const games = await this.repo.listGames();
+    if (!this.intelligenceService) return games;
+    const statuses = await this.intelligenceService.getReviewStatusesForGames(games).catch(() => null);
+    if (!statuses) return games;
+    return games.map((g) => {
+      const reviewStatus = statuses.get(g.gameId);
+      return reviewStatus ? { ...g, reviewStatus } : g;
+    });
   }
 
   async getSnapshot(gameId: string): Promise<GameSnapshot> {
@@ -487,6 +503,7 @@ export class GameService {
     }
     await this.repo.deleteGame(gameId);
     this.sseHub.closeGame(gameId);
+    await this.intelligenceService?.handleGameInvalidation(gameId, 'deleted').catch(() => {});
   }
 
   listProviders(): ProvidersListResponse {
@@ -693,6 +710,7 @@ export class GameService {
       },
     });
     this.backupService?.catchUpIfNeeded('game_start_catchup');
+    void this.intelligenceService?.catchUpStaleReviews({ maxGames: 2 }).catch(() => {});
     return this.buildSnapshot(created);
   }
 
@@ -1144,6 +1162,17 @@ export class GameService {
         const recommendationsActive = committedTurn.recommendationTelemetry
           ? committedTurn.recommendationTelemetry.shownAtCommit
           : true;
+        const historicalContext = this.intelligenceService
+          ? await this.intelligenceService.getPromptContext(
+              gameInNarrationPending,
+              playerMessage,
+              {
+                includePrivateNotes: shouldSharePrivateHistoryWithProvider(
+                  gameInNarrationPending.settings.aiConfig.providerId,
+                ),
+              },
+            )
+          : null;
         const commentResult = await this.orchestrator.narrateCommentTurn({
           game: gameInNarrationPending,
           session: afterEngineSession,
@@ -1151,6 +1180,7 @@ export class GameService {
           latestCapturedCount: committedTurn.playerCapturedCount,
           playerMessage,
           recommendationsActive,
+          historicalContext,
         });
         const containsLore =
           (gameInNarrationPending.settings.theme === 'xianxia' &&
@@ -1293,6 +1323,17 @@ export class GameService {
       const recommendationsActive = committedTurn.recommendationTelemetry
         ? committedTurn.recommendationTelemetry.shownAtCommit
         : true;
+      const historicalContext = this.intelligenceService
+        ? await this.intelligenceService.getPromptContext(
+            gameInNarrationPending,
+            playerMessage,
+            {
+              includePrivateNotes: shouldSharePrivateHistoryWithProvider(
+                gameInNarrationPending.settings.aiConfig.providerId,
+              ),
+            },
+          )
+        : null;
       const aiResult = await this.orchestrator.narrateTurn({
         game: gameInNarrationPending,
         session: afterEngineSession,
@@ -1301,6 +1342,7 @@ export class GameService {
         latestCapturedCount: committedTurn.playerCapturedCount,
         playerMessage,
         recommendationsActive,
+        historicalContext,
       });
 
       const coaching = null;
@@ -1641,11 +1683,17 @@ export class GameService {
     const session = GoGameSession.replayFromPrefix(game.rules, game.moves, {
       targetPhase: game.phase,
     });
+    const historicalContext = this.intelligenceService
+      ? await this.intelligenceService.getPromptContext(game, question, {
+          includePrivateNotes: shouldSharePrivateHistoryWithProvider(game.settings.aiConfig.providerId),
+        })
+      : null;
     const rawAnswer = await this.orchestrator.answerQuestion({
       game,
       session,
       question,
       recommendationsActive: body.recommendationsActive,
+      historicalContext,
     });
     const answer: AiProviderExecutionResult = {
       ...rawAnswer,
@@ -1830,6 +1878,7 @@ export class GameService {
         },
       },
     ]);
+    await this.intelligenceService?.handleGameInvalidation(gameId, 'undo').catch(() => {});
     return this.buildSnapshot(await this.repo.loadGame(gameId));
   }
 
@@ -2042,6 +2091,9 @@ export class GameService {
         },
       ]);
       this.backupService?.scheduleBackup('game_completed');
+      void this.intelligenceService
+        ?.enqueuePostGameReview(updated.gameId, updated.gameRevision, 'game_finalized')
+        .catch(() => {});
       return { snapshot: this.buildSnapshot(await this.repo.loadGame(gameId)) };
     }
 

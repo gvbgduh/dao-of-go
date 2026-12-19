@@ -22,10 +22,15 @@ function extractSentenceWindow(text: string, index: number, radius = 64): string
   return text.slice(start, end).toLowerCase();
 }
 
-function hasAdjacentOneLibertyEnemy(session: GoGameSession, vertex: BoardVertex): boolean {
-  const board = session.getBoard();
-  const size = session.rules.boardSize;
-  const mover = session.getCurrentTurn();
+function findAdjacentNewOneLibertyEnemy(
+  beforeSession: GoGameSession,
+  afterSession: GoGameSession,
+  vertex: BoardVertex,
+  mover: 'B' | 'W',
+): boolean {
+  const beforeBoard = beforeSession.getBoard();
+  const afterBoard = afterSession.getBoard();
+  const size = afterSession.rules.boardSize;
   const enemySign = mover === 'B' ? -1 : 1;
   const dirs: readonly [number, number][] = [
     [1, 0],
@@ -37,9 +42,15 @@ function hasAdjacentOneLibertyEnemy(session: GoGameSession, vertex: BoardVertex)
     const nx = vertex[0] + dx;
     const ny = vertex[1] + dy;
     if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
-    if (board.get([nx, ny]) === enemySign) {
-      const libs = board.getLiberties([nx, ny]);
-      if (libs.length === 1) return true;
+    if (afterBoard.get([nx, ny]) === enemySign) {
+      const libsAfter = afterBoard.getLiberties([nx, ny]);
+      if (libsAfter.length === 1) {
+        const wasAlreadyEnemy = beforeBoard.get([nx, ny]) === enemySign;
+        const libsBefore = wasAlreadyEnemy ? beforeBoard.getLiberties([nx, ny]).length : 0;
+        if (!wasAlreadyEnemy || libsBefore >= 2) {
+          return true;
+        }
+      }
     }
   }
   return false;
@@ -103,7 +114,18 @@ export function verifyBoardClaims(
     const claimsCaptureOrAtari = /\b(capture|captures|atari)\b/.test(windowText);
 
     if (claimsOccupied) {
-      if (stoneSign !== 0) {
+      const localClause = text
+        .slice(Math.max(0, idx - 32), idx)
+        .toLowerCase()
+        .split(/[,.;]/)
+        .pop() ?? '';
+      const claimsBlack = /\bblack\s+stone\b/.test(localClause);
+      const claimsWhite = /\bwhite\s+stone\b/.test(localClause);
+      const colorOk =
+        stoneSign !== 0 &&
+        (!claimsBlack || stoneSign === 1) &&
+        (!claimsWhite || stoneSign === -1);
+      if (colorOk) {
         verifiedClaims.push({
           claimType: 'coord_occupied',
           coord,
@@ -111,12 +133,16 @@ export function verifyBoardClaims(
           verified: true,
         });
       } else {
+        const actualColor = stoneSign === 1 ? 'black' : stoneSign === -1 ? 'white' : 'empty';
         contradictedClaims.push({
           claimType: 'coord_occupied',
           coord,
           text: windowText.trim(),
           verified: false,
-          contradictionReason: `${coord} is empty, not occupied`,
+          contradictionReason:
+            stoneSign === 0
+              ? `${coord} is empty, not occupied`
+              : `${coord} holds a ${actualColor} stone, contradicting color claim`,
         });
       }
       continue;
@@ -156,8 +182,9 @@ export function verifyBoardClaims(
             targetPhase: 'playing',
           });
           const played = checkSession.playVertex(currentTurn, vertex);
-          const enemyInAtari = hasAdjacentOneLibertyEnemy(checkSession, vertex);
-          if (played.ok && (played.move.capturedCount > 0 || enemyInAtari || hasAdjacentOneLibertyEnemy(session, vertex))) {
+          const createdEnemyAtari =
+            played.ok && findAdjacentNewOneLibertyEnemy(session, checkSession, vertex, currentTurn);
+          if (played.ok && (played.move.capturedCount > 0 || createdEnemyAtari)) {
             verifiedClaims.push({
               claimType: 'capture_or_atari',
               coord,
@@ -170,7 +197,7 @@ export function verifyBoardClaims(
               coord,
               text: windowText.trim(),
               verified: false,
-              contradictionReason: `${coord} neither captures nor puts an enemy stone into atari`,
+              contradictionReason: `${coord} neither captures nor puts an enemy stone into new atari`,
             });
           }
         }
@@ -235,6 +262,8 @@ export function verifyBoardClaims(
     mentionedCoords,
     verifiedClaims,
     contradictedClaims,
+    claimCount: totalClaims,
+    unchecked: totalClaims === 0,
     factualAccuracy,
     referencedEngineEvidence,
   };
@@ -442,9 +471,10 @@ export async function runMentorValidationCase(input: {
     input.position.topAlternatives,
   );
   const calibrationScore = scoreCalibration(responseText);
+  const effectiveAccuracy = audit.unchecked ? 0.35 : audit.factualAccuracy;
   const groundingScore = Number(
     (
-      audit.factualAccuracy * 0.6 +
+      effectiveAccuracy * 0.6 +
       (audit.referencedEngineEvidence ? 0.3 : 0.05) +
       (input.mode === 'rec_only' ? 0 : 0.1)
     ).toFixed(3),

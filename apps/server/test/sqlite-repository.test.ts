@@ -532,6 +532,22 @@ it('supports artifacts/FTS, journal entries, background jobs, backup runs, integ
   expect(ftsHits.map((a) => a.artifactId)).toEqual([art2.artifactId]);
   expect(await repo.searchArtifactsFts('ladder', { spoilerEligible: false })).toEqual([]);
 
+  // Single-character Han/CJK ideographs (e.g., 劫) and short 2-char Go terms (ko) both match cleanly in FTS5
+  const koArt = await repo.publishArtifact({
+    category: 'concept',
+    scopeKey: 'ko_tactics:test',
+    gameId: 'g1',
+    gameRev: 9,
+    summary: 'ko 劫 tactics note',
+    payload: '{}',
+  });
+  expect((await repo.searchArtifactsFts('ko', { scopeKey: 'ko_tactics:test' })).map((a) => a.artifactId)).toEqual([
+    koArt.artifactId,
+  ]);
+  expect((await repo.searchArtifactsFts('劫', { scopeKey: 'ko_tactics:test' })).map((a) => a.artifactId)).toEqual([
+    koArt.artifactId,
+  ]);
+
   const rolledBack = await repo.rollbackArtifactHead('concept', 'tactical:atari');
   expect(rolledBack.version).toBe(1);
   expect(rolledBack.artifactId).toBe(art1.artifactId);
@@ -560,6 +576,7 @@ it('supports artifacts/FTS, journal entries, background jobs, backup runs, integ
   expect((await repo.listJournalEntries({ gameId: 'g1', confirmedOnly: true }))[0]?.playerNote).toBe('Updated note');
   expect(await repo.deleteJournalEntry('journal-1')).toBe(true);
   expect(await repo.deleteJournalEntry('journal-1')).toBe(false);
+  await expect(repo.patchJournalEntry('journal-1', { playerNote: 'Must fail' })).rejects.toThrow(/not found/i);
 
   // Background jobs
   const enq1 = await repo.enqueueJob({
@@ -619,6 +636,13 @@ it('supports artifacts/FTS, journal entries, background jobs, backup runs, integ
     leaseDurationMs: 1_000,
   });
   expect(leasedExpire?.jobId).toBe(enqExpire.job.jobId);
+  // Expired lease token is rejected even BEFORE leaseNextJob runs cleanup
+  await expect(
+    repo.completeJob(enqExpire.job.jobId, {
+      leaseToken: leasedExpire!.leaseToken,
+      nowIso: '2026-12-19T00:02:02.000Z',
+    }),
+  ).rejects.toThrow('Job lease lost');
   expect(await repo.leaseNextJob({ kinds: ['concept'], nowIso: '2026-12-19T00:02:05.000Z' })).toBeNull();
   await expect(repo.completeJob(enqExpire.job.jobId, leasedExpire!.leaseToken)).rejects.toThrow('Job lease lost');
 
@@ -725,8 +749,8 @@ it('supports artifacts/FTS, journal entries, background jobs, backup runs, integ
   expect(full.foreignKeyErrors).toBe(0);
   expect(full.dbBytes).toBeGreaterThan(0);
   expect(full.counts).toMatchObject({
-    artifacts: 2,
-    artifactHeads: 1,
+    artifacts: 3,
+    artifactHeads: 2,
     jobs: 3,
     backupRuns: 3,
   });
@@ -736,7 +760,7 @@ it('supports artifacts/FTS, journal entries, background jobs, backup runs, integ
   const snapDb = new DatabaseSync(snapshotPath, { readOnly: true });
   try {
     expect(snapDb.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' });
-    expect(snapDb.prepare('SELECT COUNT(*) AS c FROM artifacts').get()).toEqual({ c: 2 });
+    expect(snapDb.prepare('SELECT COUNT(*) AS c FROM artifacts').get()).toEqual({ c: 3 });
   } finally {
     snapDb.close();
   }

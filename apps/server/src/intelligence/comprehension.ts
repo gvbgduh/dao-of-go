@@ -4,6 +4,7 @@ import {
   GO_CONCEPT_RUBRIC,
   type AiProviderConfig,
   type AlternativeMove,
+  type AwardedExerciseEvidenceRecord,
   type ComprehensionExercise,
   type ComprehensionExerciseEvaluation,
   type ComprehensionStage,
@@ -67,6 +68,7 @@ export function reduceConceptComprehension(
     readonly evidenceSnippets: readonly ConceptEvidenceSnippet[];
     readonly explanationEvidenceDelta?: number;
     readonly transferEvidenceDelta?: number;
+    readonly awardedExerciseRecord?: AwardedExerciseEvidenceRecord;
   },
 ): {
   readonly next: ConceptComprehensionPayload;
@@ -74,6 +76,22 @@ export function reduceConceptComprehension(
   readonly whyChanged: string;
 } {
   const obs = incoming.observation;
+  const prevAwarded = prev?.awardedExercises ?? [];
+  if (
+    incoming.awardedExerciseRecord &&
+    prevAwarded.some((a) => a.exerciseId === incoming.awardedExerciseRecord!.exerciseId)
+  ) {
+    if (prev) {
+      return {
+        next: prev,
+        changed: false,
+        whyChanged: `Exercise ${incoming.awardedExerciseRecord.exerciseId} already recorded for ${obs.conceptId}`,
+      };
+    }
+  }
+
+  const unassistedEvalDelta = obs.unassistedEvaluatedObservations ?? obs.unassistedObservations;
+  const assistedEvalDelta = obs.assistedEvaluatedObservations ?? obs.assistedObservations;
   const unknownDelta = Math.max(
     0,
     obs.observations - obs.unassistedObservations - obs.assistedObservations,
@@ -94,9 +112,13 @@ export function reduceConceptComprehension(
     ? prevGames
     : [...prevGames, incoming.gameId];
 
-  const assistedSamples = (prev?.assistedSamples ?? 0) + obs.assistedObservations;
-  const unassistedSamples = (prev?.unassistedSamples ?? 0) + obs.unassistedObservations;
-  const unknownRecSamples = (prev?.unknownRecSamples ?? 0) + unknownDelta;
+  const assistedSamples = (prev?.assistedSamples ?? 0) + assistedEvalDelta;
+  const unassistedSamples = (prev?.unassistedSamples ?? 0) + unassistedEvalDelta;
+  const unknownRecSamples =
+    (prev?.unknownRecSamples ?? 0) +
+    unknownDelta +
+    Math.max(0, obs.unassistedObservations - unassistedEvalDelta) +
+    Math.max(0, obs.assistedObservations - assistedEvalDelta);
 
   const prevAssistedSound =
     prev && prev.assistedSoundRate !== null
@@ -145,6 +167,10 @@ export function reduceConceptComprehension(
     ...incoming.evidenceSnippets,
   ].slice(-8);
 
+  const awardedExercises = incoming.awardedExerciseRecord
+    ? [...prevAwarded, incoming.awardedExerciseRecord].slice(-24)
+    : prevAwarded;
+
   const previousStage = prev?.stage ?? null;
   const stageDelta =
     previousStage === null
@@ -168,6 +194,7 @@ export function reduceConceptComprehension(
       distinctGameIds,
       explanationEvidenceCount,
       transferEvidenceCount,
+      ...(awardedExercises.length > 0 ? { awardedExercises } : {}),
       recentEvidence,
       whyChanged: stageDelta,
     },
@@ -198,12 +225,20 @@ export function generateComprehensionExercise(
     readonly theme?: ThemeMode;
   },
 ): ComprehensionExercise | null {
-  const orderedGames = options?.gameId
-    ? games.filter((g) => g.gameId === options.gameId)
-    : [...games].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const kind = options?.kind ?? 'explanation';
+  const orderedGames =
+    options?.gameId && kind !== 'transfer'
+      ? games.filter((g) => g.gameId === options.gameId)
+      : kind === 'transfer' && options?.gameId
+        ? [
+            ...games.filter((g) => g.gameId !== options.gameId),
+            ...games.filter((g) => g.gameId === options.gameId),
+          ]
+        : [...games].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
   for (const game of orderedGames) {
-    for (const turn of game.turns) {
+    const candidateTurns = kind === 'transfer' ? [...game.turns].reverse() : game.turns;
+    for (const turn of candidateTurns) {
       const pa = turn.playerAssessment;
       if (!pa || pa.topPlayerAlternatives.length === 0) continue;
       if ((pa.scoreLoss ?? 0) < 0.8 && turn.playerMoveGtp.toLowerCase() === 'pass') continue;
@@ -225,7 +260,6 @@ export function generateComprehensionExercise(
         .slice(0, 3);
       if (expectedSoundCoords.length === 0) continue;
 
-      const kind = options?.kind ?? 'explanation';
       const candidateOptions =
         kind === 'recognition'
           ? Array.from(new Set([...expectedSoundCoords, turn.playerMoveGtp.toUpperCase()])).slice(0, 4)
@@ -248,13 +282,13 @@ export function generateComprehensionExercise(
         moves: prefixMoves,
         prompt:
           kind === 'transfer'
-            ? `Apply "${conceptName}" to this position before move ${turn.playerMoveNumber}. Which continuation protects the priority here, and why?`
+            ? `Transfer check for "${conceptName}" in this ${game.rules.boardSize}x${game.rules.boardSize} position before move ${turn.playerMoveNumber}. Which continuation best protects the priority here, and why?`
             : `Position before move ${turn.playerMoveNumber} (${turn.playerColor} played ${turn.playerMoveGtp}): how does "${conceptName}" guide a stronger choice?`,
         ...(candidateOptions ? { candidateOptions } : {}),
         expectedSoundCoords,
         explanationPrompt: 'Explain the liberties, shape, or whole-board priority in your own words (uncertainty is welcome).',
         ...(kind === 'transfer'
-          ? { novelVariationNote: `Compare ${expectedSoundCoords[0]} against the original game move ${turn.playerMoveGtp}.` }
+          ? { novelVariationNote: `Evaluate liberties, seams, and whole-board urgency independently without looking back at hints.` }
           : {}),
       };
     }
@@ -378,6 +412,7 @@ export async function evaluateComprehensionResponse(input: {
     conceptId: exercise.conceptId,
     selectedCoord: normalizedPick,
     soundChoice,
+    expectedSoundCoords: exercise.expectedSoundCoords,
     factualErrors,
     conceptualAlignment,
     uncertaintyAcknowledged,

@@ -15,7 +15,7 @@ import { detectOutputLeakage } from './fellow-daoists-bridge.js';
 import { BUILTIN_CLI_HARNESSES, HarnessRegistry } from './isolation-probe.js';
 import { discoverAllProviderModels } from './model-discovery.js';
 import { buildTurnOutputSchema, findDuplicateJsonKey, validateAiOutput } from './output-validator.js';
-import { buildMaxContextPrompt, detectAskIntent } from './prompt-builder.js';
+import { buildMaxContextPrompt, detectAskIntent, estimateTokens } from './prompt-builder.js';
 import { AnthropicRestProvider, OpenAiCompatibleRestProvider } from './providers/byok-rest-provider.js';
 import { CliHarnessAiProvider } from './providers/cli-provider.js';
 import { OfflineDemoAiProvider } from './providers/offline-demo-provider.js';
@@ -44,6 +44,74 @@ function sanitizeFallbackReason(err: unknown): string {
   const msg = err.message.replace(/[\r\n]+/g, ' ').trim();
   if (msg.length <= 160) return msg;
   return `${msg.slice(0, 157)}...`;
+}
+
+function validateJsonAgainstSimpleSchema(
+  value: unknown,
+  schema: Record<string, unknown>,
+  path = 'root',
+): string | null {
+  const expectedType = typeof schema.type === 'string' ? schema.type : null;
+  if (expectedType === 'object') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return `${path} must be an object`;
+    }
+    const obj = value as Record<string, unknown>;
+    const props =
+      schema.properties && typeof schema.properties === 'object'
+        ? (schema.properties as Record<string, Record<string, unknown>>)
+        : {};
+    if (Array.isArray(schema.required)) {
+      for (const reqKey of schema.required) {
+        if (typeof reqKey === 'string' && !Object.hasOwn(obj, reqKey)) {
+          return `${path} missing required field "${reqKey}"`;
+        }
+      }
+    }
+    if (schema.additionalProperties === false) {
+      for (const key of Object.keys(obj)) {
+        if (!Object.hasOwn(props, key)) {
+          return `${path} has unexpected field "${key}"`;
+        }
+      }
+    }
+    for (const [key, propSchema] of Object.entries(props)) {
+      if (Object.hasOwn(obj, key) && propSchema) {
+        const err = validateJsonAgainstSimpleSchema(obj[key], propSchema, `${path}.${key}`);
+        if (err) return err;
+      }
+    }
+  } else if (expectedType === 'array') {
+    if (!Array.isArray(value)) {
+      return `${path} must be an array`;
+    }
+    if (schema.items && typeof schema.items === 'object') {
+      const itemSchema = schema.items as Record<string, unknown>;
+      for (let i = 0; i < value.length; i += 1) {
+        const err = validateJsonAgainstSimpleSchema(value[i], itemSchema, `${path}[${i}]`);
+        if (err) return err;
+      }
+    }
+  } else if (expectedType === 'string') {
+    if (typeof value !== 'string') {
+      return `${path} must be a string`;
+    }
+    if (typeof schema.minLength === 'number' && value.length < schema.minLength) {
+      return `${path} shorter than minLength ${schema.minLength}`;
+    }
+    if (typeof schema.maxLength === 'number' && value.length > schema.maxLength) {
+      return `${path} exceeds maxLength ${schema.maxLength}`;
+    }
+  } else if (expectedType === 'number') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return `${path} must be a finite number`;
+    }
+  } else if (expectedType === 'boolean') {
+    if (typeof value !== 'boolean') {
+      return `${path} must be a boolean`;
+    }
+  }
+  return null;
 }
 
 export type StructuredJsonOutcome<T> =
@@ -254,6 +322,7 @@ export class AiOrchestrator {
     readonly latestCapturedCount: number;
     readonly playerMessage: string | null;
     readonly recommendationsActive?: boolean;
+    readonly historicalContext?: string | null;
     readonly fallbackOnProviderError?: boolean;
   }): Promise<AiProviderExecutionResult> {
     if (input.candidateShortlist.length === 0) {
@@ -290,6 +359,7 @@ export class AiOrchestrator {
           latestCapturedCount: input.latestCapturedCount,
           playerQuestion: input.playerMessage,
           recommendationsActive: input.recommendationsActive,
+          historicalContext: input.historicalContext,
           contextWindowTokens,
         }).prompt,
       makeRequest: (prompt) => ({
@@ -314,6 +384,7 @@ export class AiOrchestrator {
     readonly latestCapturedCount: number;
     readonly playerMessage: string | null;
     readonly recommendationsActive?: boolean;
+    readonly historicalContext?: string | null;
     readonly fallbackOnProviderError?: boolean;
   }): Promise<AiProviderExecutionResult> {
     const schema = buildTurnOutputSchema({
@@ -335,6 +406,7 @@ export class AiOrchestrator {
           latestCapturedCount: input.latestCapturedCount,
           playerQuestion: input.playerMessage,
           recommendationsActive: input.recommendationsActive,
+          historicalContext: input.historicalContext,
           contextWindowTokens,
         }).prompt,
       makeRequest: (prompt) => ({
@@ -356,6 +428,7 @@ export class AiOrchestrator {
     readonly session: GoGameSession;
     readonly question: string;
     readonly recommendationsActive?: boolean;
+    readonly historicalContext?: string | null;
     readonly fallbackOnProviderError?: boolean;
   }): Promise<AiProviderExecutionResult> {
     const schema = buildTurnOutputSchema({
@@ -375,6 +448,7 @@ export class AiOrchestrator {
           mode: 'ask',
           playerQuestion: input.question,
           recommendationsActive: input.recommendationsActive,
+          historicalContext: input.historicalContext,
           contextWindowTokens,
         }).prompt,
       makeRequest: (prompt) => ({
@@ -417,6 +491,17 @@ export class AiOrchestrator {
     }
 
     try {
+      const windowTokens = this.resolveContextWindowTokens(providerId, model, provider);
+      const maxPromptTokens = Math.max(512, windowTokens - 1024);
+      if (estimateTokens(input.prompt) > maxPromptTokens) {
+        return {
+          ok: false,
+          providerId,
+          model,
+          reason: `Structured prompt exceeded provider context window (${maxPromptTokens} tokens)`,
+          latencyMs: Date.now() - started,
+        };
+      }
       const raw = await provider.executeJson({
         kind: 'json',
         prompt: input.prompt,
@@ -444,6 +529,16 @@ export class AiOrchestrator {
         };
       }
       const parsed = JSON.parse(cleaned) as unknown;
+      const schemaError = validateJsonAgainstSimpleSchema(parsed, input.outputSchema);
+      if (schemaError) {
+        return {
+          ok: false,
+          providerId,
+          model,
+          reason: `Structured JSON schema mismatch: ${schemaError}`,
+          latencyMs: Date.now() - started,
+        };
+      }
       const data = input.parse(parsed, cleaned);
       const leakageText = input.extractLeakageText ? input.extractLeakageText(data) : cleaned;
       const leak = detectOutputLeakage(
