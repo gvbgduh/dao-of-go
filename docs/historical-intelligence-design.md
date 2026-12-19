@@ -1,17 +1,17 @@
 # Historical Intelligence, Post-Game Review & Durable Memory
 
-> Approved product/architecture direction, 2026-12-19 (Australia). Following **Carbon** (`gemini-4-carbon-medium`) and **Astra 6.3** (`gpt-6.3-astra`) reviews, the owner approved and shipped the foundation slice: `M8-1 (Recommendation telemetry & unassisted coaching)`, `M8-2 (Relational SQLite storage & live migration)`, and `M8-3 (Private GitHub backup & integrity verification)`. Post-game intelligence pipelines, UI surfaces, and benchmarks for `M9 (Post-Game Review & Historical Intelligence Pipeline)` (GitHub issues `#1`–`#5`) remain to be implemented. Companion to [design overview](design-overview.md) and [requirements](requirements.md); operational work tracked in [issues](../trackers/issues.md).
+> Approved product/architecture direction, 2026-12-19. Following **Carbon** (`gemini-4-carbon-medium`) and **Astra 6.3** (`gpt-6.3-astra`) reviews, the owner approved and shipped the foundation slice: `M8-1 (Recommendation telemetry & unassisted coaching)`, `M8-2 (Relational SQLite migration)`, and `M8-3 (Private backup verification)`. Post-game intelligence pipelines, UI surfaces, and benchmarks for `M9 (Historical intelligence pipeline)` (GitHub issues `#1`–`#5`) remain to be implemented. Companion to [design overview](design-overview.md), [backend services & schema](backend-services-and-schema.md), and [requirements](requirements.md); operational tracking and host deployment records live in [trackers/status.md](../trackers/status.md) and [issues](../trackers/issues.md).
 
 ## Final approved architecture — at a glance
 
-The following combines the implemented `M8-1 (Recommendation telemetry & unassisted coaching)` / `M8-2 (Relational SQLite storage & live migration)` / `M8-3 (Private GitHub backup & integrity verification)` foundation with the target `M9 (Post-Game Review & Historical Intelligence Pipeline)` logical flow (not a claim that `M9 (Post-Game Review & Historical Intelligence Pipeline)` pipelines are already shipped). Categories are logical outputs; `M8-2 (Relational SQLite storage & live migration)` provisions the core v2 relational tables while `M9 (Post-Game Review & Historical Intelligence Pipeline)` pipelines, hierarchy depth, and evaluation remain open.
+The following combines the implemented `M8-1 (Recommendation telemetry & unassisted coaching)` / `M8-2 (Relational SQLite migration)` / `M8-3 (Private backup verification)` foundation with the target `M9 (Historical intelligence pipeline)` logical flow (not a claim that `M9 (Historical intelligence pipeline)` pipelines are already shipped). Categories are logical outputs; `M8-2 (Relational SQLite migration)` provisions the core `v2` relational tables while `M9 (Historical intelligence pipeline)` workers, hierarchy depth, and evaluation remain open. Note that current automated backups run on game finalization and startup/game-start catch-up independently of the planned `M9 (Historical intelligence pipeline)` queue.
 
 ```mermaid
 flowchart TD
     START["Next game starts"] --> CHECK["Freshness and dependency checks"]
-    CHECK -->|Stale or missing; bounded catch-up| QUEUE["Durable idempotent job queue"]
+    CHECK -->|"Stale or missing, bounded catch-up"| QUEUE["Durable idempotent job queue"]
     CHECK --> PLAY["Play: KataGo + LLM mentor"]
-    PLAY -->|Scoring finalized| RAW["Persist canonical game revision"]
+    PLAY -->|"Scoring finalized"| RAW["Persist canonical game revision"]
     RAW --> QUEUE
     QUEUE --> MAP["MAP: analyze new or missing game evidence"]
     MAP --> REDUCE["REDUCE: prior artifacts + new evidence"]
@@ -33,29 +33,29 @@ flowchart TD
     PACK --> RET["Progressive retrieval when needed"]
     RAW -.-> RET
     RET --> PLAY
-    STORE --> BACKUP["Consistent SQLite LFS backup"]
-    RAW --> BACKUP
+    RAW -->|"Current trigger: finalize + catch-up (M8-3 (Private backup verification))"| BACKUP["Consistent SQLite LFS/Git backup"]
+    STORE -.->|"Snapshot includes stored artifacts when available"| BACKUP
     BACKUP --> PRIVATE["Separate private repository"]
-    PRIVATE -.->|Disaster recovery| RESTORE["Verified restore of raw and derived data"]
+    PRIVATE -.->|"Disaster recovery"| RESTORE["Verified restore of raw and derived data"]
     RESTORE -.-> STORE
     REVIEW --> START
 ```
 
 | Decision | Approved contract |
 | --- | --- |
-| Trigger | Every completed scored game; equivalent finalization for other terminal outcomes (`M9 (Post-Game Review & Historical Intelligence Pipeline)` review queue trigger pending) |
+| Trigger | Every completed scored game; equivalent finalization for other terminal outcomes (`M9 (Historical intelligence pipeline)` review queue trigger pending) |
 | Review | Automatic generation mandatory; reading optional; next game non-blocking |
 | Processing | Every applicable category and level after each game; explicit no-op when unchanged |
 | History | Append evidence and version interpretations; preserve unchanged analyses |
 | Perception | Inspectable evolution with provenance, confidence and coverage |
-| Game start | Bounded freshness checks and catch-up, no redundant processing (backup catch-up `catchUpIfNeeded` live via `M8-3 (Private GitHub backup & integrity verification)`) |
+| Game start | Bounded freshness checks and catch-up, no redundant processing (backup catch-up `catchUpIfNeeded` live via `M8-3 (Private backup verification)` when `DAO_OF_GO_BACKUP_AUTO=true`) |
 | Retrieval | Precomputed context first; progressive evidence expansion; subagents only as needed |
-| Persistence | Option A — single-file relational SQLite (`data/dao-of-go.sqlite`, `node:sqlite`, `STRICT` schema v2) implemented in `M8-2 (Relational SQLite storage & live migration)` under `D5 (Persistence backend)` |
+| Persistence | Option A — single-file relational SQLite (`data/dao-of-go.sqlite`, `node:sqlite`, `STRICT` schema v2) implemented in `M8-2 (Relational SQLite migration)` under `D5 (Persistence backend)` |
 | Telemetry | Per-turn recommendation exposure & unassisted coaching mode implemented in `M8-1 (Recommendation telemetry & unassisted coaching)` |
 | Backup | All raw and derived data (`games`, `game_moves`, `game_turns`, `banter_entries`, `artifacts`, `artifact_heads`, `artifact_dependencies`, `journal_entries`, `jobs`, `backup_meta`, `backup_runs`) via online snapshot |
-| Destination | Separate private GitHub repository (`gvbgduh/dao-of-go-backups` for the owner) storing plain unencrypted Git LFS snapshots (`dao-of-go.sqlite`, `manifest.json`, `.gitattributes` on `main`); optional and disabled by default when `DAO_OF_GO_BACKUP_REPO` is unset |
-| Recovery | Restore first via direct clone/download + Git LFS checkout + SHA-256 verification (`npm run backup:verify` / `verifyClonedBackupRepo`); recomputation only as exceptional fallback |
-| Open engineering choices | `M9 (Post-Game Review & Historical Intelligence Pipeline)` pipeline hierarchy depth, model routing, comprehension thresholds, prompt budgets, backup retention pruning, and retrieval benchmarks |
+| Destination | Separate private GitHub repository (`<owner>/<private-backup-repo>` for owner deployments) storing plain unencrypted Git LFS snapshots recommended (`dao-of-go.sqlite`, `manifest.json`, `.gitattributes` on `main`, with ordinary Git fallback if LFS is unavailable); optional and disabled by default unless `DAO_OF_GO_BACKUP_REPO` is set (and `DAO_OF_GO_BACKUP_AUTO=true` for auto triggers) |
+| Recovery | Clone + Git LFS checkout + SHA-256 verification (`npm run backup:verify` / `verifyClonedBackupRepo`) validates snapshots without mutating live DB; manual restore replaces SQLite from verified clone before recomputation |
+| Open engineering choices | `M9 (Historical intelligence pipeline)` hierarchy depth, model routing, comprehension thresholds, prompt budgets, backup retention pruning, and retrieval benchmarks |
 
 ## 1. Purpose and boundaries
 Entertainment through character banter and comprehension through play, not rank, win rate, deadlines or compulsory lessons. Assisted 9×9 play is a complete experience; larger boards and existing flows remain supported. Deterministic Go rules and KataGo remain authoritative for board facts and engine estimates; LLMs interpret evidence, never invent tactical facts or claim engine estimates prove strategic causation. No required Scripture Pavilion or roster expansion.
@@ -77,13 +77,12 @@ Logical categories (not a fixed hierarchy depth; `M9 (Post-Game Review & Histori
 Retain immutable analysis versions for unchanged source revisions; append new game evidence and new versions of affected interpretations, atomically advance latest pointers. Each interpretation records evidence references, previous version, confidence/coverage, and why it changed. A hypothesis may strengthen, weaken or be superseded; prior perceptions remain inspectable. Explicit corrections, privacy deletion and spoiler eligibility (`D8 (Spoiler Mode toggle)`) override historical retention. Player-confirmed journal entries must not be silently rewritten.
 
 ## 4. Persistence and job reliability
-**Approved & Implemented Option A — Single-File Relational SQLite (`data/dao-of-go.sqlite`) (`M8-2 (Relational SQLite storage & live migration)`, `D5 (Persistence backend)`):**
+**Approved & Implemented Option A — Single-File Relational SQLite (`data/dao-of-go.sqlite`) (`M8-2 (Relational SQLite migration)`, `D5 (Persistence backend)`):**
 - Uses Node 26 built-in `node:sqlite` (`WAL`, `synchronous=FULL`, `foreign_keys=ON`, `STRICT` schema v2 in `apps/server/src/repository/sqlite-schema.ts`, `SqliteGameRepository` in `apps/server/src/repository/sqlite-repository.ts`).
-- Normalizes repeated data (e.g., storing `rules_json` once per game rather than twice per turn) while preserving lossless `StoredGame` round-trip (tested via `isDeepStrictEqual` on v1→v2 upgrade) and atomic read transactions in `loadGame`.
-- Live migration completed on the owner's dataset: `5` legacy games (`500` moves, `252` turns, `447` banter entries) migrated to `1,757,184` bytes (`~1.76 MB` vs `2.54 MB` JSON) with original `data/games/*.json` preserved untouched and owner legacy recommendation backfill applied (`1st` game unassisted; later `4` games backfilled where prior `recommendedNextMoves` existed).
+- Normalizes repeated fields (for example storing `rules_json` once per game rather than twice per turn) while preserving lossless `StoredGame` round-trip (`isDeepStrictEqual` verified on `v1 -> v2` upgrades), optional legacy telemetry backfill, and atomic read transactions in `loadGame` while leaving source JSON files untouched (`npm run migrate:sqlite`). *(Owner dataset migration counts and host runtime details live in [trackers/status.md](../trackers/status.md).)*
 - **Schema v2 tables implemented:**
   - **Core game tables:** `schema_migrations`, `games`, `game_moves`, `game_turns` (with normalized player assessment + `rec_*` recommendation telemetry columns), and `banter_entries`.
-  - **Post-game intelligence, job readiness & backup tables (schema ready; Issue `#1`–`#5` pipelines remain to be implemented in `M9 (Post-Game Review & Historical Intelligence Pipeline)`):** `artifacts`, `artifact_heads`, `artifact_dependencies`, `artifacts_fts` (`FTS5` with `porter unicode61`), `journal_entries`, `jobs` (lease-fenced with `lease_token`), `backup_meta` (`change_generation`), and `backup_runs`.
+  - **Post-game intelligence, job readiness & backup tables (schema ready; Issue `#1`–`#5` pipelines remain to be implemented in `M9 (Historical intelligence pipeline)`):** `artifacts`, `artifact_heads`, `artifact_dependencies`, `artifacts_fts` (`FTS5` with `porter unicode61`), `journal_entries`, `jobs` (lease-fenced with `lease_token`), `backup_meta` (`change_generation`), and `backup_runs`.
 
 Keep canonical game records authoritative, derived artifacts separately identifiable, local-first and `.gitignore`d (`data/`, `*.sqlite*`). Exact `M9 (Post-Game Review & Historical Intelligence Pipeline)` model routing, hierarchy depth, and prompt budgets require an implementation spike.
 
@@ -92,23 +91,23 @@ Use stable game/revision/move IDs, artifact type/scope/version, source dependenc
 ## 5. Retrieval and context
 Retain Max-Context-First for the current game. In `M9 (Post-Game Review & Historical Intelligence Pipeline)`, consume precomputed compact artifacts by default; progressively expand via structured filters, game summaries, concept/persona/event indexes, selected original turns and optional deeper investigation. Schema v2 already provisions relational indexes and `artifacts_fts` (`FTS5` with `porter unicode61`); embeddings/vector RAG remain excluded unless benchmarked benefit warrants them. Avoid a subagent on every request; deterministic routing and cached context packs first, bounded cheap subagents when evidence is insufficient. Preserve provenance and distinguish unknown from absent. Apply `D8 (Spoiler Mode toggle)`, theme, and persona eligibility before retrieval and model exposure; explicit scoped sharing with connected LLMs, no private data in public source repository.
 
-## 6. Backup and recovery — approved & implemented (`M8-3 (Private GitHub backup & integrity verification)`)
+## 6. Backup and recovery — approved & implemented (`M8-3 (Private backup verification)`)
 Back up **all** canonical games, dialogue, journal entries, analysis outputs, every post-processing artifact and historical interpretation version, job/dependency metadata and manifests needed for restoration in the single SQLite snapshot. Derived artifacts are not disposable: recomputation is disaster fallback, not normal restore.
 
-- **Explicit Plain Unencrypted Git LFS Decision (`gvbgduh/dao-of-go-backups`):** After **Carbon** (`gemini-4-carbon-medium`) and **Astra 6.3** (`gpt-6.3-astra`) reviews, the owner reviewed the encryption trade-off and **explicitly chose plain unencrypted snapshots** for the private GitHub repository `gvbgduh/dao-of-go-backups` (no secrets or credentials are stored in SQLite; Git LFS tracks `dao-of-go.sqlite` alongside `manifest.json` and `.gitattributes` on `main` for direct clone/download recovery without key-management complexity).
-- **Deployment Policy:** Required for the owner's deployment via `DAO_OF_GO_BACKUP_REPO`; optional and disabled by default for other installations when `DAO_OF_GO_BACKUP_REPO` is unset. Never copy a live WAL database blindly or store private data in any branch of the public `gvbgduh/dao-of-go` repository.
+- **Explicit Plain Unencrypted Git Decision (`<owner>/<private-backup-repo>`):** After **Carbon** (`gemini-4-carbon-medium`) and **Astra 6.3** (`gpt-6.3-astra`) reviews, the owner reviewed the encryption trade-off and **explicitly chose plain unencrypted snapshots** for the dedicated private GitHub backup repository without key-management complexity. Credentials and API tokens are never intended database fields, though unencrypted game records, player chat, and journal notes can contain sensitive free-form text—operators MUST confirm destination repository privacy independently before uploading snapshots. Git LFS (`dao-of-go.sqlite` with `manifest.json` and `.gitattributes` on `main`) is recommended; `BackupService` falls back to ordinary Git objects when `git-lfs` is unavailable on PATH.
+- **Deployment Policy:** Required for the owner's deployment via `DAO_OF_GO_BACKUP_REPO` + `DAO_OF_GO_BACKUP_AUTO=true`; optional and disabled by default for other installations when `DAO_OF_GO_BACKUP_REPO` is unset (`DAO_OF_GO_BACKUP_AUTO=true` is also required for automatic finalize/startup/game-start triggers). Never copy a live WAL database blindly or store private data in any branch of the public `gvbgduh/dao-of-go` repository.
 - **Implemented Safeguards (`apps/server/src/backup/backup-service.ts`):**
   - Online `node:sqlite` `backup()` snapshot -> read-only `PRAGMA integrity_check` & `PRAGMA foreign_key_check`.
-  - Refusal to target public `gvbgduh/dao-of-go`, URL query/fragment rejection, push URL verification, and `gh repo view --json isPrivate` privacy enforcement when checkable.
-  - Worktree ownership marker (`.dao-of-go-backup-worktree`) + `.git/info/exclude`, cross-process `.lock`, remote-verified no-op skip via `change_generation` (`backup_meta`), and clone + Git LFS + SHA-256 restore verification (`npm run backup:verify` / `verifyClonedBackupRepo`).
+  - Refusal to target public `gvbgduh/dao-of-go`, URL query/fragment rejection, push URL verification, and conditional `gh repo view --json isPrivate` privacy enforcement when `gh` is available and authenticated (otherwise continuing with URL checks only).
+  - Worktree ownership marker (`.dao-of-go-backup-worktree`) + `.git/info/exclude`, cross-process `.lock`, pending-change catch-up detection via `change_generation` (`backup_meta`), remote no-op detection via `remoteMatchesSnapshot` (`snapshotSha256` and `lfsEnabled`), and clone + LFS + SHA-256 verification (`npm run backup:verify` / `verifyClonedBackupRepo`) in temporary storage.
 - **Implemented Operational Flow:**
-  - Automatic non-blocking backup after game finalization (`GameService`), plus automatic catch-up on startup and game start (`catchUpIfNeeded`).
+  - When `DAO_OF_GO_BACKUP_AUTO=true`, automatic non-blocking backup after game finalization (`GameService`) plus catch-up on startup and game start (`catchUpIfNeeded`).
   - Generic `/api/health` warning + detailed `/api/backup/status` & `POST /api/backup/run` endpoints, surfaced via a visible `EntryHub` amber failure banner and `MatchSettingsDrawer` `Backup` status with manual `Retry Backup` / `Back Up Now` controls without losing local records or blocking play.
 
 ## 7. Validation and acceptance
-- **Implemented (`M8-1 (Recommendation telemetry & unassisted coaching)`, `M8-2 (Relational SQLite storage & live migration)`, `M8-3 (Private GitHub backup & integrity verification)`):**
-  - Lossless `StoredGame` v1->v2 SQLite migration (`isDeepStrictEqual`), atomic reads, WAL integrity (`PRAGMA integrity_check`, `PRAGMA foreign_key_check`), per-turn recommendation telemetry + unassisted prompt omission across all turn slices, and clone + Git LFS + SHA-256 backup restore verification (`npm run backup:verify` / `verifyClonedBackupRepo`) without model calls.
-- **Remaining for `M9 (Post-Game Review & Historical Intelligence Pipeline)` (Issues `#1`–`#5`):**
+- **Implemented (`M8-1 (Recommendation telemetry & unassisted coaching)`, `M8-2 (Relational SQLite migration)`, `M8-3 (Private backup verification)`):**
+  - Lossless `StoredGame` v1->v2 SQLite migration (`isDeepStrictEqual`), atomic reads, WAL integrity (`PRAGMA integrity_check`, `PRAGMA foreign_key_check`), per-turn recommendation telemetry + unassisted prompt omission across ordinary turns, and clone + LFS + SHA-256 backup verification (`npm run backup:verify` / `verifyClonedBackupRepo`) without model calls.
+- **Remaining for `M9 (Historical intelligence pipeline)` (Issues `#1`–`#5`):**
   - Completion triggers review and every applicable category/level; start catches stale work within guardrails.
   - Duplicate events, retries, crashes and concurrent starts do not duplicate or overwrite unchanged evidence; publication is atomic.
   - New game updates affected interpretations with inspectable evolution; corrections/deletion propagate.
@@ -117,4 +116,4 @@ Back up **all** canonical games, dialogue, journal entries, analysis outputs, ev
   - Preserve joyful, optional consumption of reviews/journal, no forced difficulty progression, streaks or lessons.
 
 ## 8. Implementation handoff
-The storage, telemetry, and backup foundation (`M8-1 (Recommendation telemetry & unassisted coaching)`, `M8-2 (Relational SQLite storage & live migration)`, `M8-3 (Private GitHub backup & integrity verification)`) is implemented and live-migrated on WSL. Next work in `M9 (Post-Game Review & Historical Intelligence Pipeline)` covers the post-scoring review queue trigger and worker execution, incremental map-reduce pipelines, concept comprehension, persona memories, player journal UI, progressive retrieval over `artifacts` / `artifacts_fts`, and validation benchmarks for GitHub issues `#1`–`#5` via the [tracker](../trackers/issues.md). Keep public fixtures synthetic.
+The durable schema, telemetry, and backup baseline is documented in [backend-services-and-schema.md](./backend-services-and-schema.md), and current milestone execution/handoff state lives in [trackers/issues.md](../trackers/issues.md) and [trackers/status.md](../trackers/status.md). Next `M9 (Historical intelligence pipeline)` work covers post-scoring job execution, incremental map-reduce pipelines, concept comprehension, persona memories, player journal UI, progressive retrieval over `artifacts` / `artifacts_fts`, and validation benchmarks for GitHub issues `#1`–`#5`. Keep public fixtures synthetic.

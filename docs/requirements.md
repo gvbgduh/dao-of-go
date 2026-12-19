@@ -15,7 +15,7 @@
 ## 2. Target Devices & Network Surface
 
 - **Supported Form Factors:** Desktop PC, laptop, iPad (portrait & landscape), and iPhone Max (portrait & landscape).
-- **Serving Model:** Hosted inside WSL (`/home/gvbgduh/dao-of-go`) and exposed privately over **Tailscale Serve HTTPS** (reserved port `:8445` on `darksteel.tailee1762.ts.net` once deployed in `M6 (Tailscale & OSS launch)`) so any personal device on the tailnet can connect immediately.
+- **Serving Model:** Hosted inside WSL (`~/dao-of-go`) and exposed privately over **Tailscale Serve HTTPS** (reserved port `:8445` on `https://<your-machine>.<your-tailnet>.ts.net:8445` in `M6 (Tailscale & OSS launch)`) so personal devices on the tailnet can connect immediately.
 - **No Unintended Public Exposure:** Private tailnet serving for personal play; public GitHub repository contains source code and documentation only (zero personal game logs, credentials, or host secrets).
 
 ---
@@ -83,7 +83,7 @@
 
 ### FR-7: Game, Move & Message Persistence
 - Record every played game locally: board size, flow, engine mode & rank, rules config, opponent persona, theme/spoiler settings, model/provider choices, ordered moves/passes, timestamps, compact engine annotations (`TurnAssessment`), player messages, and AI responses.
-- **Storage Progression:** Start with clean atomic local JSON files under `.gitignore`d `data/games/` (on WSL `ext4`) behind a repository interface designed for effortless migration to SQLite (`better-sqlite3`) later, plus `.sgf` export.
+- **Storage Implementations (`D5 (Persistence backend)`):** `JsonFileGameRepository` persists atomic JSON files under `.gitignore`d `data/games/` by default, and `SqliteGameRepository` (`node:sqlite`, `SQLITE_SCHEMA_VERSION = 2` via `DAO_OF_GO_STORAGE=sqlite`) provides normalized relational persistence, `.sgf` export, migration (`npm run migrate:sqlite`), and integrity verification (`npm run db:check`). See [backend-services-and-schema.md](./backend-services-and-schema.md) for the schema and runtime flows.
 - **Strict Public-Repo Hygiene:** Personal game logs and databases MUST never be committed or pushed to GitHub.
 
 ---
@@ -108,6 +108,8 @@ To keep delivery focused and avoid premature complexity, v0 explicitly excludes:
 - Native iOS/Android App Store packaging (responsive web + Tailscale HTTPS covers iPhone Max and iPad cleanly).
 
 
-## Historical intelligence and review requirements (approved extension)
+## Planned historical intelligence and review requirements (`M9 (Historical intelligence pipeline)`)
 
-Every completed scored game automatically generates a review and incremental processing across all applicable memory categories and levels. Reading the review is optional and play remains non-blocking. Preserve versioned evidence and evolving interpretations; game-start catch-up is bounded. Back up all raw and derived artifacts; separate private encrypted backup repository required for the owner deployment and opt-in for others. See [historical intelligence design](historical-intelligence-design.md) for detailed requirements and acceptance criteria.
+Once implemented on top of the shipped relational SQLite `v2` schema (`M8-2 (Relational SQLite migration)`), every completed scored game is designed to enqueue an automatic non-blocking post-game review and incremental processing across applicable memory categories and levels, while keeping reading optional and preserving versioned evidence and bounded game-start catch-up.
+
+As already implemented in `M8-3 (Private backup verification)`, SQLite installations can optionally back up the entire database (raw games, dialogue, and any stored artifacts/journal entries) to a separate private GitHub repository using plain unencrypted Git LFS snapshots (required for the owner's deployment, opt-in and disabled by default for others). See [historical intelligence design](historical-intelligence-design.md) and [backend services & schema](backend-services-and-schema.md) for details and planned acceptance criteria.

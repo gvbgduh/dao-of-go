@@ -1,6 +1,6 @@
 # Dao of Go — Technical Design & Architecture Overview
 
-> **Document Role:** Locked system architecture, latest Node.js (`v26.13.1`+) TypeScript backend, 3D glass frontend, deterministic Go rules (`packages/go-core`), first-class `KataGo + Human-SL` engine/assessor integration, Max-Context-First CLI-first AI orchestration, persistence schema, and Tailscale blueprint. See [m1-1-go-stack-analysis.md](./m1-1-go-stack-analysis.md) for the `M1-1 (Go rules & assessor analysis)` pros/cons & `M1-5 (Cross-model design review)` resolution record.
+> **Document Role:** System architecture, latest Node.js (`v26.13.1`+) TypeScript backend, 3D glass frontend, deterministic Go rules (`packages/go-core`), first-class `KataGo + Human-SL` engine/assessor integration, Max-Context-First CLI-first AI orchestration, persistence schema, and Tailscale blueprint. See [backend-services-and-schema.md](./backend-services-and-schema.md) for the relational SQLite `v2` ER diagram, `GameService`, `SseHub`, `BackupService`, and runtime flow diagrams, and [m1-1-go-stack-analysis.md](./m1-1-go-stack-analysis.md) for the `M1-1 (Go rules & assessor analysis)` pros/cons & `M1-5 (Cross-model design review)` resolution record.
 
 ---
 
@@ -11,7 +11,7 @@
 ```text
 +-----------------------------------------------------------------------+
 |  Browser Client (Desktop / Laptop / iPad / iPhone Max)                |
-|  React 19 + TypeScript + Vite 6 + Tailwind v4 + Three.js (R3F v9)     |
+|  React 19 + TypeScript + Vite 8 + Tailwind v4 + Three.js (R3F v9)     |
 |  - Chamfered Crystal Glass Bezel + Clearcoat Obsidian Field & Stones  |
 |  - 3D Angle Switcher + 1-Tap Top-Down Flip + Ask-vs-Place Controls    |
 |  - Flow 1 Codex / Flow 2 Tutor Overlays / Flow 3 Duel Banter UI       |
@@ -36,21 +36,21 @@
 |                 +------------------v------------------+               |
 |                 | GameRepository (Atomic fsync JSON on|               |
 |                 | ext4 w/ gameRevision + turnId CAS   |               |
-|                 | -> better-sqlite3 + SGF export)     |               |
+|                 | or built-in node:sqlite v2 + SGF)   |               |
 |                 +-------------------------------------+               |
 +-----------------------------------------------------------------------+
 ```
 
 ### Locked Backend Stack: Latest Node.js (`v26.13.1`+) + TypeScript (`D7 (Backend runtime: Node vs Deno)`)
-- **Latest Versions Baseline:** Upgrade WSL Node to **`v26.13.1`+** at `M2-1 (TypeScript monorepo scaffold)` alongside latest stable Vite, React, Three.js, TypeScript, and `@sabaki/*` packages.
+- **Latest Versions Baseline:** Run on Node.js **`v26.13.1`+** alongside current Vite 8, React 19, Three.js, TypeScript, and `@sabaki/*` packages (`package.json` enforces `"node": ">=26.13.1"`).
 - **Execution & Workspaces:** Use `tsx` + `tsc --build` (`erasableSyntaxOnly`, avoiding TS `enum`s) across unified npm workspaces (`apps/web`, `apps/server`, `packages/shared`, `packages/go-core`), sharing deterministic rules cleanly between browser preview and server.
 
 ---
 
 ## 2. 3D Glossy Glass Frontend & Responsive Ergonomics
 
-### Refined Rendering Blueprint (`M1-3 (3D glass & camera-flip prototype)` + `M1-3b (3D glass material & proportion rework)`)
-- **Core:** React 19 + TypeScript + Vite 6 + Tailwind v4 + `three` + `@react-three/fiber` v9 + `@react-three/drei` v10.
+### Refined Rendering Blueprint (`M1-3 (3D glass & camera-flip prototype)` + `M1-3b (Glass material refinement)`)
+- **Core:** React 19 + TypeScript + Vite 8 + Tailwind v4 + `three` + `@react-three/fiber` v9 + `@react-three/drei` v10.
 - **True Crystal-Glass Material & Proportion Specs (validated on Desktop, iPad, and iPhone):**
   - **Hollow Faceted Crystal Bezel:** Single indexed hollow square ring around the playing field (`10.25` outer width over `9.55` field, `0.50` thickness, `0.10` top / `0.06` bottom 45° chamfers, `0.035` inner lip bevel). Default **`GPU: High`** across all platforms uses `MeshPhysicalMaterial` (`transmission=0.96` on the bezel only, `ior=1.5`, `roughness=0.055`, pale ice tint `#e0faff`, calibrated cyan attenuation, zero emission) with Retina **`dpr={[1, 2]}`** and warmed-up frame-time hysteresis (`p95 > 36 ms` step-down, `p95 < 24 ms` step-back-up); optional `GPU: Low` uses a single-pass Fresnel/environment-refraction shader (`dpr={[1, 1.5]}`).
   - **Single Dark Clearcoat Insert + 360° Visible Backdrops:** One opaque `#080b10` clearcoat insert (`clearcoat=1`, `clearcoatRoughness=0.16`) with a 2048px mipmapped/anisotropic silver grid, `hoshi`, and optional Xianxia corner filigree composited beneath the clearcoat. Ground the slab on a radial-vignetted textured plinth (`17×17` tinted per backdrop) + soft contact shadow so smooth nebula skies and crisp 3D `<Stars />` remain visible 360° around and beneath the board.
@@ -103,10 +103,10 @@
    - **Enforceable Isolation Boundary:** Fail-closed gate (`verifiedSandboxFlags === true` required before execution; every harness MUST pass `spikes/m1-2-cli-harness/RESULTS.md` before appearing `enabled: true`):
      - **Separated Sandbox Directories:** Empty private `/tmp` working directory (`cwd` MUST stay at `0` created files) kept **strictly separate** from a sibling `TMPDIR` (required because CLIs such as `claude` create `$TMPDIR/claude-<uid>` runtime sockets) and sibling control dir for schema/output files (read with `O_NOFOLLOW` + regular-file + byte-cap checks).
      - **Minimal Clean Env & Closed Stdin:** Pass only `PATH`, `HOME`, `USER`, `LANG`, `TERM=dumb`, `TMPDIR`/`TMP`/`TEMP`, and explicit harness auth keys (proven to strip arbitrary parent variables); pass prompt via stdin (`usesStdinPrompt: true`) and close `stdin` immediately (`child.stdin.end()`) so non-interactive runners never block waiting on stdin or expose prompts in `argv`.
-     - **Per-Harness Locked Invocation Modes:**
-       - `agy` (`1.5.25`, verified `passed` in probe): `agy --input-format stream-json --output-format stream-json --disable-slash-commands --sandbox --settings <deny-all-tools-json> --json-schema <schemaFile> --model <model> [--effort <thinkingLevel>]` sending NDJSON `{"event":"user","message":{"content":prompt}}` on stdin under `$HOME` OAuth or Google/Gemini env vars (`toolPermission: "strict"`, `allowNonWorkspaceAccess: false`, `enableTerminalSandbox: true`, wildcard deny rules blocking `read_file`, `write_file`, `command`, `mcp`, and URL tools; extracts raw `result.structured_output` preserving duplicate-key detection).
-       - `codex` (`0.174.0`, verified `passed` in probe): `codex exec --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check -C <emptyCwd> -s read-only --color never -c features.hooks=false -c features.shell_tool=false -c mcp_servers={} --output-schema <schemaFile> -o <outFile> -` (verifies structured schema output, `0` `cwd` writes, stripped parent canary env, and disabled hooks/shell/MCPs under the user's `CODEX_HOME` auth context).
-       - `claude` (`2.1.201`, optional — currently unsubscribed / `auth_required`) & `kimi` (`0.27.0`, fail-closed / unsubscribed) & `pi` (`not_installed` / deferred): `claude` uses `-p --safe-mode --tools "" --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json --json-schema <schemaJson>` (`enabled: false` until logged in); `kimi` remains fail-closed (`argv` `-p` + missing native isolation flags); `pi` remains parked in the open-harness registry.
+     - **Per-Harness Invocation Contracts:**
+       - `agy` (isolation-probed): `agy --input-format stream-json --output-format stream-json --disable-slash-commands --sandbox --settings <deny-all-tools-json> --json-schema <schemaFile> --model <model> [-p ...]` sending NDJSON on stdin under explicit auth and `toolPermission: "strict"`, `allowNonWorkspaceAccess: false`, `enableTerminalSandbox: true`, and wildcard deny rules blocking `read_file`, `write_file`, `command`, `mcp`, and URL tools (extracting raw `result.structured_output` while preserving duplicate-key detection).
+       - `codex` (isolation-probed): `codex exec --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check -C <emptyCwd> -s read-only --color never -c features.hooks=false -c features.shell_tool=false -c mcp_servers={} --output-schema <schemaFile> -o <outFile> -` verifying structured schema output, `0` `cwd` writes, stripped canary env, and disabled hooks/shell/MCPs under the user's `CODEX_HOME` auth context.
+       - `claude`, `kimi`, & `pi` (optional / fail-closed): `claude` uses `-p --safe-mode --tools "" --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json --json-schema <schemaJson>` when explicitly enabled/authenticated (`disabled` by default when unsubscribed); `kimi` remains fail-closed without native isolation flags; `pi` remains parked in the open-harness registry. Live CLI availability on any host is determined by startup/on-demand isolation probes (`POST /api/providers/probe`, cached in `.gitignore`d `data/cli-probes.json`).
      - **Bounded Deadlines & Process-Group Reaping:** Continuous bounded `stdout`/`stderr` draining (`512 KiB` default cap), separate `startupTimeoutMs` (`20 s`), `idleTimeoutMs` (`30 s`), and `totalTimeoutMs` (`60 s`) deadlines, plus detached process-group reaping (`SIGTERM` -> `SIGKILL` on `-pid`) and hard post-kill resolve caps so callers never hang past timeout even if a child forks a detached descendant retaining pipes.
 2. **Tier 2 — Zero-Key OSS:** Ollama + Offline Demo scripted banter.
 3. **Tier 3 — Optional BYOK HTTP APIs:** Direct REST adapters via `.env.local`.
@@ -117,7 +117,7 @@
 
 - **`GameRepository` Interface** (`saveGame`, `loadGame`, `listGames`, `createOrResumeTurn`, `undoToRevision`, `exportSgf`):
   - **Idempotent Turn State Machine (`gameRevision` + `turnId` + `requestId` + `attemptId`):** Replace bare `expectedMoveNumber` (which aliases after takebacks!) with monotonic **`gameRevision`**. Persist staged phases **`engine_pending -> narration_pending -> complete`** (reusing committed move on narration retries; returning original result on duplicate `requestId`).
-  - **Durability on WSL `ext4` (`M6-2 (SQLite upgrade & SGF polish)`):** Single writer process supporting both atomic JSON persistence (`fsync` temp file -> atomic `rename` -> `fsync` dir) and optional built-in Node **`node:sqlite`** (`SqliteGameRepository` + `migrate.ts` when `DAO_OF_GO_STORAGE=sqlite`), sharing identical `gameRevision`, `turnId`, `requestId`, and `attemptId` CAS invariants.
+  - **Durability on WSL `ext4` (`M6-2 (SQLite upgrade & SGF polish)`, `M8-2 (Relational SQLite storage & live migration)`):** Single writer process supporting both atomic JSON persistence (`fsync` temp file -> atomic `rename` -> `fsync` dir) and relational built-in Node **`node:sqlite`** (`SqliteGameRepository`, `SQLITE_SCHEMA_VERSION = 2` when `DAO_OF_GO_STORAGE=sqlite`), sharing identical `gameRevision`, `turnId`, `requestId`, and `attemptId` CAS invariants. See [Backend Services, Runtime Flows & SQLite Schema](./backend-services-and-schema.md) for the full `erDiagram`, `GameService` topology, turn/scoring/SSE sequence diagrams, and `BackupService` restore pipeline.
 - **Committed SSE Watermark (`sse-hub.ts`):** Separates in-memory `nextEventId` reservations from `committedEventId` so snapshots fetched mid-flight never advertise uncommitted SSE cursors, while `completeTurnNarration` publishes SSE narration deltas only once on `narration_pending -> complete` transitions and re-projects against current `theme` & `spoilerSettings`.
   - **Browser API contracts** live in `@dao-of-go/shared`. `GET /api/roster` accepts optional `theme=xianxia|classic` and `spoilers=true|false` query parameters. Defaults are Xianxia and spoilers disabled. Invalid values return HTTP 400. Classic returns each persona’s Classic counterpart and always disables reminiscence flags.
   - **Saved turn recovery:** The browser can resume a pending turn with its saved request ID, pre-turn revision, and projected payload, or take back the pending move. An explicit resume reuses the original saved message server-side when the browser snapshot filters it.
@@ -127,8 +127,8 @@
 
 ## 6. Deployment & Tailscale Plan (`M6-1 (Tailscale Serve deployment)`)
 
-- Canonical clone stays in WSL at `/home/gvbgduh/dao-of-go`.
-- `apps/server` serves static UI bundles directly from `DAO_OF_GO_STATIC_DIR` (`apps/web/dist`), launched on `127.0.0.1:5179` by `scripts/run-dao-of-go-service.sh` and systemd user service `~/.config/systemd/user/dao-of-go.service` behind `https://darksteel.tailee1762.ts.net:8445/` (optional `Tailscale-User-Login` allowlist via `TAILSCALE_ALLOWED_USERS`), leaving `:8443`, `:8444`, `:8787`, and `:9119` completely untouched.
+- Canonical clone stays in WSL at `~/dao-of-go` (Linux filesystem, not `/mnt/c`).
+- `apps/server` serves static UI bundles directly from `DAO_OF_GO_STATIC_DIR` (`apps/web/dist`), launched on loopback (`127.0.0.1:5179`) by `scripts/run-dao-of-go-service.sh` and systemd user service `~/.config/systemd/user/dao-of-go.service` behind `https://<your-machine>.<your-tailnet>.ts.net:8445/` (optional `Tailscale-User-Login` allowlist via `TAILSCALE_ALLOWED_USERS`), leaving sibling host ports untouched.
 - Automated `KataGo + Human-SL` onboarding (`scripts/setup-katago.mjs`, SHA256-verified, `data/katago/install.json`), one-command contributor install (`install.sh`, `scripts/setup.mjs`), local runner (`scripts/start.mjs`), and health checks (`scripts/doctor.mjs`, `.env.example`, `CONTRIBUTING.md`) support `Offline Demo`, CPU `eigenavx2`, and CLI harnesses cleanly (`M6-3 (OSS contributor onboarding)`).
 
 

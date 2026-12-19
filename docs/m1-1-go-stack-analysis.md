@@ -1,6 +1,6 @@
 # `M1-1 (Go rules & assessor analysis)` — Locked Architecture & Pros/Cons
 
-> **Status:** **Locked** following `M1-5 (Cross-model design review)` (`Carbon`, `Opus 5.5`, `Sonnet 5.5`) and founder decisions (`2026-12-06`). Optional mid/low-level verification with `Sol 6.2` and `Astra 6.2` will run once back at PC before/during `M2 (Core engine plumbing)`.
+> **Status:** **Locked** following `M1-5 (Cross-model design review)` (`Carbon`, `Opus 5.5`, `Sonnet 5.5`) and founder decisions (`2026-12-06`). **Historical Baseline Note:** This document preserves the `2026-12-06` architecture evaluation verbatim (`Node v22.23.1`, Chinese-only v0 scoring, planned `better-sqlite3`). All subsequent implementation upgrades have shipped: **`Node.js >= 26.13.1`** (`D7 (Backend runtime: Node vs Deno)`), five rulesets in `M6-4 (Additional Go rulesets: AGA & Japanese)` (`chinese`, `aga`, `japanese`, `new_zealand`, `tromp_taylor`), and built-in `node:sqlite` (`SQLITE_SCHEMA_VERSION = 2`) in `M8-2 (Relational SQLite migration)` (see [backend-services-and-schema.md](./backend-services-and-schema.md)).
 
 ---
 
@@ -124,4 +124,4 @@ Summary of independent critiques from **`Carbon`**, **`Opus 5.5`**, and **`Sonne
   2. *Target Node 24 LTS instead of 22 (`Opus 5.5`):* **Superseded upward.** Rather than anchoring to either Node 22 or 24, lock **latest Node.js (`v26.13.1`+)** and keep dependencies current.
   3. *Token-thrift prompt trimming (`Opus 5.5`, `Carbon`):* **Inverted via `Max-Context-First`.** At ~1 game/day, drop raw SGF noise, **but keep full verbatim banter history + per-turn engine annotations + recent grid transitions** for maximum conversational continuity and memory.
   4. *Hard cap coaching to 2–3 moves per game (`Opus 5.5`):* **Scoped to Flow 3 auto-interrupts only.** Flow 2 (*Guided Cultivation*) keeps active teaching + on-demand Q&A throughout the match, distinguishing major highlighted blunders from lighter steady guidance.
-- **Deferred Mid/Low-Level Check:** Run targeted `Sol 6.2` (code/edge-case rigor) and `Astra 6.2` (design/visuals) passes when user is back at PC during `M1-3 (3D glass & camera-flip prototype)` / `M2 (Core engine plumbing)`.
+- **Historical Follow-Up Reviews Completed:** Independent `Sol 6.2` and `Astra 6.2`/`Astra 6.3` reviews have since been completed across `M1-3b (Glass material refinement)` through `M8 (Telemetry, Relational SQLite & Private Backup)`; see [trackers/status.md](../trackers/status.md) for current verification records.

@@ -18,6 +18,8 @@ Keep durable product/architecture documentation strictly separate from living op
   - `docs/requirements.md` — Product goals, functional/non-functional requirements, v0 boundaries
   - `docs/game-overview.md` — Go sizes (`9×9`/`13×13`/`19×19`), 3 flows, turn loop, character roster & themes
   - `docs/design-overview.md` — Technical architecture, 3D glass stack, deterministic Go stack, CLI-first AI layer, persistence, deployment
+  - `docs/backend-services-and-schema.md` — Relational SQLite `v2` ER schema, `GameService` coordinator, HTTP/SSE contracts, and runtime/backup Mermaid flows
+  - `docs/historical-intelligence-design.md` — Post-game intelligence pipeline, memory/retrieval direction, and SQLite/LFS backup architecture
   - `docs/m1-1-go-stack-analysis.md` — `M1-1 (Go rules & assessor analysis)` pros/cons trade-offs & backend runtime decision
 - **`trackers/` — Living Operational Trackers & Handoff** *(update continuously on every completed task or session)*:
   - `trackers/status.md` — Current milestone phase, roadmap (`M0 (Foundation & design)` through `M6 (Tailscale & OSS launch)`), open architectural decisions, risk register
@@ -47,7 +49,7 @@ Before planning, editing code, or modifying architecture, every agent or contrib
 1. Read `trackers/prompt.md` for the current handoff, priorities, runtime/restart/verification checklist, and watch-outs.
 2. Read `trackers/status.md` for current milestone phase, active risks, and open decisions.
 3. Read `trackers/tasks.md` for the prioritized task backlog and acceptance criteria, plus `trackers/issues.md` for GitHub issue tracking.
-4. Read the relevant sections of `docs/requirements.md`, `docs/game-overview.md`, `docs/design-overview.md`, `docs/historical-intelligence-design.md`, and `docs/m1-1-go-stack-analysis.md` for the area being touched.
+4. Read the relevant sections of `docs/requirements.md`, `docs/game-overview.md`, `docs/design-overview.md`, `docs/backend-services-and-schema.md`, `docs/historical-intelligence-design.md`, and `docs/m1-1-go-stack-analysis.md` for the area being touched.
 5. Check git status (`git status`, `git log -n 5 --oneline`) to confirm a clean starting point.
 
 ---

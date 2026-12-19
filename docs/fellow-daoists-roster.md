@@ -131,5 +131,5 @@ The curated launch screen highlights **12 core opponents** spanning `rank_20k` t
 
 ## 4. Downstream Integration Scope
 
-- **Implemented Here (`M1-4 (Curated Xianxia roster)`):** Converged schema, runtime validation, pure rank/go-easy framing/reaction/spoiler/history helpers, and 21-persona catalog (5 mentors, 12 core opponents, 4 reserves).
-- **Deferred to `M4-3 (Curated roster & cultivator generator)` & `M4-4 (Atmosphere & spoiler toggles)`:** Live LLM prompt orchestration, runtime lore-claim leakage filters, procedural cultivator mixing, and UI preset/override state persistence.
+- **Roster Package Baseline (`M1-4 (Curated Xianxia roster)`):** Converged schema, runtime validation, pure rank/go-easy framing/reaction/spoiler/history helpers, and 21-persona catalog (5 mentors, 12 core opponents, 4 reserves).
+- **Shipped Application Integration (`M4-3 (Curated roster & cultivator generator)`, `M4-4 (Atmosphere & spoiler toggles)`):** Live LLM prompt orchestration (`apps/server/src/ai/prompt-builder.ts`, `fellow-daoists-bridge.ts`), Classic/spoiler history redaction (`GameService` + `SseHub`), procedural cultivator rolling (`rollProceduralCultivator`), and UI preset/override state persistence are now integrated and live. The staged expansion `who-let-him-cultivate-immortal-ensemble` remains `status: source_review_required`.
