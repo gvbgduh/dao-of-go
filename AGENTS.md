@@ -43,10 +43,11 @@ Keep durable product/architecture documentation strictly separate from living op
 
 Before planning, editing code, or modifying architecture, every agent or contributor session MUST:
 
-1. Read `trackers/prompt.md` for the current handoff, priorities, and watch-outs.
+0. **Auto-Bootstrap & Sync:** Run `git fetch --all --prune` and `git status -sb` (fast-forward if clean and behind `origin/main` after reviewing offline/other-agent commits). Never require the user to paste a manual continuation prompt—load the current state from `trackers/` below and adapt immediately to any new user priorities, live-play feedback, or offline updates.
+1. Read `trackers/prompt.md` for the current handoff, priorities, runtime/restart/verification checklist, and watch-outs.
 2. Read `trackers/status.md` for current milestone phase, active risks, and open decisions.
-3. Read `trackers/tasks.md` for the prioritized task backlog and acceptance criteria.
-4. Read the relevant sections of `docs/requirements.md`, `docs/game-overview.md`, `docs/design-overview.md`, and `docs/m1-1-go-stack-analysis.md` for the area being touched.
+3. Read `trackers/tasks.md` for the prioritized task backlog and acceptance criteria, plus `trackers/issues.md` for GitHub issue tracking.
+4. Read the relevant sections of `docs/requirements.md`, `docs/game-overview.md`, `docs/design-overview.md`, `docs/historical-intelligence-design.md`, and `docs/m1-1-go-stack-analysis.md` for the area being touched.
 5. Check git status (`git status`, `git log -n 5 --oneline`) to confirm a clean starting point.
 
 ---
@@ -72,15 +73,15 @@ To balance engineering craft, throughput, quota efficiency, and cross-model obje
 | Role / Model Tier | Primary Responsibility | Usage & Judgment Rules |
 | --- | --- | --- |
 | **Neon** (Orchestrator & Primary Implementer) | Architecture, task decomposition, 3D glass UI/UX craft, nuanced prompt/persona design, integration, and coordination. | Default driver for orchestration and high-craft implementation. |
-| **Hydrogen** (Bulk Worker) | Scaffolding, boilerplate, deterministic Go rules/assessor plumbing, CLI adapter wiring, unit/integration tests, and tracker/docs updates. | Delegate well-scoped underlying work here to keep momentum high. |
+| **Helium** (Proactive Subagent & Bulk Worker — Antigravity `flash` / `gemini-helium-*`) | Scaffolding, boilerplate, deterministic Go rules/assessor plumbing, CLI adapter wiring, unit/integration tests, and tracker/docs updates. | Proactively delegate well-scoped subagent tasks and bulk verification work here to keep momentum high. |
 | **Carbon** (Selective Oracle) | High-stakes architecture validation, tricky technical trade-offs, and finalized design reviews. | Invoke selectively and sparingly; reserve for consequential decisions rather than routine edits. |
-| **Astra (Astra 6.2)** (Design & Visuals Reviewer) | Design, architecture, and visual/3D UX review. | Invoke when reasonable for aesthetic, layout, camera UX, and mid/low-level architecture checks. |
-| **Sol (Sol 6.2)** (Implementation Checker) | Verification & implementation review: code correctness, edge cases, schema integrity, Go rules/assessor rigor, and error handling. | Use as the primary checker on implemented modules, concurrency, and test coverage. |
+| **Astra 6.3** (`gpt-6.3-astra`) (Design, Architecture & Docs Reviewer) | High-level review discussions, architecture critique, visual/3D UX review, and documentation polishing. | Invoke for high-level architecture alignment, aesthetic/camera UX, and docs quality checks. |
+| **Sol 6.2** (`gpt-6.2-sol`) (Implementation Checker) | Verification & implementation review: code correctness, edge cases, schema integrity, Go rules/assessor rigor, and error handling. | Use as the primary checker on implemented modules, concurrency, and test coverage. |
 | **Opus 5.5** (Cross-Family Critical Reviewer) | Independent critique on **both** design/architecture AND implementation to detect Gemini-family blind spots or assumptions. | Run isolated with fresh context. **Do NOT blindly agree with Opus 5.5—evaluate every objection on technical merit, evidence, and project constraints before accepting or rejecting it.** |
 | **Fable** *(Excluded)* | **Do not use.** | Explicitly excluded from this repository's workflow. |
 
 ### Independent Review Protocol
-- When requesting a **Carbon**, **Astra 6.2**, **Sol 6.2**, or **Opus 5.5** review, provide the finalized documents or concrete diff without leading questions or prior conclusions so the critique stays unbiased.
+- When requesting a **Carbon**, **Astra 6.3**, **Sol 6.2**, or **Opus 5.5** review, provide the finalized documents or concrete diff without leading questions or prior conclusions so the critique stays unbiased.
 - Critically evaluate all review feedback (especially **Opus 5.5** objections) against verified host facts and requirements rather than accepting changes automatically.
 - Record material findings, accepted changes, and rejected critiques (with rationale) in `trackers/status.md` (and `docs/design-overview.md` if architecture changes).
 
