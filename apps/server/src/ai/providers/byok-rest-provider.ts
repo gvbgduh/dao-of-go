@@ -1,5 +1,12 @@
+import type { AiProviderConfig } from '@dao-of-go/shared';
 import { validateAiOutput } from '../output-validator.js';
-import type { AiProvider, AiProviderRequest, AiProviderStatus, AiValidatedOutput } from '../types.js';
+import type {
+  AiJsonPromptRequest,
+  AiProvider,
+  AiProviderRequest,
+  AiProviderStatus,
+  AiValidatedOutput,
+} from '../types.js';
 import { assertSafeRestBaseUrl, readBoundedResponseJson } from './http-helpers.js';
 
 export class OpenAiCompatibleRestProvider implements AiProvider {
@@ -48,7 +55,11 @@ export class OpenAiCompatibleRestProvider implements AiProvider {
     };
   }
 
-  async execute(request: AiProviderRequest): Promise<AiValidatedOutput> {
+  private async requestRaw(
+    aiConfig: AiProviderConfig,
+    prompt: string,
+    outputSchema: Record<string, unknown>,
+  ): Promise<string> {
     const apiKey = process.env[this.apiKeyEnvVar];
     if (!apiKey) {
       throw new Error(`Missing ${this.apiKeyEnvVar}`);
@@ -56,21 +67,21 @@ export class OpenAiCompatibleRestProvider implements AiProvider {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
-      const model = request.aiConfig.model ?? this.defaultModel;
+      const model = aiConfig.model ?? this.defaultModel;
       const bodyPayload: Record<string, unknown> = {
         model,
-        messages: [{ role: 'user', content: request.prompt }],
+        messages: [{ role: 'user', content: prompt }],
         response_format: {
           type: 'json_schema',
           json_schema: {
-            name: 'dao_of_go_turn',
+            name: 'dao_of_go_structured',
             strict: true,
-            schema: request.outputSchema,
+            schema: outputSchema,
           },
         },
       };
-      if (request.aiConfig.thinkingLevel) {
-        bodyPayload.reasoning_effort = request.aiConfig.thinkingLevel;
+      if (aiConfig.thinkingLevel) {
+        bodyPayload.reasoning_effort = aiConfig.thinkingLevel;
       }
 
       const resp = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
@@ -86,20 +97,28 @@ export class OpenAiCompatibleRestProvider implements AiProvider {
       const data = (await readBoundedResponseJson(resp, 'OpenAI REST')) as {
         readonly choices?: ReadonlyArray<{ readonly message?: { readonly content?: string } }>;
       };
-      const raw = data.choices?.[0]?.message?.content ?? '';
-      const validated = validateAiOutput(raw, {
-        mode: request.kind,
-        expectedGameRevision: request.expectedGameRevision,
-        candidateShortlist: request.kind === 'turn' ? request.candidateShortlist : [],
-        remarkStyle: request.kind === 'ask' ? 'standard' : (request.game.settings.remarkStyle ?? 'standard'),
-      });
-      if (!validated.ok) {
-        throw new Error(`OpenAI REST output validation failed: ${validated.reason}`);
-      }
-      return validated.value;
+      return data.choices?.[0]?.message?.content ?? '';
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async execute(request: AiProviderRequest): Promise<AiValidatedOutput> {
+    const raw = await this.requestRaw(request.aiConfig, request.prompt, request.outputSchema);
+    const validated = validateAiOutput(raw, {
+      mode: request.kind,
+      expectedGameRevision: request.expectedGameRevision,
+      candidateShortlist: request.kind === 'turn' ? request.candidateShortlist : [],
+      remarkStyle: request.kind === 'ask' ? 'standard' : (request.game.settings.remarkStyle ?? 'standard'),
+    });
+    if (!validated.ok) {
+      throw new Error(`OpenAI REST output validation failed: ${validated.reason}`);
+    }
+    return validated.value;
+  }
+
+  async executeJson(request: AiJsonPromptRequest): Promise<string> {
+    return this.requestRaw(request.aiConfig, request.prompt, request.outputSchema);
   }
 }
 
@@ -148,7 +167,7 @@ export class AnthropicRestProvider implements AiProvider {
     };
   }
 
-  async execute(request: AiProviderRequest): Promise<AiValidatedOutput> {
+  private async requestRaw(aiConfig: AiProviderConfig, prompt: string): Promise<string> {
     const apiKey = process.env[this.apiKeyEnvVar];
     if (!apiKey) {
       throw new Error(`Missing ${this.apiKeyEnvVar}`);
@@ -156,7 +175,7 @@ export class AnthropicRestProvider implements AiProvider {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
-      const model = request.aiConfig.model ?? this.defaultModel;
+      const model = aiConfig.model ?? this.defaultModel;
       const resp = await this.fetchImpl(`${this.baseUrl}/messages`, {
         method: 'POST',
         headers: {
@@ -169,25 +188,33 @@ export class AnthropicRestProvider implements AiProvider {
         body: JSON.stringify({
           model,
           max_tokens: 1024,
-          messages: [{ role: 'user', content: request.prompt }],
+          messages: [{ role: 'user', content: prompt }],
         }),
       });
       const data = (await readBoundedResponseJson(resp, 'Anthropic REST')) as {
         readonly content?: ReadonlyArray<{ readonly type?: string; readonly text?: string }>;
       };
-      const raw = data.content?.find((c) => c.type === 'text')?.text ?? '';
-      const validated = validateAiOutput(raw, {
-        mode: request.kind,
-        expectedGameRevision: request.expectedGameRevision,
-        candidateShortlist: request.kind === 'turn' ? request.candidateShortlist : [],
-        remarkStyle: request.kind === 'ask' ? 'standard' : (request.game.settings.remarkStyle ?? 'standard'),
-      });
-      if (!validated.ok) {
-        throw new Error(`Anthropic REST output validation failed: ${validated.reason}`);
-      }
-      return validated.value;
+      return data.content?.find((c) => c.type === 'text')?.text ?? '';
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async execute(request: AiProviderRequest): Promise<AiValidatedOutput> {
+    const raw = await this.requestRaw(request.aiConfig, request.prompt);
+    const validated = validateAiOutput(raw, {
+      mode: request.kind,
+      expectedGameRevision: request.expectedGameRevision,
+      candidateShortlist: request.kind === 'turn' ? request.candidateShortlist : [],
+      remarkStyle: request.kind === 'ask' ? 'standard' : (request.game.settings.remarkStyle ?? 'standard'),
+    });
+    if (!validated.ok) {
+      throw new Error(`Anthropic REST output validation failed: ${validated.reason}`);
+    }
+    return validated.value;
+  }
+
+  async executeJson(request: AiJsonPromptRequest): Promise<string> {
+    return this.requestRaw(request.aiConfig, request.prompt);
   }
 }

@@ -1,3 +1,4 @@
+import type { GameReviewStatus } from './intelligence.js';
 import type { CuratedPersona } from '@dao-of-go/fellow-daoists';
 
 export const HUMAN_SL_PROFILES = [
@@ -371,6 +372,7 @@ export interface GameListSummary {
   readonly winner: StoneColor | 'Draw' | null;
   readonly margin: number | null;
   readonly resultLabel: string | null;
+  readonly reviewStatus?: GameReviewStatus;
   readonly createdAt: string;
   readonly updatedAt: string;
 }

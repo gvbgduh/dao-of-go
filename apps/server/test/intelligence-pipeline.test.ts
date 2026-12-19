@@ -1,0 +1,1021 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createRulesConfig, GoGameSession, scoreGame } from '@dao-of-go/go-core';
+import type {
+  ArtifactCategory,
+  BanterEntry,
+  ConceptComprehensionPayload,
+  CuratedRosterCatalog,
+  GameSettings,
+  PlayedMove,
+  RulesConfig,
+  StoredGame,
+  TurnAssessment,
+  TurnRecommendationTelemetry,
+  TurnRecord,
+} from '@dao-of-go/shared';
+import {
+  containsSpoilerOrLoreTerms,
+  loadCuratedRosterFromDisk,
+  textContainsXianxiaTerms,
+} from '../src/ai/fellow-daoists-bridge.js';
+import type { AiOrchestrator } from '../src/ai/orchestrator.js';
+import { IntelligenceService } from '../src/intelligence/pipeline-service.js';
+import { SqliteGameRepository } from '../src/repository/sqlite-repository.js';
+
+const ALL_ARTIFACT_CATEGORIES: readonly ArtifactCategory[] = [
+  'game_review',
+  'journal_candidate',
+  'concept',
+  'tendency',
+  'persona_memory',
+  'context_pack',
+  'perception_delta',
+];
+
+const cleanups: Array<() => Promise<void>> = [];
+let cachedCatalog: CuratedRosterCatalog | null = null;
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    await cleanup();
+  }
+});
+
+async function getCatalog(): Promise<CuratedRosterCatalog> {
+  if (!cachedCatalog) {
+    cachedCatalog = await loadCuratedRosterFromDisk();
+  }
+  return cachedCatalog;
+}
+
+function makeSettings(overrides?: Partial<GameSettings>): GameSettings {
+  return {
+    flow: 'duel',
+    engineMode: 'katago_human_sl',
+    personaId: 'mentor-seventh-peak-master',
+    humanSLProfile: 'rank_10k',
+    explicitRankOverride: null,
+    theme: 'classic',
+    spoilerSettings: { spoilersEnabled: false },
+    aiConfig: { providerId: 'offline_demo', model: null, thinkingLevel: null },
+    coachingFrequency: 'on_demand',
+    rulesetPreset: 'chinese',
+    opponentMode: 'ai',
+    playerColor: 'B',
+    remarkStyle: 'standard',
+    recommendationCount: 3,
+    ...overrides,
+  };
+}
+
+function makeAssessment(
+  rules: RulesConfig,
+  overrides?: Partial<TurnAssessment>,
+): TurnAssessment {
+  return {
+    schemaVersion: 1,
+    assessorTier: 'katago_dual',
+    engineMode: 'katago_human_sl',
+    humanSLProfile: 'rank_10k',
+    rules,
+    komi: rules.komi,
+    perspective: 'B',
+    visits: 80,
+    playedMoveVisits: 32,
+    winrateBefore: 0.51,
+    winrateAfter: 0.5,
+    scoreLeadBefore: 0.4,
+    scoreLeadAfter: 0.2,
+    scoreLoss: 0.2,
+    rootScoreSwing: -0.2,
+    humanPolicy: 0.25,
+    moveQuality: 'good',
+    unknownReason: null,
+    topPlayerAlternatives: [
+      { gtpCoord: 'D4', winrate: 0.52, scoreLead: 0.5, visits: 45, pv: ['D4', 'F6'] },
+      { gtpCoord: 'E5', winrate: 0.51, scoreLead: 0.1, visits: 20, pv: ['E5', 'D4'] },
+    ],
+    tacticalFacts: {
+      capturedStones: 0,
+      placedGroupLiberties: 4,
+      isSelfAtari: false,
+      adjacentAtariCount: 0,
+      isKoCapture: false,
+      summary: 'Calm stone extension preserving balanced liberties.',
+    },
+    ...overrides,
+  };
+}
+
+interface SyntheticTurnSpec {
+  readonly blackGtp: string;
+  readonly whiteGtp: string;
+  readonly playerAssessment?: Partial<TurnAssessment>;
+  readonly recommendationTelemetry?: TurnRecommendationTelemetry;
+  readonly recommendedNextMoves?: TurnRecord['recommendedNextMoves'];
+  readonly playerMessage?: string | null;
+  readonly aiMessage?: string | null;
+  readonly containsReminiscenceLore?: boolean;
+}
+
+async function seedFinishedSyntheticGame(
+  repo: SqliteGameRepository,
+  options: {
+    readonly gameId: string;
+    readonly settings?: Partial<GameSettings>;
+    readonly turnSpecs?: readonly SyntheticTurnSpec[];
+    readonly updatedAt?: string;
+  },
+): Promise<StoredGame> {
+  const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'chinese' });
+  const settings = makeSettings(options.settings);
+  const created = await repo.createGame({
+    gameId: options.gameId,
+    rules,
+    settings,
+  });
+
+  const session = GoGameSession.create(rules);
+  const specs: readonly SyntheticTurnSpec[] = options.turnSpecs ?? [
+    {
+      blackGtp: 'D4',
+      whiteGtp: 'F6',
+      playerAssessment: {
+        moveQuality: 'brilliant',
+        scoreLoss: 0,
+        rootScoreSwing: 0.8,
+        topPlayerAlternatives: [
+          { gtpCoord: 'D4', winrate: 0.54, scoreLead: 0.8, visits: 50, pv: ['D4', 'F6'] },
+        ],
+        tacticalFacts: {
+          capturedStones: 0,
+          placedGroupLiberties: 4,
+          isSelfAtari: false,
+          adjacentAtariCount: 0,
+          isKoCapture: false,
+          summary: 'Strong corner-side anchor controlling opening direction.',
+        },
+      },
+      recommendationTelemetry: {
+        available: true,
+        shownAtCommit: false,
+        revealedDuringTurn: false,
+        countShown: 0,
+        moveSource: 'board',
+        source: 'live_client',
+      },
+      playerMessage: 'Should I take the star point or approach earlier?',
+      aiMessage: 'D4 anchors the corner cleanly before probing the side.',
+    },
+    {
+      blackGtp: 'C3',
+      whiteGtp: 'E5',
+      playerAssessment: {
+        moveQuality: 'mistake',
+        scoreLoss: 2.4,
+        rootScoreSwing: -2.4,
+        topPlayerAlternatives: [
+          { gtpCoord: 'E4', winrate: 0.55, scoreLead: 1.1, visits: 48, pv: ['E4', 'E5'] },
+          { gtpCoord: 'F4', winrate: 0.53, scoreLead: 0.6, visits: 30, pv: ['F4', 'E5'] },
+        ],
+        tacticalFacts: {
+          capturedStones: 0,
+          placedGroupLiberties: 2,
+          isSelfAtari: false,
+          adjacentAtariCount: 1,
+          isKoCapture: false,
+          summary: 'Leaves cutting seam and adjacent atari pressure unaddressed.',
+        },
+      },
+      recommendationTelemetry: {
+        available: true,
+        shownAtCommit: false,
+        revealedDuringTurn: false,
+        countShown: 0,
+        moveSource: 'board',
+        source: 'live_client',
+      },
+      playerMessage: null,
+      aiMessage: 'Watch the cutting seam near E4 before defending the corner.',
+    },
+    {
+      blackGtp: 'E3',
+      whiteGtp: 'G5',
+      playerAssessment: {
+        moveQuality: 'good',
+        scoreLoss: 0.2,
+        topPlayerAlternatives: [
+          { gtpCoord: 'E3', winrate: 0.5, scoreLead: 0.1, visits: 38, pv: ['E3', 'G5'] },
+        ],
+        tacticalFacts: {
+          capturedStones: 0,
+          placedGroupLiberties: 3,
+          isSelfAtari: false,
+          adjacentAtariCount: 0,
+          isKoCapture: false,
+          summary: 'Solid connection stabilizing group liberties.',
+        },
+      },
+      recommendationTelemetry: {
+        available: true,
+        shownAtCommit: false,
+        revealedDuringTurn: false,
+        countShown: 0,
+        moveSource: 'board',
+        source: 'live_client',
+      },
+      playerMessage: null,
+      aiMessage: 'Good connection, your center stones breathe freely now.',
+    },
+  ];
+
+  const turns: TurnRecord[] = [];
+  const banterHistory: BanterEntry[] = [];
+  const baseMs = Date.parse(options.updatedAt ?? '2026-12-19T10:00:00.000Z');
+
+  specs.forEach((spec, idx) => {
+    const turnNumber = idx + 1;
+    const rev = turnNumber + 1;
+    const bRes = session.playGtp('B', spec.blackGtp);
+    if (!bRes.ok) {
+      throw new Error(`Illegal synthetic black move ${spec.blackGtp} in ${options.gameId}: ${bRes.message}`);
+    }
+    const wRes = session.playGtp('W', spec.whiteGtp);
+    if (!wRes.ok) {
+      throw new Error(`Illegal synthetic white move ${spec.whiteGtp} in ${options.gameId}: ${wRes.message}`);
+    }
+
+    const turnId = `turn-${options.gameId}-${turnNumber}`;
+    const ts = new Date(baseMs + turnNumber * 1000).toISOString();
+    const assessment = makeAssessment(rules, spec.playerAssessment);
+
+    turns.push({
+      turnId,
+      turnNumber,
+      requestId: `req-${options.gameId}-${turnNumber}`,
+      attemptId: `att-${options.gameId}-${turnNumber}`,
+      preTurnGameRevision: rev - 1,
+      gameRevision: rev,
+      phase: 'complete',
+      playerColor: 'B',
+      playerMoveNumber: bRes.move.moveNumber,
+      playerMoveGtp: bRes.move.gtpCoord,
+      playerMoveSgf: bRes.move.sgfCoord,
+      playerCapturedCount: bRes.move.capturedCount,
+      playerMessage: spec.playerMessage ?? null,
+      playerAssessment: assessment,
+      aiColor: 'W',
+      aiMoveNumber: wRes.move.moveNumber,
+      aiMoveGtp: wRes.move.gtpCoord,
+      aiMoveSgf: wRes.move.sgfCoord,
+      aiCapturedCount: wRes.move.capturedCount,
+      aiAssessment: null,
+      ...(spec.recommendedNextMoves ? { recommendedNextMoves: spec.recommendedNextMoves } : {}),
+      ...(spec.recommendationTelemetry ? { recommendationTelemetry: spec.recommendationTelemetry } : {}),
+      candidateShortlist: [],
+      selectedCandidateId: null,
+      aiMessage: spec.aiMessage ?? null,
+      aiMood: 'calm',
+      aiCoaching: null,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+
+    if (spec.playerMessage) {
+      banterHistory.push({
+        entryId: `banter-p-${options.gameId}-${turnNumber}`,
+        turnNumber,
+        turnId,
+        gameRevision: rev,
+        speakerRole: 'player',
+        speakerName: 'Player',
+        message: spec.playerMessage,
+        theme: settings.theme,
+        personaId: settings.personaId,
+        containsReminiscenceLore: false,
+        createdAt: ts,
+      });
+    }
+    if (spec.aiMessage) {
+      banterHistory.push({
+        entryId: `banter-ai-${options.gameId}-${turnNumber}`,
+        turnNumber,
+        turnId,
+        gameRevision: rev,
+        speakerRole: 'ai',
+        speakerName: settings.theme === 'classic' ? 'Coach Sato' : 'Seventh-Peak Dry Master',
+        message: spec.aiMessage,
+        mood: 'calm',
+        coaching: null,
+        theme: settings.theme,
+        personaId: settings.personaId,
+        containsReminiscenceLore: spec.containsReminiscenceLore ?? false,
+        providerId: settings.aiConfig.providerId,
+        model: settings.aiConfig.model,
+        createdAt: ts,
+      });
+    }
+  });
+
+  const pass1 = session.playGtp('B', 'pass');
+  const pass2 = session.playGtp('W', 'pass');
+  if (!pass1.ok || !pass2.ok) {
+    throw new Error(`Expected pass moves to transition ${options.gameId} to scoring`);
+  }
+  const finalScore = scoreGame(session.getBoard(), [], rules);
+  const allMoves: readonly PlayedMove[] = session.getMoves();
+  const finalRevision = turns.length + 2;
+  const finishedAt = options.updatedAt ?? new Date(baseMs + 30_000).toISOString();
+
+  return repo.saveGame(
+    {
+      ...created,
+      gameRevision: finalRevision,
+      phase: 'finished',
+      terminalReason: 'scored',
+      moves: allMoves,
+      turns,
+      banterHistory,
+      deadStoneVertices: [],
+      finalScore,
+      revisionCheckpoints: [
+        { gameRevision: 1, moveCount: 0, phase: 'playing' },
+        { gameRevision: finalRevision, moveCount: allMoves.length, phase: 'finished' },
+      ],
+      updatedAt: finishedAt,
+    },
+    created.gameRevision,
+  );
+}
+
+async function createMemoryFixture(options?: {
+  readonly orchestrator?: AiOrchestrator;
+  readonly autoStartWorker?: boolean;
+}) {
+  const catalog = await getCatalog();
+  const repo = new SqliteGameRepository(':memory:');
+  await repo.init();
+  const service = new IntelligenceService({
+    repo,
+    catalog,
+    orchestrator: options?.orchestrator,
+    autoStartWorker: options?.autoStartWorker ?? false,
+  });
+  cleanups.push(async () => {
+    await service.close();
+    await repo.close();
+  });
+  return { repo, catalog, service };
+}
+
+describe('M9 Intelligence Pipeline', () => {
+  it('runs MAP/REDUCE on a finished game and publishes all 7 ArtifactCategory heads', async () => {
+    const { repo, service } = await createMemoryFixture();
+    const game = await seedFinishedSyntheticGame(repo, { gameId: 'm9-full-map-reduce' });
+
+    const job = await service.enqueuePostGameReview(game.gameId, game.gameRevision);
+    expect(job.status).toBe('pending');
+
+    const processed = await service.processAllPendingJobs();
+    expect(processed).toBe(1);
+
+    const heads = await repo.listArtifactHeads();
+    const categories = new Set(heads.map((h) => h.category));
+    for (const cat of ALL_ARTIFACT_CATEGORIES) {
+      expect(categories.has(cat)).toBe(true);
+    }
+
+    const status = await service.getGameReviewStatus(game.gameId);
+    expect(status.status).toBe('ready');
+    expect(status.review?.gameId).toBe(game.gameId);
+    expect(status.review?.gameRevision).toBe(game.gameRevision);
+    expect(status.review?.turningPoints.length).toBeGreaterThan(0);
+    expect(status.review?.strongMoments.length).toBeGreaterThan(0);
+    expect(status.candidates.length).toBeGreaterThan(0);
+    expect(status.perceptionDelta?.changes.some((c) => c.category === 'game_review' && c.action === 'created')).toBe(true);
+
+    const overview = await service.getOverview();
+    expect(overview.reviewedGamesCount).toBe(1);
+    expect(overview.pendingJobsCount).toBe(0);
+    expect(overview.failedJobsCount).toBe(0);
+    expect(overview.tendency?.gamesAnalyzed).toBe(1);
+    expect(overview.concepts.length).toBeGreaterThan(0);
+  });
+
+  it('enforces idempotency, explicit noop on unchanged revisions, and bounded catchUpStaleReviews', async () => {
+    const { repo, service } = await createMemoryFixture();
+    const g1 = await seedFinishedSyntheticGame(repo, { gameId: 'idem-1' });
+    const g2 = await seedFinishedSyntheticGame(repo, { gameId: 'idem-2' });
+    const g3 = await seedFinishedSyntheticGame(repo, { gameId: 'idem-3' });
+    const g4 = await seedFinishedSyntheticGame(repo, { gameId: 'idem-4' });
+
+    const firstEnq = await service.enqueuePostGameReview(g1.gameId, g1.gameRevision);
+    const secondEnq = await service.enqueuePostGameReview(g1.gameId, g1.gameRevision);
+    expect(secondEnq.jobId).toBe(firstEnq.jobId);
+
+    expect(await service.processAllPendingJobs()).toBe(1);
+    expect(await service.processAllPendingJobs()).toBe(0);
+
+    const openingHeadBefore = await repo.getArtifactHead('concept', 'concept:opening_direction');
+    const openingArtBefore = await repo.getArtifact(openingHeadBefore!.artifactId);
+    const openingPayloadBefore = JSON.parse(openingArtBefore!.payload) as ConceptComprehensionPayload;
+
+    // Even if the completed job is manually requeued for the same revision, runPostGameReviewJob is an explicit noop.
+    await repo.requeueJob(firstEnq.jobId);
+    expect(await service.processAllPendingJobs()).toBe(1);
+
+    const openingHeadAfter = await repo.getArtifactHead('concept', 'concept:opening_direction');
+    const openingArtAfter = await repo.getArtifact(openingHeadAfter!.artifactId);
+    const openingPayloadAfter = JSON.parse(openingArtAfter!.payload) as ConceptComprehensionPayload;
+
+    expect(openingHeadAfter?.version).toBe(openingHeadBefore?.version);
+    expect(openingPayloadAfter.unassistedSamples).toBe(openingPayloadBefore.unassistedSamples);
+    expect(openingPayloadAfter.distinctGameIds).toEqual(openingPayloadBefore.distinctGameIds);
+
+    // Bounded catchUpStaleReviews({ maxGames: 2 }) processes at most 2 stale games per pass.
+    const batch1 = await service.catchUpStaleReviews({ maxGames: 2 });
+    expect(batch1).toBe(2);
+    expect(await service.processAllPendingJobs()).toBe(2);
+
+    const batch2 = await service.catchUpStaleReviews({ maxGames: 2 });
+    expect(batch2).toBe(1);
+    expect(await service.processAllPendingJobs()).toBe(1);
+
+    expect(await service.catchUpStaleReviews({ maxGames: 2 })).toBe(0);
+    expect((await service.getGameReviewStatus(g2.gameId)).status).toBe('ready');
+    expect((await service.getGameReviewStatus(g3.gameId)).status).toBe('ready');
+    expect((await service.getGameReviewStatus(g4.gameId)).status).toBe('ready');
+  });
+
+  it('keeps assisted, unassisted, and unknown-telemetry evidence strictly separated (Issues #2 & #3)', async () => {
+    const { repo, service } = await createMemoryFixture();
+
+    const assistedSpecs: readonly SyntheticTurnSpec[] = [
+      {
+        blackGtp: 'D4',
+        whiteGtp: 'F6',
+        playerAssessment: { moveQuality: 'good', scoreLoss: 0.1 },
+        recommendationTelemetry: {
+          available: true,
+          shownAtCommit: true,
+          revealedDuringTurn: true,
+          countShown: 3,
+          shownCoords: ['D4', 'E5', 'C4'],
+          matchedShownCoord: true,
+          moveSource: 'recommendation_chip',
+          source: 'live_client',
+        },
+      },
+      {
+        blackGtp: 'C3',
+        whiteGtp: 'E5',
+        playerAssessment: { moveQuality: 'good', scoreLoss: 0.1 },
+        recommendationTelemetry: {
+          available: true,
+          shownAtCommit: true,
+          revealedDuringTurn: true,
+          countShown: 3,
+          shownCoords: ['C3', 'E4'],
+          matchedShownCoord: true,
+          moveSource: 'recommendation_chip',
+          source: 'live_client',
+        },
+      },
+    ];
+
+    for (const id of ['assisted-1', 'assisted-2', 'assisted-3']) {
+      const g = await seedFinishedSyntheticGame(repo, { gameId: id, turnSpecs: assistedSpecs });
+      await service.enqueuePostGameReview(g.gameId, g.gameRevision);
+    }
+    await service.processAllPendingJobs();
+
+    const assistedOnlyConceptHead = await repo.getArtifactHead('concept', 'concept:opening_direction');
+    const assistedOnlyConcept = JSON.parse(
+      (await repo.getArtifact(assistedOnlyConceptHead!.artifactId))!.payload,
+    ) as ConceptComprehensionPayload;
+    expect(assistedOnlyConcept.assistedSamples).toBe(6);
+    expect(assistedOnlyConcept.unassistedSamples).toBe(0);
+    expect(assistedOnlyConcept.unassistedSoundRate).toBeNull();
+    expect(assistedOnlyConcept.assistedSoundRate).toBe(1);
+    expect(assistedOnlyConcept.stage).toBe('recognition');
+
+    // Legacy game with unknown/missing telemetry matching recommendedNextMoves must stay unknown (never inferred accepted).
+    const legacyUnknownGame = await seedFinishedSyntheticGame(repo, {
+      gameId: 'legacy-unknown-1',
+      turnSpecs: [
+        {
+          blackGtp: 'D4',
+          whiteGtp: 'F6',
+          playerAssessment: { moveQuality: 'good', scoreLoss: 0.1 },
+          recommendedNextMoves: [
+            { gtpCoord: 'D4', winrate: 0.55, scoreLead: 0.5, visits: 40, pv: ['D4'] },
+          ],
+          recommendationTelemetry: {
+            available: false,
+            shownAtCommit: false,
+            revealedDuringTurn: false,
+            countShown: 0,
+            moveSource: 'unknown',
+            source: 'unknown',
+          },
+        },
+        {
+          blackGtp: 'C3',
+          whiteGtp: 'E5',
+          playerAssessment: { moveQuality: 'good', scoreLoss: 0.1 },
+          recommendedNextMoves: [
+            { gtpCoord: 'C3', winrate: 0.54, scoreLead: 0.4, visits: 40, pv: ['C3'] },
+          ],
+          // Omitted telemetry completely
+        },
+      ],
+    });
+    await service.enqueuePostGameReview(legacyUnknownGame.gameId, legacyUnknownGame.gameRevision);
+    await service.processAllPendingJobs();
+
+    const legacyReview = (await service.getGameReviewStatus(legacyUnknownGame.gameId)).review!;
+    expect(legacyReview.recommendationMetrics.unknownTurns).toBe(2);
+    expect(legacyReview.recommendationMetrics.assistedTurns).toBe(0);
+    expect(legacyReview.recommendationMetrics.unassistedTurns).toBe(0);
+    expect(legacyReview.recommendationMetrics.explicitAcceptedTurns).toBe(0);
+
+    const afterUnknownConcept = JSON.parse(
+      (await repo.getArtifact((await repo.getArtifactHead('concept', 'concept:opening_direction'))!.artifactId))!.payload,
+    ) as ConceptComprehensionPayload;
+    expect(afterUnknownConcept.unknownRecSamples).toBe(2);
+    expect(afterUnknownConcept.unassistedSamples).toBe(0);
+    expect(afterUnknownConcept.stage).toBe('recognition');
+
+    // Now play unassisted games across distinct games -> advances unassistedSamples & unlocks discovery / transfer.
+    const unassistedSpecs: readonly SyntheticTurnSpec[] = [
+      {
+        blackGtp: 'D4',
+        whiteGtp: 'F6',
+        playerAssessment: { moveQuality: 'good', scoreLoss: 0.1 },
+        recommendationTelemetry: {
+          available: true,
+          shownAtCommit: false,
+          revealedDuringTurn: false,
+          countShown: 0,
+          moveSource: 'board',
+          source: 'live_client',
+        },
+      },
+      {
+        blackGtp: 'C3',
+        whiteGtp: 'E5',
+        playerAssessment: { moveQuality: 'brilliant', scoreLoss: 0 },
+        recommendationTelemetry: {
+          available: true,
+          shownAtCommit: false,
+          revealedDuringTurn: false,
+          countShown: 0,
+          moveSource: 'board',
+          source: 'live_client',
+        },
+      },
+    ];
+
+    for (const id of ['unassisted-1', 'unassisted-2']) {
+      const g = await seedFinishedSyntheticGame(repo, { gameId: id, turnSpecs: unassistedSpecs });
+      await service.enqueuePostGameReview(g.gameId, g.gameRevision);
+    }
+    await service.processAllPendingJobs();
+
+    const discoveryConcept = JSON.parse(
+      (await repo.getArtifact((await repo.getArtifactHead('concept', 'concept:opening_direction'))!.artifactId))!.payload,
+    ) as ConceptComprehensionPayload;
+    expect(discoveryConcept.unassistedSamples).toBe(4);
+    expect(discoveryConcept.unassistedSoundRate).toBe(1);
+    expect(discoveryConcept.stage).toBe('transfer');
+  });
+
+  it('strictly isolates theme and D8 Spoiler Mode memories and retrieval context', async () => {
+    const { repo, catalog, service } = await createMemoryFixture();
+
+    const spoilerGame = await seedFinishedSyntheticGame(repo, {
+      gameId: 'spoiler-xianxia-1',
+      settings: {
+        theme: 'xianxia',
+        spoilerSettings: { spoilersEnabled: true },
+        personaId: 'mentor-seventh-peak-master',
+      },
+      turnSpecs: [
+        {
+          blackGtp: 'D4',
+          whiteGtp: 'F6',
+          playerAssessment: {
+            moveQuality: 'mistake',
+            scoreLoss: 2.8,
+            topPlayerAlternatives: [
+              { gtpCoord: 'E5', winrate: 0.55, scoreLead: 1.2, visits: 40, pv: ['E5'] },
+            ],
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 3,
+              isSelfAtari: false,
+              adjacentAtariCount: 1,
+              isKoCapture: false,
+              summary: 'Opening shape drift.',
+            },
+          },
+          playerMessage: 'Master Seventh, does Yun Zhi mention Beyond the Timescape here?',
+          aiMessage: 'In Beyond the Timescape, Foundation Establishment patience matters like Yun Zhi taught.',
+          containsReminiscenceLore: true,
+        },
+      ],
+    });
+
+    await service.enqueuePostGameReview(spoilerGame.gameId, spoilerGame.gameRevision);
+    await service.processAllPendingJobs();
+
+    const spoilerMemories = await service.getPersonaMemories('mentor-seventh-peak-master', 'xianxia', true);
+    expect(spoilerMemories.spoilersEnabled).toBe(true);
+    expect(spoilerMemories.payload?.memories.length).toBeGreaterThan(0);
+
+    // D8 OFF under xianxia or any Classic call must never surface spoiler-gated memories.
+    const safeXianxiaMemories = await service.getPersonaMemories('mentor-seventh-peak-master', 'xianxia', false);
+    expect(safeXianxiaMemories.spoilersEnabled).toBe(false);
+    expect(safeXianxiaMemories.payload).toBeNull();
+
+    const classicMemories = await service.getPersonaMemories('mentor-seventh-peak-master', 'classic', true);
+    expect(classicMemories.spoilersEnabled).toBe(false);
+    expect(classicMemories.payload).toBeNull();
+
+    // Also verify FTS / retrieval under spoilersEnabled: false and theme: 'classic' never leaks spoiler or xianxia text.
+    const { retrieveHistoricalContext } = await import('../src/intelligence/retrieval.js');
+    const safeRetrieval = await retrieveHistoricalContext({
+      repo,
+      catalog,
+      personaId: 'mentor-seventh-peak-master',
+      theme: 'xianxia',
+      spoilersEnabled: false,
+      queryText: 'Timescape Yun Zhi Foundation Establishment',
+    });
+    expect(containsSpoilerOrLoreTerms(safeRetrieval.text, catalog)).toBe(false);
+    expect(safeRetrieval.text).not.toContain('Yun Zhi');
+    expect(safeRetrieval.text).not.toContain('Timescape');
+
+    const classicRetrieval = await retrieveHistoricalContext({
+      repo,
+      catalog,
+      personaId: 'mentor-seventh-peak-master',
+      theme: 'classic',
+      spoilersEnabled: true,
+      queryText: 'Timescape Yun Zhi Foundation Establishment',
+    });
+    expect(containsSpoilerOrLoreTerms(classicRetrieval.text, catalog)).toBe(false);
+    expect(textContainsXianxiaTerms(classicRetrieval.text)).toBe(false);
+    expect(classicRetrieval.text).not.toContain('Seventh-Peak');
+    expect(classicRetrieval.text).not.toContain('Foundation Establishment');
+  });
+
+  it('recovers from expired worker leases and transitions failing jobs through retry backoff to failed and retryGameReview', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-go-m9-lease-'));
+    cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const dbPath = path.join(dir, 'm9.sqlite');
+
+    const catalog = await getCatalog();
+    const repo = new SqliteGameRepository(dbPath);
+    await repo.init();
+    cleanups.push(() => repo.close());
+
+    // Part A: Lease expiration crash recovery
+    const gLease = await seedFinishedSyntheticGame(repo, { gameId: 'lease-recovery-game' });
+    const serviceA = new IntelligenceService({ repo, catalog, autoStartWorker: false });
+    cleanups.push(() => serviceA.close());
+
+    const enqueuedLease = await serviceA.enqueuePostGameReview(gLease.gameId, gLease.gameRevision);
+    const t0Ms = Date.now() + 1_000;
+    const t0 = new Date(t0Ms).toISOString();
+    const crashedLease = await repo.leaseNextJob({
+      kinds: ['post_game_review'],
+      nowIso: t0,
+      leaseDurationMs: 1,
+    });
+    expect(crashedLease?.jobId).toBe(enqueuedLease.jobId);
+    expect(crashedLease?.attempts).toBe(1);
+    expect(crashedLease?.status).toBe('running');
+
+    // Another worker wakes after lease expiration and finishes the job cleanly.
+    const tLater = new Date(t0Ms + 5_000).toISOString();
+    const recovered = await serviceA.processNextJob({ nowIso: tLater });
+    expect(recovered).toBe(true);
+    expect((await serviceA.getGameReviewStatus(gLease.gameId)).status).toBe('ready');
+    await expect(
+      repo.completeJob(enqueuedLease.jobId, { leaseToken: crashedLease!.leaseToken }),
+    ).rejects.toThrow(/lease lost/i);
+
+    // Part B: Failing job -> retry backoff -> failed after maxAttempts -> retryGameReview
+    let shouldFail = true;
+    const flakyOrchestrator = {
+      executeStructuredJson: async () => {
+        if (shouldFail) {
+          throw new Error('Synthetic provider outage');
+        }
+        return {
+          ok: true as const,
+          data: { mentorSummary: 'Recovered mentor review summary.' },
+          providerId: 'openai_api',
+          model: 'test-model',
+          latencyMs: 5,
+          leakageWarning: null,
+        };
+      },
+    } as unknown as AiOrchestrator;
+
+    const serviceFlaky = new IntelligenceService({
+      repo,
+      catalog,
+      orchestrator: flakyOrchestrator,
+      autoStartWorker: false,
+    });
+    cleanups.push(() => serviceFlaky.close());
+
+    const gFail = await seedFinishedSyntheticGame(repo, {
+      gameId: 'retry-fail-game',
+      settings: {
+        aiConfig: { providerId: 'openai_api', model: 'test-model', thinkingLevel: null },
+      },
+    });
+    const failJob = await serviceFlaky.enqueuePostGameReview(gFail.gameId, gFail.gameRevision);
+
+    // Attempt 1 fails -> pending with backoff
+    expect(await serviceFlaky.processNextJob()).toBe(true);
+    let currentJob = await repo.getLatestJobForGame(gFail.gameId, 'post_game_review');
+    expect(currentJob?.jobId).toBe(failJob.jobId);
+    expect(currentJob?.status).toBe('pending');
+    expect(currentJob?.attempts).toBe(1);
+
+    // Immediate poll respects backoff window
+    expect(await serviceFlaky.processNextJob()).toBe(false);
+
+    // Attempt 2 after backoff fails -> pending with longer backoff
+    const afterAttempt1Backoff = new Date(Date.now() + 15_000).toISOString();
+    expect(await serviceFlaky.processNextJob({ nowIso: afterAttempt1Backoff })).toBe(true);
+    currentJob = await repo.getLatestJobForGame(gFail.gameId, 'post_game_review');
+    expect(currentJob?.status).toBe('pending');
+    expect(currentJob?.attempts).toBe(2);
+
+    // Attempt 3 (maxAttempts = 3) fails -> terminal failed
+    const afterAttempt2Backoff = new Date(Date.now() + 60_000).toISOString();
+    expect(await serviceFlaky.processNextJob({ nowIso: afterAttempt2Backoff })).toBe(true);
+    currentJob = await repo.getLatestJobForGame(gFail.gameId, 'post_game_review');
+    expect(currentJob?.status).toBe('failed');
+    expect(currentJob?.attempts).toBe(3);
+    expect(currentJob?.error).toContain('Synthetic provider outage');
+    expect((await serviceFlaky.getGameReviewStatus(gFail.gameId)).status).toBe('failed');
+
+    // Fix orchestrator and invoke retryGameReview
+    shouldFail = false;
+    const retriedStatus = await serviceFlaky.retryGameReview(gFail.gameId);
+    expect(retriedStatus.status).toBe('pending');
+    expect(await serviceFlaky.processAllPendingJobs()).toBe(1);
+
+    const readyStatus = await serviceFlaky.getGameReviewStatus(gFail.gameId);
+    expect(readyStatus.status).toBe('ready');
+    expect(readyStatus.review?.mentorSummary).toBe('Recovered mentor review summary.');
+    expect(readyStatus.review?.llmSynthesized).toBe(true);
+  });
+
+  it('invalidates derived rollups on undo and detaches heads on delete while preserving player journal entries', async () => {
+    const { repo, service } = await createMemoryFixture();
+    const g1 = await seedFinishedSyntheticGame(repo, { gameId: 'inv-game-1' });
+    const g2 = await seedFinishedSyntheticGame(repo, {
+      gameId: 'inv-game-2',
+      turnSpecs: [
+        {
+          blackGtp: 'D4',
+          whiteGtp: 'F6',
+          playerAssessment: {
+            moveQuality: 'good',
+            scoreLoss: 0.1,
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 4,
+              isSelfAtari: false,
+              adjacentAtariCount: 0,
+              isKoCapture: false,
+              summary: 'UniqueKestrelMarker calm opening.',
+            },
+          },
+          recommendationTelemetry: {
+            available: true,
+            shownAtCommit: false,
+            revealedDuringTurn: false,
+            countShown: 0,
+            moveSource: 'board',
+            source: 'live_client',
+          },
+          aiMessage: 'UniqueKestrelMarker steady development.',
+        },
+      ],
+    });
+
+    await service.enqueuePostGameReview(g1.gameId, g1.gameRevision);
+    await service.enqueuePostGameReview(g2.gameId, g2.gameRevision);
+    await service.processAllPendingJobs();
+
+    // Confirm a player journal entry tied to g2 before deletion.
+    const confirmedJournal = await service.createJournalEntry({
+      gameId: g2.gameId,
+      moveNo: 1,
+      conceptTags: ['opening_direction'],
+      playerNote: 'Keep D4 balanced against F6.',
+      confirmedByPlayer: true,
+      theme: 'classic',
+      spoilerEligible: false,
+    });
+
+    // Undo g1 back to playing phase and enqueue a pending job that must be cancelled.
+    await repo.undoToMoveCount({
+      gameId: g1.gameId,
+      expectedGameRevision: g1.gameRevision,
+      targetMoveCount: 2,
+    });
+    await service.enqueuePostGameReview(g1.gameId, g1.gameRevision + 1, 'pending_before_undo');
+    await service.handleGameInvalidation(g1.gameId, 'undo');
+
+    const g1Status = await service.getGameReviewStatus(g1.gameId);
+    expect(g1Status.status).toBe('stale');
+    expect(g1Status.job?.status).toBe('cancelled');
+
+    const overviewAfterUndo = await service.getOverview();
+    expect(overviewAfterUndo.tendency?.gamesAnalyzed).toBe(1);
+    expect(overviewAfterUndo.tendency?.gameIds).toEqual([g2.gameId]);
+
+    // Verify FTS finds g2 before deletion via its review head (note: FTS indexes summary/scopeKey/category).
+    // Publish or verify game_review head exists for g2, then delete g2.
+    expect(await repo.getArtifactHead('game_review', `game:${g2.gameId}`)).not.toBeNull();
+
+    await repo.deleteGame(g2.gameId);
+    await service.handleGameInvalidation(g2.gameId, 'deleted');
+
+    expect(await repo.getArtifactHead('game_review', `game:${g2.gameId}`)).toBeNull();
+    expect(await repo.getArtifactHead('journal_candidate', `game:${g2.gameId}`)).toBeNull();
+    expect(await repo.getArtifactHead('perception_delta', `game:${g2.gameId}`)).toBeNull();
+
+    const ftsAfterDelete = await repo.searchArtifactsFts(g2.gameId, { headsOnly: true });
+    expect(ftsAfterDelete.some((a) => a.gameId === g2.gameId && a.category === 'game_review')).toBe(false);
+
+    const overviewAfterDelete = await service.getOverview();
+    expect(overviewAfterDelete.tendency?.gamesAnalyzed).toBe(0);
+    expect(overviewAfterDelete.tendency?.gameIds).toEqual([]);
+
+    // Player-confirmed journal_entries remain preserved after game deletion.
+    const preserved = await repo.getJournalEntry(confirmedJournal.entryId);
+    expect(preserved).not.toBeNull();
+    expect(preserved?.confirmedByPlayer).toBe(true);
+    expect(preserved?.playerNote).toBe('Keep D4 balanced against F6.');
+    expect((await service.listJournal({ gameId: g2.gameId })).entries.map((e) => e.entryId)).toEqual([
+      confirmedJournal.entryId,
+    ]);
+  });
+
+  it('supports journal candidate promotion, journal CRUD, and deterministic comprehension exercises with factual claim checks', async () => {
+    const { repo, service } = await createMemoryFixture();
+    const game = await seedFinishedSyntheticGame(repo, { gameId: 'journal-ex-game' });
+
+    await service.enqueuePostGameReview(game.gameId, game.gameRevision);
+    await service.processAllPendingJobs();
+
+    const status = await service.getGameReviewStatus(game.gameId);
+    const candidate = status.candidates[0];
+    expect(candidate).toBeDefined();
+
+    // Promote candidate -> player journal entry
+    const promoted = await service.createJournalEntry({
+      gameId: game.gameId,
+      moveNo: candidate!.moveNumber,
+      candidateId: candidate!.candidateId,
+      conceptTags: candidate!.conceptTags,
+      boardSnapshot: candidate!.boardSnapshot,
+      relevantDialogue: candidate!.relevantDialogue,
+      playerNote: 'I rushed C3 instead of checking the seam at E4.',
+      mentorReflection: candidate!.suggestedReflection,
+      confirmedByPlayer: true,
+      theme: 'classic',
+      spoilerEligible: false,
+    });
+
+    const afterPromote = await service.getGameReviewStatus(game.gameId);
+    const updatedCand = afterPromote.candidates.find((c) => c.candidateId === candidate!.candidateId);
+    expect(updatedCand?.promotedEntryId).toBe(promoted.entryId);
+
+    // Edit and delete journal entry
+    const edited = await service.updateJournalEntry(promoted.entryId, {
+      playerNote: 'Verified: E4 connects before F6 pushes.',
+    });
+    expect(edited.playerNote).toBe('Verified: E4 connects before F6 pushes.');
+    expect(await service.deleteJournalEntry(promoted.entryId)).toBe(true);
+    expect((await service.listJournal({ gameId: game.gameId })).entries).toHaveLength(0);
+
+    // Generate & evaluate comprehension exercise (deterministic offline)
+    const exercise = await service.generateExercise({
+      gameId: game.gameId,
+      conceptId: 'connection_cut',
+      kind: 'explanation',
+    });
+    expect(exercise).not.toBeNull();
+    expect(exercise!.expectedSoundCoords).toContain('E4');
+
+    const soundEval = await service.evaluateExercise({
+      exercise: exercise!,
+      selectedCoord: 'E4',
+      explanationText: 'Maybe E4 protects the cutting seam and connects our stones cleanly.',
+    });
+    expect(soundEval.soundChoice).toBe(true);
+    expect(soundEval.factualErrors).toEqual([]);
+    expect(soundEval.uncertaintyAcknowledged).toBe(true);
+    expect(soundEval.awardedEvidenceType).toBe('explanation');
+
+    // Factual claim check catches illegal/occupied move claims (D4 is already occupied before move 3)
+    const bogusEval = await service.evaluateExercise({
+      exercise: exercise!,
+      selectedCoord: 'D4',
+      explanationText: 'Play D4 to capture the white group immediately.',
+    });
+    expect(bogusEval.soundChoice).toBe(false);
+    expect(bogusEval.factualErrors.length).toBeGreaterThan(0);
+    expect(bogusEval.awardedEvidenceType).toBeNull();
+  });
+
+  it('supports persona memory edit, suppress, restore, delete, and disable across subsequent games', async () => {
+    const { repo, service } = await createMemoryFixture();
+    const g1 = await seedFinishedSyntheticGame(repo, { gameId: 'mem-game-1' });
+
+    await service.enqueuePostGameReview(g1.gameId, g1.gameRevision);
+    await service.processAllPendingJobs();
+
+    const initial = await service.getPersonaMemories('mentor-seventh-peak-master', 'classic', false);
+    expect(initial.payload).not.toBeNull();
+    expect(initial.payload!.memories.length).toBeGreaterThanOrEqual(2);
+
+    const firstMem = initial.payload!.memories[0]!;
+    const secondMem = initial.payload!.memories[1]!;
+
+    // Edit first memory, suppress second memory
+    await service.updatePersonaMemory('mentor-seventh-peak-master', {
+      theme: 'classic',
+      spoilersEnabled: false,
+      editMemory: { memoryId: firstMem.memoryId, summary: 'Player edited memory summary.' },
+      suppressMemoryId: secondMem.memoryId,
+    });
+
+    const afterEdit = await service.getPersonaMemories('mentor-seventh-peak-master', 'classic', false);
+    expect(afterEdit.payload!.memories.find((m) => m.memoryId === firstMem.memoryId)).toMatchObject({
+      summary: 'Player edited memory summary.',
+      editedByPlayer: true,
+    });
+    expect(afterEdit.payload!.memories.find((m) => m.memoryId === secondMem.memoryId)?.suppressed).toBe(true);
+
+    // Re-running/processing a new game preserves editedByPlayer and suppressed flags
+    const g2 = await seedFinishedSyntheticGame(repo, { gameId: 'mem-game-2' });
+    await service.enqueuePostGameReview(g2.gameId, g2.gameRevision);
+    await service.processAllPendingJobs();
+
+    const afterG2 = await service.getPersonaMemories('mentor-seventh-peak-master', 'classic', false);
+    expect(afterG2.payload!.memories.find((m) => m.memoryId === firstMem.memoryId)).toMatchObject({
+      summary: 'Player edited memory summary.',
+      editedByPlayer: true,
+    });
+    expect(afterG2.payload!.memories.find((m) => m.memoryId === secondMem.memoryId)?.suppressed).toBe(true);
+
+    // Restore then delete second memory
+    await service.updatePersonaMemory('mentor-seventh-peak-master', {
+      theme: 'classic',
+      spoilersEnabled: false,
+      restoreMemoryId: secondMem.memoryId,
+    });
+    const afterRestore = await service.getPersonaMemories('mentor-seventh-peak-master', 'classic', false);
+    expect(afterRestore.payload!.memories.find((m) => m.memoryId === secondMem.memoryId)?.suppressed).toBe(false);
+
+    await service.updatePersonaMemory('mentor-seventh-peak-master', {
+      theme: 'classic',
+      spoilersEnabled: false,
+      deleteMemoryId: secondMem.memoryId,
+    });
+    const afterDelete = await service.getPersonaMemories('mentor-seventh-peak-master', 'classic', false);
+    expect(afterDelete.payload!.memories.some((m) => m.memoryId === secondMem.memoryId)).toBe(false);
+
+    // Disable persona memory -> subsequent games must not add any new memories
+    const countBeforeDisable = afterDelete.payload!.memories.length;
+    await service.updatePersonaMemory('mentor-seventh-peak-master', {
+      theme: 'classic',
+      spoilersEnabled: false,
+      disabled: true,
+    });
+
+    const g3 = await seedFinishedSyntheticGame(repo, { gameId: 'mem-game-3' });
+    await service.enqueuePostGameReview(g3.gameId, g3.gameRevision);
+    await service.processAllPendingJobs();
+
+    const afterDisableG3 = await service.getPersonaMemories('mentor-seventh-peak-master', 'classic', false);
+    expect(afterDisableG3.payload!.disabled).toBe(true);
+    expect(afterDisableG3.payload!.memories).toHaveLength(countBeforeDisable);
+    expect(afterDisableG3.payload!.memories.some((m) => m.sourceGameId === g3.gameId)).toBe(false);
+  });
+});

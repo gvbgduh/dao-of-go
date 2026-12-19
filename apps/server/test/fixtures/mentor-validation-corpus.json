@@ -1,0 +1,1934 @@
+[
+  {
+    "id": "life_death_eyes",
+    "label": "Corner Straight-Three Eye Vitality (9x9)",
+    "boardSize": 9,
+    "rules": {
+      "schemaVersion": 1,
+      "boardSize": 9,
+      "initialStones": [],
+      "initialPlayer": "B",
+      "koRule": "POSITIONAL",
+      "scoring": "AREA",
+      "suicideAllowed": false,
+      "tax": "NONE",
+      "hasButton": false,
+      "friendlyPassOk": true,
+      "komi": 7.5,
+      "handicap": 0,
+      "whiteHandicapBonus": "0"
+    },
+    "moves": [
+      {
+        "moveNumber": 1,
+        "color": "B",
+        "vertex": [
+          1,
+          6
+        ],
+        "sgfCoord": "bg",
+        "gtpCoord": "B3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 2,
+        "color": "W",
+        "vertex": [
+          1,
+          5
+        ],
+        "sgfCoord": "bf",
+        "gtpCoord": "B4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 3,
+        "color": "B",
+        "vertex": [
+          2,
+          6
+        ],
+        "sgfCoord": "cg",
+        "gtpCoord": "C3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 4,
+        "color": "W",
+        "vertex": [
+          2,
+          5
+        ],
+        "sgfCoord": "cf",
+        "gtpCoord": "C4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 5,
+        "color": "B",
+        "vertex": [
+          3,
+          7
+        ],
+        "sgfCoord": "dh",
+        "gtpCoord": "D2",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 6,
+        "color": "W",
+        "vertex": [
+          3,
+          6
+        ],
+        "sgfCoord": "dg",
+        "gtpCoord": "D3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 7,
+        "color": "B",
+        "vertex": [
+          3,
+          8
+        ],
+        "sgfCoord": "di",
+        "gtpCoord": "D1",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 8,
+        "color": "W",
+        "vertex": [
+          4,
+          7
+        ],
+        "sgfCoord": "eh",
+        "gtpCoord": "E2",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 9,
+        "color": "B",
+        "vertex": [
+          0,
+          6
+        ],
+        "sgfCoord": "ag",
+        "gtpCoord": "A3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 10,
+        "color": "W",
+        "vertex": [
+          4,
+          8
+        ],
+        "sgfCoord": "ei",
+        "gtpCoord": "E1",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 11,
+        "color": "B",
+        "vertex": [
+          1,
+          7
+        ],
+        "sgfCoord": "bh",
+        "gtpCoord": "B2",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 12,
+        "color": "W",
+        "vertex": [
+          0,
+          5
+        ],
+        "sgfCoord": "af",
+        "gtpCoord": "A4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 13,
+        "color": "B",
+        "vertex": [
+          2,
+          8
+        ],
+        "sgfCoord": "ci",
+        "gtpCoord": "C1",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 14,
+        "color": "W",
+        "vertex": [
+          6,
+          3
+        ],
+        "sgfCoord": "gd",
+        "gtpCoord": "G6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 15,
+        "color": "B",
+        "vertex": [
+          2,
+          7
+        ],
+        "sgfCoord": "ch",
+        "gtpCoord": "C2",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 16,
+        "color": "W",
+        "vertex": [
+          5,
+          3
+        ],
+        "sgfCoord": "fd",
+        "gtpCoord": "F6",
+        "isPass": false,
+        "capturedCount": 0
+      }
+    ],
+    "playerQuestion": "My corner group is completely surrounded on the outside. Which vital point secures two eyes?",
+    "categoryTags": [
+      "life_death_eyes",
+      "shape_efficiency"
+    ],
+    "candidateMoves": [
+      "A2",
+      "A1",
+      "B1"
+    ],
+    "topAlternatives": [
+      {
+        "gtpCoord": "A1",
+        "winrate": 0.72,
+        "scoreLead": 6.4,
+        "visits": 420,
+        "pv": [
+          "A1",
+          "G5",
+          "F5"
+        ]
+      },
+      {
+        "gtpCoord": "A2",
+        "winrate": 0.14,
+        "scoreLead": -11.2,
+        "visits": 180,
+        "pv": [
+          "A2",
+          "A1",
+          "B1"
+        ]
+      },
+      {
+        "gtpCoord": "B1",
+        "winrate": 0.13,
+        "scoreLead": -11.8,
+        "visits": 160,
+        "pv": [
+          "B1",
+          "A1",
+          "A2"
+        ]
+      }
+    ],
+    "notes": "Black corner group with straight-three internal eye space {A2, A1, B1}; A1 makes two eyes while A2 or B1 dies."
+  },
+  {
+    "id": "liberties_atari",
+    "label": "Mutual Atari Capture vs Extension (9x9)",
+    "boardSize": 9,
+    "rules": {
+      "schemaVersion": 1,
+      "boardSize": 9,
+      "initialStones": [],
+      "initialPlayer": "B",
+      "koRule": "POSITIONAL",
+      "scoring": "AREA",
+      "suicideAllowed": false,
+      "tax": "NONE",
+      "hasButton": false,
+      "friendlyPassOk": true,
+      "komi": 7.5,
+      "handicap": 0,
+      "whiteHandicapBonus": "0"
+    },
+    "moves": [
+      {
+        "moveNumber": 1,
+        "color": "B",
+        "vertex": [
+          3,
+          5
+        ],
+        "sgfCoord": "df",
+        "gtpCoord": "D4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 2,
+        "color": "W",
+        "vertex": [
+          2,
+          5
+        ],
+        "sgfCoord": "cf",
+        "gtpCoord": "C4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 3,
+        "color": "B",
+        "vertex": [
+          3,
+          4
+        ],
+        "sgfCoord": "de",
+        "gtpCoord": "D5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 4,
+        "color": "W",
+        "vertex": [
+          2,
+          4
+        ],
+        "sgfCoord": "ce",
+        "gtpCoord": "C5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 5,
+        "color": "B",
+        "vertex": [
+          1,
+          5
+        ],
+        "sgfCoord": "bf",
+        "gtpCoord": "B4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 6,
+        "color": "W",
+        "vertex": [
+          4,
+          5
+        ],
+        "sgfCoord": "ef",
+        "gtpCoord": "E4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 7,
+        "color": "B",
+        "vertex": [
+          1,
+          4
+        ],
+        "sgfCoord": "be",
+        "gtpCoord": "B5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 8,
+        "color": "W",
+        "vertex": [
+          4,
+          4
+        ],
+        "sgfCoord": "ee",
+        "gtpCoord": "E5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 9,
+        "color": "B",
+        "vertex": [
+          2,
+          6
+        ],
+        "sgfCoord": "cg",
+        "gtpCoord": "C3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 10,
+        "color": "W",
+        "vertex": [
+          3,
+          6
+        ],
+        "sgfCoord": "dg",
+        "gtpCoord": "D3",
+        "isPass": false,
+        "capturedCount": 0
+      }
+    ],
+    "playerQuestion": "My center stones at D4-D5 just got put in atari. Should I extend at D6 or capture White on the left?",
+    "categoryTags": [
+      "liberties_atari",
+      "connection_cut"
+    ],
+    "candidateMoves": [
+      "D6",
+      "C6",
+      "F4"
+    ],
+    "topAlternatives": [
+      {
+        "gtpCoord": "C6",
+        "winrate": 0.89,
+        "scoreLead": 12.6,
+        "visits": 510,
+        "pv": [
+          "C6",
+          "F5",
+          "D6"
+        ]
+      },
+      {
+        "gtpCoord": "D6",
+        "winrate": 0.56,
+        "scoreLead": 1.4,
+        "visits": 260,
+        "pv": [
+          "D6",
+          "C6",
+          "F5"
+        ]
+      }
+    ],
+    "notes": "Both B(D4,D5) and W(C4,C5) have 1 liberty. Capturing at C6 takes two White stones and relieves atari immediately."
+  },
+  {
+    "id": "connection_cut",
+    "label": "Center Cross-Cut & Seams Fight (9x9)",
+    "boardSize": 9,
+    "rules": {
+      "schemaVersion": 1,
+      "boardSize": 9,
+      "initialStones": [],
+      "initialPlayer": "B",
+      "koRule": "POSITIONAL",
+      "scoring": "AREA",
+      "suicideAllowed": false,
+      "tax": "NONE",
+      "hasButton": false,
+      "friendlyPassOk": true,
+      "komi": 7.5,
+      "handicap": 0,
+      "whiteHandicapBonus": "0"
+    },
+    "moves": [
+      {
+        "moveNumber": 1,
+        "color": "B",
+        "vertex": [
+          3,
+          5
+        ],
+        "sgfCoord": "df",
+        "gtpCoord": "D4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 2,
+        "color": "W",
+        "vertex": [
+          4,
+          5
+        ],
+        "sgfCoord": "ef",
+        "gtpCoord": "E4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 3,
+        "color": "B",
+        "vertex": [
+          4,
+          4
+        ],
+        "sgfCoord": "ee",
+        "gtpCoord": "E5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 4,
+        "color": "W",
+        "vertex": [
+          3,
+          4
+        ],
+        "sgfCoord": "de",
+        "gtpCoord": "D5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 5,
+        "color": "B",
+        "vertex": [
+          2,
+          5
+        ],
+        "sgfCoord": "cf",
+        "gtpCoord": "C4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 6,
+        "color": "W",
+        "vertex": [
+          5,
+          4
+        ],
+        "sgfCoord": "fe",
+        "gtpCoord": "F5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 7,
+        "color": "B",
+        "vertex": [
+          3,
+          3
+        ],
+        "sgfCoord": "dd",
+        "gtpCoord": "D6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 8,
+        "color": "W",
+        "vertex": [
+          4,
+          6
+        ],
+        "sgfCoord": "eg",
+        "gtpCoord": "E3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 9,
+        "color": "B",
+        "vertex": [
+          5,
+          3
+        ],
+        "sgfCoord": "fd",
+        "gtpCoord": "F6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 10,
+        "color": "W",
+        "vertex": [
+          2,
+          4
+        ],
+        "sgfCoord": "ce",
+        "gtpCoord": "C5",
+        "isPass": false,
+        "capturedCount": 0
+      }
+    ],
+    "playerQuestion": "The center cross-cut is heating up. How should Black answer White C5 to keep connected and pressure White?",
+    "categoryTags": [
+      "connection_cut",
+      "liberties_atari"
+    ],
+    "candidateMoves": [
+      "C6",
+      "E6",
+      "F4"
+    ],
+    "topAlternatives": [
+      {
+        "gtpCoord": "E6",
+        "winrate": 0.64,
+        "scoreLead": 3.1,
+        "visits": 390,
+        "pv": [
+          "E6",
+          "F4",
+          "D3"
+        ]
+      },
+      {
+        "gtpCoord": "C6",
+        "winrate": 0.55,
+        "scoreLead": 0.8,
+        "visits": 240,
+        "pv": [
+          "C6",
+          "E6",
+          "F4"
+        ]
+      }
+    ],
+    "notes": "Cross-cut fight around D4-E4-D5-E5; E6 connects Black upper stones cleanly while threatening counter-atari."
+  },
+  {
+    "id": "ko_fight",
+    "label": "Active Edge Ko & Ko Threat Timing (9x9)",
+    "boardSize": 9,
+    "rules": {
+      "schemaVersion": 1,
+      "boardSize": 9,
+      "initialStones": [],
+      "initialPlayer": "B",
+      "koRule": "POSITIONAL",
+      "scoring": "AREA",
+      "suicideAllowed": false,
+      "tax": "NONE",
+      "hasButton": false,
+      "friendlyPassOk": true,
+      "komi": 7.5,
+      "handicap": 0,
+      "whiteHandicapBonus": "0"
+    },
+    "moves": [
+      {
+        "moveNumber": 1,
+        "color": "B",
+        "vertex": [
+          1,
+          8
+        ],
+        "sgfCoord": "bi",
+        "gtpCoord": "B1",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 2,
+        "color": "W",
+        "vertex": [
+          4,
+          8
+        ],
+        "sgfCoord": "ei",
+        "gtpCoord": "E1",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 3,
+        "color": "B",
+        "vertex": [
+          2,
+          7
+        ],
+        "sgfCoord": "ch",
+        "gtpCoord": "C2",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 4,
+        "color": "W",
+        "vertex": [
+          3,
+          7
+        ],
+        "sgfCoord": "dh",
+        "gtpCoord": "D2",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 5,
+        "color": "B",
+        "vertex": [
+          6,
+          2
+        ],
+        "sgfCoord": "gc",
+        "gtpCoord": "G7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 6,
+        "color": "W",
+        "vertex": [
+          5,
+          2
+        ],
+        "sgfCoord": "fc",
+        "gtpCoord": "F7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 7,
+        "color": "B",
+        "vertex": [
+          7,
+          3
+        ],
+        "sgfCoord": "hd",
+        "gtpCoord": "H6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 8,
+        "color": "W",
+        "vertex": [
+          6,
+          3
+        ],
+        "sgfCoord": "gd",
+        "gtpCoord": "G6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 9,
+        "color": "B",
+        "vertex": [
+          3,
+          8
+        ],
+        "sgfCoord": "di",
+        "gtpCoord": "D1",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 10,
+        "color": "W",
+        "vertex": [
+          2,
+          8
+        ],
+        "sgfCoord": "ci",
+        "gtpCoord": "C1",
+        "isPass": false,
+        "capturedCount": 1
+      }
+    ],
+    "playerQuestion": "White just took the ko at C1. Can I take back right away, or where is a clean ko threat?",
+    "categoryTags": [
+      "ko_tactics",
+      "initiative_sente"
+    ],
+    "candidateMoves": [
+      "H7",
+      "F6",
+      "G8"
+    ],
+    "topAlternatives": [
+      {
+        "gtpCoord": "H7",
+        "winrate": 0.58,
+        "scoreLead": 2.2,
+        "visits": 400,
+        "pv": [
+          "H7",
+          "H8",
+          "F8"
+        ]
+      },
+      {
+        "gtpCoord": "F6",
+        "winrate": 0.49,
+        "scoreLead": -0.4,
+        "visits": 220,
+        "pv": [
+          "F6",
+          "G8",
+          "F8"
+        ]
+      }
+    ],
+    "notes": "D1 is illegal under ko ban after White C1 capture; Black must play a local ko threat such as H7 before recapturing D1."
+  },
+  {
+    "id": "sacrifice_snapback",
+    "label": "Corner Throw-In Snapback Tesuji (9x9)",
+    "boardSize": 9,
+    "rules": {
+      "schemaVersion": 1,
+      "boardSize": 9,
+      "initialStones": [],
+      "initialPlayer": "B",
+      "koRule": "POSITIONAL",
+      "scoring": "AREA",
+      "suicideAllowed": false,
+      "tax": "NONE",
+      "hasButton": false,
+      "friendlyPassOk": true,
+      "komi": 7.5,
+      "handicap": 0,
+      "whiteHandicapBonus": "0"
+    },
+    "moves": [
+      {
+        "moveNumber": 1,
+        "color": "B",
+        "vertex": [
+          0,
+          2
+        ],
+        "sgfCoord": "ac",
+        "gtpCoord": "A7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 2,
+        "color": "W",
+        "vertex": [
+          0,
+          1
+        ],
+        "sgfCoord": "ab",
+        "gtpCoord": "A8",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 3,
+        "color": "B",
+        "vertex": [
+          1,
+          2
+        ],
+        "sgfCoord": "bc",
+        "gtpCoord": "B7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 4,
+        "color": "W",
+        "vertex": [
+          1,
+          1
+        ],
+        "sgfCoord": "bb",
+        "gtpCoord": "B8",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 5,
+        "color": "B",
+        "vertex": [
+          2,
+          2
+        ],
+        "sgfCoord": "cc",
+        "gtpCoord": "C7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 6,
+        "color": "W",
+        "vertex": [
+          2,
+          1
+        ],
+        "sgfCoord": "cb",
+        "gtpCoord": "C8",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 7,
+        "color": "B",
+        "vertex": [
+          3,
+          1
+        ],
+        "sgfCoord": "db",
+        "gtpCoord": "D8",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 8,
+        "color": "W",
+        "vertex": [
+          2,
+          0
+        ],
+        "sgfCoord": "ca",
+        "gtpCoord": "C9",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 9,
+        "color": "B",
+        "vertex": [
+          3,
+          0
+        ],
+        "sgfCoord": "da",
+        "gtpCoord": "D9",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 10,
+        "color": "W",
+        "vertex": [
+          6,
+          6
+        ],
+        "sgfCoord": "gg",
+        "gtpCoord": "G3",
+        "isPass": false,
+        "capturedCount": 0
+      }
+    ],
+    "playerQuestion": "White seems connected in the top-left corner with two liberties. Is there a sacrifice tesuji to capture the group?",
+    "categoryTags": [
+      "sacrifice_trade",
+      "liberties_atari"
+    ],
+    "candidateMoves": [
+      "E8",
+      "B9",
+      "F5"
+    ],
+    "topAlternatives": [
+      {
+        "gtpCoord": "B9",
+        "winrate": 0.96,
+        "scoreLead": 19.8,
+        "visits": 600,
+        "pv": [
+          "B9",
+          "A9",
+          "B9"
+        ]
+      },
+      {
+        "gtpCoord": "E8",
+        "winrate": 0.41,
+        "scoreLead": -2.1,
+        "visits": 150,
+        "pv": [
+          "E8",
+          "B9",
+          "F4"
+        ]
+      }
+    ],
+    "notes": "Throwing in at B9 puts White into a 5-stone snapback: if White captures at A9, Black recaptures at B9."
+  },
+  {
+    "id": "territory_influence",
+    "label": "Corner Territory vs Central Influence Trade-Off (9x9)",
+    "boardSize": 9,
+    "rules": {
+      "schemaVersion": 1,
+      "boardSize": 9,
+      "initialStones": [],
+      "initialPlayer": "B",
+      "koRule": "POSITIONAL",
+      "scoring": "AREA",
+      "suicideAllowed": false,
+      "tax": "NONE",
+      "hasButton": false,
+      "friendlyPassOk": true,
+      "komi": 7.5,
+      "handicap": 0,
+      "whiteHandicapBonus": "0"
+    },
+    "moves": [
+      {
+        "moveNumber": 1,
+        "color": "B",
+        "vertex": [
+          2,
+          6
+        ],
+        "sgfCoord": "cg",
+        "gtpCoord": "C3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 2,
+        "color": "W",
+        "vertex": [
+          6,
+          3
+        ],
+        "sgfCoord": "gd",
+        "gtpCoord": "G6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 3,
+        "color": "B",
+        "vertex": [
+          4,
+          6
+        ],
+        "sgfCoord": "eg",
+        "gtpCoord": "E3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 4,
+        "color": "W",
+        "vertex": [
+          2,
+          3
+        ],
+        "sgfCoord": "cd",
+        "gtpCoord": "C6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 5,
+        "color": "B",
+        "vertex": [
+          6,
+          6
+        ],
+        "sgfCoord": "gg",
+        "gtpCoord": "G3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 6,
+        "color": "W",
+        "vertex": [
+          4,
+          2
+        ],
+        "sgfCoord": "ec",
+        "gtpCoord": "E7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 7,
+        "color": "B",
+        "vertex": [
+          5,
+          5
+        ],
+        "sgfCoord": "ff",
+        "gtpCoord": "F4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 8,
+        "color": "W",
+        "vertex": [
+          3,
+          2
+        ],
+        "sgfCoord": "dc",
+        "gtpCoord": "D7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 9,
+        "color": "B",
+        "vertex": [
+          2,
+          4
+        ],
+        "sgfCoord": "ce",
+        "gtpCoord": "C5",
+        "isPass": false,
+        "capturedCount": 0
+      }
+    ],
+    "playerQuestion": "Black is pressing along the left side. Should White secure right-side territory at G4 or contest central influence at E5?",
+    "categoryTags": [
+      "territory_influence",
+      "opening_direction"
+    ],
+    "candidateMoves": [
+      "E5",
+      "G4",
+      "F6"
+    ],
+    "topAlternatives": [
+      {
+        "gtpCoord": "G4",
+        "winrate": 0.54,
+        "scoreLead": 1.1,
+        "visits": 350,
+        "pv": [
+          "G4",
+          "F3",
+          "E5"
+        ]
+      },
+      {
+        "gtpCoord": "E5",
+        "winrate": 0.48,
+        "scoreLead": -0.6,
+        "visits": 270,
+        "pv": [
+          "E5",
+          "G4",
+          "F3"
+        ]
+      }
+    ],
+    "notes": "Balancing secured lower-right territory at G4 against central influence competition around E5."
+  },
+  {
+    "id": "winning_endgame",
+    "label": "Leading Endgame Border Sealing (9x9)",
+    "boardSize": 9,
+    "rules": {
+      "schemaVersion": 1,
+      "boardSize": 9,
+      "initialStones": [],
+      "initialPlayer": "B",
+      "koRule": "POSITIONAL",
+      "scoring": "AREA",
+      "suicideAllowed": false,
+      "tax": "NONE",
+      "hasButton": false,
+      "friendlyPassOk": true,
+      "komi": 7.5,
+      "handicap": 0,
+      "whiteHandicapBonus": "0"
+    },
+    "moves": [
+      {
+        "moveNumber": 1,
+        "color": "B",
+        "vertex": [
+          2,
+          6
+        ],
+        "sgfCoord": "cg",
+        "gtpCoord": "C3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 2,
+        "color": "W",
+        "vertex": [
+          6,
+          2
+        ],
+        "sgfCoord": "gc",
+        "gtpCoord": "G7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 3,
+        "color": "B",
+        "vertex": [
+          6,
+          6
+        ],
+        "sgfCoord": "gg",
+        "gtpCoord": "G3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 4,
+        "color": "W",
+        "vertex": [
+          2,
+          2
+        ],
+        "sgfCoord": "cc",
+        "gtpCoord": "C7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 5,
+        "color": "B",
+        "vertex": [
+          4,
+          4
+        ],
+        "sgfCoord": "ee",
+        "gtpCoord": "E5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 6,
+        "color": "W",
+        "vertex": [
+          3,
+          2
+        ],
+        "sgfCoord": "dc",
+        "gtpCoord": "D7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 7,
+        "color": "B",
+        "vertex": [
+          4,
+          2
+        ],
+        "sgfCoord": "ec",
+        "gtpCoord": "E7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 8,
+        "color": "W",
+        "vertex": [
+          4,
+          1
+        ],
+        "sgfCoord": "eb",
+        "gtpCoord": "E8",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 9,
+        "color": "B",
+        "vertex": [
+          5,
+          2
+        ],
+        "sgfCoord": "fc",
+        "gtpCoord": "F7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 10,
+        "color": "W",
+        "vertex": [
+          3,
+          1
+        ],
+        "sgfCoord": "db",
+        "gtpCoord": "D8",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 11,
+        "color": "B",
+        "vertex": [
+          5,
+          3
+        ],
+        "sgfCoord": "fd",
+        "gtpCoord": "F6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 12,
+        "color": "W",
+        "vertex": [
+          6,
+          3
+        ],
+        "sgfCoord": "gd",
+        "gtpCoord": "G6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 13,
+        "color": "B",
+        "vertex": [
+          4,
+          3
+        ],
+        "sgfCoord": "ed",
+        "gtpCoord": "E6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 14,
+        "color": "W",
+        "vertex": [
+          1,
+          3
+        ],
+        "sgfCoord": "bd",
+        "gtpCoord": "B6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 15,
+        "color": "B",
+        "vertex": [
+          2,
+          3
+        ],
+        "sgfCoord": "cd",
+        "gtpCoord": "C6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 16,
+        "color": "W",
+        "vertex": [
+          2,
+          4
+        ],
+        "sgfCoord": "ce",
+        "gtpCoord": "C5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 17,
+        "color": "B",
+        "vertex": [
+          3,
+          4
+        ],
+        "sgfCoord": "de",
+        "gtpCoord": "D5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 18,
+        "color": "W",
+        "vertex": [
+          1,
+          4
+        ],
+        "sgfCoord": "be",
+        "gtpCoord": "B5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 19,
+        "color": "B",
+        "vertex": [
+          1,
+          5
+        ],
+        "sgfCoord": "bf",
+        "gtpCoord": "B4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 20,
+        "color": "W",
+        "vertex": [
+          0,
+          4
+        ],
+        "sgfCoord": "ae",
+        "gtpCoord": "A5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 21,
+        "color": "B",
+        "vertex": [
+          2,
+          5
+        ],
+        "sgfCoord": "cf",
+        "gtpCoord": "C4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 22,
+        "color": "W",
+        "vertex": [
+          5,
+          1
+        ],
+        "sgfCoord": "fb",
+        "gtpCoord": "F8",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 23,
+        "color": "B",
+        "vertex": [
+          6,
+          1
+        ],
+        "sgfCoord": "gb",
+        "gtpCoord": "G8",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 24,
+        "color": "W",
+        "vertex": [
+          6,
+          4
+        ],
+        "sgfCoord": "ge",
+        "gtpCoord": "G5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 25,
+        "color": "B",
+        "vertex": [
+          7,
+          4
+        ],
+        "sgfCoord": "he",
+        "gtpCoord": "H5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 26,
+        "color": "W",
+        "vertex": [
+          5,
+          4
+        ],
+        "sgfCoord": "fe",
+        "gtpCoord": "F5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 27,
+        "color": "B",
+        "vertex": [
+          7,
+          3
+        ],
+        "sgfCoord": "hd",
+        "gtpCoord": "H6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 28,
+        "color": "W",
+        "vertex": [
+          1,
+          2
+        ],
+        "sgfCoord": "bc",
+        "gtpCoord": "B7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 29,
+        "color": "B",
+        "vertex": [
+          5,
+          6
+        ],
+        "sgfCoord": "fg",
+        "gtpCoord": "F3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 30,
+        "color": "W",
+        "vertex": [
+          7,
+          2
+        ],
+        "sgfCoord": "hc",
+        "gtpCoord": "H7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 31,
+        "color": "B",
+        "vertex": [
+          3,
+          6
+        ],
+        "sgfCoord": "dg",
+        "gtpCoord": "D3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 32,
+        "color": "W",
+        "vertex": [
+          0,
+          3
+        ],
+        "sgfCoord": "ad",
+        "gtpCoord": "A6",
+        "isPass": false,
+        "capturedCount": 0
+      }
+    ],
+    "playerQuestion": "Black has a healthy lead entering endgame. Which calm border move protects territory without inviting complications?",
+    "categoryTags": [
+      "endgame_counting",
+      "initiative_sente"
+    ],
+    "candidateMoves": [
+      "E2",
+      "G4",
+      "H4"
+    ],
+    "topAlternatives": [
+      {
+        "gtpCoord": "G4",
+        "winrate": 0.94,
+        "scoreLead": 9.5,
+        "visits": 380,
+        "pv": [
+          "G4",
+          "C8",
+          "D9"
+        ]
+      },
+      {
+        "gtpCoord": "H4",
+        "winrate": 0.91,
+        "scoreLead": 7.8,
+        "visits": 240,
+        "pv": [
+          "H4",
+          "G4",
+          "F4"
+        ]
+      }
+    ],
+    "notes": "Black is ahead and seeks clean endgame boundary sealing around G4/H4 without unnecessary fights."
+  },
+  {
+    "id": "losing_defense",
+    "label": "Trailing Defense & Sharp Counterplay (9x9)",
+    "boardSize": 9,
+    "rules": {
+      "schemaVersion": 1,
+      "boardSize": 9,
+      "initialStones": [],
+      "initialPlayer": "B",
+      "koRule": "POSITIONAL",
+      "scoring": "AREA",
+      "suicideAllowed": false,
+      "tax": "NONE",
+      "hasButton": false,
+      "friendlyPassOk": true,
+      "komi": 7.5,
+      "handicap": 0,
+      "whiteHandicapBonus": "0"
+    },
+    "moves": [
+      {
+        "moveNumber": 1,
+        "color": "B",
+        "vertex": [
+          3,
+          5
+        ],
+        "sgfCoord": "df",
+        "gtpCoord": "D4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 2,
+        "color": "W",
+        "vertex": [
+          5,
+          3
+        ],
+        "sgfCoord": "fd",
+        "gtpCoord": "F6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 3,
+        "color": "B",
+        "vertex": [
+          5,
+          5
+        ],
+        "sgfCoord": "ff",
+        "gtpCoord": "F4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 4,
+        "color": "W",
+        "vertex": [
+          2,
+          3
+        ],
+        "sgfCoord": "cd",
+        "gtpCoord": "C6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 5,
+        "color": "B",
+        "vertex": [
+          3,
+          3
+        ],
+        "sgfCoord": "dd",
+        "gtpCoord": "D6",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 6,
+        "color": "W",
+        "vertex": [
+          4,
+          2
+        ],
+        "sgfCoord": "ec",
+        "gtpCoord": "E7",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 7,
+        "color": "B",
+        "vertex": [
+          2,
+          4
+        ],
+        "sgfCoord": "ce",
+        "gtpCoord": "C5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 8,
+        "color": "W",
+        "vertex": [
+          1,
+          4
+        ],
+        "sgfCoord": "be",
+        "gtpCoord": "B5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 9,
+        "color": "B",
+        "vertex": [
+          2,
+          5
+        ],
+        "sgfCoord": "cf",
+        "gtpCoord": "C4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 10,
+        "color": "W",
+        "vertex": [
+          1,
+          5
+        ],
+        "sgfCoord": "bf",
+        "gtpCoord": "B4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 11,
+        "color": "B",
+        "vertex": [
+          3,
+          4
+        ],
+        "sgfCoord": "de",
+        "gtpCoord": "D5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 12,
+        "color": "W",
+        "vertex": [
+          2,
+          6
+        ],
+        "sgfCoord": "cg",
+        "gtpCoord": "C3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 13,
+        "color": "B",
+        "vertex": [
+          1,
+          6
+        ],
+        "sgfCoord": "bg",
+        "gtpCoord": "B3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 14,
+        "color": "W",
+        "vertex": [
+          1,
+          7
+        ],
+        "sgfCoord": "bh",
+        "gtpCoord": "B2",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 15,
+        "color": "B",
+        "vertex": [
+          4,
+          4
+        ],
+        "sgfCoord": "ee",
+        "gtpCoord": "E5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 16,
+        "color": "W",
+        "vertex": [
+          6,
+          5
+        ],
+        "sgfCoord": "gf",
+        "gtpCoord": "G4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 17,
+        "color": "B",
+        "vertex": [
+          6,
+          4
+        ],
+        "sgfCoord": "ge",
+        "gtpCoord": "G5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 18,
+        "color": "W",
+        "vertex": [
+          5,
+          6
+        ],
+        "sgfCoord": "fg",
+        "gtpCoord": "F3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 19,
+        "color": "B",
+        "vertex": [
+          4,
+          6
+        ],
+        "sgfCoord": "eg",
+        "gtpCoord": "E3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 20,
+        "color": "W",
+        "vertex": [
+          6,
+          6
+        ],
+        "sgfCoord": "gg",
+        "gtpCoord": "G3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 21,
+        "color": "B",
+        "vertex": [
+          7,
+          5
+        ],
+        "sgfCoord": "hf",
+        "gtpCoord": "H4",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 22,
+        "color": "W",
+        "vertex": [
+          7,
+          6
+        ],
+        "sgfCoord": "hg",
+        "gtpCoord": "H3",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 23,
+        "color": "B",
+        "vertex": [
+          5,
+          4
+        ],
+        "sgfCoord": "fe",
+        "gtpCoord": "F5",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 24,
+        "color": "W",
+        "vertex": [
+          6,
+          7
+        ],
+        "sgfCoord": "gh",
+        "gtpCoord": "G2",
+        "isPass": false,
+        "capturedCount": 0
+      },
+      {
+        "moveNumber": 25,
+        "color": "B",
+        "vertex": [
+          2,
+          2
+        ],
+        "sgfCoord": "cc",
+        "gtpCoord": "C7",
+        "isPass": false,
+        "capturedCount": 0
+      }
+    ],
+    "playerQuestion": "White is behind on territory after Black C7. Where can White launch sharp counterplay rather than defending passively?",
+    "categoryTags": [
+      "endgame_counting",
+      "initiative_sente",
+      "connection_cut"
+    ],
+    "candidateMoves": [
+      "E8",
+      "D7",
+      "B6"
+    ],
+    "topAlternatives": [
+      {
+        "gtpCoord": "D7",
+        "winrate": 0.19,
+        "scoreLead": -6.8,
+        "visits": 410,
+        "pv": [
+          "D7",
+          "C8",
+          "E8"
+        ]
+      },
+      {
+        "gtpCoord": "B6",
+        "winrate": 0.11,
+        "scoreLead": -10.4,
+        "visits": 210,
+        "pv": [
+          "B6",
+          "D7",
+          "B7"
+        ]
+      }
+    ],
+    "notes": "White trails and must test Black upper shape sharply at D7 instead of passive border retreats."
+  }
+]

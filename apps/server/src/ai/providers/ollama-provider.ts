@@ -1,5 +1,12 @@
+import type { AiProviderConfig } from '@dao-of-go/shared';
 import { validateAiOutput } from '../output-validator.js';
-import type { AiProvider, AiProviderRequest, AiProviderStatus, AiValidatedOutput } from '../types.js';
+import type {
+  AiJsonPromptRequest,
+  AiProvider,
+  AiProviderRequest,
+  AiProviderStatus,
+  AiValidatedOutput,
+} from '../types.js';
 import { assertSafeRestBaseUrl, readBoundedResponseJson } from './http-helpers.js';
 
 export class OllamaAiProvider implements AiProvider {
@@ -50,11 +57,15 @@ export class OllamaAiProvider implements AiProvider {
     };
   }
 
-  async execute(request: AiProviderRequest): Promise<AiValidatedOutput> {
+  private async requestChatRaw(
+    aiConfig: AiProviderConfig,
+    prompt: string,
+    outputSchema: Record<string, unknown>,
+  ): Promise<string> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
-      const model = request.aiConfig.model ?? this.defaultModel;
+      const model = aiConfig.model ?? this.defaultModel;
       const numCtx = this.getContextWindowTokens(model);
       const resp = await this.fetchImpl(`${this.baseUrl}/api/chat`, {
         method: 'POST',
@@ -65,26 +76,34 @@ export class OllamaAiProvider implements AiProvider {
           model,
           stream: false,
           options: { num_ctx: numCtx },
-          format: request.outputSchema,
-          messages: [{ role: 'user', content: request.prompt }],
+          format: outputSchema,
+          messages: [{ role: 'user', content: prompt }],
         }),
       });
       const data = (await readBoundedResponseJson(resp, 'Ollama')) as {
         readonly message?: { readonly content?: string };
       };
-      const raw = data.message?.content ?? '';
-      const validated = validateAiOutput(raw, {
-        mode: request.kind,
-        expectedGameRevision: request.expectedGameRevision,
-        candidateShortlist: request.kind === 'turn' ? request.candidateShortlist : [],
-        remarkStyle: request.kind === 'ask' ? 'standard' : (request.game.settings.remarkStyle ?? 'standard'),
-      });
-      if (!validated.ok) {
-        throw new Error(`Ollama output validation failed: ${validated.reason}`);
-      }
-      return validated.value;
+      return data.message?.content ?? '';
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async execute(request: AiProviderRequest): Promise<AiValidatedOutput> {
+    const raw = await this.requestChatRaw(request.aiConfig, request.prompt, request.outputSchema);
+    const validated = validateAiOutput(raw, {
+      mode: request.kind,
+      expectedGameRevision: request.expectedGameRevision,
+      candidateShortlist: request.kind === 'turn' ? request.candidateShortlist : [],
+      remarkStyle: request.kind === 'ask' ? 'standard' : (request.game.settings.remarkStyle ?? 'standard'),
+    });
+    if (!validated.ok) {
+      throw new Error(`Ollama output validation failed: ${validated.reason}`);
+    }
+    return validated.value;
+  }
+
+  async executeJson(request: AiJsonPromptRequest): Promise<string> {
+    return this.requestChatRaw(request.aiConfig, request.prompt, request.outputSchema);
   }
 }

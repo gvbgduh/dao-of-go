@@ -25,6 +25,8 @@
     "db:check": "node scripts/db-check.mjs",
     "backup": "node scripts/backup.mjs",
     "backup:verify": "node scripts/verify-backup.mjs",
+    "validate:mentor": "node scripts/validate-mentor.mjs",
+    "benchmark:intelligence": "node scripts/benchmark-retrieval.mjs",
     "doctor": "node scripts/doctor.mjs"
   },
   "devDependencies": {

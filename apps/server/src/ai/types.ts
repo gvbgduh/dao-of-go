@@ -56,11 +56,19 @@ export interface AiAskPromptRequest {
 
 export type AiProviderRequest = AiTurnPromptRequest | AiCommentPromptRequest | AiAskPromptRequest;
 
+export interface AiJsonPromptRequest {
+  readonly kind: 'json';
+  readonly prompt: string;
+  readonly aiConfig: AiProviderConfig;
+  readonly outputSchema: Record<string, unknown>;
+}
+
 export interface AiProvider {
   readonly providerId: AiProviderId;
   getStatus(): AiProviderStatus;
   getContextWindowTokens?(model: string | null): number;
   execute(request: AiProviderRequest): Promise<AiValidatedOutput>;
+  executeJson?(request: AiJsonPromptRequest): Promise<string>;
 }
 
 export interface CliHarnessInvocation {

@@ -1,16 +1,20 @@
-import type {
-  AiModelOption,
-  AiProviderId,
-  CandidateMove,
-  CuratedRosterCatalog,
-  StoredGame,
-  TurnAssessment,
+import {
+  DEFAULT_SPOILER_SETTINGS,
+  type AiModelOption,
+  type AiProviderConfig,
+  type AiProviderId,
+  type CandidateMove,
+  type CuratedRosterCatalog,
+  type SpoilerSettings,
+  type StoredGame,
+  type ThemeMode,
+  type TurnAssessment,
 } from '@dao-of-go/shared';
 import type { GoGameSession } from '@dao-of-go/go-core';
 import { detectOutputLeakage } from './fellow-daoists-bridge.js';
 import { BUILTIN_CLI_HARNESSES, HarnessRegistry } from './isolation-probe.js';
 import { discoverAllProviderModels } from './model-discovery.js';
-import { buildTurnOutputSchema, validateAiOutput } from './output-validator.js';
+import { buildTurnOutputSchema, findDuplicateJsonKey, validateAiOutput } from './output-validator.js';
 import { buildMaxContextPrompt, detectAskIntent } from './prompt-builder.js';
 import { AnthropicRestProvider, OpenAiCompatibleRestProvider } from './providers/byok-rest-provider.js';
 import { CliHarnessAiProvider } from './providers/cli-provider.js';
@@ -40,6 +44,29 @@ function sanitizeFallbackReason(err: unknown): string {
   const msg = err.message.replace(/[\r\n]+/g, ' ').trim();
   if (msg.length <= 160) return msg;
   return `${msg.slice(0, 157)}...`;
+}
+
+export type StructuredJsonOutcome<T> =
+  | {
+      readonly ok: true;
+      readonly providerId: AiProviderId;
+      readonly model: string | null;
+      readonly data: T;
+      readonly rawText: string;
+      readonly latencyMs: number;
+    }
+  | {
+      readonly ok: false;
+      readonly providerId: AiProviderId;
+      readonly model: string | null;
+      readonly reason: string;
+      readonly latencyMs: number;
+    };
+
+function stripJsonFence(raw: string): string {
+  const trimmed = raw.trim();
+  const match = /^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed);
+  return match?.[1]?.trim() ?? trimmed;
 }
 
 export interface AiOrchestratorOptions {
@@ -361,5 +388,95 @@ export class AiOrchestrator {
         ...(input.recommendationsActive !== undefined ? { recommendationsActive: input.recommendationsActive } : {}),
       }),
     });
+  }
+
+  async executeStructuredJson<T>(input: {
+    readonly aiConfig: AiProviderConfig;
+    readonly prompt: string;
+    readonly outputSchema: Record<string, unknown>;
+    readonly parse: (parsed: unknown, rawText: string) => T;
+    readonly extractLeakageText?: (data: T) => string;
+    readonly theme?: ThemeMode;
+    readonly spoilerSettings?: SpoilerSettings;
+  }): Promise<StructuredJsonOutcome<T>> {
+    const started = Date.now();
+    const providerId = input.aiConfig.providerId;
+    const provider = this.providers.get(providerId);
+    const model = input.aiConfig.model ?? provider?.getStatus().defaultModel ?? null;
+
+    if (!provider || providerId === 'offline_demo' || typeof provider.executeJson !== 'function') {
+      return {
+        ok: false,
+        providerId,
+        model,
+        reason: providerId === 'offline_demo'
+          ? 'offline_demo does not support generic JSON synthesis'
+          : `Provider "${providerId}" unavailable for structured JSON`,
+        latencyMs: Date.now() - started,
+      };
+    }
+
+    try {
+      const raw = await provider.executeJson({
+        kind: 'json',
+        prompt: input.prompt,
+        aiConfig: input.aiConfig,
+        outputSchema: input.outputSchema,
+      });
+      const cleaned = stripJsonFence(raw);
+      if (!cleaned) {
+        return {
+          ok: false,
+          providerId,
+          model,
+          reason: 'Provider returned empty JSON output',
+          latencyMs: Date.now() - started,
+        };
+      }
+      const dupKey = findDuplicateJsonKey(cleaned);
+      if (dupKey !== null) {
+        return {
+          ok: false,
+          providerId,
+          model,
+          reason: `Duplicate JSON key "${dupKey}"`,
+          latencyMs: Date.now() - started,
+        };
+      }
+      const parsed = JSON.parse(cleaned) as unknown;
+      const data = input.parse(parsed, cleaned);
+      const leakageText = input.extractLeakageText ? input.extractLeakageText(data) : cleaned;
+      const leak = detectOutputLeakage(
+        leakageText,
+        this.catalog,
+        input.spoilerSettings ?? DEFAULT_SPOILER_SETTINGS,
+        input.theme ?? 'xianxia',
+      );
+      if (leak) {
+        return {
+          ok: false,
+          providerId,
+          model,
+          reason: `Runtime output guard triggered: ${leak}`,
+          latencyMs: Date.now() - started,
+        };
+      }
+      return {
+        ok: true,
+        providerId,
+        model,
+        data,
+        rawText: cleaned,
+        latencyMs: Date.now() - started,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        providerId,
+        model,
+        reason: sanitizeFallbackReason(err),
+        latencyMs: Date.now() - started,
+      };
+    }
   }
 }

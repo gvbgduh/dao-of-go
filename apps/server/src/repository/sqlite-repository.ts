@@ -177,10 +177,31 @@ export interface PublishArtifactInput {
   readonly createdAt?: string;
 }
 
+export interface ArtifactDependencyRecord {
+  readonly artifactId: string;
+  readonly sourceGameId: string;
+  readonly sourceGameRev: number;
+  readonly sourceArtifactId: string | null;
+}
+
+export interface ListArtifactHeadsFilter {
+  readonly category?: ArtifactCategory;
+  readonly scopePrefix?: string;
+}
+
 export interface SearchArtifactsFtsOptions {
   readonly category?: ArtifactCategory;
   readonly scopeKey?: string;
   readonly spoilerEligible?: boolean;
+  readonly theme?: ThemeMode;
+  readonly headsOnly?: boolean;
+  readonly limit?: number;
+}
+
+export interface ListJobsFilter {
+  readonly status?: JobStatus;
+  readonly gameId?: string;
+  readonly kind?: string;
   readonly limit?: number;
 }
 
@@ -203,6 +224,7 @@ export interface UpsertJournalEntryInput {
 
 export interface ListJournalEntriesFilter {
   readonly gameId?: string;
+  readonly theme?: ThemeMode;
   readonly spoilerEligible?: boolean;
   readonly confirmedOnly?: boolean;
   readonly limit?: number;
@@ -1461,12 +1483,20 @@ export class SqliteGameRepository extends GameRepositoryBase {
           .run(input.category, input.scopeKey, artifactId, nextVersion, createdAt);
 
         if (input.dependencies && input.dependencies.length > 0) {
+          const dedupedDeps = new Map<string, ArtifactDependencyInput>();
+          for (const dep of input.dependencies) {
+            const key = `${dep.sourceGameId}:${dep.sourceGameRev}`;
+            const prev = dedupedDeps.get(key);
+            if (!prev || (!prev.sourceArtifactId && dep.sourceArtifactId)) {
+              dedupedDeps.set(key, dep);
+            }
+          }
           const depStmt = database.prepare(`
             INSERT INTO artifact_dependencies (
               artifact_id, source_game_id, source_game_rev, source_artifact_id
             ) VALUES (?, ?, ?, ?)
           `);
-          for (const dep of input.dependencies) {
+          for (const dep of dedupedDeps.values()) {
             depStmt.run(
               artifactId,
               dep.sourceGameId,
@@ -1516,6 +1546,95 @@ export class SqliteGameRepository extends GameRepositoryBase {
         .prepare('SELECT * FROM artifacts WHERE artifact_id = ?')
         .get(artifactId) as Record<string, unknown> | undefined;
       return row ? mapArtifactRow(row) : null;
+    });
+  }
+
+  async listArtifactHeads(filter?: ListArtifactHeadsFilter): Promise<readonly ArtifactHeadRecord[]> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const conditions: string[] = [];
+      const params: Array<string | number> = [];
+
+      if (filter?.category !== undefined) {
+        conditions.push('category = ?');
+        params.push(filter.category);
+      }
+      if (filter?.scopePrefix !== undefined) {
+        const escaped = filter.scopePrefix.replace(/[\\%_]/g, '\\$&');
+        conditions.push("scope_key LIKE ? ESCAPE '\\'");
+        params.push(`${escaped}%`);
+      }
+
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const rows = database
+        .prepare(`SELECT * FROM artifact_heads ${whereClause} ORDER BY updated_at DESC, category ASC, scope_key ASC`)
+        .all(...params) as Array<Record<string, unknown>>;
+      return rows.map(mapArtifactHeadRow);
+    });
+  }
+
+  async listArtifactsByScope(
+    category: ArtifactCategory,
+    scopeKey: string,
+    limit = 20,
+  ): Promise<readonly ArtifactRecord[]> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const rows = database
+        .prepare('SELECT * FROM artifacts WHERE category = ? AND scope_key = ? ORDER BY version DESC LIMIT ?')
+        .all(category, scopeKey, limit) as Array<Record<string, unknown>>;
+      return rows.map(mapArtifactRow);
+    });
+  }
+
+  async getArtifactDependencies(artifactId: string): Promise<readonly ArtifactDependencyRecord[]> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const rows = database
+        .prepare('SELECT * FROM artifact_dependencies WHERE artifact_id = ? ORDER BY source_game_id ASC, source_game_rev ASC')
+        .all(artifactId) as Array<Record<string, unknown>>;
+      return rows.map((row) => ({
+        artifactId: String(row.artifact_id),
+        sourceGameId: String(row.source_game_id),
+        sourceGameRev: Number(row.source_game_rev),
+        sourceArtifactId: row.source_artifact_id !== null ? String(row.source_artifact_id) : null,
+      }));
+    });
+  }
+
+  async listArtifactsDependingOnGame(gameId: string): Promise<readonly ArtifactRecord[]> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const rows = database
+        .prepare(`
+          SELECT DISTINCT a.*
+          FROM artifacts a
+          LEFT JOIN artifact_dependencies d ON d.artifact_id = a.artifact_id
+          WHERE a.game_id = ? OR d.source_game_id = ?
+          ORDER BY a.created_at DESC
+        `)
+        .all(gameId, gameId) as Array<Record<string, unknown>>;
+      return rows.map(mapArtifactRow);
+    });
+  }
+
+  async deleteArtifactHeadsByScope(scopeKey: string): Promise<number> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const info = database
+          .prepare('DELETE FROM artifact_heads WHERE scope_key = ?')
+          .run(scopeKey);
+        if (Number(info.changes) > 0) {
+          this.bumpChangeGenerationWithDb(database);
+        }
+        database.exec('COMMIT');
+        return Number(info.changes);
+      } catch (err) {
+        if (database.isTransaction) database.exec('ROLLBACK');
+        throw err;
+      }
     });
   }
 
@@ -1601,12 +1720,15 @@ export class SqliteGameRepository extends GameRepositoryBase {
     query: string,
     options?: SearchArtifactsFtsOptions,
   ): Promise<readonly ArtifactRecord[]> {
-    const trimmed = query.trim();
-    if (!trimmed) return [];
+    const tokens = query.trim().match(/[\p{L}\p{N}_]{2,}/gu);
+    if (!tokens || tokens.length === 0) return [];
+    const safeMatchQuery = Array.from(new Set(tokens.slice(0, 12)))
+      .map((token) => `"${token}"`)
+      .join(' OR ');
     return queueDatabaseWork(async () => {
       const database = await this.openDatabase();
       const conditions = ['artifacts_fts MATCH ?'];
-      const params: Array<string | number> = [trimmed];
+      const params: Array<string | number> = [safeMatchQuery];
 
       if (options?.category !== undefined) {
         conditions.push('a.category = ?');
@@ -1620,13 +1742,22 @@ export class SqliteGameRepository extends GameRepositoryBase {
         conditions.push('a.spoiler_eligible = ?');
         params.push(options.spoilerEligible ? 1 : 0);
       }
+      if (options?.theme !== undefined) {
+        conditions.push('a.theme = ?');
+        params.push(options.theme);
+      }
       const limit = options?.limit ?? 20;
       params.push(limit);
+
+      const headJoin = options?.headsOnly === true
+        ? 'JOIN artifact_heads h ON h.artifact_id = a.artifact_id'
+        : '';
 
       const sql = `
         SELECT a.*
         FROM artifacts_fts
         JOIN artifacts a ON a.artifact_id = artifacts_fts.artifact_id
+        ${headJoin}
         WHERE ${conditions.join(' AND ')}
         ORDER BY bm25(artifacts_fts), a.created_at DESC
         LIMIT ?
@@ -1694,6 +1825,16 @@ export class SqliteGameRepository extends GameRepositoryBase {
     });
   }
 
+  async getJournalEntry(entryId: string): Promise<JournalEntryRecord | null> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const row = database
+        .prepare('SELECT * FROM journal_entries WHERE entry_id = ?')
+        .get(entryId) as Record<string, unknown> | undefined;
+      return row ? mapJournalEntryRow(row) : null;
+    });
+  }
+
   async listJournalEntries(
     filter?: ListJournalEntriesFilter,
   ): Promise<readonly JournalEntryRecord[]> {
@@ -1705,6 +1846,10 @@ export class SqliteGameRepository extends GameRepositoryBase {
       if (filter?.gameId !== undefined) {
         conditions.push('game_id = ?');
         params.push(filter.gameId);
+      }
+      if (filter?.theme !== undefined) {
+        conditions.push('theme = ?');
+        params.push(filter.theme);
       }
       if (filter?.spoilerEligible !== undefined) {
         conditions.push('spoiler_eligible = ?');
@@ -1743,6 +1888,115 @@ export class SqliteGameRepository extends GameRepositoryBase {
       } catch (error) {
         if (database.isTransaction) database.exec('ROLLBACK');
         throw error;
+      }
+    });
+  }
+
+  async listJobs(filter?: ListJobsFilter): Promise<readonly BackgroundJobRecord[]> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const conditions: string[] = [];
+      const params: Array<string | number> = [];
+
+      if (filter?.status !== undefined) {
+        conditions.push('status = ?');
+        params.push(filter.status);
+      }
+      if (filter?.gameId !== undefined) {
+        conditions.push('game_id = ?');
+        params.push(filter.gameId);
+      }
+      if (filter?.kind !== undefined) {
+        conditions.push('kind = ?');
+        params.push(filter.kind);
+      }
+
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const limitClause = filter?.limit !== undefined ? 'LIMIT ?' : '';
+      if (filter?.limit !== undefined) {
+        params.push(filter.limit);
+      }
+
+      const rows = database
+        .prepare(
+          `SELECT * FROM jobs ${whereClause} ORDER BY created_at DESC, rowid DESC ${limitClause}`,
+        )
+        .all(...params) as Array<Record<string, unknown>>;
+      return rows.map(mapJobRow);
+    });
+  }
+
+  async getLatestJobForGame(gameId: string, kind: string): Promise<BackgroundJobRecord | null> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const row = database
+        .prepare('SELECT * FROM jobs WHERE game_id = ? AND kind = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
+        .get(gameId, kind) as Record<string, unknown> | undefined;
+      return row ? mapJobRow(row) : null;
+    });
+  }
+
+  async requeueJob(jobId: string): Promise<BackgroundJobRecord> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const nowIso = new Date().toISOString();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const info = database
+          .prepare(`
+            UPDATE jobs
+            SET status = 'pending',
+                attempts = 0,
+                run_after = ?,
+                lease_until = NULL,
+                lease_token = NULL,
+                error = NULL,
+                updated_at = ?
+            WHERE job_id = ?
+          `)
+          .run(nowIso, nowIso, jobId);
+        if (info.changes === 0) {
+          throw new Error(`Job "${jobId}" not found`);
+        }
+        this.bumpChangeGenerationWithDb(database);
+        const row = database
+          .prepare('SELECT * FROM jobs WHERE job_id = ?')
+          .get(jobId) as Record<string, unknown>;
+        database.exec('COMMIT');
+        return mapJobRow(row);
+      } catch (err) {
+        if (database.isTransaction) database.exec('ROLLBACK');
+        throw err;
+      }
+    });
+  }
+
+  async cancelJobsForGame(gameId: string, reason: string): Promise<number> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const nowIso = new Date().toISOString();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const info = database
+          .prepare(`
+            UPDATE jobs
+            SET status = 'cancelled',
+                lease_until = NULL,
+                lease_token = NULL,
+                error = ?,
+                updated_at = ?
+            WHERE game_id = ?
+              AND status IN ('pending', 'running', 'failed')
+          `)
+          .run(reason, nowIso, gameId);
+        if (Number(info.changes) > 0) {
+          this.bumpChangeGenerationWithDb(database);
+        }
+        database.exec('COMMIT');
+        return Number(info.changes);
+      } catch (err) {
+        if (database.isTransaction) database.exec('ROLLBACK');
+        throw err;
       }
     });
   }

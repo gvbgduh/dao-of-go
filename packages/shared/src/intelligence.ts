@@ -1,0 +1,524 @@
+import type {
+  AlternativeMove,
+  ArtifactCategory,
+  BackgroundJobRecord,
+  BoardSize,
+  HumanSLProfile,
+  JournalEntryRecord,
+  MoveQuality,
+  PlayedMove,
+  RulesConfig,
+  RulesetPreset,
+  StoneColor,
+  ThemeMode,
+} from './types.js';
+
+export const GO_CONCEPT_IDS = [
+  'liberties_atari',
+  'life_death_eyes',
+  'connection_cut',
+  'shape_efficiency',
+  'opening_direction',
+  'territory_influence',
+  'initiative_sente',
+  'sacrifice_trade',
+  'ko_tactics',
+  'endgame_counting',
+] as const;
+
+export type GoConceptId = (typeof GO_CONCEPT_IDS)[number];
+
+export interface GoConceptRubricEntry {
+  readonly id: GoConceptId;
+  readonly label: string;
+  readonly classicLabel: string;
+  readonly description: string;
+  readonly relatedCodexLessons: readonly string[];
+}
+
+export const GO_CONCEPT_RUBRIC: readonly GoConceptRubricEntry[] = [
+  {
+    id: 'liberties_atari',
+    label: 'Breath & Atari (气 · 叫吃)',
+    classicLabel: 'Liberties & Atari',
+    description: 'Counting group liberties, spotting self-atari, and rescuing or capturing threatened stones.',
+    relatedCodexLessons: ['intersections-and-liberties', 'capture-opener', 'save-atari-stone'],
+  },
+  {
+    id: 'life_death_eyes',
+    label: 'Twin-Eye Vitality (做眼 · 杀棋)',
+    classicLabel: 'Life, Death & Two Eyes',
+    description: 'Recognizing true vs. false eyes, living shapes, and vital points inside groups.',
+    relatedCodexLessons: ['two-eyes-life', 'false-eye-kill'],
+  },
+  {
+    id: 'connection_cut',
+    label: 'Seams & Cutting (断与连)',
+    classicLabel: 'Connection & Cutting',
+    description: 'Keeping allied stones connected while splitting weak enemy groups via ladders, nets, or cuts.',
+    relatedCodexLessons: ['cut-and-connect', 'ladder-chase', 'ladder-breaker', 'net-geta'],
+  },
+  {
+    id: 'shape_efficiency',
+    label: 'Stone Shape (棋形)',
+    classicLabel: 'Shape & Efficiency',
+    description: 'Building resilient tiger mouths, bamboo joints, and bases instead of heavy empty triangles.',
+    relatedCodexLessons: ['good-vs-bad-shapes', 'make-a-base'],
+  },
+  {
+    id: 'opening_direction',
+    label: 'Opening Compass (布局方向)',
+    classicLabel: 'Opening Direction',
+    description: 'Prioritizing corners, enclosures, approaches, and urgent sides before quiet center play.',
+    relatedCodexLessons: ['corners-sides-center', 'make-a-base'],
+  },
+  {
+    id: 'territory_influence',
+    label: 'Cash vs. Aura (实地与外势)',
+    classicLabel: 'Territory vs. Influence',
+    description: 'Balancing secured corner/side points against outward thickness and moyo potential.',
+    relatedCodexLessons: ['territory-vs-influence'],
+  },
+  {
+    id: 'initiative_sente',
+    label: 'Sente & Tenuki (先手 · 脱先)',
+    classicLabel: 'Initiative (Sente) & Tenuki',
+    description: 'Distinguishing urgent local answers from gote follow-ups where playing elsewhere gains more.',
+    relatedCodexLessons: ['sente-and-tenuki'],
+  },
+  {
+    id: 'sacrifice_trade',
+    label: 'Discarding Stones (弃子 · 扑)',
+    classicLabel: 'Sacrifice & Trades',
+    description: 'Letting go of damaged stones or using snapbacks/throw-ins to win a larger outside gain.',
+    relatedCodexLessons: ['snapback-tesuji', 'suicide-capture-exception'],
+  },
+  {
+    id: 'ko_tactics',
+    label: 'Eternity Ko (劫争)',
+    classicLabel: 'Ko Tactics & Threats',
+    description: 'Timing ko captures, creating clean ko threats, and avoiding illegal immediate recaptures.',
+    relatedCodexLessons: ['ko-rule'],
+  },
+  {
+    id: 'endgame_counting',
+    label: 'Closing Borders (官子 · 收官)',
+    classicLabel: 'Endgame & Counting',
+    description: 'Estimating territory boundaries, invading cleanly, and sealing borders in order of point value.',
+    relatedCodexLessons: ['area-scoring', 'invasion-and-endgame'],
+  },
+];
+
+export const COMPREHENSION_STAGES = [
+  'recognition',
+  'explanation',
+  'discovery',
+  'transfer',
+  'contextual_mastery',
+] as const;
+
+export type ComprehensionStage = (typeof COMPREHENSION_STAGES)[number];
+
+export type GameReviewStatus = 'idle' | 'pending' | 'running' | 'ready' | 'failed' | 'stale';
+
+export interface GameRecommendationMetrics {
+  readonly totalTurns: number;
+  readonly evaluatedTurns: number;
+  readonly assistedTurns: number;
+  readonly unassistedTurns: number;
+  readonly unknownTurns: number;
+  readonly explicitAcceptedTurns: number;
+  readonly independentSoundTurns: number;
+  readonly avgScoreLossAssisted: number | null;
+  readonly avgScoreLossUnassisted: number | null;
+}
+
+export interface GameTurningPoint {
+  readonly turnId: string;
+  readonly turnNumber: number;
+  readonly moveNumber: number;
+  readonly color: StoneColor;
+  readonly coord: string;
+  readonly moveQuality: MoveQuality | null;
+  readonly scoreLoss: number | null;
+  readonly winrateAfter: number | null;
+  readonly tacticalSummary: string;
+  readonly topAlternatives: readonly AlternativeMove[];
+  readonly concepts: readonly GoConceptId[];
+  readonly assisted: boolean | null;
+}
+
+export interface GameStrongMoment {
+  readonly turnId: string;
+  readonly turnNumber: number;
+  readonly moveNumber: number;
+  readonly color: StoneColor;
+  readonly coord: string;
+  readonly moveQuality: MoveQuality | null;
+  readonly scoreLoss: number | null;
+  readonly tacticalSummary: string;
+  readonly concepts: readonly GoConceptId[];
+  readonly assisted: boolean | null;
+}
+
+export interface GameConceptObservation {
+  readonly conceptId: GoConceptId;
+  readonly observations: number;
+  readonly soundCount: number;
+  readonly slipCount: number;
+  readonly unassistedObservations: number;
+  readonly unassistedSoundCount: number;
+  readonly assistedObservations: number;
+  readonly assistedSoundCount: number;
+  readonly exampleMoveNumbers: readonly number[];
+}
+
+export interface GameReviewArtifactPayload {
+  readonly gameId: string;
+  readonly gameRevision: number;
+  readonly boardSize: BoardSize;
+  readonly rulesetPreset: RulesetPreset;
+  readonly personaId: string;
+  readonly humanSLProfile: HumanSLProfile;
+  readonly theme: ThemeMode;
+  readonly terminalReason: string;
+  readonly finalResultLabel: string | null;
+  readonly recommendationMetrics: GameRecommendationMetrics;
+  readonly turningPoints: readonly GameTurningPoint[];
+  readonly strongMoments: readonly GameStrongMoment[];
+  readonly conceptObservations: readonly GameConceptObservation[];
+  readonly mentorSummary: string;
+  readonly llmSynthesized: boolean;
+  readonly modelMeta: string | null;
+  readonly promptVersion: string;
+}
+
+export interface ConceptEvidenceSnippet {
+  readonly gameId: string;
+  readonly moveNumber: number;
+  readonly coord: string;
+  readonly assisted: boolean | null;
+  readonly sound: boolean;
+  readonly kind: 'play' | 'explanation' | 'exercise';
+  readonly note: string;
+}
+
+export interface ConceptComprehensionPayload {
+  readonly conceptId: GoConceptId;
+  readonly stage: ComprehensionStage;
+  readonly previousStage: ComprehensionStage | null;
+  readonly confidence: number;
+  readonly coverage: 'sparse' | 'emerging' | 'solid';
+  readonly assistedSamples: number;
+  readonly unassistedSamples: number;
+  readonly unknownRecSamples: number;
+  readonly unassistedSoundRate: number | null;
+  readonly assistedSoundRate: number | null;
+  readonly distinctGameIds: readonly string[];
+  readonly explanationEvidenceCount: number;
+  readonly transferEvidenceCount: number;
+  readonly recentEvidence: readonly ConceptEvidenceSnippet[];
+  readonly whyChanged: string;
+}
+
+export interface DifficultyTendencyBucket {
+  readonly humanSLProfile: HumanSLProfile;
+  readonly gamesCount: number;
+  readonly evaluatedTurns: number;
+  readonly assistedTurns: number;
+  readonly unassistedTurns: number;
+  readonly avgScoreLoss: number | null;
+  readonly avgScoreLossUnassisted: number | null;
+  readonly soundRate: number | null;
+}
+
+export interface TendencyArtifactPayload {
+  readonly gamesAnalyzed: number;
+  readonly gameIds: readonly string[];
+  readonly totalEvaluatedTurns: number;
+  readonly assistedTurns: number;
+  readonly unassistedTurns: number;
+  readonly unknownRecTurns: number;
+  readonly avgScoreLossAssisted: number | null;
+  readonly avgScoreLossUnassisted: number | null;
+  readonly byDifficulty: readonly DifficultyTendencyBucket[];
+  readonly recurringMistakeConcepts: readonly GoConceptId[];
+  readonly emergingStrengthConcepts: readonly GoConceptId[];
+  readonly independentDecisionTrend: string;
+  readonly narrativeSummary: string;
+  readonly uncertaintyNote: string;
+  readonly whyChanged: string;
+}
+
+export interface PersonaMemoryItem {
+  readonly memoryId: string;
+  readonly sourceGameId: string;
+  readonly moveNumber: number | null;
+  readonly kind: 'turning_point' | 'banter_callback' | 'question' | 'milestone';
+  readonly factVsFiction: 'grounded_event' | 'playful_callback';
+  readonly summary: string;
+  readonly playerQuote?: string | null;
+  readonly personaQuote?: string | null;
+  readonly createdAt: string;
+  readonly editedByPlayer?: boolean;
+  readonly suppressed?: boolean;
+}
+
+export interface PersonaMemoryArtifactPayload {
+  readonly personaId: string;
+  readonly theme: ThemeMode;
+  readonly spoilerEligible: boolean;
+  readonly disabled: boolean;
+  readonly memories: readonly PersonaMemoryItem[];
+  readonly relationshipSummary: string;
+  readonly lastSurfacedMemoryIds: readonly string[];
+}
+
+export interface JournalCandidateItem {
+  readonly candidateId: string;
+  readonly gameId: string;
+  readonly moveNumber: number;
+  readonly coord: string;
+  readonly conceptTags: readonly GoConceptId[];
+  readonly boardSnapshot: string;
+  readonly relevantDialogue: string;
+  readonly suggestedReflection: string;
+  readonly engineEvidence: string;
+  readonly promotedEntryId?: string | null;
+}
+
+export interface JournalCandidateArtifactPayload {
+  readonly gameId: string;
+  readonly candidates: readonly JournalCandidateItem[];
+}
+
+export interface PerceptionDeltaItem {
+  readonly category: ArtifactCategory;
+  readonly scopeKey: string;
+  readonly action: 'created' | 'updated' | 'noop';
+  readonly previousVersion: number | null;
+  readonly newVersion: number;
+  readonly whyChanged: string;
+}
+
+export interface PerceptionDeltaArtifactPayload {
+  readonly gameId: string;
+  readonly gameRevision: number;
+  readonly changes: readonly PerceptionDeltaItem[];
+}
+
+export interface ContextPackArtifactPayload {
+  readonly personaId: string;
+  readonly theme: ThemeMode;
+  readonly spoilerEligible: boolean;
+  readonly generatedFromGameIds: readonly string[];
+  readonly playerTendencyBullets: readonly string[];
+  readonly conceptFocusBullets: readonly string[];
+  readonly personaMemoryBullets: readonly string[];
+  readonly confirmedJournalBullets: readonly string[];
+  readonly tokenEstimate: number;
+}
+
+// ---------------------------------------------------------------------------
+// Issue #1: Mentor validation & grounded counterfactuals
+// ---------------------------------------------------------------------------
+
+export interface MentorValidationPosition {
+  readonly id: string;
+  readonly label: string;
+  readonly boardSize: BoardSize;
+  readonly rules: RulesConfig;
+  readonly moves: readonly PlayedMove[];
+  readonly playerQuestion: string;
+  readonly categoryTags: readonly GoConceptId[];
+  readonly candidateMoves: readonly string[];
+  readonly topAlternatives: readonly AlternativeMove[];
+  readonly notes: string;
+}
+
+export interface VerifiedBoardClaim {
+  readonly claimType: 'coord_legal' | 'coord_illegal' | 'coord_occupied' | 'capture_or_atari' | 'pv_sequence';
+  readonly coord?: string;
+  readonly text: string;
+  readonly verified: boolean;
+  readonly contradictionReason?: string;
+}
+
+export interface BoardClaimAudit {
+  readonly mentionedCoords: readonly string[];
+  readonly verifiedClaims: readonly VerifiedBoardClaim[];
+  readonly contradictedClaims: readonly VerifiedBoardClaim[];
+  readonly factualAccuracy: number;
+  readonly referencedEngineEvidence: boolean;
+}
+
+export type MentorValidationRunMode = 'blind' | 'reconciled' | 'grounded' | 'rec_only';
+
+export interface MentorValidationResult {
+  readonly positionId: string;
+  readonly mode: MentorValidationRunMode;
+  readonly model: string;
+  readonly promptVersion: string;
+  readonly responseText: string;
+  readonly audit: BoardClaimAudit;
+  readonly groundingScore: number;
+  readonly counterfactualConsistency: number;
+  readonly calibrationScore: number;
+  readonly pedagogicalScore: number;
+  readonly revisedUnsupportedClaims: readonly string[];
+  readonly unsupportedClaimFlags: readonly string[];
+  readonly latencyMs: number;
+}
+
+export interface MentorValidationReport {
+  readonly generatedAt: string;
+  readonly corpusSize: number;
+  readonly results: readonly MentorValidationResult[];
+  readonly summaryByMode: Record<
+    MentorValidationRunMode,
+    {
+      readonly count: number;
+      readonly avgFactualAccuracy: number;
+      readonly avgGroundingScore: number;
+      readonly avgCounterfactualConsistency: number;
+      readonly avgCalibrationScore: number;
+      readonly unsupportedFlagCount: number;
+    }
+  >;
+}
+
+// ---------------------------------------------------------------------------
+// Issue #2: Optional Comprehension Exercises
+// ---------------------------------------------------------------------------
+
+export interface ComprehensionExercise {
+  readonly exerciseId: string;
+  readonly conceptId: GoConceptId;
+  readonly stageTarget: ComprehensionStage;
+  readonly kind: 'recognition' | 'explanation' | 'discovery' | 'transfer';
+  readonly sourceGameId: string;
+  readonly sourceMoveNumber: number;
+  readonly boardSize: BoardSize;
+  readonly rules: RulesConfig;
+  readonly moves: readonly PlayedMove[];
+  readonly prompt: string;
+  readonly candidateOptions?: readonly string[];
+  readonly expectedSoundCoords: readonly string[];
+  readonly explanationPrompt: string;
+  readonly novelVariationNote?: string;
+}
+
+export interface ComprehensionExerciseEvaluation {
+  readonly exerciseId: string;
+  readonly conceptId: GoConceptId;
+  readonly selectedCoord?: string | null;
+  readonly soundChoice: boolean;
+  readonly factualErrors: readonly string[];
+  readonly conceptualAlignment: number;
+  readonly uncertaintyAcknowledged: boolean;
+  readonly feedback: string;
+  readonly awardedEvidenceType: 'recognition' | 'explanation' | 'discovery' | 'transfer' | null;
+}
+
+// ---------------------------------------------------------------------------
+// HTTP API Contracts for M9 (Post-Game Review & Historical Intelligence Pipeline)
+// ---------------------------------------------------------------------------
+
+export interface GameReviewStatusResponse {
+  readonly gameId: string;
+  readonly status: GameReviewStatus;
+  readonly job: BackgroundJobRecord | null;
+  readonly review: GameReviewArtifactPayload | null;
+  readonly candidates: readonly JournalCandidateItem[];
+  readonly perceptionDelta: PerceptionDeltaArtifactPayload | null;
+  readonly staleReason?: string | null;
+}
+
+export interface IntelligenceOverviewResponse {
+  readonly storageSupported: boolean;
+  readonly pendingJobsCount: number;
+  readonly failedJobsCount: number;
+  readonly reviewedGamesCount: number;
+  readonly concepts: readonly ConceptComprehensionPayload[];
+  readonly tendency: TendencyArtifactPayload | null;
+  readonly recentDeltas: readonly PerceptionDeltaArtifactPayload[];
+  readonly gamesWithReviewStatus: readonly { readonly gameId: string; readonly status: GameReviewStatus }[];
+}
+
+export interface ProgressReviewRequest {
+  readonly gameIds?: readonly string[];
+  readonly theme?: ThemeMode;
+  readonly spoilersEnabled?: boolean;
+  readonly useLlm?: boolean;
+}
+
+export interface ProgressReviewResponse {
+  readonly gamesCovered: number;
+  readonly assistedTurns: number;
+  readonly unassistedTurns: number;
+  readonly summary: string;
+  readonly byDifficulty: readonly DifficultyTendencyBucket[];
+  readonly representativeMoments: readonly GameTurningPoint[];
+  readonly uncertaintyNote: string;
+  readonly llmSynthesized: boolean;
+  readonly retrievalStats: {
+    readonly tierUsed: 'context_pack' | 'structured_heads' | 'fts_expanded' | 'raw_fallback';
+    readonly estimatedTokens: number;
+    readonly latencyMs: number;
+  };
+}
+
+export interface PersonaMemoriesResponse {
+  readonly personaId: string;
+  readonly theme: ThemeMode;
+  readonly spoilersEnabled: boolean;
+  readonly payload: PersonaMemoryArtifactPayload | null;
+}
+
+export interface UpdatePersonaMemoryRequest {
+  readonly theme?: ThemeMode;
+  readonly spoilersEnabled?: boolean;
+  readonly disabled?: boolean;
+  readonly editMemory?: { readonly memoryId: string; readonly summary: string };
+  readonly suppressMemoryId?: string;
+  readonly restoreMemoryId?: string;
+  readonly deleteMemoryId?: string;
+}
+
+export interface GenerateExerciseRequest {
+  readonly conceptId?: GoConceptId;
+  readonly gameId?: string;
+  readonly kind?: ComprehensionExercise['kind'];
+}
+
+export interface EvaluateExerciseRequest {
+  readonly exercise: ComprehensionExercise;
+  readonly selectedCoord?: string | null;
+  readonly explanationText: string;
+}
+
+export interface JournalListResponse {
+  readonly entries: readonly JournalEntryRecord[];
+}
+
+export interface CreateJournalEntryRequest {
+  readonly gameId?: string | null;
+  readonly moveNo?: number | null;
+  readonly sourceArtifactId?: string | null;
+  readonly candidateId?: string | null;
+  readonly conceptTags?: readonly string[];
+  readonly boardSnapshot?: string | null;
+  readonly relevantDialogue?: string | null;
+  readonly playerNote: string;
+  readonly mentorReflection?: string | null;
+  readonly confirmedByPlayer?: boolean;
+  readonly theme?: ThemeMode;
+  readonly spoilerEligible?: boolean;
+}
+
+export interface UpdateJournalEntryRequest {
+  readonly playerNote?: string;
+  readonly mentorReflection?: string | null;
+  readonly conceptTags?: readonly string[];
+  readonly confirmedByPlayer?: boolean;
+}

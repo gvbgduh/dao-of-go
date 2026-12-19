@@ -9,7 +9,14 @@ import {
 } from '../cli-runner.js';
 import { type HarnessRegistry, resolveAgyModelAndEffort } from '../isolation-probe.js';
 import { validateAiOutput } from '../output-validator.js';
-import type { AiProvider, AiProviderRequest, AiProviderStatus, AiValidatedOutput } from '../types.js';
+import type { AiProviderConfig } from '@dao-of-go/shared';
+import type {
+  AiJsonPromptRequest,
+  AiProvider,
+  AiProviderRequest,
+  AiProviderStatus,
+  AiValidatedOutput,
+} from '../types.js';
 
 export class CliProviderError extends Error {
   constructor(message: string) {
@@ -60,6 +67,34 @@ export class CliHarnessAiProvider implements AiProvider {
   }
 
   async execute(request: AiProviderRequest): Promise<AiValidatedOutput> {
+    const raw = await this.runIsolatedCliRaw(
+      request.aiConfig,
+      request.prompt,
+      request.outputSchema,
+    );
+    const validation = validateAiOutput(raw, {
+      mode: request.kind,
+      expectedGameRevision: request.expectedGameRevision,
+      candidateShortlist: request.kind === 'turn' ? request.candidateShortlist : [],
+      remarkStyle: request.kind === 'ask' ? 'standard' : (request.game.settings.remarkStyle ?? 'standard'),
+    });
+    if (!validation.ok) {
+      throw new CliProviderError(
+        `CLI harness "${this.harnessId}" returned invalid structured JSON (${validation.reason})`,
+      );
+    }
+    return validation.value;
+  }
+
+  async executeJson(request: AiJsonPromptRequest): Promise<string> {
+    return this.runIsolatedCliRaw(request.aiConfig, request.prompt, request.outputSchema);
+  }
+
+  private async runIsolatedCliRaw(
+    aiConfig: AiProviderConfig,
+    prompt: string,
+    outputSchema: Record<string, unknown>,
+  ): Promise<string> {
     const desc = this.registry.getDescriptor(this.harnessId);
     if (!desc) {
       throw new CliProviderError(`CLI harness "${this.harnessId}" is not registered`);
@@ -82,13 +117,13 @@ export class CliHarnessAiProvider implements AiProvider {
 
     const agyResolved = this.harnessId === 'agy'
       ? resolveAgyModelAndEffort(
-          request.aiConfig.model,
-          request.aiConfig.thinkingLevel,
+          aiConfig.model,
+          aiConfig.thinkingLevel,
           desc.defaultModel ?? 'gemini-4-neon-medium',
         )
       : null;
-    const requestedModel = agyResolved ? agyResolved.model : (request.aiConfig.model ?? desc.defaultModel ?? null);
-    const requestedThinking = agyResolved ? agyResolved.effort : (request.aiConfig.thinkingLevel ?? null);
+    const requestedModel = agyResolved ? agyResolved.model : (aiConfig.model ?? desc.defaultModel ?? null);
+    const requestedThinking = agyResolved ? agyResolved.effort : (aiConfig.thinkingLevel ?? null);
 
     let probe = this.registry.getProbeResult(this.harnessId);
     const probeMatchesRuntime =
@@ -126,7 +161,7 @@ export class CliHarnessAiProvider implements AiProvider {
       await fs.mkdir(controlDir, { recursive: true });
       await fs.mkdir(tmpDir, { recursive: true });
 
-      const schemaText = JSON.stringify(request.outputSchema);
+      const schemaText = JSON.stringify(outputSchema);
       const schemaFile = path.join(controlDir, 'schema.json');
       const outFile = path.join(controlDir, 'last-message.json');
       await fs.writeFile(schemaFile, schemaText, 'utf8');
@@ -138,15 +173,15 @@ export class CliHarnessAiProvider implements AiProvider {
         schemaFile,
         schemaText,
         outFile,
-        prompt: request.prompt,
+        prompt,
         model: requestedModel,
         thinkingLevel: requestedThinking,
       });
 
       const stdinCarriesPrompt =
-        invocation.stdinText.includes(request.prompt) ||
-        invocation.stdinText.includes(JSON.stringify(request.prompt));
-      if (!stdinCarriesPrompt || invocation.args.some((arg) => arg.includes(request.prompt))) {
+        invocation.stdinText.includes(prompt) ||
+        invocation.stdinText.includes(JSON.stringify(prompt));
+      if (!stdinCarriesPrompt || invocation.args.some((arg) => arg.includes(prompt))) {
         throw new CliProviderError(
           `CLI harness "${this.harnessId}" violated stdin-only prompt isolation`,
         );
@@ -216,18 +251,7 @@ export class CliHarnessAiProvider implements AiProvider {
         raw = desc.extractOutput ? desc.extractOutput(res.stdout) : res.stdout;
       }
 
-      const validation = validateAiOutput(raw, {
-        mode: request.kind,
-        expectedGameRevision: request.expectedGameRevision,
-        candidateShortlist: request.kind === 'turn' ? request.candidateShortlist : [],
-        remarkStyle: request.kind === 'ask' ? 'standard' : (request.game.settings.remarkStyle ?? 'standard'),
-      });
-      if (!validation.ok) {
-        throw new CliProviderError(
-          `CLI harness "${this.harnessId}" returned invalid structured JSON (${validation.reason})`,
-        );
-      }
-      return validation.value;
+      return raw;
     } finally {
       if (runRoot) {
         await fs.rm(runRoot, { recursive: true, force: true });
