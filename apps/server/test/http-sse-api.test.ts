@@ -1,16 +1,19 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { get } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ApiErrorResponse, GameSnapshot, PublicRosterSummary, TurnRecord } from '@dao-of-go/shared';
+import type { ApiErrorResponse, BackupStatusResponse, GameSnapshot, HealthResponse, PublicRosterSummary, TurnRecord } from '@dao-of-go/shared';
 import { resolveExecutableIdentity } from '../src/ai/cli-runner.js';
 import { BUILTIN_CLI_HARNESSES, loadProbeCache, saveProbeCache } from '../src/ai/isolation-probe.js';
 import { loadCuratedRosterFromDisk } from '../src/ai/fellow-daoists-bridge.js';
 import { AiOrchestrator } from '../src/ai/orchestrator.js';
 import type { AiProvider, HarnessProbeResult } from '../src/ai/types.js';
+import { BackupService } from '../src/backup/index.js';
 import { createAppServer, GameService, SseHub, RESERVED_SERVER_PORTS, type AppServerInstance } from '../src/http/index.js';
 import { JsonFileGameRepository } from '../src/repository/json-file-repository.js';
+import { SqliteGameRepository } from '../src/repository/sqlite-repository.js';
 
 interface ParsedSseFrame {
   readonly id: string | null;
@@ -1492,5 +1495,232 @@ describe('Backend HTTP & Resumable SSE API', () => {
     const sgfText = await (await fetch(`${baseUrl}/api/games/local-pass-and-play/sgf`)).text();
     expect(sgfText).toContain('PB[Black]');
     expect(sgfText).toContain('PW[White]');
+  });
+
+  it('persists recommendationTelemetry, enforces unassisted prompts when recommendations are off, and exposes SQLite backup routes', async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-sqlite-http-'));
+    const bareRemote = path.join(tmpRoot, 'backup-remote.git');
+    execFileSync('git', ['init', '--bare', bareRemote], { stdio: 'ignore' });
+    const dbPath = path.join(tmpRoot, 'dao-of-go.sqlite');
+    const repo = new SqliteGameRepository(dbPath);
+    await repo.init();
+
+    const capturedPrompts: Array<{ readonly kind: string; readonly prompt: string }> = [];
+    const probeProvider: AiProvider = {
+      providerId: 'openai_api',
+      getStatus: () => ({
+        providerId: 'openai_api',
+        tier: 'byok_api',
+        enabled: true,
+        status: 'ready',
+        reason: null,
+        supportsThinkingLevel: false,
+        defaultModel: 'probe-model',
+        lastProbedAt: null,
+      }),
+      async execute(req) {
+        capturedPrompts.push({ kind: req.kind, prompt: req.prompt });
+        return {
+          selectedCandidateId: req.kind === 'turn' ? req.candidateShortlist[0]!.candidateId : null,
+          mood: 'calm',
+          message: 'Keep checking your group shape and liberties.',
+          coaching: null,
+        };
+      },
+    };
+
+    const catalog = await loadCuratedRosterFromDisk();
+    const orchestrator = new AiOrchestrator({ catalog, customProviders: [probeProvider] });
+    const backupService = new BackupService({
+      repo,
+      repoUrl: bareRemote,
+      worktreeDir: path.join(tmpRoot, 'worktree'),
+      autoBackupEnabled: true,
+      allowLfs: false,
+      allowLocalMirror: true,
+    });
+    const sseHub = new SseHub({ keepaliveIntervalMs: 10_000 });
+    const gameService = new GameService({ repo, orchestrator, catalog, sseHub, backupService });
+    const integrity = await repo.checkIntegrity('quick');
+    const app = createAppServer({
+      gameService,
+      sseHub,
+      backupService,
+      storage: 'sqlite',
+      dbIntegrityOk: integrity.ok,
+      allowedTailscaleUsers: ['owner@ts.net'],
+    });
+    const bound = await app.listen(0, '127.0.0.1');
+    const baseUrl = `http://127.0.0.1:${bound.port}`;
+    cleanups.push(async () => {
+      await app.close();
+      await backupService.waitForIdle();
+      await repo.close();
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    });
+
+    const authHeaders = { 'Tailscale-User-Login': 'owner@ts.net' };
+
+    const health = (await (await fetch(`${baseUrl}/api/health`)).json()) as HealthResponse;
+    expect(health.storage).toBe('sqlite');
+    expect(health.dbIntegrityOk).toBe(true);
+    expect(health.backupWarning).toBeNull();
+
+    // Backup endpoints require Tailscale allowlist just like game routes.
+    expect((await fetch(`${baseUrl}/api/backup/status`)).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/backup/run`, { method: 'POST' })).status).toBe(403);
+
+    const created = (await (await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      body: JSON.stringify({
+        gameId: 'telemetry-http-test',
+        boardSize: 9,
+        flow: 'tutor',
+        aiConfig: { providerId: 'openai_api', model: 'probe-model', thinkingLevel: null },
+      }),
+    })).json()) as { snapshot: GameSnapshot };
+
+    // Rejects forged owner_backfill provenance or out-of-bounds shownCoords on live HTTP turns.
+    const invalidCoordResp = await fetch(`${baseUrl}/api/games/telemetry-http-test/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      body: JSON.stringify({
+        expectedGameRevision: created.snapshot.gameRevision,
+        requestId: 'tel_bad',
+        move: 'D4',
+        recommendationTelemetry: {
+          available: true,
+          shownAtCommit: true,
+          revealedDuringTurn: true,
+          countShown: 1,
+          shownCoords: ['Z99'],
+          moveSource: 'board',
+          source: 'live_client',
+        },
+      }),
+    });
+    expect(invalidCoordResp.status).toBe(400);
+
+    // Unassisted turn (recommendations OFF) -> prompt contains Unassisted Play Mode & no best=[...].
+    const turn1 = (await (await fetch(`${baseUrl}/api/games/telemetry-http-test/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      body: JSON.stringify({
+        expectedGameRevision: created.snapshot.gameRevision,
+        requestId: 'tel_t1',
+        move: 'D4',
+        recommendationTelemetry: {
+          available: false,
+          shownAtCommit: false,
+          revealedDuringTurn: false,
+          countShown: 0,
+          shownCoords: [],
+          moveSource: 'board',
+          source: 'live_client',
+        },
+      }),
+    })).json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    expect(turn1.turn.recommendationTelemetry?.shownAtCommit).toBe(false);
+    expect(turn1.turn.recommendationTelemetry?.matchedShownCoord).toBeNull();
+    expect(capturedPrompts[0]?.prompt).toContain('Unassisted Play Mode');
+
+    // Ask with recommendationsActive: false -> also keeps Unassisted Play Mode.
+    const askResp = await fetch(`${baseUrl}/api/games/telemetry-http-test/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      body: JSON.stringify({
+        expectedGameRevision: turn1.snapshot.gameRevision,
+        requestId: 'tel_ask1',
+        question: 'How is my group shape?',
+        recommendationsActive: false,
+      }),
+    });
+    expect(askResp.status).toBe(200);
+    const askJson = (await askResp.json()) as { snapshot: GameSnapshot };
+    expect(capturedPrompts[1]?.prompt).toContain('Unassisted Play Mode');
+
+    // Turn where player enabled recommendations mid-turn and toggled them off before playing:
+    // telemetry keeps revealedDuringTurn=true + matchedShownCoord=true, while current visibility is off (unassisted mentoring).
+    const turn2 = (await (await fetch(`${baseUrl}/api/games/telemetry-http-test/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      body: JSON.stringify({
+        expectedGameRevision: askJson.snapshot.gameRevision,
+        requestId: 'tel_t2',
+        move: 'E5',
+        recommendationTelemetry: {
+          available: true,
+          shownAtCommit: false,
+          revealedDuringTurn: true,
+          countShown: 3,
+          shownCoords: ['E5', 'D6', 'F4'],
+          moveSource: 'board',
+          source: 'live_client',
+        },
+      }),
+    })).json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    expect(turn2.turn.recommendationTelemetry?.revealedDuringTurn).toBe(true);
+    expect(turn2.turn.recommendationTelemetry?.matchedShownCoord).toBe(true);
+    expect(capturedPrompts[2]?.prompt).toContain('Unassisted Play Mode');
+
+    // Turn where recommendations stay ON at commit -> assisted mentoring prompt enabled.
+    const turn3 = (await (await fetch(`${baseUrl}/api/games/telemetry-http-test/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      body: JSON.stringify({
+        expectedGameRevision: turn2.snapshot.gameRevision,
+        requestId: 'tel_t3',
+        move: 'F5',
+        recommendationTelemetry: {
+          available: true,
+          shownAtCommit: true,
+          revealedDuringTurn: true,
+          countShown: 2,
+          shownCoords: ['F5', 'C3'],
+          moveSource: 'board',
+          source: 'live_client',
+        },
+      }),
+    })).json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    expect(turn3.turn.recommendationTelemetry?.shownAtCommit).toBe(true);
+    expect(capturedPrompts[3]?.prompt).not.toContain('Unassisted Play Mode');
+
+    // Manual backup endpoint pushes snapshot and updates status cleanly.
+    const backupRunResp = await fetch(`${baseUrl}/api/backup/run`, {
+      method: 'POST',
+      headers: authHeaders,
+    });
+    expect(backupRunResp.status).toBe(200);
+    const backupStatus = (await backupRunResp.json()) as BackupStatusResponse;
+    expect(backupStatus.configured).toBe(true);
+    expect(backupStatus.lastRun?.status).toBe('completed');
+    expect(backupStatus.warning).toBeNull();
+    expect(backupStatus.lastRun?.gamesCount).toBe(1);
+
+    const statusGet = (await (await fetch(`${baseUrl}/api/backup/status`, { headers: authHeaders })).json()) as BackupStatusResponse;
+    expect(statusGet.lastSuccessAt).toBeTruthy();
+
+    // Failing backup returns HTTP 502 with warning, while /api/health returns only a generic warning string.
+    await fs.rm(bareRemote, { recursive: true, force: true });
+    await fetch(`${baseUrl}/api/games/telemetry-http-test/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      body: JSON.stringify({
+        expectedGameRevision: turn3.snapshot.gameRevision,
+        requestId: 'tel_ask2',
+        question: 'Trigger change generation bump',
+      }),
+    });
+    const failedRunResp = await fetch(`${baseUrl}/api/backup/run`, {
+      method: 'POST',
+      headers: authHeaders,
+    });
+    expect(failedRunResp.status).toBe(502);
+    const failedJson = (await failedRunResp.json()) as BackupStatusResponse & { error?: string };
+    expect(failedJson.warning).toBeTruthy();
+    expect(failedJson.consecutiveFailures).toBe(1);
+    const degradedHealth = (await (await fetch(`${baseUrl}/api/health`)).json()) as HealthResponse;
+    expect(degradedHealth.backupWarning).toBe('Backup needs attention');
   });
 });

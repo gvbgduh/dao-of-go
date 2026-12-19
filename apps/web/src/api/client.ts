@@ -1,5 +1,5 @@
 import type {
-  ApiErrorResponse, AskQuestionRequest, AskQuestionResponse, CreateGameRequest,
+  ApiErrorResponse, AskQuestionRequest, AskQuestionResponse, BackupStatusResponse, CreateGameRequest,
   GameListSummary, GameSnapshot, GamesListResponse, HarnessProbeResult, HealthResponse,
   PlayTurnRequest, PlayTurnResponse, ProbesListResponse, ProvidersListResponse,
   PublicRosterSummary, ScoringRequest, ScoringResponse, SnapshotResponse, ThemeMode,
@@ -54,6 +54,14 @@ async function request<T>(
 
 export function fetchHealth(options?: ApiOptions): Promise<HealthResponse> {
   return request('/api/health', options);
+}
+
+export function fetchBackupStatus(options?: ApiOptions): Promise<BackupStatusResponse> {
+  return request('/api/backup/status', options);
+}
+
+export function triggerBackupRun(options?: ApiOptions): Promise<BackupStatusResponse> {
+  return request('/api/backup/run', options, 'POST');
 }
 
 export async function fetchGames(options?: ApiOptions): Promise<readonly GameListSummary[]> {

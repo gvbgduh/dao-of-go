@@ -21,6 +21,10 @@
     "dev:server": "npm --workspace=@dao-of-go/server run dev",
     "dev:web": "npm --workspace=@dao-of-go/web run dev",
     "setup:katago": "node scripts/setup-katago.mjs",
+    "migrate:sqlite": "node scripts/migrate-sqlite.mjs",
+    "db:check": "node scripts/db-check.mjs",
+    "backup": "node scripts/backup.mjs",
+    "backup:verify": "node scripts/verify-backup.mjs",
     "doctor": "node scripts/doctor.mjs"
   },
   "devDependencies": {

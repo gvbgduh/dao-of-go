@@ -1,0 +1,18 @@
+export {
+  assertSafeBackupRemoteUrl,
+  BackupService,
+  maskRepoUrlCredentials,
+  normalizeRepoDisplayUrl,
+  verifyBackupSnapshotFile,
+  verifyClonedBackupRepo,
+  type AssertSafeBackupRemoteUrlOptions,
+  type BackupManifest,
+  type BackupManifestCounts,
+  type BackupManifestGameSummary,
+  type BackupRepository,
+  type BackupRunResult,
+  type BackupServiceOptions,
+  type VerifyClonedBackupRepoOptions,
+  type VerifyClonedBackupRepoResult,
+  type VerifySnapshotResult,
+} from './backup-service.js';

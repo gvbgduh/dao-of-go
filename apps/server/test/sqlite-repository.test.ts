@@ -1,13 +1,18 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { isDeepStrictEqual } from 'node:util';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { GameSettings } from '@dao-of-go/shared';
+import type { GameSettings, StoredGame, TurnAssessment } from '@dao-of-go/shared';
 import { createRulesConfig, GoGameSession, scoreGame } from '@dao-of-go/go-core';
 import { parseSgfToGame } from '@dao-of-go/go-core/sgf';
 import { createConfiguredServer } from '../src/index.js';
 import { JsonFileGameRepository } from '../src/repository/json-file-repository.js';
-import { migrateJsonGamesToSqlite } from '../src/repository/migrate.js';
+import {
+  applyOwnerLegacyRecommendationBackfill,
+  migrateJsonGamesToSqlite,
+} from '../src/repository/migrate.js';
 import { SqliteGameRepository } from '../src/repository/sqlite-repository.js';
 import { IdempotencyMismatchError, RevisionConflictError, SupersededAttemptError } from '../src/repository/types.js';
 
@@ -237,4 +242,652 @@ it('selects SQLite at server bootstrap with the configured or default database p
   } finally {
     await defaults.close();
   }
+});
+
+function makeRichAssessment(rules: ReturnType<typeof createRulesConfig>, overrides?: Partial<TurnAssessment>): TurnAssessment {
+  return {
+    schemaVersion: 1,
+    assessorTier: 'katago_dual',
+    engineMode: 'katago_human_sl',
+    humanSLProfile: 'rank_10k',
+    rules,
+    komi: rules.komi,
+    perspective: 'B',
+    visits: 60,
+    playedMoveVisits: 24,
+    winrateBefore: 0.51,
+    winrateAfter: 0.49,
+    scoreLeadBefore: 0.3,
+    scoreLeadAfter: -0.2,
+    scoreLoss: 0.5,
+    rootScoreSwing: -0.5,
+    humanPolicy: 0.18,
+    moveQuality: 'good',
+    unknownReason: null,
+    topPlayerAlternatives: [
+      { gtpCoord: 'D4', winrate: 0.52, scoreLead: 0.4, visits: 30, pv: ['D4', 'Q16'] },
+    ],
+    tacticalFacts: {
+      capturedStones: 0,
+      placedGroupLiberties: 4,
+      isSelfAtari: false,
+      adjacentAtariCount: 1,
+      isKoCapture: false,
+      summary: 'Calm extension with adjacent atari pressure.',
+    },
+    ...overrides,
+  };
+}
+
+it('round-trips StoredGame losslessly, strips duplicated rules in game_turns, and upgrades legacy v1 DBs', async () => {
+  const { dbPath, jsonDataDir, open } = await fixture();
+  const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'chinese' });
+  const session = GoGameSession.create(rules);
+  const m1 = session.playGtp('B', 'D4');
+  const m2 = session.playGtp('W', 'F6');
+  const m3 = session.playGtp('B', 'pass');
+  if (!m1.ok || !m2.ok || !m3.ok) throw new Error('Expected legal moves');
+
+  const jsonRepo = new JsonFileGameRepository(jsonDataDir);
+  await jsonRepo.createGame({
+    gameId: 'json-telemetry',
+    rules,
+    settings: { ...settings, remarkStyle: 'short_subtext', recommendationCount: 4 },
+  });
+  const telemetry = {
+    available: true,
+    shownAtCommit: true,
+    revealedDuringTurn: true,
+    countShown: 2,
+    shownCoords: ['D4', 'E5'],
+    matchedShownCoord: true,
+    moveSource: 'recommendation_chip',
+    source: 'live_client',
+  } as const;
+  const jsonTurnResult = await jsonRepo.createOrResumeTurn({
+    gameId: 'json-telemetry',
+    expectedGameRevision: 1,
+    requestId: 'req-json-1',
+    attemptId: 'att-json-1',
+    playerColor: 'B',
+    playerMove: m1.move,
+    nextPhaseAfterPlayer: 'playing',
+    playerMessage: 'Checking chip move',
+    recommendationTelemetry: telemetry,
+  });
+  expect(jsonTurnResult.turn.recommendationTelemetry).toEqual(telemetry);
+
+  const richGame: StoredGame = {
+    schemaVersion: 1,
+    gameId: 'rich-roundtrip',
+    gameRevision: 4,
+    phase: 'finished',
+    terminalReason: 'resigned',
+    rules,
+    moves: [m1.move, m2.move, m3.move],
+    settings: {
+      ...settings,
+      spoilerSettings: { ...settings.spoilerSettings, spoilerRevealNote: 'nested-ok' } as GameSettings['spoilerSettings'],
+      aiConfig: { ...settings.aiConfig, customEndpointTag: 'local-v1' } as GameSettings['aiConfig'],
+      rulesetPreset: 'chinese',
+      proceduralPersona: null,
+      opponentMode: 'ai',
+      playerColor: 'B',
+      remarkStyle: 'standard',
+      recommendationCount: 5,
+    },
+    turns: [
+      {
+        turnId: 'turn-rich-1',
+        turnNumber: 1,
+        requestId: 'req-1',
+        attemptId: 'att-1',
+        preTurnGameRevision: 1,
+        gameRevision: 4,
+        phase: 'complete',
+        playerColor: 'B',
+        playerMoveNumber: m1.move.moveNumber,
+        playerMoveGtp: m1.move.gtpCoord,
+        playerMoveSgf: m1.move.sgfCoord,
+        playerCapturedCount: m1.move.capturedCount,
+        playerMessage: 'Opening star point',
+        playerAssessment: makeRichAssessment(rules, { moveQuality: 'brilliant', scoreLoss: 0 }),
+        aiColor: 'W',
+        aiMoveNumber: m2.move.moveNumber,
+        aiMoveGtp: m2.move.gtpCoord,
+        aiMoveSgf: m2.move.sgfCoord,
+        aiCapturedCount: m2.move.capturedCount,
+        aiAssessment: makeRichAssessment(rules, { perspective: 'W', moveQuality: 'good' }),
+        recommendedNextMoves: [
+          { gtpCoord: 'E5', winrate: 0.51, scoreLead: 0.2, visits: 20, pv: ['E5'] },
+        ],
+        recommendationTelemetry: {
+          available: true,
+          shownAtCommit: false,
+          revealedDuringTurn: true,
+          countShown: 1,
+          shownCoords: ['D4'],
+          matchedShownCoord: null,
+          moveSource: 'board',
+          source: 'live_client',
+        },
+        candidateShortlist: [
+          {
+            candidateId: 'cand-1',
+            gtpCoord: 'F6',
+            sgfCoord: 'ff',
+            vertex: [5, 3],
+            isPass: false,
+            gameRevision: 2,
+            humanPolicy: 0.25,
+            prior: 0.22,
+            winrate: 0.49,
+            scoreLead: -0.1,
+            pv: ['F6', 'C4'],
+            styleTag: 'balanced',
+          },
+        ],
+        selectedCandidateId: 'cand-1',
+        aiMessage: 'Solid opening.',
+        aiMood: 'calm',
+        aiCoaching: null,
+        fallbackUsed: false,
+        fallbackReason: null,
+        createdAt: '2026-12-19T00:00:00.000Z',
+        updatedAt: '2026-12-19T00:01:00.000Z',
+      },
+    ],
+    banterHistory: [
+      {
+        entryId: 'b-player',
+        turnNumber: 1,
+        turnId: 'turn-rich-1',
+        gameRevision: 4,
+        speakerRole: 'player',
+        speakerName: 'Player',
+        message: 'Opening star point',
+        theme: 'classic',
+        personaId: 'club-rival',
+        containsReminiscenceLore: false,
+        createdAt: '2026-12-19T00:01:00.000Z',
+      },
+      {
+        entryId: 'b-ai',
+        turnNumber: 1,
+        turnId: 'turn-rich-1',
+        gameRevision: 4,
+        speakerRole: 'ai',
+        speakerName: 'Club Rival',
+        message: 'Solid opening.',
+        mood: 'calm',
+        coaching: null,
+        theme: 'classic',
+        personaId: 'club-rival',
+        containsReminiscenceLore: true,
+        providerId: 'offline_demo',
+        model: null,
+        fallbackUsed: false,
+        fallbackReason: null,
+        createdAt: '2026-12-19T00:01:00.000Z',
+      },
+    ],
+    deadStoneVertices: [],
+    finalScore: null,
+    revisionCheckpoints: [
+      { gameRevision: 1, moveCount: 0, phase: 'playing' },
+      { gameRevision: 4, moveCount: 3, phase: 'finished' },
+    ],
+    latestEventId: 12,
+    createdAt: '2026-12-19T00:00:00.000Z',
+    updatedAt: '2026-12-19T00:02:00.000Z',
+  };
+
+  // Seed legacy v1 2-column SQLite database first, then verify automatic v2 upgrade.
+  const legacyDb = new DatabaseSync(dbPath);
+  legacyDb.exec(`
+    CREATE TABLE games (
+      game_id TEXT PRIMARY KEY,
+      payload TEXT NOT NULL
+    ) STRICT;
+  `);
+  legacyDb.prepare('INSERT INTO games (game_id, payload) VALUES (?, ?)').run(richGame.gameId, JSON.stringify(richGame));
+  legacyDb.close();
+
+  const repo = open();
+  await repo.init();
+  const loaded = await repo.loadGame(richGame.gameId);
+  expect(isDeepStrictEqual(loaded, richGame)).toBe(true);
+
+  // Verify relational tables, stripped assessment rules, and FKs directly on disk.
+  const inspectDb = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    expect(
+      inspectDb.prepare("SELECT 1 FROM sqlite_master WHERE name = 'games_legacy_v1'").get(),
+    ).toBeUndefined();
+
+    const turnRow = inspectDb
+      .prepare('SELECT player_move_quality, rec_shown_at_commit, player_assessment_detail_json, ai_assessment_detail_json FROM game_turns WHERE game_id = ?')
+      .get(richGame.gameId) as Record<string, unknown>;
+    expect(turnRow.player_move_quality).toBe('brilliant');
+    expect(turnRow.rec_shown_at_commit).toBe(0);
+    expect(JSON.parse(String(turnRow.player_assessment_detail_json))).not.toHaveProperty('rules');
+    expect(JSON.parse(String(turnRow.ai_assessment_detail_json))).not.toHaveProperty('rules');
+
+    const loreBanter = inspectDb
+      .prepare('SELECT entry_id FROM banter_entries WHERE persona_id = ? AND theme = ? AND contains_reminiscence_lore = 1')
+      .all('club-rival', 'classic') as Array<{ entry_id: string }>;
+    expect(loreBanter.map((r) => r.entry_id)).toEqual(['b-ai']);
+  } finally {
+    inspectDb.close();
+  }
+
+  // Test cascade delete removes moves, turns, and banter entries cleanly and bumps change_generation.
+  const genBeforeDelete = await repo.getChangeGeneration();
+  await repo.deleteGame(richGame.gameId);
+  expect(await repo.getChangeGeneration()).toBe(genBeforeDelete + 1);
+  const reportAfterDelete = await repo.checkIntegrity('full');
+  expect(reportAfterDelete.ok).toBe(true);
+  expect(reportAfterDelete.counts).toMatchObject({
+    games: 0,
+    moves: 0,
+    turns: 0,
+    banterEntries: 0,
+  });
+});
+
+it('supports artifacts/FTS, journal entries, background jobs, backup runs, integrity checks, and online snapshots', async () => {
+  const { dbPath, open } = await fixture();
+  const repo = open();
+  await repo.init();
+
+  // Artifacts + heads + FTS + rollback
+  const art1 = await repo.publishArtifact({
+    category: 'concept',
+    scopeKey: 'tactical:atari',
+    gameId: 'g1',
+    gameRev: 4,
+    confidence: 0.85,
+    summary: 'Recognize double atari traps in corner joseki',
+    payload: JSON.stringify({ principle: 'Check cutting liberties before extending' }),
+    dependencies: [{ sourceGameId: 'g1', sourceGameRev: 4 }],
+  });
+  expect(art1.version).toBe(1);
+  expect(art1.parentVersion).toBeNull();
+
+  const art2 = await repo.publishArtifact({
+    category: 'concept',
+    scopeKey: 'tactical:atari',
+    gameId: 'g1',
+    gameRev: 8,
+    confidence: 0.92,
+    spoilerEligible: true,
+    summary: 'Updated double atari and ladder breaker note',
+    payload: JSON.stringify({ principle: 'Verify ladder before cutting' }),
+  });
+  expect(art2.version).toBe(2);
+  expect(art2.parentVersion).toBe(1);
+  expect((await repo.getArtifactHead('concept', 'tactical:atari'))?.artifactId).toBe(art2.artifactId);
+
+  const ftsHits = await repo.searchArtifactsFts('ladder');
+  expect(ftsHits.map((a) => a.artifactId)).toEqual([art2.artifactId]);
+  expect(await repo.searchArtifactsFts('ladder', { spoilerEligible: false })).toEqual([]);
+
+  const rolledBack = await repo.rollbackArtifactHead('concept', 'tactical:atari');
+  expect(rolledBack.version).toBe(1);
+  expect(rolledBack.artifactId).toBe(art1.artifactId);
+
+  // Journal entries
+  const j1 = await repo.upsertJournalEntry({
+    entryId: 'journal-1',
+    gameId: 'g1',
+    moveNo: 12,
+    sourceArtifactId: art1.artifactId,
+    conceptTags: ['atari', 'shape'],
+    boardSnapshot: '...',
+    relevantDialogue: 'Watch the cut.',
+    playerNote: 'I forgot to check the ladder.',
+    mentorReflection: 'Read one move deeper at the cutting point.',
+    confirmedByPlayer: true,
+    theme: 'xianxia',
+    spoilerEligible: false,
+  });
+  expect(j1.conceptTags).toEqual(['atari', 'shape']);
+  await repo.upsertJournalEntry({
+    ...j1,
+    playerNote: 'Updated note',
+    updatedAt: '2026-12-19T05:00:00.000Z',
+  });
+  expect((await repo.listJournalEntries({ gameId: 'g1', confirmedOnly: true }))[0]?.playerNote).toBe('Updated note');
+  expect(await repo.deleteJournalEntry('journal-1')).toBe(true);
+  expect(await repo.deleteJournalEntry('journal-1')).toBe(false);
+
+  // Background jobs
+  const enq1 = await repo.enqueueJob({
+    idempotencyKey: 'review:g1:4',
+    kind: 'game_review',
+    gameId: 'g1',
+    gameRev: 4,
+    maxAttempts: 2,
+    runAfter: '2026-12-19T00:00:00.000Z',
+    payload: JSON.stringify({ gameId: 'g1' }),
+  });
+  const enq2 = await repo.enqueueJob({
+    idempotencyKey: 'review:g1:4',
+    kind: 'game_review',
+  });
+  expect(enq1.created).toBe(true);
+  expect(enq2.created).toBe(false);
+  expect(enq2.job.jobId).toBe(enq1.job.jobId);
+
+  const leased1 = await repo.leaseNextJob({
+    kinds: ['game_review'],
+    nowIso: '2026-12-19T00:01:00.000Z',
+    leaseDurationMs: 10_000,
+  });
+  expect(leased1?.attempts).toBe(1);
+  expect(leased1?.status).toBe('running');
+  expect(typeof leased1?.leaseToken).toBe('string');
+
+  await expect(repo.completeJob(leased1!.jobId, 'wrong-lease-token')).rejects.toThrow('Job lease lost');
+
+  const retried = await repo.failJob(leased1!.jobId, 'temporary timeout', {
+    nowIso: '2026-12-19T00:01:05.000Z',
+    retryDelayMs: 5_000,
+    leaseToken: leased1!.leaseToken,
+  });
+  expect(retried.status).toBe('pending');
+  expect(await repo.leaseNextJob({ nowIso: '2026-12-19T00:01:06.000Z' })).toBeNull();
+
+  const leased2 = await repo.leaseNextJob({ nowIso: '2026-12-19T00:01:11.000Z' });
+  expect(leased2?.attempts).toBe(2);
+  const completedJob = await repo.completeJob(leased2!.jobId, {
+    leaseToken: leased2!.leaseToken,
+    nowIso: '2026-12-19T00:01:15.000Z',
+  });
+  expect(completedJob.status).toBe('completed');
+
+  // Expired lease on final attempt is automatically marked failed by leaseNextJob
+  const enqExpire = await repo.enqueueJob({
+    idempotencyKey: 'expire:1',
+    kind: 'concept',
+    maxAttempts: 1,
+    runAfter: '2026-12-19T00:00:00.000Z',
+  });
+  const leasedExpire = await repo.leaseNextJob({
+    kinds: ['concept'],
+    nowIso: '2026-12-19T00:02:00.000Z',
+    leaseDurationMs: 1_000,
+  });
+  expect(leasedExpire?.jobId).toBe(enqExpire.job.jobId);
+  expect(await repo.leaseNextJob({ kinds: ['concept'], nowIso: '2026-12-19T00:02:05.000Z' })).toBeNull();
+  await expect(repo.completeJob(enqExpire.job.jobId, leasedExpire!.leaseToken)).rejects.toThrow('Job lease lost');
+
+  // Exhausted job failJob marks failed
+  const enqFail = await repo.enqueueJob({
+    idempotencyKey: 'fail:1',
+    kind: 'concept',
+    maxAttempts: 1,
+    runAfter: '2026-12-19T00:00:00.000Z',
+  });
+  const leasedFail = await repo.leaseNextJob({ nowIso: '2026-12-19T00:03:00.000Z' });
+  const terminalFail = await repo.failJob(leasedFail!.jobId, 'fatal', {
+    nowIso: '2026-12-19T00:03:01.000Z',
+    leaseToken: leasedFail!.leaseToken,
+  });
+  expect(enqFail.job.jobId).toBe(leasedFail?.jobId);
+  expect(terminalFail.status).toBe('failed');
+
+  // Backup runs + pending changes
+  expect(await repo.hasPendingChangesSince(null)).toBe(true);
+  expect(await repo.hasPendingChangesSince('2099-01-01T00:00:00.000Z')).toBe(false);
+  expect(await repo.hasPendingChangesSince('2000-01-01T00:00:00.000Z')).toBe(true);
+
+  const genAtRun1 = await repo.getChangeGeneration();
+  await repo.createBackupRun({ runId: 'run-1', trigger: 'manual', startedAt: '2026-12-19T01:00:00.000Z' });
+  await repo.finishBackupRun({
+    runId: 'run-1',
+    status: 'completed',
+    finishedAt: '2026-12-19T01:00:05.000Z',
+    snapshotSha256: 'abc123',
+    integrityOk: true,
+    gamesCount: 0,
+    turnsCount: 0,
+    artifactsCount: 2,
+    journalCount: 0,
+    dbBytes: 4096,
+    changeGeneration: genAtRun1,
+    commitSha: 'deadbeef',
+    error: null,
+  });
+  await repo.createBackupRun({ runId: 'run-2', trigger: 'scheduled', startedAt: '2026-12-19T02:00:00.000Z' });
+  await repo.finishBackupRun({
+    runId: 'run-2',
+    status: 'failed',
+    finishedAt: '2026-12-19T02:00:05.000Z',
+    snapshotSha256: null,
+    integrityOk: false,
+    gamesCount: 0,
+    turnsCount: 0,
+    artifactsCount: 2,
+    journalCount: 0,
+    dbBytes: null,
+    commitSha: null,
+    error: 'push failed',
+  });
+  await repo.createBackupRun({ runId: 'run-3', trigger: 'scheduled', startedAt: '2026-12-19T03:00:00.000Z' });
+  await repo.finishBackupRun({
+    runId: 'run-3',
+    status: 'failed',
+    finishedAt: '2026-12-19T03:00:05.000Z',
+    snapshotSha256: null,
+    integrityOk: false,
+    gamesCount: 0,
+    turnsCount: 0,
+    artifactsCount: 2,
+    journalCount: 0,
+    dbBytes: null,
+    commitSha: null,
+    error: 'push failed again',
+  });
+
+  expect((await repo.getLatestBackupRun())?.runId).toBe('run-3');
+  expect((await repo.getLastSuccessfulBackupRun())?.runId).toBe('run-1');
+  expect((await repo.getLastSuccessfulBackupRun())?.changeGeneration).toBe(genAtRun1);
+  expect(await repo.countConsecutiveFailedBackupRuns()).toBe(2);
+  expect((await repo.listBackupRuns(2)).map((r) => r.runId)).toEqual(['run-3', 'run-2']);
+
+  // Deleting a journal entry bumps change_generation and triggers hasPendingChangesSince(run1.finishedAt)
+  await repo.upsertJournalEntry({
+    entryId: 'journal-del-test',
+    gameId: null,
+    moveNo: null,
+    sourceArtifactId: null,
+    conceptTags: [],
+    boardSnapshot: null,
+    relevantDialogue: null,
+    playerNote: 'To delete',
+    mentorReflection: null,
+    confirmedByPlayer: false,
+    theme: 'classic',
+    spoilerEligible: false,
+    createdAt: '2026-12-19T00:30:00.000Z',
+    updatedAt: '2026-12-19T00:30:00.000Z',
+  });
+  await repo.deleteJournalEntry('journal-del-test');
+  expect(await repo.hasPendingChangesSince('2026-12-19T01:00:05.000Z')).toBe(true);
+
+  // Integrity + online snapshot
+  const quick = await repo.checkIntegrity('quick');
+  const full = await repo.checkIntegrity('full');
+  expect(quick.ok).toBe(true);
+  expect(full.ok).toBe(true);
+  expect(full.schemaVersion).toBe(2);
+  expect(full.foreignKeyErrors).toBe(0);
+  expect(full.dbBytes).toBeGreaterThan(0);
+  expect(full.counts).toMatchObject({
+    artifacts: 2,
+    artifactHeads: 1,
+    jobs: 3,
+    backupRuns: 3,
+  });
+
+  const snapshotPath = path.join(path.dirname(dbPath), 'snapshots', 'backup.sqlite');
+  await repo.createOnlineSnapshot(snapshotPath);
+  const snapDb = new DatabaseSync(snapshotPath, { readOnly: true });
+  try {
+    expect(snapDb.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' });
+    expect(snapDb.prepare('SELECT COUNT(*) AS c FROM artifacts').get()).toEqual({ c: 2 });
+  } finally {
+    snapDb.close();
+  }
+});
+
+it('applies owner legacy recommendation telemetry backfill accurately during migration', async () => {
+  const { dbPath, jsonDataDir, open } = await fixture();
+  const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'chinese' });
+  const source = new JsonFileGameRepository(jsonDataDir);
+
+  const noRecGame = await source.createGame({
+    gameId: 'game_930892e5-ecb5-4232-a31d-5cddb2238c78',
+    rules,
+    settings,
+  });
+  const s1 = GoGameSession.create(rules);
+  const m1 = s1.playGtp('B', 'C3');
+  if (!m1.ok) throw new Error('expected legal move');
+  await source.createOrResumeTurn({
+    gameId: noRecGame.gameId,
+    expectedGameRevision: 1,
+    requestId: 'nr-1',
+    attemptId: 'nr-a1',
+    playerColor: 'B',
+    playerMove: m1.move,
+    nextPhaseAfterPlayer: 'playing',
+    playerMessage: null,
+  });
+
+  const withRecGame = await source.createGame({
+    gameId: 'game_0f846cd8-7785-49c1-b908-c55cb7bd6c47',
+    rules,
+    settings: { ...settings, recommendationCount: 2 },
+  });
+  const s2 = GoGameSession.create(rules);
+  const p1 = s2.playGtp('B', 'D4');
+  const a1 = s2.playGtp('W', 'F6');
+  const p2 = s2.playGtp('B', 'E4');
+  if (!p1.ok || !a1.ok || !p2.ok) throw new Error('expected legal moves');
+  const t1 = await source.createOrResumeTurn({
+    gameId: withRecGame.gameId,
+    expectedGameRevision: 1,
+    requestId: 'wr-1',
+    attemptId: 'wr-a1',
+    playerColor: 'B',
+    playerMove: p1.move,
+    nextPhaseAfterPlayer: 'playing',
+    playerMessage: null,
+  });
+  const afterEng1 = await source.commitEngineTurnResult({
+    gameId: withRecGame.gameId,
+    turnId: t1.turn.turnId,
+    attemptId: 'wr-a1',
+    expectedGameRevision: t1.game.gameRevision,
+    playerAssessment: null,
+    aiColor: 'W',
+    aiMove: a1.move,
+    nextPhaseAfterAi: 'playing',
+    aiAssessment: null,
+    recommendedNextMoves: [
+      { gtpCoord: 'E4', winrate: 0.52, scoreLead: 0.3, visits: 25, pv: ['E4'] },
+      { gtpCoord: 'E3', winrate: 0.51, scoreLead: 0.2, visits: 20, pv: ['E3'] },
+      { gtpCoord: 'F4', winrate: 0.50, scoreLead: 0.1, visits: 15, pv: ['F4'] },
+    ],
+    candidateShortlist: [],
+  });
+  const afterNar1 = await source.completeTurnNarration({
+    gameId: withRecGame.gameId,
+    turnId: t1.turn.turnId,
+    attemptId: 'wr-a1',
+    expectedGameRevision: afterEng1.gameRevision,
+    selectedCandidateId: null,
+    aiMessage: 'Nice.',
+    aiMood: 'calm',
+    aiCoaching: null,
+    speakerName: 'Club Rival',
+    playerSpeakerName: 'Player',
+    containsReminiscenceLore: false,
+  });
+  await source.createOrResumeTurn({
+    gameId: withRecGame.gameId,
+    expectedGameRevision: afterNar1.game.gameRevision,
+    requestId: 'wr-2',
+    attemptId: 'wr-a2',
+    playerColor: 'B',
+    playerMove: p2.move,
+    nextPhaseAfterPlayer: 'playing',
+    playerMessage: null,
+  });
+
+  const normalGame = await source.createGame({
+    gameId: 'unrelated-game',
+    rules,
+    settings,
+  });
+  expect(applyOwnerLegacyRecommendationBackfill(normalGame)).toBe(normalGame);
+
+  const migration = await migrateJsonGamesToSqlite({
+    jsonDataDir,
+    sqliteDbPath: dbPath,
+    transformGame: applyOwnerLegacyRecommendationBackfill,
+  });
+  expect(migration).toEqual({ migrated: 3, skipped: 0, total: 3 });
+
+  const repo = open();
+  const migratedNoRec = await repo.loadGame(noRecGame.gameId);
+  expect(migratedNoRec.turns[0]?.recommendationTelemetry).toEqual({
+    available: false,
+    shownAtCommit: false,
+    revealedDuringTurn: false,
+    countShown: 0,
+    shownCoords: [],
+    matchedShownCoord: null,
+    moveSource: 'unknown',
+    source: 'owner_backfill',
+  });
+
+  const migratedWithRec = await repo.loadGame(withRecGame.gameId);
+  expect(migratedWithRec.turns[0]?.recommendationTelemetry).toBeUndefined();
+  expect(migratedWithRec.turns[1]?.recommendationTelemetry).toEqual({
+    available: true,
+    shownAtCommit: true,
+    revealedDuringTurn: true,
+    countShown: 2,
+    shownCoords: ['E4', 'E3'],
+    matchedShownCoord: true,
+    moveSource: 'unknown',
+    source: 'owner_backfill',
+  });
+
+  // Existing live_client telemetry is never overwritten by applyOwnerLegacyRecommendationBackfill
+  const liveTelemetry = {
+    available: true,
+    shownAtCommit: true,
+    revealedDuringTurn: true,
+    countShown: 1,
+    shownCoords: ['Q16'],
+    matchedShownCoord: false,
+    moveSource: 'board',
+    source: 'live_client',
+  } as const;
+  const withLive = {
+    ...migratedWithRec,
+    turns: migratedWithRec.turns.map((t, idx) =>
+      idx === 1 ? { ...t, recommendationTelemetry: liveTelemetry } : t,
+    ),
+  };
+  expect(applyOwnerLegacyRecommendationBackfill(withLive).turns[1]?.recommendationTelemetry).toEqual(
+    liveTelemetry,
+  );
+
+  // JSON source files remain untouched (no recommendationTelemetry added to source JSON)
+  expect((await source.loadGame(withRecGame.gameId)).turns[1]?.recommendationTelemetry).toBeUndefined();
 });

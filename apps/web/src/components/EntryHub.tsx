@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Gem, Swords, Sprout, Users } from 'lucide-react';
-import type { BoardSize, GameListSummary, ProvidersListResponse, PublicRosterSummary, ThemeMode } from '@dao-of-go/shared';
-import { createGame, deleteGame, fetchGames, fetchHealth, fetchProviders, fetchRoster, probeProviders } from '../api/client';
+import type { BackupStatusResponse, BoardSize, GameListSummary, ProvidersListResponse, PublicRosterSummary, ThemeMode } from '@dao-of-go/shared';
+import { createGame, deleteGame, fetchBackupStatus, fetchGames, fetchHealth, fetchProviders, fetchRoster, probeProviders, triggerBackupRun } from '../api/client';
 import type { AppearanceTheme, BackdropId, Flow2TutorSetupProps } from './entryTypes';
 import { CodexView } from './codex/CodexView';
 import { SavedGamesLedger } from './SavedGamesLedger';
@@ -57,6 +57,9 @@ export function EntryHub(props: EntryHubProps) {
   const [rosterResult, setRoster] = useState<{ key: string; roster: PublicRosterSummary } | null>(null);
   const [providers, setProviders] = useState<ProvidersListResponse | null>(null);
   const [health, setHealth] = useState<boolean | null>(null);
+  const [backupStatus, setBackupStatus] = useState<BackupStatusResponse | null>(null);
+  const [retryingBackup, setRetryingBackup] = useState(false);
+  const [backupRetryError, setBackupRetryError] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
@@ -93,8 +96,47 @@ export function EntryHub(props: EntryHubProps) {
     const { signal } = controller;
     fetchHealth({ signal }).then(h => setHealth(h.kataGoAvailable)).catch(() => {});
     fetchProviders({ signal }).then(setProviders).catch(e => { if (!signal.aborted) setError(message(e)); });
-    return () => controller.abort();
+    const refreshBackup = () => {
+      fetchBackupStatus({ signal }).then(setBackupStatus).catch(() => {});
+    };
+    refreshBackup();
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') refreshBackup();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, [retry]);
+  useEffect(() => {
+    if (!backupStatus?.inProgress) return;
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      fetchBackupStatus({ signal: controller.signal }).then(setBackupStatus).catch(() => {});
+    }, 2000);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [backupStatus?.inProgress]);
+  async function retryBackup() {
+    setRetryingBackup(true);
+    setBackupRetryError(null);
+    try {
+      const updated = await triggerBackupRun();
+      setBackupStatus(updated);
+    } catch (e) {
+      setBackupRetryError(message(e));
+      try {
+        setBackupStatus(await fetchBackupStatus());
+      } catch {}
+    } finally {
+      setRetryingBackup(false);
+    }
+  }
   async function probe() {
     setProbing(true); setError('');
     try { await probeProviders(); setProviders(await fetchProviders()); }
@@ -158,6 +200,28 @@ export function EntryHub(props: EntryHubProps) {
       {id === 'flow1' && <button className="library-link" onClick={() => openCodex({ section: 'pavilion' })}>
         {classic ? 'Open Go Library' : 'Open Scriptures Pavilion'} →</button>}</div>)}</nav>
     {(error || rosterError) && <div role="alert" className="glass-card">{[error, rosterError].filter(Boolean).join(' · ')} <button onClick={() => { setError(''); setRetry(n => n + 1); }}>Refresh setup</button></div>}
+    {backupStatus?.warning && (
+      <div
+        role="alert"
+        className="glass-card flex flex-wrap items-center justify-between gap-3 border-amber-400/50 bg-amber-500/10 px-4 py-3 text-sm"
+      >
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <p className="font-semibold text-[var(--accent-amber)]">{backupStatus.warning}</p>
+          <p className="text-xs text-[var(--text-muted)]">
+            Last successful backup: {backupStatus.lastSuccessAt ? new Date(backupStatus.lastSuccessAt).toLocaleString() : 'none yet'}
+            {backupRetryError ? ` · Latest retry: ${backupRetryError}` : ''}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="min-h-11 rounded-xl border border-amber-400/60 bg-amber-500/15 px-3.5 py-2 text-sm font-semibold hover:bg-amber-500/25 disabled:opacity-60"
+          disabled={retryingBackup}
+          onClick={() => void retryBackup()}
+        >
+          {retryingBackup ? 'Retrying…' : 'Retry Backup'}
+        </button>
+      </div>
+    )}
     <div className={activeSetup ? 'hall-columns' : 'hall-overview'}>{activeSetup && <section key={activeSetup} className="flow-content">
       {activeSetup === 'flow2' ? <Flow2TutorSetup {...shared} defaultBoardSize={size ?? 9} onCreateGame={options => start('tutor', options)}/>
         : activeSetup === 'local2p' ? <LocalHumanSetup {...shared} defaultBoardSize={props.initialBoardSize ?? 9} selectedBackdrop={props.backdrop} onBackdropChange={props.onBackdropChange} onCreateGame={options => start('duel', options)}/>

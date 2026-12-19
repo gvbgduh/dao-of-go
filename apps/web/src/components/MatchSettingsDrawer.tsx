@@ -8,6 +8,7 @@ import {
 } from '@dao-of-go/shared';
 import type {
   AiProviderStatus,
+  BackupStatusResponse,
   CoachingFrequency,
   EngineMode,
   GameSettings,
@@ -17,7 +18,7 @@ import type {
   ThemeMode,
   UpdateSettingsRequest,
 } from '@dao-of-go/shared';
-import { fetchRoster } from '../api/client';
+import { fetchBackupStatus, fetchRoster, triggerBackupRun } from '../api/client';
 import type { AppearanceTheme, BackdropId } from './entryTypes';
 import { backdrops, classicBackdrops } from './Flow2TutorSetup';
 import type { MatchSettingsDrawerProps, QualityTier } from './matchTypes';
@@ -244,6 +245,58 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
   const draft = { ...serverDraft, ...edits };
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [backupStatus, setBackupStatus] = useState<BackupStatusResponse | null>(null);
+  const [backingUp, setBackingUp] = useState(false);
+  const [backupActionError, setBackupActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const refreshBackup = () => {
+      fetchBackupStatus({ signal: controller.signal })
+        .then(status => { if (!controller.signal.aborted) setBackupStatus(status); })
+        .catch(() => {});
+    };
+    refreshBackup();
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') refreshBackup();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, []);
+  useEffect(() => {
+    if (!backupStatus?.inProgress) return;
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      fetchBackupStatus({ signal: controller.signal })
+        .then(status => { if (!controller.signal.aborted) setBackupStatus(status); })
+        .catch(() => {});
+    }, 2000);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [backupStatus?.inProgress]);
+
+  async function runManualBackup() {
+    setBackingUp(true);
+    setBackupActionError(null);
+    try {
+      const updated = await triggerBackupRun();
+      setBackupStatus(updated);
+    } catch (cause) {
+      setBackupActionError(cause instanceof Error ? cause.message : 'Backup failed.');
+      try {
+        setBackupStatus(await fetchBackupStatus());
+      } catch {}
+    } finally {
+      setBackingUp(false);
+    }
+  }
 
   const panelRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -753,6 +806,40 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
               OFF (default) keeps every line spoiler-free. ON unlocks lore callbacks and reminiscent banter immediately — no reading logs or extra locks.
             </p>
           </Section>
+
+          {backupStatus?.configured && (
+            <Section title="Backup">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '.5rem', flexWrap: 'wrap' }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <p style={{ ...noteStyle, color: backupStatus.warning ? 'var(--accent-amber)' : 'var(--text-primary)', fontWeight: 600 }}>
+                    {backupStatus.warning
+                      ? backupStatus.warning
+                      : backupStatus.inProgress || backingUp
+                        ? 'Backup in progress…'
+                        : backupStatus.pendingChanges
+                          ? 'Pending changes ready to back up'
+                          : 'Private backup up to date'}
+                  </p>
+                  <p style={noteStyle}>
+                    Last backup: {backupStatus.lastSuccessAt ? new Date(backupStatus.lastSuccessAt).toLocaleString() : 'none yet'}
+                    {backupActionError ? ` · ${backupActionError}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void runManualBackup()}
+                  disabled={backingUp || backupStatus.inProgress}
+                  style={{
+                    ...buttonBase,
+                    borderColor: backupStatus.warning ? 'var(--accent-amber)' : 'var(--border-glass)',
+                    opacity: backingUp || backupStatus.inProgress ? 0.6 : 1,
+                  }}
+                >
+                  {backingUp || backupStatus.inProgress ? 'Backing up…' : backupStatus.warning ? 'Retry Backup' : 'Back Up Now'}
+                </button>
+              </div>
+            </Section>
+          )}
         </div>
 
         <footer style={{ display: 'flex', flexDirection: 'column', gap: '.45rem', padding: '.85rem 1rem', borderTop: '1px solid var(--border-glass)' }}>

@@ -7,6 +7,7 @@ import { resolveBinaryPath } from './ai/cli-runner.js';
 import { loadCuratedRosterFromDisk } from './ai/fellow-daoists-bridge.js';
 import { loadProbeCache, saveProbeCache } from './ai/isolation-probe.js';
 import { AiOrchestrator } from './ai/orchestrator.js';
+import { BackupService } from './backup/index.js';
 import {
   createAppServer,
   GameService,
@@ -28,6 +29,11 @@ export interface ServerBootstrapOptions {
   readonly probeCacheFile?: string;
   readonly autoProbeExcludeIds?: readonly string[];
   readonly discoverModels?: boolean;
+  readonly backupService?: BackupService | null;
+  readonly backupRepoUrl?: string | null;
+  readonly backupWorktreeDir?: string;
+  readonly autoBackupEnabled?: boolean;
+  readonly allowLocalMirror?: boolean;
 }
 
 async function accessibleFile(value: unknown, mode = fs.constants.R_OK): Promise<string | null> {
@@ -98,6 +104,28 @@ export async function createConfiguredServer(
     : new JsonFileGameRepository(dataDir);
   await repo.init();
 
+  let dbIntegrityOk: boolean | undefined;
+  let backupService: BackupService | null = options?.backupService ?? null;
+  if (repo instanceof SqliteGameRepository) {
+    const integrity = await repo.checkIntegrity('quick');
+    dbIntegrityOk = integrity.ok;
+    if (!integrity.ok) {
+      console.warn('SQLite boot integrity quick_check reported issues:', integrity.messages.join('; '));
+    }
+    const backupRepoUrl = options?.backupRepoUrl !== undefined
+      ? options.backupRepoUrl
+      : process.env.DAO_OF_GO_BACKUP_REPO?.trim() || null;
+    if (!backupService && backupRepoUrl) {
+      backupService = new BackupService({
+        repo,
+        repoUrl: backupRepoUrl,
+        worktreeDir: options?.backupWorktreeDir ?? (process.env.DAO_OF_GO_BACKUP_WORKTREE?.trim() || undefined),
+        autoBackupEnabled: options?.autoBackupEnabled ?? (process.env.DAO_OF_GO_BACKUP_AUTO === 'true'),
+        allowLocalMirror: options?.allowLocalMirror ?? (process.env.DAO_OF_GO_ALLOW_LOCAL_BACKUP === 'true'),
+      });
+    }
+  }
+
   const kataGo =
     options?.kataGo !== undefined ? options.kataGo : await resolveOptionalKataGoSupervisor();
   const catalog = await loadCuratedRosterFromDisk();
@@ -114,6 +142,7 @@ export async function createConfiguredServer(
     catalog,
     sseHub,
     kataGo,
+    backupService,
   });
 
   const envUsers = (process.env.TAILSCALE_ALLOWED_USERS ?? '')
@@ -144,6 +173,9 @@ export async function createConfiguredServer(
     gameService,
     sseHub,
     kataGo,
+    backupService,
+    storage,
+    dbIntegrityOk,
     allowedTailscaleUsers: options?.allowedTailscaleUsers ?? envUsers,
     staticDir: options?.staticDir === undefined ? process.env.DAO_OF_GO_STATIC_DIR : options.staticDir,
     onProvidersProbed: persistProbes,
@@ -156,12 +188,20 @@ export async function createConfiguredServer(
         .catch((err: unknown) => console.warn('Could not auto-probe CLI providers:', err));
     });
   }
-  if (repo instanceof SqliteGameRepository) {
+  if (backupService) {
+    app.server.once('listening', () => {
+      backupService.catchUpIfNeeded('startup_catchup');
+    });
+  }
+  if (repo instanceof SqliteGameRepository || backupService) {
     return {
       ...app,
       async close() {
         await app.close();
-        await repo.close();
+        await backupService?.waitForIdle();
+        if (repo instanceof SqliteGameRepository) {
+          await repo.close();
+        }
       },
     };
   }

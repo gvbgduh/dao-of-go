@@ -7,6 +7,7 @@ import {
   type AskQuestionRequest,
   type AskQuestionResponse,
   type BanterEntry,
+  type BoardSize,
   type BoardVertex,
   type CandidateMove,
   type CoachingFrequency,
@@ -35,6 +36,7 @@ import {
   type StoredGame,
   type ThemeMode,
   type TurnAssessment,
+  type TurnRecommendationTelemetry,
   type TurnRecord,
   type UndoTurnRequest,
   type UpdateSettingsRequest,
@@ -69,6 +71,7 @@ import {
 } from '../ai/fellow-daoists-bridge.js';
 import { shouldCommentTurn } from '../ai/prompt-builder.js';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
+import type { BackupService } from '../backup/backup-service.js';
 import type { GameRepository } from '../repository/types.js';
 import {
   IdempotencyMismatchError,
@@ -100,6 +103,7 @@ export interface GameServiceOptions {
   readonly sseHub: SseHub;
   readonly kataGo?: KataGoSupervisor | null;
   readonly offlineAdapter?: OfflineDemoEngineAdapter;
+  readonly backupService?: BackupService | null;
 }
 
 const VALID_FLOWS: readonly FlowId[] = ['codex', 'tutor', 'duel'];
@@ -136,6 +140,91 @@ function canonicalProceduralPersona(value: ProceduralPersona | null | undefined)
   return rollProceduralCultivator(value.seed);
 }
 
+function normalizeRecommendationTelemetry(
+  raw: unknown,
+  boardSize: BoardSize,
+  playerMoveGtp: string,
+): TurnRecommendationTelemetry | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new HttpValidationError('recommendationTelemetry must be an object');
+  }
+  const obj = raw as Record<string, unknown>;
+  for (const key of ['available', 'shownAtCommit', 'revealedDuringTurn'] as const) {
+    if (typeof obj[key] !== 'boolean') {
+      throw new HttpValidationError(`recommendationTelemetry.${key} must be a boolean`);
+    }
+  }
+  if (
+    typeof obj.countShown !== 'number' ||
+    !Number.isInteger(obj.countShown) ||
+    obj.countShown < 0 ||
+    obj.countShown > 19
+  ) {
+    throw new HttpValidationError('recommendationTelemetry.countShown must be an integer between 0 and 19');
+  }
+  const moveSource = obj.moveSource;
+  if (moveSource !== 'board' && moveSource !== 'recommendation_chip' && moveSource !== 'unknown') {
+    throw new HttpValidationError('recommendationTelemetry.moveSource is invalid');
+  }
+  const source = obj.source;
+  if (source !== 'live_client' && source !== 'unknown') {
+    throw new HttpValidationError('recommendationTelemetry.source is invalid for live turns');
+  }
+  let shownCoords: string[] | undefined;
+  if (obj.shownCoords !== undefined) {
+    if (!Array.isArray(obj.shownCoords) || obj.shownCoords.length > 19) {
+      throw new HttpValidationError('recommendationTelemetry.shownCoords must be an array of at most 19 coordinates');
+    }
+    const normalizedCoords: string[] = [];
+    const seen = new Set<string>();
+    for (const rawCoord of obj.shownCoords) {
+      if (typeof rawCoord !== 'string' || !rawCoord.trim()) {
+        throw new HttpValidationError('recommendationTelemetry.shownCoords entries must be non-empty strings');
+      }
+      let vertex: BoardVertex | null;
+      try {
+        vertex = gtpToVertex(rawCoord, boardSize);
+      } catch (err) {
+        throw new HttpValidationError(
+          err instanceof Error ? err.message : `Invalid shownCoord "${rawCoord}"`,
+        );
+      }
+      if (vertex === null) {
+        throw new HttpValidationError('recommendationTelemetry.shownCoords cannot include PASS');
+      }
+      const canonical = vertexToGtp(vertex, boardSize);
+      if (!seen.has(canonical)) {
+        seen.add(canonical);
+        normalizedCoords.push(canonical);
+      }
+    }
+    shownCoords = normalizedCoords;
+  }
+  const revealedDuringTurn = obj.revealedDuringTurn as boolean;
+  const shownAtCommit = obj.shownAtCommit as boolean;
+  if (shownAtCommit && !revealedDuringTurn) {
+    throw new HttpValidationError('recommendationTelemetry.shownAtCommit requires revealedDuringTurn=true');
+  }
+  if (!revealedDuringTurn && (obj.countShown > 0 || (shownCoords?.length ?? 0) > 0)) {
+    throw new HttpValidationError('recommendationTelemetry cannot report shown coordinates when revealedDuringTurn=false');
+  }
+  const matchedShownCoord =
+    revealedDuringTurn && shownCoords && shownCoords.length > 0
+      ? shownCoords.includes(playerMoveGtp.trim().toUpperCase())
+      : null;
+  return {
+    available: obj.available as boolean,
+    shownAtCommit,
+    revealedDuringTurn,
+    countShown: obj.countShown,
+    ...(shownCoords !== undefined ? { shownCoords } : {}),
+    matchedShownCoord,
+    moveSource,
+    source: 'live_client',
+  };
+}
+
 export class GameService {
   readonly repo: GameRepository;
   readonly orchestrator: AiOrchestrator;
@@ -143,6 +232,7 @@ export class GameService {
   readonly sseHub: SseHub;
   readonly kataGo: KataGoSupervisor | null;
   readonly offlineAdapter: OfflineDemoEngineAdapter;
+  readonly backupService: BackupService | null;
   private readonly activeEngineGames = new Map<string, number>();
 
   constructor(options: GameServiceOptions) {
@@ -152,6 +242,7 @@ export class GameService {
     this.sseHub = options.sseHub;
     this.kataGo = options.kataGo ?? null;
     this.offlineAdapter = options.offlineAdapter ?? new OfflineDemoEngineAdapter();
+    this.backupService = options.backupService ?? null;
   }
 
   private assertNonNegRevision(rev: unknown, label = 'expectedGameRevision'): number {
@@ -601,6 +692,7 @@ export class GameService {
         recommendationCount,
       },
     });
+    this.backupService?.catchUpIfNeeded('game_start_catchup');
     return this.buildSnapshot(created);
   }
 
@@ -761,6 +853,11 @@ export class GameService {
       }
     })();
     const normalizedGtp = vertexToGtp(normalizedVertex, preGame.rules.boardSize);
+    const recommendationTelemetry = normalizeRecommendationTelemetry(
+      body.recommendationTelemetry,
+      preGame.rules.boardSize,
+      normalizedGtp,
+    );
 
     const existingTurn = preGame.turns.find((t) => t.requestId === requestId);
     if (body.resume === true && !existingTurn) {
@@ -871,6 +968,7 @@ export class GameService {
       playerMove,
       nextPhaseAfterPlayer,
       playerMessage,
+      ...(recommendationTelemetry !== undefined ? { recommendationTelemetry } : {}),
     });
 
     if (begin.turn.phase === 'complete') {
@@ -1043,12 +1141,16 @@ export class GameService {
           };
         }
 
+        const recommendationsActive = committedTurn.recommendationTelemetry
+          ? committedTurn.recommendationTelemetry.shownAtCommit
+          : true;
         const commentResult = await this.orchestrator.narrateCommentTurn({
           game: gameInNarrationPending,
           session: afterEngineSession,
           latestPlayerAssessment: committedTurn.playerAssessment,
           latestCapturedCount: committedTurn.playerCapturedCount,
           playerMessage,
+          recommendationsActive,
         });
         const containsLore =
           (gameInNarrationPending.settings.theme === 'xianxia' &&
@@ -1188,6 +1290,9 @@ export class GameService {
             },
           ];
 
+      const recommendationsActive = committedTurn.recommendationTelemetry
+        ? committedTurn.recommendationTelemetry.shownAtCommit
+        : true;
       const aiResult = await this.orchestrator.narrateTurn({
         game: gameInNarrationPending,
         session: afterEngineSession,
@@ -1195,6 +1300,7 @@ export class GameService {
         latestPlayerAssessment: committedTurn.playerAssessment,
         latestCapturedCount: committedTurn.playerCapturedCount,
         playerMessage,
+        recommendationsActive,
       });
 
       const coaching = null;
@@ -1505,6 +1611,9 @@ export class GameService {
     if (question.length > 1000) {
       throw new HttpValidationError('question exceeds 1000 characters');
     }
+    if (body.recommendationsActive !== undefined && typeof body.recommendationsActive !== 'boolean') {
+      throw new HttpValidationError('recommendationsActive must be a boolean');
+    }
 
     const game = await this.repo.loadGame(gameId);
     const askTurnId = `ask_${requestId}`;
@@ -1536,6 +1645,7 @@ export class GameService {
       game,
       session,
       question,
+      recommendationsActive: body.recommendationsActive,
     });
     const answer: AiProviderExecutionResult = {
       ...rawAnswer,
@@ -1931,6 +2041,7 @@ export class GameService {
           },
         },
       ]);
+      this.backupService?.scheduleBackup('game_completed');
       return { snapshot: this.buildSnapshot(await this.repo.loadGame(gameId)) };
     }
 

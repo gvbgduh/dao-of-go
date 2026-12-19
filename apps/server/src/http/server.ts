@@ -5,6 +5,7 @@ import {
   projectPublicRosterSummary,
   type ApiErrorResponse,
   type AskQuestionRequest,
+  type BackupStatusResponse,
   type CreateGameRequest,
   type DeleteGameResponse,
   type GamesListResponse,
@@ -17,6 +18,7 @@ import {
   type UpdateSettingsRequest,
 } from '@dao-of-go/shared';
 import type { KataGoSupervisor } from '@dao-of-go/go-core/katago';
+import type { BackupService } from '../backup/backup-service.js';
 import {
   GameNotFoundError,
   IdempotencyMismatchError,
@@ -57,6 +59,9 @@ export interface CreateAppServerOptions {
   readonly gameService: GameService;
   readonly sseHub: SseHub;
   readonly kataGo?: KataGoSupervisor | null;
+  readonly backupService?: BackupService | null;
+  readonly storage?: 'json' | 'sqlite';
+  readonly dbIntegrityOk?: boolean;
   readonly allowedTailscaleUsers?: readonly string[];
 }
 
@@ -216,7 +221,7 @@ async function serveStatic(
 }
 
 export function createAppServer(options: CreateAppServerOptions): AppServerInstance {
-  const { gameService, sseHub, kataGo = null } = options;
+  const { gameService, sseHub, kataGo = null, backupService = gameService.backupService ?? null } = options;
   const allowlist = new Set(
     (options.allowedTailscaleUsers ?? []).map((u) => u.trim().toLowerCase()).filter(Boolean),
   );
@@ -250,11 +255,23 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             sendJson(res, 405, { error: 'Method not allowed' });
             return;
           }
+          let backupWarning: string | null = null;
+          if (backupService) {
+            try {
+              const warning = (await backupService.getStatus()).warning;
+              backupWarning = warning ? 'Backup needs attention' : null;
+            } catch {
+              backupWarning = null;
+            }
+          }
           sendJson(res, 200, {
             ok: true,
             runtime: 'node',
             nodeVersion: process.version,
             kataGoAvailable: gameService.kataGo !== null,
+            ...(options.storage !== undefined ? { storage: options.storage } : {}),
+            ...(options.dbIntegrityOk !== undefined ? { dbIntegrityOk: options.dbIntegrityOk } : {}),
+            ...(backupService ? { backupWarning } : {}),
           } satisfies HealthResponse);
           return;
         }
@@ -265,6 +282,62 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             sendJson(res, 403, { error: 'Tailscale identity not allowed', code: 'Forbidden' });
             return;
           }
+        }
+
+        if (pathname === '/api/backup/status') {
+          if (method !== 'GET') {
+            sendJson(res, 405, { error: 'Method not allowed' });
+            return;
+          }
+          if (!backupService) {
+            sendJson(res, 200, {
+              configured: false,
+              repoUrl: null,
+              autoBackupEnabled: false,
+              inProgress: false,
+              pendingChanges: false,
+              consecutiveFailures: 0,
+              lastSuccessAt: null,
+              lastRun: null,
+              warning: null,
+            } satisfies BackupStatusResponse);
+            return;
+          }
+          sendJson(res, 200, await backupService.getStatus());
+          return;
+        }
+
+        if (pathname === '/api/backup/run') {
+          if (method !== 'POST') {
+            sendJson(res, 405, { error: 'Method not allowed' });
+            return;
+          }
+          if (!backupService) {
+            sendJson(res, 400, {
+              error: 'Backup repository is not configured (set DAO_OF_GO_BACKUP_REPO)',
+              code: 'BackupNotConfigured',
+            } satisfies ApiErrorResponse);
+            return;
+          }
+          try {
+            const result = await backupService.runBackup('manual');
+            const status = await backupService.getStatus();
+            if (result.run.status === 'failed') {
+              sendJson(res, 502, {
+                ...status,
+                error: result.run.error ?? 'Backup run failed',
+              });
+              return;
+            }
+            sendJson(res, 200, status);
+          } catch (err) {
+            const status = await backupService.getStatus().catch(() => null);
+            sendJson(res, 502, {
+              ...(status ?? {}),
+              error: status?.lastRun?.error ?? (err instanceof Error ? err.message : 'Backup run failed'),
+            });
+          }
+          return;
         }
 
         if (options.staticDir && staticPath !== null &&
