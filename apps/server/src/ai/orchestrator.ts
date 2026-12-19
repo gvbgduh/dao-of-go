@@ -11,7 +11,7 @@ import { detectOutputLeakage } from './fellow-daoists-bridge.js';
 import { BUILTIN_CLI_HARNESSES, HarnessRegistry } from './isolation-probe.js';
 import { discoverAllProviderModels } from './model-discovery.js';
 import { buildTurnOutputSchema, validateAiOutput } from './output-validator.js';
-import { buildMaxContextPrompt } from './prompt-builder.js';
+import { buildMaxContextPrompt, detectAskIntent } from './prompt-builder.js';
 import { AnthropicRestProvider, OpenAiCompatibleRestProvider } from './providers/byok-rest-provider.js';
 import { CliHarnessAiProvider } from './providers/cli-provider.js';
 import { OfflineDemoAiProvider } from './providers/offline-demo-provider.js';
@@ -226,6 +226,7 @@ export class AiOrchestrator {
     readonly latestPlayerAssessment: TurnAssessment | null;
     readonly latestCapturedCount: number;
     readonly playerMessage: string | null;
+    readonly recommendationsActive?: boolean;
     readonly fallbackOnProviderError?: boolean;
   }): Promise<AiProviderExecutionResult> {
     if (input.candidateShortlist.length === 0) {
@@ -261,6 +262,7 @@ export class AiOrchestrator {
           latestPlayerAssessment: input.latestPlayerAssessment,
           latestCapturedCount: input.latestCapturedCount,
           playerQuestion: input.playerMessage,
+          recommendationsActive: input.recommendationsActive,
           contextWindowTokens,
         }).prompt,
       makeRequest: (prompt) => ({
@@ -273,6 +275,7 @@ export class AiOrchestrator {
         expectedGameRevision: input.game.gameRevision,
         aiConfig: input.game.settings.aiConfig,
         outputSchema: schema,
+        ...(input.recommendationsActive !== undefined ? { recommendationsActive: input.recommendationsActive } : {}),
       }),
     });
   }
@@ -283,6 +286,7 @@ export class AiOrchestrator {
     readonly latestPlayerAssessment: TurnAssessment | null;
     readonly latestCapturedCount: number;
     readonly playerMessage: string | null;
+    readonly recommendationsActive?: boolean;
     readonly fallbackOnProviderError?: boolean;
   }): Promise<AiProviderExecutionResult> {
     const schema = buildTurnOutputSchema({
@@ -303,6 +307,7 @@ export class AiOrchestrator {
           latestPlayerAssessment: input.latestPlayerAssessment,
           latestCapturedCount: input.latestCapturedCount,
           playerQuestion: input.playerMessage,
+          recommendationsActive: input.recommendationsActive,
           contextWindowTokens,
         }).prompt,
       makeRequest: (prompt) => ({
@@ -314,6 +319,7 @@ export class AiOrchestrator {
         expectedGameRevision: input.game.gameRevision,
         aiConfig: input.game.settings.aiConfig,
         outputSchema: schema,
+        ...(input.recommendationsActive !== undefined ? { recommendationsActive: input.recommendationsActive } : {}),
       }),
     });
   }
@@ -322,6 +328,7 @@ export class AiOrchestrator {
     readonly game: StoredGame;
     readonly session: GoGameSession;
     readonly question: string;
+    readonly recommendationsActive?: boolean;
     readonly fallbackOnProviderError?: boolean;
   }): Promise<AiProviderExecutionResult> {
     const schema = buildTurnOutputSchema({
@@ -329,6 +336,7 @@ export class AiOrchestrator {
       mode: 'ask',
     });
 
+    const askIntent = detectAskIntent(input.game, input.question);
     return this.runWithSafetyAndFallback({
       game: input.game,
       fallbackOnProviderError: input.fallbackOnProviderError ?? true,
@@ -339,6 +347,7 @@ export class AiOrchestrator {
           catalog: this.catalog,
           mode: 'ask',
           playerQuestion: input.question,
+          recommendationsActive: input.recommendationsActive,
           contextWindowTokens,
         }).prompt,
       makeRequest: (prompt) => ({
@@ -348,6 +357,8 @@ export class AiOrchestrator {
         expectedGameRevision: input.game.gameRevision,
         aiConfig: input.game.settings.aiConfig,
         outputSchema: schema,
+        askIntent,
+        ...(input.recommendationsActive !== undefined ? { recommendationsActive: input.recommendationsActive } : {}),
       }),
     });
   }

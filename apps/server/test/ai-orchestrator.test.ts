@@ -1203,4 +1203,172 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
     expect(commentRes.output.coaching).toBeNull();
     expect(commentRes.output.message.length).toBeLessThanOrEqual(220);
   });
+
+  it('guards unassisted play prompts and offline demo responses when recommendationsActive is false', async () => {
+    const catalog = await loadCuratedRosterFromDisk();
+    const rules = createRulesConfig({ boardSize: 9, komi: 7.5 });
+    const session = GoGameSession.create(rules);
+    const m1 = session.playGtp('B', 'E7');
+    if (!m1.ok) throw new Error('expected move 1 ok');
+    const m2 = session.playGtp('W', 'F7');
+    if (!m2.ok) throw new Error('expected move 2 ok');
+
+    const baseGame = makeSampleGame({ flow: 'tutor', coachingFrequency: 'active' });
+    const olderTurn = {
+      ...baseGame.turns[0]!,
+      turnId: 'turn_1',
+      turnNumber: 1,
+      playerMoveNumber: 1,
+      playerMoveGtp: 'C3',
+      playerAssessment: {
+        schemaVersion: 1 as const,
+        assessorTier: 'katago_dual' as const,
+        engineMode: 'katago_human_sl' as const,
+        humanSLProfile: 'rank_10k' as const,
+        rules,
+        komi: 7.5,
+        perspective: 'B' as const,
+        visits: 40,
+        playedMoveVisits: 20,
+        winrateBefore: 0.5,
+        winrateAfter: 0.45,
+        scoreLeadBefore: 0,
+        scoreLeadAfter: -1.1,
+        scoreLoss: 1.1,
+        rootScoreSwing: -1.1,
+        humanPolicy: 0.12,
+        moveQuality: 'inaccuracy' as const,
+        unknownReason: null,
+        topPlayerAlternatives: [{ gtpCoord: 'E5', winrate: 0.51, scoreLead: 0.2, visits: 30, pv: ['E5'] }],
+        tacticalFacts: {
+          capturedStones: 0,
+          placedGroupLiberties: 4,
+          isSelfAtari: false,
+          adjacentAtariCount: 0,
+          isKoCapture: false,
+          summary: 'solid corner',
+        },
+      },
+      aiMoveNumber: 2,
+      aiMoveGtp: 'G3',
+    };
+    const latestTurn = {
+      ...olderTurn,
+      turnId: 'turn_2',
+      turnNumber: 2,
+      playerMoveNumber: 3,
+      playerMoveGtp: 'E7',
+      playerAssessment: {
+        ...olderTurn.playerAssessment,
+        winrateAfter: 0.25,
+        scoreLeadAfter: -6.2,
+        scoreLoss: 5.7,
+        rootScoreSwing: -5.7,
+        humanPolicy: 0.01,
+        moveQuality: 'blunder' as const,
+        topPlayerAlternatives: [{ gtpCoord: 'F4', winrate: 0.52, scoreLead: 0.4, visits: 35, pv: ['F4', 'F3'] }],
+        tacticalFacts: {
+          capturedStones: 0,
+          placedGroupLiberties: 2,
+          isSelfAtari: false,
+          adjacentAtariCount: 0,
+          isKoCapture: false,
+          summary: '2 liberties',
+        },
+      },
+      aiMoveNumber: 2,
+      aiMoveGtp: 'F7',
+      recommendedNextMoves: [
+        { gtpCoord: 'D4', winrate: 0.56, scoreLead: 1.4, visits: 80, pv: ['D4', 'C6'] },
+        { gtpCoord: 'G3', winrate: 0.41, scoreLead: -2.0, visits: 9, pv: ['G3'] },
+      ],
+    };
+    const multiTurnGame: StoredGame = {
+      ...baseGame,
+      turns: [olderTurn, latestTurn],
+    };
+
+    const assistedPrompt = buildMaxContextPrompt({
+      game: multiTurnGame,
+      session,
+      catalog,
+      mode: 'turn',
+      candidateShortlist: makeCandidateShortlist(multiTurnGame.gameRevision),
+      recommendationsActive: true,
+    });
+    expect(assistedPrompt.prompt).toContain('Strongest continuations for B right now: D4(1.4)');
+    expect(assistedPrompt.prompt).toContain('Weaker board candidates shown in Grey/Red');
+    expect(assistedPrompt.prompt).toContain('T2 B E7: blunder (loss=5.7, wr=25.0%, hp=1.0%) | 2 liberties | best=[F4(0.4)]');
+    expect(assistedPrompt.prompt).not.toContain('Unassisted Play Mode (Board Recommendations OFF)');
+
+    const unassistedTurnPrompt = buildMaxContextPrompt({
+      game: multiTurnGame,
+      session,
+      catalog,
+      mode: 'turn',
+      candidateShortlist: makeCandidateShortlist(multiTurnGame.gameRevision),
+      recommendationsActive: false,
+    });
+    expect(unassistedTurnPrompt.prompt).toContain('Unassisted Play Mode (Board Recommendations OFF)');
+    expect(unassistedTurnPrompt.prompt).not.toContain('Strongest continuations for');
+    expect(unassistedTurnPrompt.prompt).not.toContain('Weaker board candidates shown in Grey/Red');
+    expect(unassistedTurnPrompt.prompt).toContain('T1 B C3: inaccuracy (loss=1.1, wr=45.0%, hp=12.0%) | solid corner');
+    expect(unassistedTurnPrompt.prompt).not.toContain('best=[E5(0.2)]');
+    expect(unassistedTurnPrompt.prompt).toContain('T2 B E7: blunder (loss=5.7, wr=25.0%, hp=1.0%) | 2 liberties');
+    expect(unassistedTurnPrompt.prompt).not.toContain('best=[F4(0.4)]');
+    expect(unassistedTurnPrompt.prompt).not.toContain('suggest 1-2 stronger intersections from best=[...]');
+
+    const unassistedTipPrompt = buildMaxContextPrompt({
+      game: multiTurnGame,
+      session,
+      catalog,
+      mode: 'ask',
+      playerQuestion: 'Please give me a focused conceptual coaching tip on this position without giving away exact coordinates.',
+      recommendationsActive: false,
+    });
+    expect(unassistedTipPrompt.prompt).toContain('Unassisted Play Mode (Board Recommendations OFF)');
+    expect(unassistedTipPrompt.prompt).not.toContain('suggest 1-2 concrete intersections');
+    expect(unassistedTipPrompt.prompt).not.toContain('Strongest continuations for');
+    expect(unassistedTipPrompt.prompt).not.toContain('best=[F4(0.4)]');
+
+    const reviewAskPrompt = buildMaxContextPrompt({
+      game: multiTurnGame,
+      session,
+      catalog,
+      mode: 'ask',
+      playerQuestion: 'Please review this game.',
+      recommendationsActive: false,
+    });
+    expect(reviewAskPrompt.prompt).not.toContain('Unassisted Play Mode (Board Recommendations OFF)');
+    expect(reviewAskPrompt.prompt).toContain('=== GAME REVIEW KEY TURNING POINTS ===');
+    expect(reviewAskPrompt.prompt).toContain('best=[F4(0.4)]');
+
+    const orchestrator = new AiOrchestrator({ catalog });
+    const unassistedTipRes = await orchestrator.answerQuestion({
+      game: multiTurnGame,
+      session,
+      question: 'Please give me a coaching tip on this position.',
+      recommendationsActive: false,
+    });
+    expect(unassistedTipRes.output.message).not.toContain('F4');
+
+    const assistedTipRes = await orchestrator.answerQuestion({
+      game: multiTurnGame,
+      session,
+      question: 'Please give me a coaching tip on this position.',
+      recommendationsActive: true,
+    });
+    expect(assistedTipRes.output.message).toContain('F4');
+
+    const unassistedTurnRes = await orchestrator.narrateTurn({
+      game: multiTurnGame,
+      session,
+      candidateShortlist: makeCandidateShortlist(multiTurnGame.gameRevision),
+      latestPlayerAssessment: latestTurn.playerAssessment,
+      latestCapturedCount: 0,
+      playerMessage: null,
+      recommendationsActive: false,
+    });
+    expect(unassistedTurnRes.output.message).not.toContain('F4');
+  });
 });

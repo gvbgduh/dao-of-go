@@ -2,6 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProvidersListResponse, PublicRosterSummary, ThemeMode } from '@dao-of-go/shared';
 import { fetchProviders, fetchRoster, getSgfDownloadUrl, probeProviders } from '../api/client';
 import { boardCoordToGtp, computeBoardTacticalOverlays, computeToastDurationMs, coordKey, countUnreadAiMessages, recommendCodexLessonId, validateLocalMove, type BoardCoord } from '../go/boardState';
+import {
+  areRecommendationsActiveForAsk,
+  buildTurnRecommendationTelemetry,
+  makeTurnExposureKey,
+  syncTurnExposure,
+  type TurnRecommendationExposureState,
+} from '../go/recommendationTelemetry';
 import { useGameController } from '../hooks/useGameController';
 import { ClarityBoard2D } from './board/ClarityBoard2D';
 import { GlassGobanScene, type CameraPose, type Metrics } from './board/GlassGobanScene';
@@ -288,6 +295,32 @@ export function MatchView(props: MatchViewProps) {
     wasBusyRef.current = !idle;
   }, [showLiberties, idle, playing]);
 
+  const turnExposureKey = snapshot
+    ? makeTurnExposureKey(snapshot.gameId, snapshot.moves.length, snapshot.phase)
+    : '';
+  const isTurnAidActive = Boolean(showLearningAids && showRecommended && playing);
+  const currentRecommendedGtps = useMemo(() => {
+    if (!snapshot || !isTurnAidActive || game.recommendedCoords.length === 0) return [];
+    return game.recommendedCoords.map((rec) => boardCoordToGtp(rec, snapshot.rules.boardSize));
+  }, [snapshot, isTurnAidActive, game.recommendedCoords]);
+  const [rawTurnExposure, setTurnExposure] = useState<TurnRecommendationExposureState | null>(null);
+  const turnExposure = useMemo(
+    () => syncTurnExposure(rawTurnExposure, {
+      turnKey: turnExposureKey,
+      active: isTurnAidActive,
+      shownCoords: currentRecommendedGtps,
+    }),
+    [rawTurnExposure, turnExposureKey, isTurnAidActive, currentRecommendedGtps],
+  );
+  useEffect(() => {
+    if (!snapshot) return;
+    setTurnExposure((prev) => syncTurnExposure(prev, {
+      turnKey: turnExposureKey,
+      active: isTurnAidActive,
+      shownCoords: currentRecommendedGtps,
+    }));
+  }, [snapshot, turnExposureKey, isTurnAidActive, currentRecommendedGtps]);
+
   const setPreviewRef = useRef(game.setPreviewMoveCount);
   setPreviewRef.current = game.setPreviewMoveCount;
   const preview = useCallback((count: number | null) => {
@@ -350,19 +383,39 @@ export function MatchView(props: MatchViewProps) {
     if (clarity) { setLost(false); setRetryKey(key => key + 1); }
     setClarity(!clarity); metricsRef.current = null; setDiagnosticsMetrics(null); setHover(null);
   }
+  function getTurnTelemetry() {
+    return buildTurnRecommendationTelemetry({
+      available: game.recommendedCoords.length > 0,
+      showLearningAids,
+      showRecommended,
+      exposure: turnExposure,
+    });
+  }
+  function getAskRecommendationsActive() {
+    return areRecommendationsActiveForAsk({
+      showLearningAids,
+      showRecommended,
+      available: game.recommendedCoords.length > 0,
+    });
+  }
   function requestGameReview() {
     if (!live || !idle) return;
     setDismissed(true);
     if (!isDesktop) setDrawer(true);
     void game.askQuestion(
       'Please give me a structured review of this game: summarize the overall flow, highlight 2-3 pivotal turning points with better coordinates, explain one key habit I should practice next, and share a closing encouraging note.',
+      { recommendationsActive: true },
     );
   }
   function requestCoachingTip() {
     if (!live || !idle) return;
     if (!isDesktop) setDrawer(true);
+    const recommendationsActive = getAskRecommendationsActive();
     void game.askQuestion(
-      'Please give me a focused coaching tip on this position: what matters most right now and which 1-2 intersections should I watch?',
+      recommendationsActive
+        ? 'Please give me a focused coaching tip on this position: what matters most right now and which 1-2 intersections should I watch?'
+        : 'Please give me a focused conceptual coaching tip on this position: what tactical or strategic priority matters most right now without giving away exact coordinates?',
+      { recommendationsActive },
     );
   }
   const boardPaused = Boolean(props.paused) || settingsOpen || finishedModalOpen || mobileDrawerOpen;
@@ -659,6 +712,7 @@ export function MatchView(props: MatchViewProps) {
               if (!isDesktop) setDrawer(true);
               void game.askQuestion(
                 `Please explain the tactical reason behind the assessment for Move ${lastTurn.playerMoveNumber} (${lastTurn.playerMoveGtp}).`,
+                { recommendationsActive: getAskRecommendationsActive() },
               );
             }}>Ask Why (Move {lastTurn.playerMoveNumber} · {lastTurn.playerMoveGtp})</button>
           )}
@@ -684,7 +738,7 @@ export function MatchView(props: MatchViewProps) {
             <>
               <button role="menuitem" className={control + ' w-full justify-start sm:hidden'} disabled={!playing || !idle} onClick={async () => {
                 setMoreOpen(false);
-                if (await game.passTurn()) setGhost(null);
+                if (await game.passTurn(null, getTurnTelemetry())) setGhost(null);
               }}>Pass Turn</button>
               <button role="menuitem" className={control + ' w-full justify-start sm:hidden'} disabled={!playing || !idle || snapshot.moves.length <= minUndoMoves} onClick={async () => {
                 setMoreOpen(false);
@@ -709,6 +763,7 @@ export function MatchView(props: MatchViewProps) {
               if (!isDesktop) setDrawer(true);
               void game.askQuestion(
                 'Please give me a gentle strategic nudge for my next move without spoiling a single coordinate right away.',
+                { recommendationsActive: getAskRecommendationsActive() },
               );
             }}>{isHumanLocal || theme === 'classic' ? 'Hint' : 'Elder'}</button>
           )}
@@ -752,7 +807,7 @@ export function MatchView(props: MatchViewProps) {
           )}
           {!isScoring && directions.map(([arrow, dx, dy, direction]) => <button key={direction} aria-label={'Nudge ' + direction} className={control + ' size-11 px-0'} disabled={!playing || !idle}
             onClick={() => nudge(dx, dy)}>{arrow}</button>)}
-          {!isScoring && <button className={control + ' hidden sm:inline-flex'} disabled={!playing || !idle} onClick={async () => { if (await game.passTurn()) setGhost(null); }}>Pass</button>}
+          {!isScoring && <button className={control + ' hidden sm:inline-flex'} disabled={!playing || !idle} onClick={async () => { if (await game.passTurn(null, getTurnTelemetry())) setGhost(null); }}>Pass</button>}
           {!isScoring && <button className={control + ' hidden sm:inline-flex'} disabled={!playing || !idle || snapshot.moves.length <= minUndoMoves} onClick={async () => { if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); } }}>Undo</button>}
         </div>
       </div>
@@ -762,7 +817,7 @@ export function MatchView(props: MatchViewProps) {
         <button className={control + ' min-h-11'} disabled={!trimmed || !idle || !live} title={!live ? 'Return to the live board to ask a question.' : 'Ask a question mid-turn without placing a stone'} onClick={async () => {
           const outgoing = trimmed;
           setMessage('');
-          const ok = await game.askQuestion(outgoing);
+          const ok = await game.askQuestion(outgoing, { recommendationsActive: getAskRecommendationsActive() });
           if (!ok) setMessage(current => current || outgoing);
         }}>{pendingStage === 'asking' ? 'Asking…' : 'Ask'}</button>
         {!isScoring && (
@@ -772,7 +827,7 @@ export function MatchView(props: MatchViewProps) {
             const outgoing = trimmed;
             setGhost(null);
             setMessage('');
-            const ok = await game.placeMove(coord, outgoing || null);
+            const ok = await game.placeMove(coord, outgoing || null, getTurnTelemetry());
             if (!ok) {
               setGhost(current => current ?? coord);
               setMessage(current => current || outgoing);

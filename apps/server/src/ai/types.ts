@@ -16,6 +16,8 @@ export type {
   HarnessProbeResult,
 } from '@dao-of-go/shared';
 
+export type AskPromptIntent = 'question' | 'coaching_tip' | 'game_review';
+
 export interface AiTurnPromptRequest {
   readonly kind: 'turn';
   readonly game: StoredGame;
@@ -26,6 +28,7 @@ export interface AiTurnPromptRequest {
   readonly expectedGameRevision: number;
   readonly aiConfig: AiProviderConfig;
   readonly outputSchema: Record<string, unknown>;
+  readonly recommendationsActive?: boolean;
 }
 
 export interface AiCommentPromptRequest {
@@ -37,6 +40,7 @@ export interface AiCommentPromptRequest {
   readonly expectedGameRevision: number;
   readonly aiConfig: AiProviderConfig;
   readonly outputSchema: Record<string, unknown>;
+  readonly recommendationsActive?: boolean;
 }
 
 export interface AiAskPromptRequest {
@@ -46,6 +50,8 @@ export interface AiAskPromptRequest {
   readonly expectedGameRevision: number;
   readonly aiConfig: AiProviderConfig;
   readonly outputSchema: Record<string, unknown>;
+  readonly recommendationsActive?: boolean;
+  readonly askIntent?: AskPromptIntent;
 }
 
 export type AiProviderRequest = AiTurnPromptRequest | AiCommentPromptRequest | AiAskPromptRequest;

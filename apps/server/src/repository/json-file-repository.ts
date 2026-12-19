@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   BanterEntry,
   GamePhase,
@@ -206,7 +207,10 @@ export abstract class GameRepositoryBase implements GameRepository {
           existing.playerMoveGtp === input.playerMove.gtpCoord &&
           existing.playerMoveSgf === input.playerMove.sgfCoord &&
           existing.playerCapturedCount === input.playerMove.capturedCount &&
-          existing.playerMessage === input.playerMessage;
+          existing.playerMessage === input.playerMessage &&
+          (input.recommendationTelemetry === undefined ||
+            existing.recommendationTelemetry === undefined ||
+            isDeepStrictEqual(existing.recommendationTelemetry, input.recommendationTelemetry));
         if (!samePayload) {
           throw new IdempotencyMismatchError(input.requestId);
         }
@@ -279,6 +283,9 @@ export abstract class GameRepositoryBase implements GameRepository {
         playerCapturedCount: input.playerMove.capturedCount,
         playerMessage: input.playerMessage,
         playerAssessment: null,
+        ...(input.recommendationTelemetry !== undefined
+          ? { recommendationTelemetry: input.recommendationTelemetry }
+          : {}),
         aiColor: null,
         aiMoveNumber: null,
         aiMoveGtp: null,

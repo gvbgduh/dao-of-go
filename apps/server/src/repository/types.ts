@@ -13,6 +13,7 @@ import type {
   StoneColor,
   StoredGame,
   TurnAssessment,
+  TurnRecommendationTelemetry,
   TurnRecord,
 } from '@dao-of-go/shared';
 
@@ -87,6 +88,7 @@ export interface CreateOrResumeTurnInput {
   readonly playerMove: PlayedMove;
   readonly nextPhaseAfterPlayer: GamePhase;
   readonly playerMessage: string | null;
+  readonly recommendationTelemetry?: TurnRecommendationTelemetry;
 }
 
 export interface CreateOrResumeTurnResult {

@@ -22,6 +22,29 @@ export type CoachingFrequency = 'active' | 'mistakes_only' | 'on_demand';
 export type MoveQuality = 'brilliant' | 'good' | 'inaccuracy' | 'mistake' | 'blunder';
 export type UnknownAssessmentReason = 'low_visits' | 'offline_demo' | 'no_katago' | 'query_failed';
 export type GamePhase = 'playing' | 'scoring' | 'finished';
+export type TerminalReason = 'scored' | 'resigned' | 'abandoned';
+export type RecommendationMoveSource = 'board' | 'recommendation_chip' | 'unknown';
+export type RecommendationTelemetrySource = 'live_client' | 'owner_backfill' | 'unknown';
+export type ArtifactCategory =
+  | 'game_review'
+  | 'concept'
+  | 'tendency'
+  | 'persona_memory'
+  | 'journal_candidate'
+  | 'perception_delta'
+  | 'context_pack';
+export type JobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface TurnRecommendationTelemetry {
+  readonly available: boolean;
+  readonly shownAtCommit: boolean;
+  readonly revealedDuringTurn: boolean;
+  readonly countShown: number;
+  readonly shownCoords?: readonly string[];
+  readonly matchedShownCoord?: boolean | null;
+  readonly moveSource: RecommendationMoveSource;
+  readonly source: RecommendationTelemetrySource;
+}
 export type TurnPhase = 'engine_pending' | 'narration_pending' | 'complete' | 'failed';
 export type AiMood = 'calm' | 'amused' | 'impressed' | 'stern' | 'teasing' | 'focused';
 export type MoveRejectionReason =
@@ -239,6 +262,7 @@ export interface TurnRecord {
   readonly aiCapturedCount: number;
   readonly aiAssessment: TurnAssessment | null;
   readonly recommendedNextMoves?: readonly AlternativeMove[];
+  readonly recommendationTelemetry?: TurnRecommendationTelemetry;
   readonly candidateShortlist: readonly CandidateMove[];
   readonly selectedCandidateId: string | null;
   readonly aiMessage: string | null;
@@ -279,6 +303,7 @@ export interface StoredGame {
   readonly gameId: string;
   readonly gameRevision: number;
   readonly phase: GamePhase;
+  readonly terminalReason?: TerminalReason;
   readonly rules: RulesConfig;
   readonly moves: readonly PlayedMove[];
   readonly settings: GameSettings;
@@ -446,12 +471,14 @@ export interface PlayTurnRequest {
   readonly move: string;
   readonly playerMessage?: string | null;
   readonly resume?: true;
+  readonly recommendationTelemetry?: TurnRecommendationTelemetry;
 }
 
 export interface AskQuestionRequest {
   readonly expectedGameRevision: number;
   readonly requestId: string;
   readonly question: string;
+  readonly recommendationsActive?: boolean;
 }
 
 export interface UndoTurnRequest {
@@ -551,9 +578,123 @@ export interface DeleteGameResponse {
   readonly gameId: string;
 }
 
+export interface ArtifactRecord {
+  readonly artifactId: string;
+  readonly category: ArtifactCategory;
+  readonly scopeKey: string;
+  readonly version: number;
+  readonly parentVersion: number | null;
+  readonly gameId: string | null;
+  readonly gameRev: number | null;
+  readonly confidence: number | null;
+  readonly coverage: string | null;
+  readonly modelMeta: string | null;
+  readonly theme: ThemeMode;
+  readonly spoilerEligible: boolean;
+  readonly summary: string;
+  readonly payload: string;
+  readonly createdAt: string;
+}
+
+export interface ArtifactHeadRecord {
+  readonly category: ArtifactCategory;
+  readonly scopeKey: string;
+  readonly artifactId: string;
+  readonly version: number;
+  readonly updatedAt: string;
+}
+
+export interface JournalEntryRecord {
+  readonly entryId: string;
+  readonly gameId: string | null;
+  readonly moveNo: number | null;
+  readonly sourceArtifactId: string | null;
+  readonly conceptTags: readonly string[];
+  readonly boardSnapshot: string | null;
+  readonly relevantDialogue: string | null;
+  readonly playerNote: string;
+  readonly mentorReflection: string | null;
+  readonly confirmedByPlayer: boolean;
+  readonly theme: ThemeMode;
+  readonly spoilerEligible: boolean;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface BackgroundJobRecord {
+  readonly jobId: string;
+  readonly idempotencyKey: string;
+  readonly kind: string;
+  readonly gameId: string | null;
+  readonly gameRev: number | null;
+  readonly status: JobStatus;
+  readonly attempts: number;
+  readonly maxAttempts: number;
+  readonly runAfter: string;
+  readonly leaseUntil: string | null;
+  readonly error: string | null;
+  readonly payload: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface DbIntegrityReport {
+  readonly ok: boolean;
+  readonly mode: 'quick' | 'full';
+  readonly messages: readonly string[];
+  readonly foreignKeyErrors: number;
+  readonly schemaVersion: number;
+  readonly counts: {
+    readonly games: number;
+    readonly moves: number;
+    readonly turns: number;
+    readonly banterEntries: number;
+    readonly artifacts: number;
+    readonly artifactHeads: number;
+    readonly journalEntries: number;
+    readonly jobs: number;
+    readonly backupRuns: number;
+  };
+  readonly dbBytes: number | null;
+  readonly checkedAt: string;
+}
+
+export interface BackupRunRecord {
+  readonly runId: string;
+  readonly trigger: string;
+  readonly status: 'running' | 'completed' | 'failed';
+  readonly startedAt: string;
+  readonly finishedAt: string | null;
+  readonly snapshotSha256: string | null;
+  readonly integrityOk: boolean;
+  readonly gamesCount: number;
+  readonly turnsCount: number;
+  readonly artifactsCount: number;
+  readonly journalCount: number;
+  readonly dbBytes: number | null;
+  readonly changeGeneration?: number;
+  readonly commitSha: string | null;
+  readonly error: string | null;
+}
+
+export interface BackupStatusResponse {
+  readonly configured: boolean;
+  readonly repoUrl: string | null;
+  readonly autoBackupEnabled: boolean;
+  readonly inProgress: boolean;
+  readonly pendingChanges: boolean;
+  readonly consecutiveFailures: number;
+  readonly lastSuccessAt: string | null;
+  readonly lastRun: BackupRunRecord | null;
+  readonly warning: string | null;
+}
+
 export interface HealthResponse {
   readonly ok: true;
   readonly runtime: 'node';
   readonly nodeVersion: string;
   readonly kataGoAvailable: boolean;
+  readonly storage?: 'json' | 'sqlite';
+  readonly dbIntegrityOk?: boolean;
+  readonly backupWarning?: string | null;
 }

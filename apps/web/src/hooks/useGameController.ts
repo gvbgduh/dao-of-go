@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AiMood, AskQuestionResponse, DeadGroupProposal, GameSnapshot, ScoringRequest,
-  StoneColor, UpdateSettingsRequest,
+  StoneColor, TurnRecommendationTelemetry, UpdateSettingsRequest,
 } from '@dao-of-go/shared';
 import * as api from '../api/client';
 import { subscribeGameEvents } from '../api/sse';
@@ -307,7 +307,11 @@ export function useGameController(gameId: string | null) {
     }
   }
 
-  async function submitMove(coord: BoardCoord | null, playerMessage?: string | null): Promise<boolean> {
+  async function submitMove(
+    coord: BoardCoord | null,
+    playerMessage?: string | null,
+    recommendationTelemetry?: TurnRecommendationTelemetry,
+  ): Promise<boolean> {
     const session = currentSession();
     const game = session?.snapshot;
     if (!session || !game || session.busy || previewMoveCount !== null || !matchesRenderedRevision(game) ||
@@ -322,22 +326,34 @@ export function useGameController(gameId: string | null) {
       move = result.gtpCoord;
     }
     const message = playerMessage?.trim() || null;
-    const payloadKey = JSON.stringify(['move', move, message]);
+    const payloadKey = JSON.stringify(['move', move, message, recommendationTelemetry ?? null]);
     if (coord) setOptimisticMove({ color: game.currentTurn, coord });
     return (await mutate(session, () => withRequestId(session, payloadKey, (requestId) => api.playTurn(session.gameId, {
-      expectedGameRevision: game.gameRevision, requestId, move, playerMessage: message,
+      expectedGameRevision: game.gameRevision,
+      requestId,
+      move,
+      playerMessage: message,
+      ...(recommendationTelemetry !== undefined ? { recommendationTelemetry } : {}),
     }, { signal: session.abort.signal })), (result) => result.snapshot, 'submitting')) !== null;
   }
 
-  async function askQuestion(question: string): Promise<AskQuestionResponse | null> {
+  async function askQuestion(
+    question: string,
+    options?: { readonly recommendationsActive?: boolean },
+  ): Promise<AskQuestionResponse | null> {
     const session = currentSession();
     const game = session?.snapshot;
     if (!session || !game || session.busy || previewMoveCount !== null ||
         pendingTurnPhase(game) || !matchesRenderedRevision(game)) return null;
     const normalized = question.trim();
-    const payloadKey = JSON.stringify(['ask', normalized]);
+    const payloadKey = JSON.stringify(['ask', normalized, options?.recommendationsActive ?? null]);
     return mutate(session, () => withRequestId(session, payloadKey, (requestId) => api.askQuestion(session.gameId, {
-      expectedGameRevision: game.gameRevision, requestId, question: normalized,
+      expectedGameRevision: game.gameRevision,
+      requestId,
+      question: normalized,
+      ...(options?.recommendationsActive !== undefined
+        ? { recommendationsActive: options.recommendationsActive }
+        : {}),
     }, { signal: session.abort.signal })), (result) => result.snapshot, 'asking');
   }
 
@@ -467,8 +483,15 @@ export function useGameController(gameId: string | null) {
     snapshot, visibleMoves, loading, error, notice, sseStatus, pendingStage, localStage, streamingNarration, optimisticMove,
     proposal, previewMoveCount, setPreviewMoveCount, boardView, deadStoneKeys, highlightCoords, recommendedCoords,
     latestVisualMood, refreshSnapshot,
-    placeMove: (coord: BoardCoord, playerMessage?: string | null) => submitMove(coord, playerMessage),
-    passTurn: (playerMessage?: string | null) => submitMove(null, playerMessage),
+    placeMove: (
+      coord: BoardCoord,
+      playerMessage?: string | null,
+      recommendationTelemetry?: TurnRecommendationTelemetry,
+    ) => submitMove(coord, playerMessage, recommendationTelemetry),
+    passTurn: (
+      playerMessage?: string | null,
+      recommendationTelemetry?: TurnRecommendationTelemetry,
+    ) => submitMove(null, playerMessage, recommendationTelemetry),
     askQuestion, resumePendingTurn, undoLastTurn, undoToMoveCount, proposeDeadStones, toggleDeadStoneGroup, applyDeadStones,
     disputeScoring: async () => (await score({ action: 'dispute' })) !== null,
     finalizeScoring: async () => (await score({ action: 'finalize' })) !== null,

@@ -136,6 +136,7 @@ export class OfflineDemoAiProvider implements AiProvider {
     const speakerName = ctx.narrationPersona.name;
     const classic = settings.theme === 'classic';
     const isHumanLocal = settings.opponentMode === 'human_local';
+    const isUnassistedMode = request.recommendationsActive === false;
     const isShortTurn =
       request.kind !== 'ask' && (settings.remarkStyle ?? 'standard') === 'short_subtext';
 
@@ -143,12 +144,16 @@ export class OfflineDemoAiProvider implements AiProvider {
       const lastTurn = game.turns[game.turns.length - 1];
       const latestTurn = game.turns.findLast((t) => t.playerAssessment !== null);
       const isReviewAsk =
-        game.phase === 'finished' ||
-        game.phase === 'scoring' ||
-        /\b(review|recap|summary|analyze|analyse|postgame|post-game|lessons?)\b/i.test(request.prompt);
+        request.askIntent === 'game_review' ||
+        (request.askIntent === undefined &&
+          (game.phase === 'finished' ||
+            game.phase === 'scoring' ||
+            /\b(review|recap|summary|analyze|analyse|postgame|post-game|lessons?)\b/i.test(request.prompt)));
       const isCoachingTipAsk =
         !isReviewAsk &&
-        /\b(coaching tip|tactical tip|coach me on this position|request coaching tip)\b/i.test(request.prompt);
+        (request.askIntent === 'coaching_tip' ||
+          (request.askIntent === undefined &&
+            /\b(coaching tip|tactical tip|coach me on this position|request coaching tip)\b/i.test(request.prompt)));
 
       if (isReviewAsk && game.turns.length > 0) {
         const biggestMisses = [...game.turns]
@@ -189,7 +194,9 @@ export class OfflineDemoAiProvider implements AiProvider {
         };
       }
 
-      const bestAlt = latestTurn?.playerAssessment?.topPlayerAlternatives?.[0]?.gtpCoord;
+      const bestAlt = isUnassistedMode
+        ? undefined
+        : latestTurn?.playerAssessment?.topPlayerAlternatives?.[0]?.gtpCoord;
       if (isCoachingTipAsk) {
         const fact = lastTurn?.playerAssessment?.tacticalFacts.summary;
         const tipLine = fact
@@ -239,7 +246,9 @@ export class OfflineDemoAiProvider implements AiProvider {
               : 'calm';
 
     const idx = game.turns.length;
-    const bestAlt = activeAssessment?.topPlayerAlternatives?.[0]?.gtpCoord;
+    const bestAlt = isUnassistedMode
+      ? undefined
+      : activeAssessment?.topPlayerAlternatives?.[0]?.gtpCoord;
 
     if (request.kind === 'comment') {
       const lastMove = game.moves.at(-1);

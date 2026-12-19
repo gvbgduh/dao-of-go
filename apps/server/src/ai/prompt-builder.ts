@@ -104,6 +104,7 @@ function summarizeAssessment(
   color: string,
   coord: string,
   a: TurnAssessment | null,
+  includeBestAlternatives = true,
 ): string {
   if (!a) {
     return `T${turnNumber} ${color} ${coord}: [no assessment]`;
@@ -112,10 +113,12 @@ function summarizeAssessment(
   const loss = a.scoreLoss !== null ? `loss=${a.scoreLoss.toFixed(1)}` : 'loss=n/a';
   const wr = a.winrateAfter !== null ? `wr=${(a.winrateAfter * 100).toFixed(1)}%` : 'wr=n/a';
   const hp = a.humanPolicy !== null ? `hp=${(a.humanPolicy * 100).toFixed(1)}%` : 'hp=null';
-  const alts = a.topPlayerAlternatives
-    ?.slice(0, 3)
-    .map((alt) => `${alt.gtpCoord}(${alt.scoreLead.toFixed(1)})`)
-    .join(',');
+  const alts = includeBestAlternatives
+    ? a.topPlayerAlternatives
+        ?.slice(0, 3)
+        .map((alt) => `${alt.gtpCoord}(${alt.scoreLead.toFixed(1)})`)
+        .join(',')
+    : '';
   const altSuffix = alts ? ` | best=[${alts}]` : '';
   return `T${turnNumber} ${color} ${coord}: ${q} (${loss}, ${wr}, ${hp}) | ${a.tacticalFacts.summary}${altSuffix}`;
 }
@@ -183,10 +186,12 @@ function buildStaticPrefix(input: {
   readonly coachingAllowed: boolean;
   readonly isGameReviewAsk?: boolean;
   readonly isCoachingTipAsk?: boolean;
+  readonly unassistedMode?: boolean;
   readonly wisdomHint?: { readonly title: string; readonly quote: string };
 }): string {
   const { game, catalog, mode, reactionContext } = input;
   const { settings } = game;
+  const unassistedMode = input.unassistedMode === true;
   const personaCtx = resolvePersonaPromptContext({
     catalog,
     personaId: settings.personaId,
@@ -203,16 +208,17 @@ function buildStaticPrefix(input: {
   const flowNote: Record<FlowId, string> = isClassic
     ? {
         codex: 'Flow 1 (Interactive Codex): concise rules and tactical clarity.',
-        tutor:
-          'Flow 2 (Guided Tutor): warm, proactive coaching grounded in verified board reading—explain tactical reasons, liberties, shapes, and better alternative intersections naturally.',
+        tutor: unassistedMode
+          ? 'Flow 2 (Guided Tutor): warm, proactive coaching grounded in verified board reading—explain tactical reasons, liberties, shapes, and whole-board priorities conceptually without giving away exact coordinates.'
+          : 'Flow 2 (Guided Tutor): warm, proactive coaching grounded in verified board reading—explain tactical reasons, liberties, shapes, and better alternative intersections naturally.',
         duel: 'Flow 3 (Focused Sparring): engaging match commentary reacting vividly to moves, turn quality, and earlier conversation.',
       }
     : {
         codex: 'Flow 1 (Interactive Codex): concise rules/tactics clarity.',
-        tutor:
-          'Flow 2 (Guided Cultivation): proactive, witty, patient mentorship grounded in verified board reading—explain shape/liberty logic and stronger candidate coordinates naturally.',
-        duel:
-          'Flow 3 (Daoist Duel): expressive, varied, turn-quality-aware banter with callbacks to earlier turns and tactical turning points.',
+        tutor: unassistedMode
+          ? 'Flow 2 (Guided Cultivation): proactive, witty, patient mentorship grounded in verified board reading—explain shape/liberty logic and directional priorities conceptually without naming exact candidate coordinates.'
+          : 'Flow 2 (Guided Cultivation): proactive, witty, patient mentorship grounded in verified board reading—explain shape/liberty logic and stronger candidate coordinates naturally.',
+        duel: 'Flow 3 (Daoist Duel): expressive, varied, turn-quality-aware banter with callbacks to earlier turns and tactical turning points.',
       };
 
   const modeDescriptor = isHumanLocal
@@ -248,10 +254,19 @@ function buildStaticPrefix(input: {
     'Output rule: ALWAYS set "coaching": null. Deliver ONE unified, natural reply inside "message" without repeating yourself in a second coaching field.',
   );
 
+  const unassistedCoordGuard =
+    'Unassisted Play Mode (Board Recommendations OFF): NEVER name, hint, or embed exact next-move or alternative board coordinates (e.g., D4, G9, H8) in your response; give conceptual, directional Go advice and corrections only (shape, liberties, cutting points, eye space, group urgency, corner/side priority, tenuki, endgame discipline) so the player discovers the move independently! (Mentioning the coordinate the player already just played when referring to their move is natural, just never leak suggested/reply/alternative coordinates.)';
+
   if (mode === 'ask') {
     if (input.isGameReviewAsk) {
       lines.push(
         'Game Review Task: The user asked for a review/summary of this game. Inside "message", write a thorough, structured, memorable in-character review covering: (1) overall arc and result/balance, (2) 2-3 pivotal turning points from GAME REVIEW KEY TURNING POINTS citing Turn numbers, played coordinates, approximate point swing, and stronger continuations in natural Go terms, (3) 1-2 recurring habits to practice next, and (4) a crisp closing takeaway. Set "coaching": null.',
+      );
+    } else if (unassistedMode) {
+      lines.push(
+        input.isCoachingTipAsk
+          ? `${unassistedCoordGuard} Coaching Tip Task: Give a focused, practical conceptual lesson in "message" grounded in the latest move and current board priorities (shape, liberties, cutting points, eye space, group urgency, corner/side priority, tenuki, endgame discipline) without giving away exact intersections. Set "coaching": null.`
+          : `${unassistedCoordGuard} Direct Question: Answer the player’s question directly and naturally in character inside "message" with conceptual, directional Go guidance only. Do NOT attach an unrequested multi-paragraph lecture or duplicate coaching note. Set "coaching": null.`,
       );
     } else if (input.isCoachingTipAsk) {
       lines.push(
@@ -260,6 +275,24 @@ function buildStaticPrefix(input: {
     } else {
       lines.push(
         'Direct Question: Answer the player’s question directly and naturally in character inside "message". Do NOT attach an unrequested multi-paragraph lecture or duplicate coaching note. Set "coaching": null.',
+      );
+    }
+  } else if (unassistedMode) {
+    if (isShortTurn) {
+      lines.push(
+        isHumanLocal
+          ? `${unassistedCoordGuard} Short Turn Remarks Mode: React as a referee in 1–2 short, punchy sentences (under 220 characters) carrying subtle hidden meaning or dry subtext that hints conceptually at the tactical point without lecturing or naming alternative coordinates. Address Black/White clearly and match your persona’s tone. Set "coaching": null.`
+          : `${unassistedCoordGuard} Short Turn Remarks Mode: Reply with 1–2 short, punchy sentences (under 220 characters) carrying subtle hidden meaning or dry subtext that hints conceptually at the real tactical point without lecturing or naming suggested/reply/alternative coordinates. Match your persona’s exact voice. Set "coaching": null.`,
+      );
+    } else if (input.coachingAllowed) {
+      lines.push(
+        isHumanLocal
+          ? `${unassistedCoordGuard} Referee Guidance: Inside "message", weave a concise, insightful observation noting what the latest move achieved or risked using conceptual, directional Go terms only, keeping Black and White distinct. Set "coaching": null.`
+          : `${unassistedCoordGuard} Mentor Guidance: Inside "message", smoothly combine your personality with conceptual tactical clarity—when the player plays an inaccuracy, mistake, blunder, or self-atari, explain specifically WHY it lost ground or thinned shape and what directional priority matters next without naming exact alternative coordinates; on strong moves, briefly note what it achieved. Set "coaching": null.`,
+      );
+    } else {
+      lines.push(
+        `${unassistedCoordGuard} Keep "message" to expressive, in-character match commentary without unsolicited instruction or leaked alternative/reply coordinates. Set "coaching": null.`,
       );
     }
   } else if (isShortTurn) {
@@ -357,6 +390,7 @@ function buildTurnSlices(
   catalog: CuratedRosterCatalog,
   fallbackClassicSpeaker: string | null,
   theme: ThemeMode,
+  omitBestAlternatives = false,
 ): readonly PromptTurnSlice[] {
   const banterByTurn = new Map<number, BanterEntry[]>();
   for (const entry of eligibleBanter) {
@@ -371,7 +405,9 @@ function buildTurnSlices(
     slices.push(...buildAskSlices(preTurnZeroAsks, catalog, fallbackClassicSpeaker, theme));
   }
 
-  for (const t of turns) {
+  for (let i = 0; i < turns.length; i += 1) {
+    const t = turns[i]!;
+    const includeBestAlternatives = !omitBestAlternatives;
     const moveSummary = t.aiMoveGtp
       ? `${t.playerColor}:${t.playerMoveGtp} / ${t.aiColor}:${t.aiMoveGtp}`
       : `${t.playerColor}:${t.playerMoveGtp}`;
@@ -380,9 +416,16 @@ function buildTurnSlices(
       t.playerColor,
       t.playerMoveGtp,
       t.playerAssessment,
+      includeBestAlternatives,
     );
     const aAssess = t.aiMoveGtp
-      ? summarizeAssessment(t.turnNumber, t.aiColor ?? 'W', t.aiMoveGtp, t.aiAssessment)
+      ? summarizeAssessment(
+          t.turnNumber,
+          t.aiColor ?? 'W',
+          t.aiMoveGtp,
+          t.aiAssessment,
+          includeBestAlternatives,
+        )
       : null;
 
     const lines = (banterByTurn.get(t.turnNumber) ?? []).map((b) =>
@@ -485,6 +528,23 @@ function renderPacket(parts: {
   ].join('\n');
 }
 
+export function detectAskIntent(
+  game: Pick<StoredGame, 'phase'>,
+  playerQuestion: string | null | undefined,
+): 'question' | 'coaching_tip' | 'game_review' {
+  if (
+    game.phase === 'finished' ||
+    game.phase === 'scoring' ||
+    /\b(review|recap|summary|analyze|analyse|postgame|post-game|lessons?)\b/i.test(playerQuestion ?? '')
+  ) {
+    return 'game_review';
+  }
+  if (/\b(coaching tip|tactical tip|coach me on this position|request coaching tip)\b/i.test(playerQuestion ?? '')) {
+    return 'coaching_tip';
+  }
+  return 'question';
+}
+
 export function buildMaxContextPrompt(input: {
   readonly game: StoredGame;
   readonly session: GoGameSession;
@@ -494,6 +554,7 @@ export function buildMaxContextPrompt(input: {
   readonly latestPlayerAssessment?: TurnAssessment | null;
   readonly latestCapturedCount?: number;
   readonly playerQuestion?: string | null;
+  readonly recommendationsActive?: boolean;
   readonly wisdomHint?: { readonly title: string; readonly quote: string };
   readonly contextWindowTokens?: number;
   readonly reservedOutputTokens?: number;
@@ -576,15 +637,13 @@ export function buildMaxContextPrompt(input: {
     return { title: entry.title[settings.theme], quote: entry.quote[settings.theme] };
   })();
 
-  const isGameReviewAsk =
-    input.mode === 'ask' &&
-    (input.game.phase === 'finished' ||
-      input.game.phase === 'scoring' ||
-      /\b(review|recap|summary|analyze|analyse|postgame|post-game|lessons?)\b/i.test(input.playerQuestion ?? ''));
-  const isCoachingTipAsk =
-    input.mode === 'ask' &&
-    !isGameReviewAsk &&
-    /\b(coaching tip|tactical tip|coach me on this position|request coaching tip)\b/i.test(input.playerQuestion ?? '');
+  const askIntent = input.mode === 'ask'
+    ? detectAskIntent(input.game, input.playerQuestion)
+    : null;
+  const isGameReviewAsk = askIntent === 'game_review';
+  const isCoachingTipAsk = askIntent === 'coaching_tip';
+  const recommendationsActive = input.recommendationsActive ?? true;
+  const unassistedMode = !recommendationsActive && !isGameReviewAsk;
 
   const staticPrefix = buildStaticPrefix({
     game: input.game,
@@ -594,6 +653,7 @@ export function buildMaxContextPrompt(input: {
     coachingAllowed: shouldCoach(input.mode, settings.coachingFrequency, latestAssessment),
     isGameReviewAsk,
     isCoachingTipAsk,
+    unassistedMode,
     wisdomHint: [chosenWisdom.title, chosenWisdom.quote].every(textAllowed)
       ? chosenWisdom
       : undefined,
@@ -619,6 +679,7 @@ export function buildMaxContextPrompt(input: {
     input.catalog,
     classicAiSpeakerName,
     input.game.settings.theme,
+    unassistedMode,
   );
 
   const recentMoves = input.session.getMoves().slice(-4);
@@ -663,6 +724,7 @@ export function buildMaxContextPrompt(input: {
       )
     : [];
   if (
+    !unassistedMode &&
     (settings.flow === 'tutor' || settings.opponentMode === 'human_local') &&
     input.session.getPhase() === 'playing' &&
     gradedRecs.length > 0 &&
