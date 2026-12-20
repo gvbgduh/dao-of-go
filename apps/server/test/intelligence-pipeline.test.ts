@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createRulesConfig, GoGameSession, scoreGame } from '@dao-of-go/go-core';
+import { createRulesConfig, GoGameSession, gtpToVertex, scoreGame } from '@dao-of-go/go-core';
 import type {
   ArtifactCategory,
   BanterEntry,
@@ -21,7 +21,19 @@ import {
   loadCuratedRosterFromDisk,
   textContainsXianxiaTerms,
 } from '../src/ai/fellow-daoists-bridge.js';
+import { GO_CONCEPT_IDS } from '@dao-of-go/shared';
 import type { AiOrchestrator } from '../src/ai/orchestrator.js';
+import {
+  buildExercisePositionKey,
+  evaluateComprehensionResponse,
+  generateComprehensionExercise,
+  reduceConceptComprehension,
+  SYMMETRY_TRANSFORMS,
+  transformGtpCoords,
+  transformMoves,
+  transformRules,
+} from '../src/intelligence/comprehension.js';
+import { NOVEL_POSITIONS } from '../src/intelligence/novel-positions.js';
 import { IntelligenceService } from '../src/intelligence/pipeline-service.js';
 import { SqliteGameRepository } from '../src/repository/sqlite-repository.js';
 
@@ -1349,5 +1361,420 @@ describe('M9 Intelligence Pipeline', () => {
     expect(smoothLossStatus.candidates[0]!.engineEvidence).toContain('fallback=loss_review');
     expect(smoothLossStatus.candidates[0]!.suggestedReflection).toContain('Loss takeaway');
     expect(smoothLossStatus.candidates[0]!.suggestedReflection).not.toMatch(/\b[a-z]+_[a-z]+\b/);
+  });
+
+  it('preserves Go legality across all dihedral symmetry transforms and validates all NOVEL_POSITIONS across all 10 concepts', async () => {
+    expect(NOVEL_POSITIONS.length).toBeGreaterThanOrEqual(12);
+    const coveredConcepts = new Set(NOVEL_POSITIONS.map((p) => p.conceptId));
+    for (const conceptId of GO_CONCEPT_IDS) {
+      expect(coveredConcepts.has(conceptId)).toBe(true);
+    }
+    const contextualCount = NOVEL_POSITIONS.filter((p) =>
+      p.preferredKinds.includes('contextual_mastery'),
+    ).length;
+    expect(contextualCount).toBeGreaterThanOrEqual(2);
+
+    for (const entry of NOVEL_POSITIONS) {
+      const promptText = `${entry.prompt}\n${entry.explanationPrompt}`.toUpperCase();
+      for (const secretCoord of [...entry.expectedSoundCoords, ...entry.playableCoords]) {
+        const re = new RegExp(`\\b${secretCoord.toUpperCase()}\\b`);
+        expect(promptText).not.toMatch(re);
+      }
+
+      for (const transform of SYMMETRY_TRANSFORMS) {
+        const tRules = transformRules(entry.rules, transform);
+        const tMoves = transformMoves(entry.moves, entry.boardSize, transform);
+        const tExpected = transformGtpCoords(entry.expectedSoundCoords, entry.boardSize, transform);
+        const tPlayable = transformGtpCoords(entry.playableCoords, entry.boardSize, transform);
+        expect(tExpected.length).toBe(entry.expectedSoundCoords.length);
+
+        const session = GoGameSession.replayFromPrefix(tRules, tMoves, { targetPhase: 'playing' });
+        const turn = session.getCurrentTurn();
+        for (const coord of [...tExpected, ...tPlayable]) {
+          const check = GoGameSession.replayFromPrefix(tRules, tMoves, { targetPhase: 'playing' }).playGtp(
+            turn,
+            coord,
+          );
+          expect(check.ok).toBe(true);
+        }
+      }
+    }
+
+    const koEntry = NOVEL_POSITIONS.find((p) => p.id === 'ko_tactics_active_threat')!;
+    for (const threatCoord of koEntry.expectedSoundCoords) {
+      const threatSession = GoGameSession.replayFromPrefix(koEntry.rules, koEntry.moves, {
+        targetPhase: 'playing',
+      });
+      const res = threatSession.playGtp('B', threatCoord);
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.tacticalFacts.adjacentAtariCount).toBeGreaterThanOrEqual(1);
+      }
+    }
+
+    // Verify setup stones (initialStones) also transform cleanly
+    const handicapRules = createRulesConfig({
+      boardSize: 9,
+      rulesetPreset: 'chinese',
+      initialStones: [{ color: 'B', vertex: gtpToVertex('C3', 9)! }],
+    });
+    const rotated = transformRules(handicapRules, 'rot90');
+    expect(rotated.initialStones[0]!.vertex).toEqual([2, 2]);
+    const flipped = transformRules(handicapRules, 'flip_h');
+    expect(flipped.initialStones[0]!.vertex).toEqual([6, 6]);
+  });
+
+  it('generates all 5 exercise kinds, rotates non-repeating positions, grades quality bands/counterfactuals, and rejects hallucinated LLM feedback', async () => {
+    const { repo, service } = await createMemoryFixture();
+    const richGame = await seedFinishedSyntheticGame(repo, {
+      gameId: 'comp-rich-rotation-game',
+      winnerOverride: 'B',
+      turnSpecs: [
+        {
+          blackGtp: 'C3',
+          whiteGtp: 'G6',
+          playerAssessment: {
+            evaluated: true,
+            source: 'katago_human_sl',
+            winrate: 0.44,
+            scoreLead: -1.6,
+            scoreLoss: 2.2,
+            bestMoveGtp: 'D4',
+            bestWinrate: 0.56,
+            bestScoreLead: 0.6,
+            topPlayerAlternatives: [
+              { gtpCoord: 'D4', winrate: 0.56, scoreLead: 0.6, visits: 90, pv: ['D4'] },
+              { gtpCoord: 'D6', winrate: 0.51, scoreLead: -0.9, visits: 50, pv: ['D6'] },
+            ],
+            moveQuality: 'mistake',
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 3,
+              isSelfAtari: false,
+              adjacentAtariCount: 0,
+              isKoCapture: false,
+              summary: 'Opening direction left the wide fourth line open.',
+            },
+          },
+          aiMessage: 'Look at fourth-line direction.',
+        },
+        {
+          blackGtp: 'E3',
+          whiteGtp: 'G4',
+          playerAssessment: {
+            evaluated: true,
+            source: 'katago_human_sl',
+            winrate: 0.46,
+            scoreLead: -1.1,
+            scoreLoss: 1.5,
+            bestMoveGtp: 'F5',
+            bestWinrate: 0.55,
+            bestScoreLead: 0.4,
+            topPlayerAlternatives: [
+              { gtpCoord: 'F5', winrate: 0.55, scoreLead: 0.4, visits: 90, pv: ['F5'] },
+              { gtpCoord: 'E5', winrate: 0.5, scoreLead: -1.0, visits: 45, pv: ['E5'] },
+            ],
+            moveQuality: 'inaccuracy',
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 4,
+              isSelfAtari: false,
+              adjacentAtariCount: 0,
+              isKoCapture: false,
+              summary: 'Lower extension missed central influence.',
+            },
+          },
+          aiMessage: 'Consider influence vs territory.',
+        },
+      ],
+    });
+    expect(richGame.phase).toBe('finished');
+
+    const transfer1 = await service.generateExercise({ kind: 'transfer', excludeKeys: [] });
+    expect(transfer1?.kind).toBe('transfer');
+    expect(transfer1?.origin).toBe('transformed_game');
+    expect(transfer1?.symmetryTransform).not.toBe('identity');
+    expect(transfer1?.predictionBeforeReveal).toBe(true);
+
+    const key1 = buildExercisePositionKey(transfer1!.sourceGameId, transfer1!.sourceMoveNumber);
+    const transfer2 = await service.generateExercise({ kind: 'transfer', excludeKeys: [key1] });
+    expect(transfer2).not.toBeNull();
+    expect(transfer2?.origin).toBe('transformed_game');
+    expect(buildExercisePositionKey(transfer2!.sourceGameId, transfer2!.sourceMoveNumber)).not.toBe(key1);
+
+    const key2 = buildExercisePositionKey(transfer2!.sourceGameId, transfer2!.sourceMoveNumber);
+    const transferNovel = await service.generateExercise({
+      kind: 'transfer',
+      excludeKeys: [key1, key2],
+    });
+    expect(transferNovel?.origin).toBe('synthetic_corpus');
+    expect(transferNovel?.sourceGameId.startsWith('novel:')).toBe(true);
+
+    const recognition = generateComprehensionExercise([richGame], { kind: 'recognition' });
+    const explanation = generateComprehensionExercise([richGame], {
+      kind: 'explanation',
+      excludeKeys: recognition
+        ? [buildExercisePositionKey(recognition.sourceGameId, recognition.sourceMoveNumber)]
+        : [],
+    });
+    const discovery = generateComprehensionExercise([richGame], { kind: 'discovery' });
+    const contextual = await service.generateExercise({ kind: 'contextual_mastery' });
+
+    expect(recognition?.kind).toBe('recognition');
+    expect(explanation?.kind).toBe('explanation');
+    expect(discovery?.kind).toBe('discovery');
+    expect(discovery?.predictionBeforeReveal).toBe(true);
+    expect(discovery?.revealSummary).toBeTruthy();
+    expect(discovery?.prompt).not.toContain(richGame.turns[0]!.playerMoveGtp);
+
+    expect(contextual?.kind).toBe('contextual_mastery');
+    expect(contextual?.origin).toBe('synthetic_corpus');
+    expect(contextual?.predictionBeforeReveal).toBe(true);
+
+    // Selecting contextual_mastery with a specific concept must preserve that conceptId
+    const cutContextual = await service.generateExercise({
+      conceptId: 'connection_cut',
+      kind: 'contextual_mastery',
+    });
+    expect(cutContextual?.conceptId).toBe('connection_cut');
+
+    // Picking a sound move without substantive reasoning ("I guessed") must NOT earn contextual_mastery
+    const tenukiExercise = generateComprehensionExercise([], {
+      conceptId: 'initiative_sente',
+      kind: 'contextual_mastery',
+    })!;
+    const guessEval = await evaluateComprehensionResponse({
+      exercise: tenukiExercise,
+      selectedCoord: 'E6',
+      explanationText: 'I guessed.',
+    });
+    expect(guessEval.soundChoice).toBe(true);
+    expect(guessEval.awardedEvidenceType).toBeNull();
+
+    // Grade strong / playable / questionable / illegal + comparedAlternatives + uncertaintyAcknowledged
+    const cutExercise = generateComprehensionExercise([], {
+      conceptId: 'connection_cut',
+      kind: 'transfer',
+    })!;
+    expect(cutExercise.sourceGameId).toBe('novel:connection_cut_wedge');
+
+    const strongEval = await evaluateComprehensionResponse({
+      exercise: cutExercise,
+      selectedCoord: 'E6',
+      explanationText:
+        'E6 cuts cleanly instead of connecting passively at D5; maybe White pushes back, depending on the seam.',
+    });
+    expect(strongEval.moveQualityBand).toBe('strong');
+    expect(strongEval.soundChoice).toBe(true);
+    expect(strongEval.comparedAlternatives).toBe(true);
+    expect(strongEval.uncertaintyAcknowledged).toBe(true);
+    expect(strongEval.revealedContext).toBeTruthy();
+
+    const strongFlatEval = await evaluateComprehensionResponse({
+      exercise: cutExercise,
+      selectedCoord: 'E6',
+      explanationText: 'Cut.',
+    });
+    expect(strongEval.conceptualAlignment).toBeGreaterThan(strongFlatEval.conceptualAlignment);
+
+    const playableEval = await evaluateComprehensionResponse({
+      exercise: cutExercise,
+      selectedCoord: 'D5',
+      explanationText: 'Connects solidly in good shape rather than wedging immediately.',
+    });
+    expect(playableEval.moveQualityBand).toBe('playable');
+    expect(playableEval.soundChoice).toBe(true);
+
+    const questionableEval = await evaluateComprehensionResponse({
+      exercise: cutExercise,
+      selectedCoord: 'A1',
+      explanationText: 'Corner move.',
+    });
+    expect(questionableEval.moveQualityBand).toBe('questionable');
+    expect(questionableEval.soundChoice).toBe(false);
+
+    const koExercise = generateComprehensionExercise([], {
+      conceptId: 'ko_tactics',
+      kind: 'transfer',
+    })!;
+    const illegalKoEval = await evaluateComprehensionResponse({
+      exercise: koExercise,
+      selectedCoord: 'C2',
+      explanationText: 'Recapture the ko immediately.',
+    });
+    expect(illegalKoEval.moveQualityBand).toBe('illegal');
+    expect(illegalKoEval.factualErrors.length).toBeGreaterThan(0);
+    expect(illegalKoEval.awardedEvidenceType).toBeNull();
+
+    // Hallucinated LLM feedback contradicting board state must be discarded by verifyBoardClaims
+    const hallucinatingOrchestrator = {
+      executeStructuredJson: async () => ({
+        ok: true as const,
+        providerId: 'openai_api',
+        model: 'mock-hallucinator',
+        latencyMs: 5,
+        rawText: '{}',
+        data: {
+          feedback: 'A1 is occupied by a White stone and D5 is already occupied.',
+        },
+        leakageWarning: null,
+      }),
+    } as unknown as AiOrchestrator;
+
+    const guardedEval = await evaluateComprehensionResponse({
+      exercise: cutExercise,
+      selectedCoord: 'E6',
+      explanationText: 'E6 cuts the one-space jump instead of D5.',
+      orchestrator: hallucinatingOrchestrator,
+      aiConfig: { providerId: 'openai_api', model: 'mock-hallucinator', thinkingLevel: null },
+    });
+    expect(guardedEval.feedback).not.toContain('A1 is occupied');
+    expect(guardedEval.feedback).toContain('Strong choice');
+  });
+
+  it('tracks novel:* idempotency, survives real-game delete without inflating distinctGameIds, and gates contextual_mastery', async () => {
+    const { repo, service } = await createMemoryFixture();
+    const game = await seedFinishedSyntheticGame(repo, {
+      gameId: 'comp-inval-real-game',
+      winnerOverride: 'B',
+      turnSpecs: [
+        {
+          blackGtp: 'C4',
+          whiteGtp: 'G6',
+          playerAssessment: {
+            evaluated: true,
+            source: 'katago_human_sl',
+            winrate: 0.45,
+            scoreLead: -1.4,
+            scoreLoss: 1.8,
+            bestMoveGtp: 'D6',
+            bestWinrate: 0.55,
+            bestScoreLead: 0.4,
+            topPlayerAlternatives: [{ gtpCoord: 'D6', winrate: 0.55, scoreLead: 0.4, visits: 90, pv: ['D6'] }],
+            moveQuality: 'inaccuracy',
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 4,
+              isSelfAtari: false,
+              adjacentAtariCount: 0,
+              isKoCapture: false,
+              summary: 'Opening direction check.',
+            },
+          },
+          aiMessage: 'Look for wide side direction.',
+        },
+      ],
+    });
+    await service.enqueuePostGameReview(game.gameId, game.gameRevision);
+    await service.processAllPendingJobs();
+
+    // Generate real-game exercise + novel transfer exercise for opening_direction
+    const realEx = await service.generateExercise({
+      conceptId: 'opening_direction',
+      gameId: game.gameId,
+      kind: 'explanation',
+    });
+    expect(realEx?.sourceGameId).toBe(game.gameId);
+    const realEval = await service.evaluateIssuedExercise({
+      exerciseId: realEx!.exerciseId,
+      selectedCoord: 'D6',
+      explanationText: 'D6 keeps open corner and wide side direction better than C4.',
+    });
+    expect(realEval.awardedEvidenceType).toBe('explanation');
+
+    const novelEx = await service.generateExercise({
+      conceptId: 'opening_direction',
+      kind: 'transfer',
+      excludeKeys: [buildExercisePositionKey(realEx!.sourceGameId, realEx!.sourceMoveNumber)],
+    });
+    expect(novelEx?.sourceGameId).toBe('novel:opening_direction_wide_side');
+    const novelEval1 = await service.evaluateIssuedExercise({
+      exerciseId: novelEx!.exerciseId,
+      selectedCoord: 'E3',
+      explanationText: 'E3 opens the wide bottom side instead of overconcentrating at C5.',
+    });
+    expect(novelEval1.awardedEvidenceType).toBe('transfer');
+
+    // Re-submitting the same novel exercise is single-award idempotent
+    const novelEval2 = await service.evaluateIssuedExercise({
+      exerciseId: novelEx!.exerciseId,
+      selectedCoord: 'E3',
+      explanationText: 'E3 opens the wide bottom side instead of overconcentrating at C5.',
+    });
+    expect(novelEval2.awardedEvidenceType).toBeNull();
+
+    // Delete the real game and trigger invalidation: real exercise drops, novel:* survives, distinctGameIds is empty
+    await repo.deleteGame(game.gameId);
+    await service.handleGameInvalidation(game.gameId, 'deleted');
+
+    const overviewAfterDelete = await service.getOverview();
+    const openingPayload = overviewAfterDelete.concepts.find(
+      (c) => c.conceptId === 'opening_direction',
+    );
+    expect(openingPayload).toBeDefined();
+    expect(openingPayload!.distinctGameIds).toEqual([]);
+    expect(openingPayload!.transferEvidenceCount).toBe(1);
+    expect(openingPayload!.awardedExercises?.map((a) => a.sourceGameId)).toEqual([
+      'novel:opening_direction_wide_side',
+    ]);
+
+    // Contextual mastery requires transfer or contextual evidence even with >=3 games & >=6 unassisted sound samples
+    let stageAcc: ConceptComprehensionPayload | null = null;
+    for (let idx = 1; idx <= 3; idx += 1) {
+      stageAcc = reduceConceptComprehension(stageAcc, {
+        gameId: `stage-g${idx}`,
+        observation: {
+          conceptId: 'initiative_sente',
+          observations: 2,
+          soundCount: 2,
+          slipCount: 0,
+          unassistedObservations: 2,
+          unassistedSoundCount: 2,
+          assistedObservations: 0,
+          assistedSoundCount: 0,
+          exampleMoveNumbers: [3, 5],
+        },
+        evidenceSnippets: [],
+        explanationEvidenceDelta: idx === 1 ? 1 : 0,
+      }).next;
+    }
+    expect(stageAcc!.stage).toBe('transfer');
+    const promoted = reduceConceptComprehension(stageAcc, {
+      gameId: 'novel:contextual_tenuki_bigger_board',
+      observation: {
+        conceptId: 'initiative_sente',
+        observations: 0,
+        soundCount: 0,
+        slipCount: 0,
+        unassistedObservations: 0,
+        unassistedSoundCount: 0,
+        assistedObservations: 0,
+        assistedSoundCount: 0,
+        exampleMoveNumbers: [9],
+      },
+      evidenceSnippets: [],
+      contextualEvidenceDelta: 1,
+    }).next;
+    expect(promoted.distinctGameIds).toHaveLength(3);
+    expect(promoted.contextualEvidenceCount).toBe(1);
+    expect(promoted.stage).toBe('contextual_mastery');
+
+    // Overview must never leak Xianxia/lore explanation notes saved under classic concept artifacts
+    const leakTestEx = await service.generateExercise({
+      conceptId: 'initiative_sente',
+      kind: 'contextual_mastery',
+    });
+    const leakEval = await service.evaluateIssuedExercise({
+      exerciseId: leakTestEx!.exerciseId,
+      selectedCoord: 'E6',
+      explanationText:
+        'Tenuki to E6 instead of H3 just like Seventh-Peak Dry Master Dao of Qi cultivation!',
+    });
+    expect(leakEval.awardedEvidenceType).toBe('contextual_mastery');
+    const overviewAfterLeak = await service.getOverview();
+    const senteArt = overviewAfterLeak.concepts.find((c) => c.conceptId === 'initiative_sente');
+    const latestNote = senteArt?.recentEvidence[senteArt.recentEvidence.length - 1]?.note ?? '';
+    expect(textContainsXianxiaTerms(latestNote)).toBe(false);
+    expect(containsSpoilerOrLoreTerms(latestNote, (await getCatalog()))).toBe(false);
   });
 });

@@ -619,14 +619,15 @@ export function extractGameEvidence(
   }
 
   // Pass 3: Highlight an interactive player Q&A moment when available.
-  const qaAsk = eligibleBanter.find(
+  const qaPlayers = eligibleBanter.filter(
     (b) => b.speakerRole === 'player' && b.message.trim().length >= 8 && b.turnNumber > 0,
   );
-  if (qaAsk && journalCandidates.length < 4) {
-    const askTurn = turnEvidences.find(
-      (t) => t.turnNumber === qaAsk.turnNumber && !t.isPass && !usedMoves.has(t.moveNumber),
-    );
-    if (askTurn) {
+  if (journalCandidates.length < 4) {
+    for (const qaAsk of qaPlayers) {
+      const askTurn = turnEvidences.find(
+        (t) => t.turnNumber === qaAsk.turnNumber && !t.isPass && !usedMoves.has(t.moveNumber),
+      );
+      if (!askTurn) continue;
       const reply = eligibleBanter.find(
         (b) => b.turnId === qaAsk.turnId && b.speakerRole === 'ai',
       );
@@ -642,6 +643,7 @@ export function extractGameEvidence(
         suggestedReflection: `Question moment at move ${askTurn.moveNumber} (${askTurn.color} ${askTurn.coord}, ${conceptName}): summarize in one note what clicked or what still feels open here.`,
         extraEvidenceTag: 'qa_highlight',
       });
+      break;
     }
   }
 

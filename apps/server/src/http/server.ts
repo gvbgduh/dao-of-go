@@ -568,19 +568,36 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             body.kind !== 'recognition' &&
             body.kind !== 'explanation' &&
             body.kind !== 'discovery' &&
-            body.kind !== 'transfer'
+            body.kind !== 'transfer' &&
+            body.kind !== 'contextual_mastery'
           ) {
             throw new HttpValidationError('Invalid exercise kind');
           }
           if (body.gameId !== undefined && (typeof body.gameId !== 'string' || !body.gameId.trim())) {
             throw new HttpValidationError('gameId must be a non-empty string');
           }
+          if (
+            body.excludeKeys !== undefined &&
+            (!Array.isArray(body.excludeKeys) ||
+              body.excludeKeys.length > 60 ||
+              body.excludeKeys.some((k) => typeof k !== 'string' || !k.trim() || k.length > 120))
+          ) {
+            throw new HttpValidationError('excludeKeys must be an array of up to 60 short strings');
+          }
+          if (body.theme !== undefined && body.theme !== 'xianxia' && body.theme !== 'classic') {
+            throw new HttpValidationError('Invalid exercise theme');
+          }
           const exercise = await intelligenceService.generateExercise(body);
           if (!exercise) {
             sendJson(res, 200, { exercise: null });
             return;
           }
-          const { expectedSoundCoords: _omittedAnswerKey, ...publicExercise } = exercise;
+          const {
+            expectedSoundCoords: _omittedAnswerKey,
+            playableCoords: _omittedPlayable,
+            revealSummary: _omittedReveal,
+            ...publicExercise
+          } = exercise;
           sendJson(res, 200, { exercise: publicExercise satisfies PublicComprehensionExercise });
           return;
         }

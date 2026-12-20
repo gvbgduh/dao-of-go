@@ -126,6 +126,42 @@ function formatStage(stage: ComprehensionStage): string {
   }
 }
 
+function formatExerciseKind(kind: ComprehensionExercise['kind']): string {
+  switch (kind) {
+    case 'recognition':
+      return 'Recognition';
+    case 'explanation':
+      return 'Explanation';
+    case 'discovery':
+      return 'Discovery';
+    case 'transfer':
+      return 'Transfer';
+    case 'contextual_mastery':
+      return 'Contextual Mastery';
+  }
+}
+
+function formatQualityBand(band: ComprehensionExerciseEvaluation['moveQualityBand'], soundChoice: boolean): {
+  readonly label: string;
+  readonly tone: string;
+} {
+  switch (band) {
+    case 'strong':
+      return { label: 'Strong Move', tone: '--accent-emerald' };
+    case 'playable':
+      return { label: 'Playable Move', tone: '--accent-cyan' };
+    case 'questionable':
+      return { label: 'Questionable Move', tone: '--accent-amber' };
+    case 'illegal':
+      return { label: 'Illegal Move', tone: '--accent-rose' };
+    default:
+      return {
+        label: soundChoice ? 'Sound Choice' : 'Worth Revisiting',
+        tone: soundChoice ? '--accent-emerald' : '--accent-amber',
+      };
+  }
+}
+
 function formatPercent(rate: number | null | undefined): string {
   if (rate === null || rate === undefined || Number.isNaN(rate)) return '—';
   return `${Math.round(rate * 100)}%`;
@@ -871,6 +907,7 @@ function ProgressTabPanel({
   onSelectGameReview,
   onOpenGame,
   onOpenCodex,
+  onJournalEntryCreated,
   onRefreshOverview,
 }: {
   readonly overview: IntelligenceOverviewResponse | null;
@@ -880,6 +917,7 @@ function ProgressTabPanel({
   readonly onSelectGameReview: (gameId: string) => void;
   readonly onOpenGame: (gameId: string, review: boolean, moveNumber?: number) => void;
   readonly onOpenCodex?: InsightsViewProps['onOpenCodex'];
+  readonly onJournalEntryCreated?: (entry: JournalEntryRecord) => void;
   readonly onRefreshOverview: () => void;
 }) {
   const statusMap = useMemo(() => {
@@ -901,6 +939,8 @@ function ProgressTabPanel({
   const [progressError, setProgressError] = useState<string | null>(null);
 
   // Optional reflection exercise state (opt-in, never blocking)
+  const exerciseSectionRef = useRef<HTMLElement | null>(null);
+  const exerciseRequestSeqRef = useRef(0);
   const [exerciseConcept, setExerciseConcept] = useState<GoConceptId | ''>('');
   const [exerciseKind, setExerciseKind] = useState<ComprehensionExercise['kind']>('explanation');
   const [exercise, setExercise] = useState<PublicComprehensionExercise | null>(null);
@@ -910,6 +950,10 @@ function ProgressTabPanel({
   const [explanationText, setExplanationText] = useState('');
   const [evaluating, setEvaluating] = useState(false);
   const [evaluation, setEvaluation] = useState<ComprehensionExerciseEvaluation | null>(null);
+  const [seenExerciseKeys, setSeenExerciseKeys] = useState<readonly string[]>([]);
+  const [savingTakeaway, setSavingTakeaway] = useState(false);
+  const [savedTakeaway, setSavedTakeaway] = useState(false);
+  const [takeawayError, setTakeawayError] = useState<string | null>(null);
 
   const conceptMap = useMemo(() => {
     const map = new Map<GoConceptId, IntelligenceOverviewResponse['concepts'][number]>();
@@ -962,48 +1006,123 @@ function ProgressTabPanel({
     }
   }
 
-  async function handleGenerateExercise() {
+  async function handleGenerateExercise(overrides?: {
+    readonly conceptId?: GoConceptId | '';
+    readonly kind?: ComprehensionExercise['kind'];
+    readonly excludeCurrent?: boolean;
+  }) {
+    const reqSeq = ++exerciseRequestSeqRef.current;
     setLoadingExercise(true);
+    setEvaluating(false);
     setExerciseNotice(null);
     setEvaluation(null);
     setSelectedCoord('');
     setExplanationText('');
+    setSavedTakeaway(false);
+    setTakeawayError(null);
+    const targetConcept = overrides?.conceptId !== undefined ? overrides.conceptId : exerciseConcept;
+    const targetKind = overrides?.kind ?? exerciseKind;
+    const baseExclude =
+      overrides?.excludeCurrent && exercise
+        ? [
+            ...seenExerciseKeys.filter(
+              (k) => k !== `${exercise.sourceGameId}:${exercise.sourceMoveNumber}`,
+            ),
+            `${exercise.sourceGameId}:${exercise.sourceMoveNumber}`,
+          ].slice(-40)
+        : seenExerciseKeys;
     try {
       const res = await generateComprehensionExercise({
-        conceptId: exerciseConcept || undefined,
-        kind: exerciseKind,
+        conceptId: targetConcept || undefined,
+        kind: targetKind,
+        excludeKeys: baseExclude.length > 0 ? baseExclude : undefined,
+        theme: themeMode,
       });
+      if (reqSeq !== exerciseRequestSeqRef.current) return;
       if (!res.exercise) {
         setExercise(null);
-        setExerciseNotice('No suitable position was found yet. Finish a game with analyzed moves to unlock reflection prompts.');
+        setExerciseNotice('No suitable position was found yet. Try another prompt type or concept.');
       } else {
         setExercise(res.exercise);
+        const generatedKey = `${res.exercise.sourceGameId}:${res.exercise.sourceMoveNumber}`;
+        setSeenExerciseKeys(
+          [...baseExclude.filter((k) => k !== generatedKey), generatedKey].slice(-40),
+        );
       }
     } catch (err) {
+      if (reqSeq !== exerciseRequestSeqRef.current) return;
       setExerciseNotice(errorMessage(err, 'Unable to generate reflection exercise.'));
     } finally {
-      setLoadingExercise(false);
+      if (reqSeq === exerciseRequestSeqRef.current) {
+        setLoadingExercise(false);
+      }
     }
+  }
+
+  function handlePracticeConcept(conceptId: GoConceptId) {
+    if (loadingExercise || evaluating) return;
+    setExerciseConcept(conceptId);
+    exerciseSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    void handleGenerateExercise({ conceptId });
   }
 
   async function handleEvaluateExercise() {
     if (!exercise || !explanationText.trim()) return;
+    const reqSeq = ++exerciseRequestSeqRef.current;
+    const targetExerciseId = exercise.exerciseId;
     setEvaluating(true);
     setExerciseNotice(null);
     try {
       const res = await evaluateComprehensionExercise({
-        exerciseId: exercise.exerciseId,
+        exerciseId: targetExerciseId,
         selectedCoord: selectedCoord.trim() ? selectedCoord.trim().toUpperCase() : null,
         explanationText: explanationText.trim(),
       });
+      if (reqSeq !== exerciseRequestSeqRef.current) return;
       setEvaluation(res);
       if (res.awardedEvidenceType) {
         onRefreshOverview();
       }
     } catch (err) {
+      if (reqSeq !== exerciseRequestSeqRef.current) return;
       setExerciseNotice(errorMessage(err, 'Failed to evaluate your reflection.'));
     } finally {
-      setEvaluating(false);
+      if (reqSeq === exerciseRequestSeqRef.current) {
+        setEvaluating(false);
+      }
+    }
+  }
+
+  async function handleSaveTakeaway() {
+    if (!exercise || !evaluation) return;
+    setSavingTakeaway(true);
+    setTakeawayError(null);
+    try {
+      const isNovel = exercise.sourceGameId.startsWith('novel:');
+      const pickNote = selectedCoord.trim()
+        ? `Choice ${selectedCoord.trim().toUpperCase()}. `
+        : '';
+      const playerNote = `[${conceptLabel(exercise.conceptId, themeMode)} · ${formatExerciseKind(exercise.kind)}] ${pickNote}${explanationText.trim()}`;
+      const mentorReflection = evaluation.revealedContext
+        ? `${evaluation.feedback}\n\n${evaluation.revealedContext}`
+        : evaluation.feedback;
+      const res = await createJournalEntry({
+        ...(isNovel
+          ? {}
+          : { gameId: exercise.sourceGameId, moveNo: exercise.sourceMoveNumber }),
+        conceptTags: [exercise.conceptId],
+        playerNote: playerNote.slice(0, 1800),
+        mentorReflection: mentorReflection.slice(0, 1800),
+        confirmedByPlayer: true,
+        theme: themeMode,
+        spoilerEligible: false,
+      });
+      setSavedTakeaway(true);
+      onJournalEntryCreated?.(res.entry);
+    } catch (err) {
+      setTakeawayError(errorMessage(err, 'Failed to save takeaway to My Journal.'));
+    } finally {
+      setSavingTakeaway(false);
     }
   }
 
@@ -1162,46 +1281,76 @@ function ProgressTabPanel({
             const coverage = data?.coverage ?? 'sparse';
             const coverageTone =
               coverage === 'solid' ? '--accent-emerald' : coverage === 'emerging' ? '--accent-cyan' : '--text-muted';
+            const totalSamples =
+              (data?.unassistedSamples ?? 0) +
+              (data?.assistedSamples ?? 0) +
+              (data?.unknownRecSamples ?? 0);
+            const totalReflections =
+              (data?.explanationEvidenceCount ?? 0) +
+              (data?.transferEvidenceCount ?? 0) +
+              (data?.contextualEvidenceCount ?? 0);
+            const isUnobserved = !data || (totalSamples === 0 && totalReflections === 0);
+            const qualitativeSummary = isUnobserved
+              ? 'Not yet observed in reviewed games — try Practice to explore this concept.'
+              : data.qualitativeSummary ??
+                `Observed across ${data.distinctGameIds.length} ${data.distinctGameIds.length === 1 ? 'game' : 'games'} (${data.unassistedSamples} unassisted, ${data.assistedSamples} assisted samples).`;
             return (
               <article key={rubric.id} className={ELEVATED_CARD}>
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <h3 className="text-sm font-semibold">
                       {themeMode === 'xianxia' ? rubric.label : rubric.classicLabel}
                     </h3>
                     <p className="mt-1 text-xs text-[var(--text-secondary)]">{rubric.description}</p>
                   </div>
-                  {onOpenCodex && rubric.relatedCodexLessons.length > 0 && (
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      className={`${SECONDARY_BUTTON} shrink-0 px-3 text-xs`}
-                      onClick={() =>
-                        onOpenCodex({
-                          section: 'lessons',
-                          lessonId: rubric.relatedCodexLessons[0],
-                          themeMode,
-                        })
-                      }
+                      className={`${SECONDARY_BUTTON} min-h-[44px] px-3 text-xs`}
+                      disabled={loadingExercise || evaluating}
+                      onClick={() => handlePracticeConcept(rubric.id)}
                     >
-                      Codex →
+                      Practice →
                     </button>
-                  )}
+                    {onOpenCodex && rubric.relatedCodexLessons.length > 0 && (
+                      <button
+                        type="button"
+                        className={`${SECONDARY_BUTTON} min-h-[44px] px-3 text-xs`}
+                        onClick={() =>
+                          onOpenCodex({
+                            section: 'lessons',
+                            lessonId: rubric.relatedCodexLessons[0],
+                            themeMode,
+                          })
+                        }
+                      >
+                        Codex →
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                  <Badge tone="--accent-azure">{formatStage(stage)}</Badge>
+                  <Badge tone={isUnobserved ? '--text-muted' : '--accent-azure'}>
+                    {isUnobserved ? 'Not yet observed' : formatStage(stage)}
+                  </Badge>
                   <Badge tone={coverageTone}>Coverage: {coverage}</Badge>
                   {data && <Badge tone="--text-secondary">Confidence: {Math.round(data.confidence * 100)}%</Badge>}
                 </div>
 
-                <p className="mt-2 text-xs text-[var(--text-secondary)]">
+                <p className="mt-2 text-xs text-[var(--text-primary)]">{qualitativeSummary}</p>
+
+                <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
                   Unassisted: {data?.unassistedSamples ?? 0} samples ({formatPercent(data?.unassistedSoundRate)}) ·
                   Assisted: {data?.assistedSamples ?? 0} samples ({formatPercent(data?.assistedSoundRate)})
                 </p>
                 {data && (
                   <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                    Explanations: {data.explanationEvidenceCount} · Transfers: {data.transferEvidenceCount} ·{' '}
-                    {data.whyChanged}
+                    Explanations: {data.explanationEvidenceCount} · Transfers: {data.transferEvidenceCount}
+                    {(data.contextualEvidenceCount ?? 0) > 0
+                      ? ` · Contextual: ${data.contextualEvidenceCount}`
+                      : ''}{' '}
+                    · {data.whyChanged}
                   </p>
                 )}
               </article>
@@ -1339,22 +1488,22 @@ function ProgressTabPanel({
       </section>
 
       {/* Optional Reflection Exercise */}
-      <section className={SURFACE_PANEL}>
+      <section ref={exerciseSectionRef} className={SURFACE_PANEL}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-lg font-semibold">Optional Reflection Exercise</h2>
             <p className="text-xs text-[var(--text-secondary)]">
-              On-demand only (never automatic or forced): pull one real position or transfer puzzle from your games anytime you want to practice explaining why a move works.
+              On-demand only (never automatic or forced): pull one real position, transformed board, or novel principle puzzle anytime you want to practice explaining why a move works.
             </p>
           </div>
           <Badge tone="--accent-cyan">On demand</Badge>
         </div>
 
-        <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_auto] sm:items-end">
+        <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,13rem)_auto] sm:items-end">
           <label className="block text-xs font-medium text-[var(--text-secondary)]">
             Concept (optional)
             <select
-              className={`${FIELD_INPUT} mt-1`}
+              className={`${FIELD_INPUT} mt-1 min-h-[44px]`}
               value={exerciseConcept}
               onChange={(e) => setExerciseConcept(e.target.value as GoConceptId | '')}
             >
@@ -1370,22 +1519,23 @@ function ProgressTabPanel({
           <label className="block text-xs font-medium text-[var(--text-secondary)]">
             Prompt Type
             <select
-              className={`${FIELD_INPUT} mt-1`}
+              className={`${FIELD_INPUT} mt-1 min-h-[44px]`}
               value={exerciseKind}
               onChange={(e) => setExerciseKind(e.target.value as ComprehensionExercise['kind'])}
             >
               <option value="explanation">Explanation</option>
               <option value="discovery">Discovery</option>
               <option value="transfer">Transfer</option>
+              <option value="contextual_mastery">Contextual Mastery</option>
               <option value="recognition">Recognition</option>
             </select>
           </label>
 
           <button
             type="button"
-            className={PRIMARY_BUTTON}
+            className={`${PRIMARY_BUTTON} min-h-[44px]`}
             disabled={loadingExercise}
-            onClick={handleGenerateExercise}
+            onClick={() => void handleGenerateExercise()}
           >
             {loadingExercise ? 'Preparing…' : 'Generate Optional Reflection Exercise'}
           </button>
@@ -1416,8 +1566,20 @@ function ProgressTabPanel({
             <div className={`${ELEVATED_CARD} grid gap-3`}>
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone="--accent-azure">{conceptLabel(exercise.conceptId, themeMode)}</Badge>
-                <Badge tone="--accent-cyan">{exercise.kind}</Badge>
-                <Badge tone="--text-muted">Source Move #{exercise.sourceMoveNumber}</Badge>
+                <Badge tone="--accent-cyan">{formatExerciseKind(exercise.kind)}</Badge>
+                <Badge tone="--text-secondary">
+                  {exercise.origin === 'synthetic_corpus'
+                    ? 'Novel Study Board'
+                    : exercise.origin === 'transformed_game'
+                      ? 'Rotated / Mirrored Board'
+                      : 'From Your Game'}
+                </Badge>
+                {exercise.predictionBeforeReveal && (
+                  <Badge tone="--accent-amber">Prediction Before Reveal</Badge>
+                )}
+                {(evaluation || (!exercise.predictionBeforeReveal && (!exercise.origin || exercise.origin === 'real_game'))) && (
+                  <Badge tone="--text-muted">Source Move #{exercise.sourceMoveNumber}</Badge>
+                )}
               </div>
 
               <p className="text-sm font-medium text-[var(--text-primary)]">{exercise.prompt}</p>
@@ -1437,7 +1599,8 @@ function ProgressTabPanel({
                           key={opt}
                           type="button"
                           aria-pressed={active}
-                          className={active ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+                          disabled={evaluating || Boolean(evaluation)}
+                          className={`${active ? PRIMARY_BUTTON : SECONDARY_BUTTON} min-h-[44px]`}
                           onClick={() => setSelectedCoord(opt)}
                         >
                           {opt}
@@ -1453,14 +1616,20 @@ function ProgressTabPanel({
                   Selected Coordinate (optional)
                   <input
                     type="text"
-                    className={`${FIELD_INPUT} mt-1`}
+                    className={`${FIELD_INPUT} mt-1 min-h-[44px]`}
                     value={selectedCoord}
+                    disabled={evaluating || Boolean(evaluation)}
                     placeholder="e.g. D4"
                     onChange={(e) => setSelectedCoord(e.target.value)}
                   />
                 </label>
                 {selectedCoord && (
-                  <button type="button" className={SECONDARY_BUTTON} onClick={() => setSelectedCoord('')}>
+                  <button
+                    type="button"
+                    disabled={evaluating || Boolean(evaluation)}
+                    className={`${SECONDARY_BUTTON} min-h-[44px]`}
+                    onClick={() => setSelectedCoord('')}
+                  >
                     Clear
                   </button>
                 )}
@@ -1471,7 +1640,8 @@ function ProgressTabPanel({
                 <textarea
                   className={`${TEXTAREA_INPUT} mt-1`}
                   value={explanationText}
-                  placeholder="Describe what matters in this position (liberties, shape, direction, sente, or what you are unsure about)..."
+                  disabled={evaluating || Boolean(evaluation)}
+                  placeholder="Describe what matters in this position (liberties, shape, direction, sente, comparing alternatives, or what you are unsure about)..."
                   onChange={(e) => setExplanationText(e.target.value)}
                 />
               </label>
@@ -1479,45 +1649,86 @@ function ProgressTabPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  className={PRIMARY_BUTTON}
-                  disabled={evaluating || !explanationText.trim()}
+                  className={`${PRIMARY_BUTTON} min-h-[44px]`}
+                  disabled={evaluating || Boolean(evaluation) || !explanationText.trim()}
                   onClick={handleEvaluateExercise}
                 >
-                  {evaluating ? 'Checking…' : 'Check Understanding'}
+                  {evaluating ? 'Checking…' : evaluation ? 'Evaluated ✓' : 'Check Understanding'}
+                </button>
+                <button
+                  type="button"
+                  className={`${SECONDARY_BUTTON} min-h-[44px]`}
+                  disabled={loadingExercise || evaluating}
+                  onClick={() => void handleGenerateExercise({ excludeCurrent: true })}
+                >
+                  Another Position
                 </button>
               </div>
 
-              {evaluation && (
-                <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-strong)] p-3.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone={evaluation.soundChoice ? '--accent-emerald' : '--accent-amber'}>
-                      {evaluation.soundChoice ? 'Sound Choice' : 'Worth Revisiting'}
-                    </Badge>
-                    <Badge tone="--accent-cyan">
-                      Alignment: {Math.round(evaluation.conceptualAlignment * 100)}%
-                    </Badge>
-                    {evaluation.awardedEvidenceType && (
-                      <Badge tone="--accent-emerald">Recorded: {evaluation.awardedEvidenceType}</Badge>
+              {evaluation && (() => {
+                const qualityBadge = formatQualityBand(evaluation.moveQualityBand, evaluation.soundChoice);
+                return (
+                  <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-strong)] p-3.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone={qualityBadge.tone}>{qualityBadge.label}</Badge>
+                      <Badge tone="--accent-cyan">
+                        Alignment: {Math.round(evaluation.conceptualAlignment * 100)}%
+                      </Badge>
+                      {evaluation.awardedEvidenceType && (
+                        <Badge tone="--accent-emerald">
+                          Recorded: {formatExerciseKind(evaluation.awardedEvidenceType)}
+                        </Badge>
+                      )}
+                      {evaluation.comparedAlternatives && (
+                        <Badge tone="--accent-azure">Compared Alternatives</Badge>
+                      )}
+                      {evaluation.uncertaintyAcknowledged && (
+                        <Badge tone="--text-secondary">Honest uncertainty noted</Badge>
+                      )}
+                    </div>
+                    <p className="mt-2 text-sm text-[var(--text-primary)]">{evaluation.feedback}</p>
+                    {evaluation.revealedContext && (
+                      <p className="mt-2 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                        {evaluation.revealedContext}
+                      </p>
                     )}
-                    {evaluation.uncertaintyAcknowledged && (
-                      <Badge tone="--text-secondary">Honest uncertainty noted</Badge>
+                    {evaluation.expectedSoundCoords && evaluation.expectedSoundCoords.length > 0 && (
+                      <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
+                        Strong sound option(s): {evaluation.expectedSoundCoords.join(', ')}
+                      </p>
                     )}
+                    {evaluation.playableCoords && evaluation.playableCoords.length > 0 && (
+                      <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                        Playable alternative(s): {evaluation.playableCoords.join(', ')}
+                      </p>
+                    )}
+                    {evaluation.factualErrors.length > 0 && (
+                      <ul className="mt-2 list-disc pl-5 text-xs text-[var(--accent-rose)]">
+                        {evaluation.factualErrors.map((errText, idx) => (
+                          <li key={idx}>{errText}</li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        className={`${SECONDARY_BUTTON} min-h-[44px] text-xs`}
+                        disabled={savingTakeaway || savedTakeaway}
+                        onClick={() => void handleSaveTakeaway()}
+                      >
+                        {savedTakeaway
+                          ? 'Saved to My Journal ✓'
+                          : savingTakeaway
+                            ? 'Saving…'
+                            : 'Save Takeaway to My Journal'}
+                      </button>
+                      {takeawayError && (
+                        <span className="text-xs text-[var(--accent-rose)]">{takeawayError}</span>
+                      )}
+                    </div>
                   </div>
-                  <p className="mt-2 text-sm text-[var(--text-primary)]">{evaluation.feedback}</p>
-                  {evaluation.expectedSoundCoords && evaluation.expectedSoundCoords.length > 0 && (
-                    <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
-                      Engine sound reference(s): {evaluation.expectedSoundCoords.join(', ')}
-                    </p>
-                  )}
-                  {evaluation.factualErrors.length > 0 && (
-                    <ul className="mt-2 list-disc pl-5 text-xs text-[var(--accent-rose)]">
-                      {evaluation.factualErrors.map((errText, idx) => (
-                        <li key={idx}>{errText}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
+                );
+              })()}
             </div>
           </div>
         )}
@@ -2592,6 +2803,7 @@ export function InsightsView(props: InsightsViewProps) {
                   }}
                   onOpenGame={onOpenGame}
                   onOpenCodex={onOpenCodex}
+                  onJournalEntryCreated={(entry) => setJournalEntries((prev) => [entry, ...prev])}
                   onRefreshOverview={refreshAll}
                 />
               )}

@@ -50,6 +50,7 @@ import {
 } from '../repository/sqlite-repository.js';
 import { GameNotFoundError } from '../repository/types.js';
 import {
+  buildExercisePositionKey,
   evaluateComprehensionResponse,
   generateComprehensionExercise,
   reduceConceptComprehension,
@@ -135,6 +136,7 @@ export class IntelligenceService {
   readonly backupService: BackupService | null;
   private readonly autoStartWorker: boolean;
   private readonly issuedExercises = new Map<string, IssuedExerciseRecord>();
+  private readonly recentExerciseKeys: string[] = [];
   private drainPromise: Promise<void> | null = null;
   private nextWakeTimer: ReturnType<typeof setTimeout> | null = null;
   private rerunDrain = false;
@@ -350,22 +352,29 @@ export class IntelligenceService {
         activeSummaryById.get(g.gameId)?.gameRevision === g.gameRevision,
     );
 
-    for (const head of conceptHeads) {
-      const deps = await this.repo.getArtifactDependencies(head.artifactId);
-      const prevArt = await this.repo.getArtifact(head.artifactId);
-      const prevPayload = prevArt
-        ? safeJsonParse<ConceptComprehensionPayload>(prevArt.payload)
-        : null;
-      const survivingExercises = (prevPayload?.awardedExercises ?? []).filter(
-        (ex) =>
-          ex.sourceGameId !== invalidatedGameId &&
-          activeSummaryById.get(ex.sourceGameId)?.gameRevision === ex.sourceGameRev,
-      );
-      const dependedOnInvalidated =
-        deps.some((d) => d.sourceGameId === invalidatedGameId) ||
-        (prevPayload?.awardedExercises ?? []).some((e) => e.sourceGameId === invalidatedGameId);
+    for (const initialHead of conceptHeads) {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const head =
+          attempt === 0
+            ? initialHead
+            : await this.repo.getArtifactHead('concept', initialHead.scopeKey);
+        if (!head) break;
+        const deps = await this.repo.getArtifactDependencies(head.artifactId);
+        const prevArt = await this.repo.getArtifact(head.artifactId);
+        const prevPayload = prevArt
+          ? safeJsonParse<ConceptComprehensionPayload>(prevArt.payload)
+          : null;
+        const survivingExercises = (prevPayload?.awardedExercises ?? []).filter(
+          (ex) =>
+            ex.sourceGameId !== invalidatedGameId &&
+            (ex.sourceGameId.startsWith('novel:') ||
+              activeSummaryById.get(ex.sourceGameId)?.gameRevision === ex.sourceGameRev),
+        );
+        const dependedOnInvalidated =
+          deps.some((d) => d.sourceGameId === invalidatedGameId) ||
+          (prevPayload?.awardedExercises ?? []).some((e) => e.sourceGameId === invalidatedGameId);
 
-      if (!dependedOnInvalidated) continue;
+        if (!dependedOnInvalidated) break;
 
       const conceptId = head.scopeKey.replace(/^concept:/, '');
       let accum: ConceptComprehensionPayload | null = null;
@@ -414,56 +423,73 @@ export class IntelligenceService {
           evidenceSnippets: [ex.snippet],
           explanationEvidenceDelta: ex.awardedType === 'explanation' ? 1 : 0,
           transferEvidenceDelta: ex.awardedType === 'transfer' ? 1 : 0,
+          contextualEvidenceDelta: ex.awardedType === 'contextual_mastery' ? 1 : 0,
           awardedExerciseRecord: ex,
         }).next;
-        newDeps.push({ sourceGameId: ex.sourceGameId, sourceGameRev: ex.sourceGameRev });
+        if (!ex.sourceGameId.startsWith('novel:')) {
+          newDeps.push({ sourceGameId: ex.sourceGameId, sourceGameRev: ex.sourceGameRev });
+        }
       }
 
-      if (accum) {
-        await this.repo.publishArtifact({
-          category: 'concept',
-          scopeKey: head.scopeKey,
-          confidence: accum.confidence,
-          coverage: accum.coverage,
-          modelMeta: INTELLIGENCE_PROMPT_VERSION,
-          theme: 'classic',
-          spoilerEligible: false,
-          summary: `Reconciled ${conceptId} after ${reason} of ${invalidatedGameId}: stage=${accum.stage}`,
-          payload: JSON.stringify({
-            ...accum,
-            whyChanged: `Reconciled after ${reason} of game ${invalidatedGameId}`,
-          }),
-          dependencies: newDeps,
-        });
-      } else {
-        await this.repo.publishArtifact({
-          category: 'concept',
-          scopeKey: head.scopeKey,
-          confidence: 0,
-          coverage: 'sparse',
-          modelMeta: INTELLIGENCE_PROMPT_VERSION,
-          theme: 'classic',
-          spoilerEligible: false,
-          summary: `Reset ${conceptId} after ${reason} of ${invalidatedGameId}`,
-          payload: JSON.stringify({
-            conceptId,
-            stage: 'recognition',
-            previousStage: null,
-            confidence: 0,
-            coverage: 'sparse',
-            assistedSamples: 0,
-            unassistedSamples: 0,
-            unknownRecSamples: 0,
-            unassistedSoundRate: null,
-            assistedSoundRate: null,
-            distinctGameIds: [],
-            explanationEvidenceCount: 0,
-            transferEvidenceCount: 0,
-            recentEvidence: [],
-            whyChanged: `Cleared invalidated evidence from game ${invalidatedGameId}`,
-          }),
-          dependencies: [],
-        });
+        try {
+          if (accum) {
+            await this.repo.publishArtifact({
+              category: 'concept',
+              scopeKey: head.scopeKey,
+              confidence: accum.confidence,
+              coverage: accum.coverage,
+              modelMeta: INTELLIGENCE_PROMPT_VERSION,
+              theme: 'classic',
+              spoilerEligible: false,
+              summary: `Reconciled ${conceptId} after ${reason} of ${invalidatedGameId}: stage=${accum.stage}`,
+              payload: JSON.stringify({
+                ...accum,
+                whyChanged: `Reconciled after ${reason} of game ${invalidatedGameId}`,
+              }),
+              dependencies: newDeps,
+              expectedHeadVersion: head.version,
+            });
+          } else {
+            await this.repo.publishArtifact({
+              category: 'concept',
+              scopeKey: head.scopeKey,
+              confidence: 0,
+              coverage: 'sparse',
+              modelMeta: INTELLIGENCE_PROMPT_VERSION,
+              theme: 'classic',
+              spoilerEligible: false,
+              summary: `Reset ${conceptId} after ${reason} of ${invalidatedGameId}`,
+              payload: JSON.stringify({
+                conceptId,
+                stage: 'recognition',
+                previousStage: null,
+                confidence: 0,
+                coverage: 'sparse',
+                assistedSamples: 0,
+                unassistedSamples: 0,
+                unknownRecSamples: 0,
+                unassistedSoundRate: null,
+                assistedSoundRate: null,
+                distinctGameIds: [],
+                explanationEvidenceCount: 0,
+                transferEvidenceCount: 0,
+                contextualEvidenceCount: 0,
+                qualitativeSummary:
+                  'Not yet observed in reviewed games — try Practice to explore this concept.',
+                recentEvidence: [],
+                whyChanged: `Cleared invalidated evidence from game ${invalidatedGameId}`,
+              }),
+              dependencies: [],
+              expectedHeadVersion: head.version,
+            });
+          }
+          break;
+        } catch (err) {
+          if (err instanceof ArtifactConcurrencyError && attempt < 2) {
+            continue;
+          }
+          throw err;
+        }
       }
     }
 
@@ -764,8 +790,7 @@ export class IntelligenceService {
             : [];
           return { mentorSummary: m.trim(), candidateReflections };
         },
-        extractLeakageText: (d) =>
-          [d.mentorSummary, ...(d.candidateReflections ?? []).map((c) => c.reflection)].join('\n'),
+        extractLeakageText: (d) => d.mentorSummary,
       });
 
       if (llmOutcome.ok && !hasOutOfBoundsCoordClaim(llmOutcome.data.mentorSummary, game.rules.boardSize)) {
@@ -1248,19 +1273,17 @@ export class IntelligenceService {
   ): JournalCandidateItem {
     const dialogueOk =
       !cand.relevantDialogue ||
+      ((effectiveTheme === sourceTheme || effectiveTheme === 'xianxia') &&
+        this.projectTextAllowed(cand.relevantDialogue, effectiveTheme, allowSpoilers));
+    const reflectionOk =
       (effectiveTheme === sourceTheme || effectiveTheme === 'xianxia') &&
-        this.projectTextAllowed(cand.relevantDialogue, effectiveTheme, allowSpoilers);
-    const reflectionOk = this.projectTextAllowed(
-      cand.suggestedReflection,
-      effectiveTheme,
-      allowSpoilers,
-    );
+      this.projectTextAllowed(cand.suggestedReflection, effectiveTheme, allowSpoilers);
     return {
       ...cand,
       relevantDialogue: dialogueOk ? cand.relevantDialogue : '',
       suggestedReflection: reflectionOk
         ? cand.suggestedReflection
-        : `Examine move ${cand.moveNumber} (${cand.coord}) in relation to board balance.`,
+        : `Review move ${cand.moveNumber} (${cand.coord}) for tactical soundness and whole-board balance.`,
     };
   }
 
@@ -1430,7 +1453,30 @@ export class IntelligenceService {
       if (h.category === 'concept') {
         const art = await this.repo.getArtifact(h.artifactId);
         const parsed = art ? safeJsonParse<ConceptComprehensionPayload>(art.payload) : null;
-        if (parsed) concepts.push(parsed);
+        if (parsed) {
+          const sanitizeNote = (note: string): string =>
+            this.projectTextAllowed(note, 'classic', false)
+              ? note
+              : 'Completed comprehension reflection note.';
+          concepts.push({
+            ...parsed,
+            recentEvidence: parsed.recentEvidence.map((ev) => ({
+              ...ev,
+              note: sanitizeNote(ev.note),
+            })),
+            ...(parsed.awardedExercises
+              ? {
+                  awardedExercises: parsed.awardedExercises.map((ex) => ({
+                    ...ex,
+                    snippet: {
+                      ...ex.snippet,
+                      note: sanitizeNote(ex.snippet.note),
+                    },
+                  })),
+                }
+              : {}),
+          });
+        }
       } else if (h.category === 'tendency' && h.scopeKey === 'global') {
         const art = await this.repo.getArtifact(h.artifactId);
         tendency = art ? safeJsonParse<TendencyArtifactPayload>(art.payload) : null;
@@ -1659,12 +1705,22 @@ export class IntelligenceService {
       const g = await this.repo.loadGame(summary.gameId).catch(() => null);
       if (g) loaded.push(g);
     }
+    const excludeKeys = Array.from(
+      new Set([...this.recentExerciseKeys, ...(req.excludeKeys ?? [])]),
+    );
     const generated = generateComprehensionExercise(loaded, {
       conceptId: req.conceptId,
       gameId: req.gameId,
       kind: req.kind,
+      excludeKeys,
+      theme: req.theme,
     });
     if (generated) {
+      const posKey = buildExercisePositionKey(generated.sourceGameId, generated.sourceMoveNumber);
+      this.recentExerciseKeys.push(posKey);
+      if (this.recentExerciseKeys.length > 40) {
+        this.recentExerciseKeys.splice(0, this.recentExerciseKeys.length - 40);
+      }
       const source = loaded.find((g) => g.gameId === generated.sourceGameId);
       this.rememberIssuedExercise(generated, source?.gameRevision ?? 1);
     }
@@ -1681,12 +1737,14 @@ export class IntelligenceService {
     if (!issued) {
       throw new ExerciseNotFoundError(input.exerciseId);
     }
-    const sourceGame = await this.repo.loadGame(issued.exercise.sourceGameId).catch(() => null);
-    if (!sourceGame || sourceGame.gameRevision !== issued.sourceGameRev) {
-      this.issuedExercises.delete(input.exerciseId);
-      throw new ExerciseStaleError(
-        `Source game "${issued.exercise.sourceGameId}" changed or was deleted since exercise generation`,
-      );
+    if (!issued.exercise.sourceGameId.startsWith('novel:')) {
+      const sourceGame = await this.repo.loadGame(issued.exercise.sourceGameId).catch(() => null);
+      if (!sourceGame || sourceGame.gameRevision !== issued.sourceGameRev) {
+        this.issuedExercises.delete(input.exerciseId);
+        throw new ExerciseStaleError(
+          `Source game "${issued.exercise.sourceGameId}" changed or was deleted since exercise generation`,
+        );
+      }
     }
 
     const evaluation = await this.evaluateExerciseInternal({
@@ -1784,6 +1842,10 @@ export class IntelligenceService {
           };
         }
 
+        const rawNote = input.explanationText.slice(0, 120);
+        const safeNote = this.projectTextAllowed(rawNote, 'classic', false)
+          ? rawNote
+          : 'Completed comprehension reflection exercise.';
         const snippet: ConceptEvidenceSnippet = {
           gameId: input.exercise.sourceGameId,
           moveNumber: input.exercise.sourceMoveNumber,
@@ -1791,7 +1853,7 @@ export class IntelligenceService {
           assisted: false,
           sound: rawEval.soundChoice,
           kind: rawEval.awardedEvidenceType === 'explanation' ? 'explanation' : 'exercise',
-          note: input.explanationText.slice(0, 120),
+          note: safeNote,
         };
         const awardedRecord: AwardedExerciseEvidenceRecord = {
           exerciseId: input.exercise.exerciseId,
@@ -1817,6 +1879,7 @@ export class IntelligenceService {
           evidenceSnippets: [snippet],
           explanationEvidenceDelta: rawEval.awardedEvidenceType === 'explanation' ? 1 : 0,
           transferEvidenceDelta: rawEval.awardedEvidenceType === 'transfer' ? 1 : 0,
+          contextualEvidenceDelta: rawEval.awardedEvidenceType === 'contextual_mastery' ? 1 : 0,
           awardedExerciseRecord: awardedRecord,
         });
 
@@ -1837,10 +1900,14 @@ export class IntelligenceService {
                 sourceGameRev: d.sourceGameRev,
                 sourceArtifactId: d.sourceArtifactId,
               })),
-              {
-                sourceGameId: input.exercise.sourceGameId,
-                sourceGameRev: input.sourceGameRev,
-              },
+              ...(input.exercise.sourceGameId.startsWith('novel:')
+                ? []
+                : [
+                    {
+                      sourceGameId: input.exercise.sourceGameId,
+                      sourceGameRev: input.sourceGameRev,
+                    },
+                  ]),
             ],
             expectedHeadVersion: prevHead?.version ?? null,
           });

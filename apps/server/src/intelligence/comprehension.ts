@@ -1,23 +1,137 @@
 import crypto from 'node:crypto';
-import { GoGameSession } from '@dao-of-go/go-core';
+import {
+  GoGameSession,
+  gtpToVertex,
+  vertexToGtp,
+  vertexToSgf,
+} from '@dao-of-go/go-core';
 import {
   GO_CONCEPT_RUBRIC,
   type AiProviderConfig,
   type AlternativeMove,
   type AwardedExerciseEvidenceRecord,
+  type BoardSize,
+  type BoardVertex,
   type ComprehensionExercise,
   type ComprehensionExerciseEvaluation,
+  type ComprehensionExerciseKind,
+  type ComprehensionExerciseOrigin,
   type ComprehensionStage,
   type ConceptComprehensionPayload,
   type ConceptEvidenceSnippet,
+  type ExerciseMoveQualityBand,
   type GameConceptObservation,
   type GoConceptId,
+  type PlayedMove,
+  type RulesConfig,
   type StoredGame,
+  type SymmetryTransformKind,
   type ThemeMode,
 } from '@dao-of-go/shared';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
 import { classifyMoveConcepts } from './deterministic-extractor.js';
 import { verifyBoardClaims } from './mentor-validator.js';
+import { selectNovelPositionsForConcept } from './novel-positions.js';
+
+export const SYMMETRY_TRANSFORMS: readonly SymmetryTransformKind[] = [
+  'rot90',
+  'rot180',
+  'rot270',
+  'flip_h',
+  'flip_v',
+];
+
+export function transformVertex(
+  vertex: BoardVertex,
+  boardSize: BoardSize,
+  transform: SymmetryTransformKind,
+): BoardVertex {
+  const [x, y] = vertex;
+  const n = boardSize;
+  switch (transform) {
+    case 'identity':
+      return [x, y];
+    case 'rot90':
+      return [n - 1 - y, x];
+    case 'rot180':
+      return [n - 1 - x, n - 1 - y];
+    case 'rot270':
+      return [y, n - 1 - x];
+    case 'flip_h':
+      return [n - 1 - x, y];
+    case 'flip_v':
+      return [x, n - 1 - y];
+  }
+}
+
+export function transformRules(
+  rules: RulesConfig,
+  transform: SymmetryTransformKind,
+): RulesConfig {
+  if (transform === 'identity' || rules.initialStones.length === 0) {
+    return rules;
+  }
+  return {
+    ...rules,
+    initialStones: rules.initialStones.map((stone) => ({
+      ...stone,
+      vertex: transformVertex(stone.vertex, rules.boardSize, transform),
+    })),
+  };
+}
+
+export function transformMoves(
+  moves: readonly PlayedMove[],
+  boardSize: BoardSize,
+  transform: SymmetryTransformKind,
+): readonly PlayedMove[] {
+  if (transform === 'identity') {
+    return moves;
+  }
+  return moves.map((move) => {
+    if (move.vertex === null) {
+      return move;
+    }
+    const nextVertex = transformVertex(move.vertex, boardSize, transform);
+    return {
+      ...move,
+      vertex: nextVertex,
+      sgfCoord: vertexToSgf(nextVertex, boardSize),
+      gtpCoord: vertexToGtp(nextVertex, boardSize),
+    };
+  });
+}
+
+export function transformGtpCoords(
+  coords: readonly string[],
+  boardSize: BoardSize,
+  transform: SymmetryTransformKind,
+): readonly string[] {
+  const mapped: string[] = [];
+  for (const raw of coords) {
+    const upper = raw.trim().toUpperCase();
+    if (!upper) continue;
+    if (upper === 'PASS') {
+      if (!mapped.includes('PASS')) mapped.push('PASS');
+      continue;
+    }
+    if (transform === 'identity') {
+      if (!mapped.includes(upper)) mapped.push(upper);
+      continue;
+    }
+    const vertex = gtpToVertex(upper, boardSize);
+    if (!vertex) continue;
+    const nextGtp = vertexToGtp(transformVertex(vertex, boardSize, transform), boardSize).toUpperCase();
+    if (!mapped.includes(nextGtp)) {
+      mapped.push(nextGtp);
+    }
+  }
+  return mapped;
+}
+
+export function buildExercisePositionKey(sourceGameId: string, sourceMoveNumber: number): string {
+  return `${sourceGameId}:${sourceMoveNumber}`;
+}
 
 function computeStage(input: {
   readonly observations: number;
@@ -26,6 +140,7 @@ function computeStage(input: {
   readonly distinctGames: number;
   readonly explanationEvidenceCount: number;
   readonly transferEvidenceCount: number;
+  readonly contextualEvidenceCount: number;
 }): ComprehensionStage {
   const rate = input.unassistedSoundRate ?? 0;
   // Assisted wins alone never grant discovery, transfer, or contextual mastery.
@@ -33,7 +148,8 @@ function computeStage(input: {
     input.distinctGames >= 3 &&
     input.unassistedSamples >= 6 &&
     rate >= 0.8 &&
-    input.explanationEvidenceCount >= 1
+    input.explanationEvidenceCount >= 1 &&
+    (input.transferEvidenceCount >= 1 || input.contextualEvidenceCount >= 1)
   ) {
     return 'contextual_mastery';
   }
@@ -60,6 +176,39 @@ function computeCoverage(totalSamples: number, distinctGames: number): 'sparse' 
   return 'sparse';
 }
 
+export function buildQualitativeConceptSummary(
+  payload: Omit<ConceptComprehensionPayload, 'qualitativeSummary'>,
+): string {
+  const totalSamples = payload.assistedSamples + payload.unassistedSamples + payload.unknownRecSamples;
+  const contextualCount = payload.contextualEvidenceCount ?? 0;
+  const totalExerciseEvidence =
+    payload.explanationEvidenceCount + payload.transferEvidenceCount + contextualCount;
+
+  if (totalSamples === 0 && totalExerciseEvidence === 0) {
+    return 'Not yet observed in reviewed games — try Practice to explore this concept.';
+  }
+
+  if (payload.unassistedSamples === 0 && payload.assistedSamples > 0) {
+    return `Seen with mentor guidance across ${payload.assistedSamples} assisted moves (${payload.distinctGameIds.length} ${payload.distinctGameIds.length === 1 ? 'game' : 'games'}); unassisted games or optional reflections build discovery evidence.`;
+  }
+
+  const stageName = payload.stage.replace('_', ' ');
+  const rateText =
+    payload.unassistedSoundRate !== null
+      ? `${Math.round(payload.unassistedSoundRate * 100)}% sound unassisted (${payload.unassistedSamples} samples)`
+      : `${totalExerciseEvidence} reflection checks recorded`;
+  const reflectionParts: string[] = [];
+  if (payload.explanationEvidenceCount > 0) reflectionParts.push(`${payload.explanationEvidenceCount} explanation`);
+  if (payload.transferEvidenceCount > 0) reflectionParts.push(`${payload.transferEvidenceCount} transfer`);
+  if (contextualCount > 0) reflectionParts.push(`${contextualCount} contextual`);
+  const reflectionText =
+    reflectionParts.length > 0
+      ? ` with ${reflectionParts.join(', ')} evidence.`
+      : '; try an explanation or transfer reflection next.';
+
+  return `Stage "${stageName}" across ${payload.distinctGameIds.length} ${payload.distinctGameIds.length === 1 ? 'game' : 'games'}: ${rateText}${reflectionText}`;
+}
+
 export function reduceConceptComprehension(
   prev: ConceptComprehensionPayload | null,
   incoming: {
@@ -68,6 +217,7 @@ export function reduceConceptComprehension(
     readonly evidenceSnippets: readonly ConceptEvidenceSnippet[];
     readonly explanationEvidenceDelta?: number;
     readonly transferEvidenceDelta?: number;
+    readonly contextualEvidenceDelta?: number;
     readonly awardedExerciseRecord?: AwardedExerciseEvidenceRecord;
   },
 ): {
@@ -96,8 +246,17 @@ export function reduceConceptComprehension(
     0,
     obs.observations - obs.unassistedObservations - obs.assistedObservations,
   );
+  const expDelta = incoming.explanationEvidenceDelta ?? 0;
+  const transDelta = incoming.transferEvidenceDelta ?? 0;
+  const ctxDelta = incoming.contextualEvidenceDelta ?? 0;
 
-  if (obs.observations === 0 && (incoming.explanationEvidenceDelta ?? 0) === 0 && (incoming.transferEvidenceDelta ?? 0) === 0) {
+  if (
+    obs.observations === 0 &&
+    expDelta === 0 &&
+    transDelta === 0 &&
+    ctxDelta === 0 &&
+    !incoming.awardedExerciseRecord
+  ) {
     if (prev) {
       return {
         next: prev,
@@ -108,9 +267,11 @@ export function reduceConceptComprehension(
   }
 
   const prevGames = prev?.distinctGameIds ?? [];
-  const distinctGameIds = prevGames.includes(incoming.gameId)
-    ? prevGames
-    : [...prevGames, incoming.gameId];
+  const isNovelSource = incoming.gameId.startsWith('novel:');
+  const distinctGameIds =
+    !isNovelSource && !prevGames.includes(incoming.gameId)
+      ? [...prevGames, incoming.gameId]
+      : prevGames;
 
   const assistedSamples = (prev?.assistedSamples ?? 0) + assistedEvalDelta;
   const unassistedSamples = (prev?.unassistedSamples ?? 0) + unassistedEvalDelta;
@@ -137,10 +298,9 @@ export function reduceConceptComprehension(
   const unassistedSoundRate =
     unassistedSamples > 0 ? Number((totalUnassistedSound / unassistedSamples).toFixed(3)) : null;
 
-  const explanationEvidenceCount =
-    (prev?.explanationEvidenceCount ?? 0) + (incoming.explanationEvidenceDelta ?? 0);
-  const transferEvidenceCount =
-    (prev?.transferEvidenceCount ?? 0) + (incoming.transferEvidenceDelta ?? 0);
+  const explanationEvidenceCount = (prev?.explanationEvidenceCount ?? 0) + expDelta;
+  const transferEvidenceCount = (prev?.transferEvidenceCount ?? 0) + transDelta;
+  const contextualEvidenceCount = (prev?.contextualEvidenceCount ?? 0) + ctxDelta;
 
   const totalSamples = assistedSamples + unassistedSamples + unknownRecSamples;
   const stage = computeStage({
@@ -150,6 +310,7 @@ export function reduceConceptComprehension(
     distinctGames: distinctGameIds.length,
     explanationEvidenceCount,
     transferEvidenceCount,
+    contextualEvidenceCount,
   });
 
   const coverage = computeCoverage(totalSamples, distinctGameIds.length);
@@ -168,35 +329,42 @@ export function reduceConceptComprehension(
   ].slice(-8);
 
   const awardedExercises = incoming.awardedExerciseRecord
-    ? [...prevAwarded, incoming.awardedExerciseRecord].slice(-24)
+    ? [...prevAwarded, incoming.awardedExerciseRecord].slice(-200)
     : prevAwarded;
 
   const previousStage = prev?.stage ?? null;
+  const sourceLabel = isNovelSource ? `novel study ${incoming.gameId}` : `game ${incoming.gameId}`;
   const stageDelta =
     previousStage === null
-      ? `Initial observation (${stage}) from game ${incoming.gameId}`
+      ? `Initial observation (${stage}) from ${sourceLabel}`
       : previousStage !== stage
         ? `Stage advanced ${previousStage} -> ${stage} (${unassistedSamples} unassisted, ${assistedSamples} assisted samples across ${distinctGameIds.length} games)`
-        : `Updated samples (${unassistedSamples} unassisted, ${assistedSamples} assisted) from game ${incoming.gameId}`;
+        : `Updated samples (${unassistedSamples} unassisted, ${assistedSamples} assisted) from ${sourceLabel}`;
+
+  const basePayload: Omit<ConceptComprehensionPayload, 'qualitativeSummary'> = {
+    conceptId: obs.conceptId,
+    stage,
+    previousStage,
+    confidence,
+    coverage,
+    assistedSamples,
+    unassistedSamples,
+    unknownRecSamples,
+    unassistedSoundRate,
+    assistedSoundRate,
+    distinctGameIds,
+    explanationEvidenceCount,
+    transferEvidenceCount,
+    contextualEvidenceCount,
+    ...(awardedExercises.length > 0 ? { awardedExercises } : {}),
+    recentEvidence,
+    whyChanged: stageDelta,
+  };
 
   return {
     next: {
-      conceptId: obs.conceptId,
-      stage,
-      previousStage,
-      confidence,
-      coverage,
-      assistedSamples,
-      unassistedSamples,
-      unknownRecSamples,
-      unassistedSoundRate,
-      assistedSoundRate,
-      distinctGameIds,
-      explanationEvidenceCount,
-      transferEvidenceCount,
-      ...(awardedExercises.length > 0 ? { awardedExercises } : {}),
-      recentEvidence,
-      whyChanged: stageDelta,
+      ...basePayload,
+      qualitativeSummary: buildQualitativeConceptSummary(basePayload),
     },
     changed: true,
     whyChanged: stageDelta,
@@ -204,17 +372,184 @@ export function reduceConceptComprehension(
 }
 
 const CONCEPT_KEYWORDS: Record<GoConceptId, readonly string[]> = {
-  liberties_atari: ['liberty', 'liberties', 'atari', 'capture', 'breath', 'escape'],
-  life_death_eyes: ['eye', 'eyes', 'alive', 'dead', 'vital', 'kill', 'false eye'],
-  connection_cut: ['connect', 'cut', 'cutting', 'split', 'ladder', 'net', 'seam'],
-  shape_efficiency: ['shape', 'tiger', 'bamboo', 'heavy', 'triangle', 'base', 'efficient'],
-  opening_direction: ['corner', 'side', 'center', 'opening', 'approach', 'enclosure', 'big point'],
-  territory_influence: ['territory', 'influence', 'thickness', 'moyo', 'points', 'aura'],
-  initiative_sente: ['sente', 'tenuki', 'gote', 'initiative', 'urgent', 'elsewhere'],
-  sacrifice_trade: ['sacrifice', 'trade', 'discard', 'snapback', 'throw-in', 'squeeze'],
-  ko_tactics: ['ko', 'threat', 'recapture', 'fight'],
-  endgame_counting: ['endgame', 'border', 'boundary', 'yose', 'count', 'invade', 'invasion'],
+  liberties_atari: [
+    'liberty',
+    'liberties',
+    'atari',
+    'capture',
+    'breath',
+    'escape',
+    'snapback',
+    'self-atari',
+    'throw-in',
+  ],
+  life_death_eyes: [
+    'eye',
+    'eyes',
+    'alive',
+    'dead',
+    'vital',
+    'vital point',
+    'kill',
+    'false eye',
+    'nakade',
+    'straight',
+    'two eyes',
+  ],
+  connection_cut: [
+    'connect',
+    'cut',
+    'cutting',
+    'split',
+    'ladder',
+    'net',
+    'seam',
+    'wedge',
+    'peep',
+    'separate',
+  ],
+  shape_efficiency: [
+    'shape',
+    'tiger',
+    'bamboo',
+    'heavy',
+    'light',
+    'triangle',
+    'empty triangle',
+    'base',
+    'efficient',
+    'hane',
+    'head of two',
+    'stretch',
+  ],
+  opening_direction: [
+    'corner',
+    'side',
+    'center',
+    'opening',
+    'approach',
+    'enclosure',
+    'big point',
+    'wide',
+    'overconcentrate',
+    'direction',
+  ],
+  territory_influence: [
+    'territory',
+    'influence',
+    'thickness',
+    'moyo',
+    'points',
+    'aura',
+    'framework',
+    'balance',
+    'cap',
+    'capping',
+  ],
+  initiative_sente: [
+    'sente',
+    'tenuki',
+    'gote',
+    'initiative',
+    'urgent',
+    'elsewhere',
+    'whole board',
+    'settled',
+    'exception',
+  ],
+  sacrifice_trade: [
+    'sacrifice',
+    'trade',
+    'discard',
+    'snapback',
+    'throw-in',
+    'squeeze',
+    'aji',
+    'sabaki',
+    'light',
+    'compensation',
+    'exception',
+  ],
+  ko_tactics: ['ko', 'threat', 'ko threat', 'recapture', 'fight', 'rule', 'illegal'],
+  endgame_counting: [
+    'endgame',
+    'border',
+    'boundary',
+    'yose',
+    'count',
+    'invade',
+    'invasion',
+    'first-line',
+    'corridor',
+    'komi',
+    'swing',
+  ],
 };
+
+function getConceptDisplayName(conceptId: GoConceptId, theme: ThemeMode): string {
+  const rubric = GO_CONCEPT_RUBRIC.find((r) => r.id === conceptId);
+  return theme === 'classic' ? (rubric?.classicLabel ?? conceptId) : (rubric?.label ?? conceptId);
+}
+
+function buildNovelCorpusExercise(
+  entry: ReturnType<typeof selectNovelPositionsForConcept>[number],
+  kind: ComprehensionExerciseKind,
+  theme: ThemeMode,
+): ComprehensionExercise {
+  const sourceGameId = `novel:${entry.id}`;
+  const sourceMoveNumber = entry.moves.length + 1;
+  const conceptName = getConceptDisplayName(entry.conceptId, theme);
+  const predictionBeforeReveal =
+    kind === 'discovery' || kind === 'transfer' || kind === 'contextual_mastery';
+
+  const prefixLabel =
+    kind === 'contextual_mastery'
+      ? `Contextual principle check (${conceptName})`
+      : kind === 'transfer'
+        ? `Transfer check (${conceptName})`
+        : kind === 'discovery'
+          ? `Prediction check (${conceptName})`
+          : `Practice study (${conceptName})`;
+
+  const exceptionSuffix =
+    kind === 'contextual_mastery' && !entry.preferredKinds.includes('contextual_mastery')
+      ? ' Also explain when standard local habits hold versus when whole-board context overrides them.'
+      : '';
+
+  return {
+    exerciseId: `ex_${crypto.randomUUID()}`,
+    conceptId: entry.conceptId,
+    stageTarget: kind,
+    kind,
+    sourceGameId,
+    sourceMoveNumber,
+    boardSize: entry.boardSize,
+    rules: entry.rules,
+    moves: entry.moves,
+    prompt: `${prefixLabel} — ${entry.prompt}`,
+    ...(kind === 'recognition' && entry.candidateOptions
+      ? { candidateOptions: entry.candidateOptions }
+      : {}),
+    expectedSoundCoords: entry.expectedSoundCoords,
+    playableCoords: entry.playableCoords,
+    explanationPrompt: `${entry.explanationPrompt}${exceptionSuffix}`,
+    novelVariationNote: entry.novelVariationNote,
+    origin: 'synthetic_corpus',
+    symmetryTransform: 'identity',
+    predictionBeforeReveal,
+    revealSummary: entry.revealSummary,
+  };
+}
+
+interface RealCandidateTurn {
+  readonly game: StoredGame;
+  readonly turn: StoredGame['turns'][number];
+  readonly conceptId: GoConceptId;
+  readonly expectedSoundCoords: readonly string[];
+  readonly playableCoords: readonly string[];
+  readonly score: number;
+  readonly key: string;
+}
 
 export function generateComprehensionExercise(
   games: readonly StoredGame[],
@@ -222,10 +557,12 @@ export function generateComprehensionExercise(
     readonly conceptId?: GoConceptId;
     readonly gameId?: string;
     readonly kind?: ComprehensionExercise['kind'];
+    readonly excludeKeys?: readonly string[];
     readonly theme?: ThemeMode;
   },
 ): ComprehensionExercise | null {
-  const kind = options?.kind ?? 'explanation';
+  const kind: ComprehensionExerciseKind = options?.kind ?? 'explanation';
+  const excludeSet = new Set(options?.excludeKeys ?? []);
   const orderedGames =
     options?.gameId && kind !== 'transfer'
       ? games.filter((g) => g.gameId === options.gameId)
@@ -236,9 +573,41 @@ export function generateComprehensionExercise(
           ]
         : [...games].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
-  for (const game of orderedGames) {
-    const candidateTurns = kind === 'transfer' ? [...game.turns].reverse() : game.turns;
-    for (const turn of candidateTurns) {
+  if (options?.gameId && orderedGames.length === 0) {
+    return null;
+  }
+
+  // Contextual mastery relies primarily on curated principle-exception positions unless a specific gameId is requested.
+  const lastExcludedKey =
+    options?.excludeKeys && options.excludeKeys.length > 0
+      ? options.excludeKeys[options.excludeKeys.length - 1]
+      : undefined;
+
+  if (kind === 'contextual_mastery' && !options?.gameId) {
+    const novelPool = selectNovelPositionsForConcept(options?.conceptId, kind);
+    const freshNovel = novelPool.filter(
+      (entry) => !excludeSet.has(buildExercisePositionKey(`novel:${entry.id}`, entry.moves.length + 1)),
+    );
+    const nonImmediate =
+      novelPool.length > 1 && lastExcludedKey
+        ? novelPool.filter(
+            (entry) =>
+              buildExercisePositionKey(`novel:${entry.id}`, entry.moves.length + 1) !== lastExcludedKey,
+          )
+        : novelPool;
+    const picked =
+      freshNovel[0] ??
+      nonImmediate[(options?.excludeKeys?.length ?? 0) % Math.max(1, nonImmediate.length)] ??
+      novelPool[0];
+    if (picked) {
+      return buildNovelCorpusExercise(picked, kind, options?.theme ?? 'xianxia');
+    }
+  }
+
+  const realCandidates: RealCandidateTurn[] = [];
+  for (let gameIdx = 0; gameIdx < orderedGames.length; gameIdx += 1) {
+    const game = orderedGames[gameIdx]!;
+    for (const turn of game.turns) {
       const pa = turn.playerAssessment;
       if (!pa || pa.topPlayerAlternatives.length === 0) continue;
       if ((pa.scoreLoss ?? 0) < 0.8 && turn.playerMoveGtp.toLowerCase() === 'pass') continue;
@@ -248,52 +617,176 @@ export function generateComprehensionExercise(
         turn,
       });
       const conceptId = options?.conceptId
-        ? (concepts.includes(options.conceptId) ? options.conceptId : null)
-        : concepts[0] ?? 'shape_efficiency';
+        ? concepts.includes(options.conceptId)
+          ? options.conceptId
+          : null
+        : (concepts[0] ?? 'shape_efficiency');
       if (!conceptId) continue;
 
-      const prefixMoves = game.moves.slice(0, Math.max(0, turn.playerMoveNumber - 1));
       const bestLead = pa.topPlayerAlternatives[0]?.scoreLead ?? 0;
-      const expectedSoundCoords = pa.topPlayerAlternatives
-        .filter((alt) => Math.abs(bestLead - alt.scoreLead) <= 1.2)
-        .map((alt) => alt.gtpCoord.toUpperCase())
-        .slice(0, 3);
+      const rawStrong = Array.from(
+        new Set(
+          pa.topPlayerAlternatives
+            .filter((alt) => Math.abs(bestLead - alt.scoreLead) <= 1.2)
+            .map((alt) => alt.gtpCoord.toUpperCase()),
+        ),
+      );
+      const nonPassStrong = rawStrong.filter((c) => c !== 'PASS');
+      const expectedSoundCoords = (nonPassStrong.length > 0 ? nonPassStrong : rawStrong).slice(0, 3);
       if (expectedSoundCoords.length === 0) continue;
 
-      const candidateOptions =
-        kind === 'recognition'
-          ? Array.from(new Set([...expectedSoundCoords, turn.playerMoveGtp.toUpperCase()])).slice(0, 4)
-          : undefined;
-      const rubric = GO_CONCEPT_RUBRIC.find((r) => r.id === conceptId);
-      const conceptName =
-        (options?.theme ?? game.settings.theme) === 'classic'
-          ? (rubric?.classicLabel ?? conceptId)
-          : (rubric?.label ?? conceptId);
+      const playableCoords = Array.from(
+        new Set(
+          pa.topPlayerAlternatives
+            .filter((alt) => {
+              const delta = Math.abs(bestLead - alt.scoreLead);
+              return delta > 1.2 && delta <= 3.0;
+            })
+            .map((alt) => alt.gtpCoord.toUpperCase())
+            .filter((c) => c !== 'PASS' && !expectedSoundCoords.includes(c)),
+        ),
+      ).slice(0, 3);
 
-      return {
-        exerciseId: `ex_${crypto.randomUUID()}`,
+      const transferPriorityBonus =
+        kind === 'transfer' && options?.gameId && game.gameId !== options.gameId ? 500 : 0;
+      const richnessScore =
+        transferPriorityBonus +
+        (pa.scoreLoss ?? 0) * 10 +
+        playableCoords.length * 4 +
+        (turn.playerMoveNumber >= 3 && turn.playerMoveNumber <= 40 ? 3 : 0) -
+        (turn.recommendationTelemetry?.shownAtCommit ||
+        turn.recommendationTelemetry?.revealedDuringTurn
+          ? 2
+          : 0) -
+        gameIdx * 0.5;
+
+      realCandidates.push({
+        game,
+        turn,
         conceptId,
-        stageTarget: kind === 'transfer' ? 'transfer' : kind === 'discovery' ? 'discovery' : 'explanation',
-        kind,
-        sourceGameId: game.gameId,
-        sourceMoveNumber: turn.playerMoveNumber,
-        boardSize: game.rules.boardSize,
-        rules: game.rules,
-        moves: prefixMoves,
-        prompt:
-          kind === 'transfer'
-            ? `Transfer check for "${conceptName}" in this ${game.rules.boardSize}x${game.rules.boardSize} position before move ${turn.playerMoveNumber}. Which continuation best protects the priority here, and why?`
-            : `Position before move ${turn.playerMoveNumber} (${turn.playerColor} played ${turn.playerMoveGtp}): how does "${conceptName}" guide a stronger choice?`,
-        ...(candidateOptions ? { candidateOptions } : {}),
         expectedSoundCoords,
-        explanationPrompt: 'Explain the liberties, shape, or whole-board priority in your own words (uncertainty is welcome).',
-        ...(kind === 'transfer'
-          ? { novelVariationNote: `Evaluate liberties, seams, and whole-board urgency independently without looking back at hints.` }
-          : {}),
-      };
+        playableCoords,
+        score: richnessScore,
+        key: buildExercisePositionKey(game.gameId, turn.playerMoveNumber),
+      });
     }
   }
-  return null;
+
+  realCandidates.sort((a, b) => b.score - a.score || b.turn.playerMoveNumber - a.turn.playerMoveNumber);
+  const unexcludedReal = realCandidates.filter((cand) => !excludeSet.has(cand.key));
+
+  const nonImmediateReal =
+    realCandidates.length > 1 && lastExcludedKey
+      ? realCandidates.filter((cand) => cand.key !== lastExcludedKey)
+      : realCandidates;
+
+  // For transfer, once unexcluded real-game candidates are exhausted, rotate smoothly into the novel corpus before repeating real games.
+  const selectedReal =
+    unexcludedReal[0] ??
+    (kind === 'transfer' || kind === 'contextual_mastery' ? undefined : nonImmediateReal[0]);
+
+  if (selectedReal) {
+    const { game, turn, conceptId, expectedSoundCoords, playableCoords } = selectedReal;
+    const theme = options?.theme ?? game.settings.theme;
+    const conceptName = getConceptDisplayName(conceptId, theme);
+    const prefixMoves = game.moves.slice(0, Math.max(0, turn.playerMoveNumber - 1));
+    const predictionBeforeReveal =
+      kind === 'discovery' || kind === 'transfer' || kind === 'contextual_mastery';
+
+    let symmetryTransform: SymmetryTransformKind = 'identity';
+    let origin: ComprehensionExerciseOrigin = 'real_game';
+    let rules = game.rules;
+    let moves: readonly PlayedMove[] = prefixMoves;
+    let finalExpected = expectedSoundCoords;
+    let finalPlayable = playableCoords;
+    let gameMoveDisplay = turn.playerMoveGtp.toUpperCase();
+
+    if (kind === 'transfer') {
+      const transformIdx =
+        (turn.playerMoveNumber + (options?.excludeKeys?.length ?? 0)) % SYMMETRY_TRANSFORMS.length;
+      symmetryTransform = SYMMETRY_TRANSFORMS[transformIdx]!;
+      origin = 'transformed_game';
+      rules = transformRules(game.rules, symmetryTransform);
+      moves = transformMoves(prefixMoves, game.rules.boardSize, symmetryTransform);
+      finalExpected = transformGtpCoords(expectedSoundCoords, game.rules.boardSize, symmetryTransform);
+      finalPlayable = transformGtpCoords(playableCoords, game.rules.boardSize, symmetryTransform);
+      gameMoveDisplay =
+        transformGtpCoords([turn.playerMoveGtp], game.rules.boardSize, symmetryTransform)[0] ??
+        gameMoveDisplay;
+    }
+
+    const candidateOptions =
+      kind === 'recognition'
+        ? Array.from(new Set([...finalExpected, ...finalPlayable, gameMoveDisplay])).slice(0, 4)
+        : undefined;
+
+    const lossNote =
+      turn.playerAssessment?.scoreLoss && turn.playerAssessment.scoreLoss >= 0.8
+        ? ` (~${turn.playerAssessment.scoreLoss.toFixed(1)} pts shift)`
+        : '';
+    const revealSummary =
+      origin === 'transformed_game'
+        ? `Transformed continuation: top options in this orientation are ${finalExpected.join(', ')}${finalPlayable.length > 0 ? ` (playable: ${finalPlayable.join(', ')})` : ''}; the original game choice corresponded to ${gameMoveDisplay}${lossNote}.`
+        : `In the game, ${turn.playerColor} played ${gameMoveDisplay}${lossNote}. Top sound options: ${finalExpected.join(', ')}${finalPlayable.length > 0 ? ` (playable alternatives: ${finalPlayable.join(', ')})` : ''}.`;
+
+    const prompt =
+      kind === 'transfer'
+        ? `Transfer check (${conceptName}) — ${game.rules.boardSize}x${game.rules.boardSize}, ${turn.playerColor} to play on a rotated/mirrored board. Choose the strongest continuation and explain the principle cleanly.`
+        : kind === 'discovery'
+          ? `Prediction check (${conceptName}) — ${game.rules.boardSize}x${game.rules.boardSize}, ${turn.playerColor} to play. Predict the best move before revealing how the game actually went.`
+          : kind === 'contextual_mastery'
+            ? `Contextual check (${conceptName}) — ${game.rules.boardSize}x${game.rules.boardSize}, ${turn.playerColor} to play in a high-swing moment. Explain where standard local rules yield to whole-board urgency or trade.`
+            : `Position before move ${turn.playerMoveNumber} (${turn.playerColor} played ${gameMoveDisplay}): how does "${conceptName}" guide a stronger choice?`;
+
+    return {
+      exerciseId: `ex_${crypto.randomUUID()}`,
+      conceptId,
+      stageTarget: kind,
+      kind,
+      sourceGameId: game.gameId,
+      sourceMoveNumber: turn.playerMoveNumber,
+      boardSize: game.rules.boardSize,
+      rules,
+      moves,
+      prompt,
+      ...(candidateOptions ? { candidateOptions } : {}),
+      expectedSoundCoords: finalExpected,
+      playableCoords: finalPlayable,
+      explanationPrompt:
+        'Explain liberties, cutting seams, or whole-board priority in your own words; comparing candidate moves or noting uncertainty is welcome.',
+      ...(kind === 'transfer'
+        ? {
+            novelVariationNote:
+              'Transformed orientation: evaluate liberties, shape, and whole-board urgency fresh without relying on raw coordinate memory.',
+          }
+        : {}),
+      origin,
+      symmetryTransform,
+      predictionBeforeReveal,
+      revealSummary,
+    };
+  }
+
+  // Fallback to synthetic corpus when no matching real-game candidate exists (or all transfer candidates were seen).
+  const novelPool = selectNovelPositionsForConcept(options?.conceptId, kind);
+  if (novelPool.length === 0) {
+    return null;
+  }
+  const freshNovel = novelPool.filter(
+    (entry) => !excludeSet.has(buildExercisePositionKey(`novel:${entry.id}`, entry.moves.length + 1)),
+  );
+  const nonImmediate =
+    novelPool.length > 1 && lastExcludedKey
+      ? novelPool.filter(
+          (entry) =>
+            buildExercisePositionKey(`novel:${entry.id}`, entry.moves.length + 1) !== lastExcludedKey,
+        )
+      : novelPool;
+  const picked =
+    freshNovel[0] ??
+    nonImmediate[(options?.excludeKeys?.length ?? 0) % Math.max(1, nonImmediate.length)] ??
+    novelPool[0]!;
+  return buildNovelCorpusExercise(picked, kind, options?.theme ?? 'xianxia');
 }
 
 export async function evaluateComprehensionResponse(input: {
@@ -309,14 +802,24 @@ export async function evaluateComprehensionResponse(input: {
     targetPhase: 'playing',
   });
   const normalizedPick = selectedCoord?.trim().toUpperCase() || null;
+  const playableCoords = exercise.playableCoords ?? [];
 
-  const syntheticAlts: AlternativeMove[] = exercise.expectedSoundCoords.map((gtpCoord, idx) => ({
-    gtpCoord,
-    winrate: 0.52 - idx * 0.01,
-    scoreLead: 0.5 - idx * 0.4,
-    visits: 100,
-    pv: [gtpCoord],
-  }));
+  const syntheticAlts: AlternativeMove[] = [
+    ...exercise.expectedSoundCoords.map((gtpCoord, idx) => ({
+      gtpCoord,
+      winrate: 0.54 - idx * 0.01,
+      scoreLead: 0.6 - idx * 0.4,
+      visits: 100,
+      pv: [gtpCoord],
+    })),
+    ...playableCoords.map((gtpCoord, idx) => ({
+      gtpCoord,
+      winrate: 0.49 - idx * 0.01,
+      scoreLead: -1.4 - idx * 0.3,
+      visits: 60,
+      pv: [gtpCoord],
+    })),
+  ];
 
   const audit = verifyBoardClaims(session, explanationText, syntheticAlts);
   const factualErrors = audit.contradictedClaims.map(
@@ -324,29 +827,55 @@ export async function evaluateComprehensionResponse(input: {
   );
 
   let soundChoice = false;
+  let moveQualityBand: ExerciseMoveQualityBand = 'none';
   if (normalizedPick) {
     const legCheck = session.playGtp(session.getCurrentTurn(), normalizedPick);
     if (!legCheck.ok) {
+      moveQualityBand = 'illegal';
       factualErrors.push(`Selected coordinate ${normalizedPick} is illegal: ${legCheck.message}`);
+    } else if (exercise.expectedSoundCoords.includes(normalizedPick)) {
+      moveQualityBand = 'strong';
+      soundChoice = true;
+    } else if (playableCoords.includes(normalizedPick)) {
+      moveQualityBand = 'playable';
+      soundChoice = true;
     } else {
-      soundChoice = exercise.expectedSoundCoords.includes(normalizedPick);
+      moveQualityBand = 'questionable';
+      soundChoice = false;
     }
   } else {
-    soundChoice = audit.mentionedCoords.some((c) => exercise.expectedSoundCoords.includes(c));
+    const mentionedStrong = audit.mentionedCoords.some((c) =>
+      exercise.expectedSoundCoords.includes(c),
+    );
+    const mentionedPlayable = audit.mentionedCoords.some((c) => playableCoords.includes(c));
+    soundChoice = mentionedStrong || mentionedPlayable;
   }
 
   const lower = explanationText.toLowerCase();
   const keywords = CONCEPT_KEYWORDS[exercise.conceptId] ?? [];
   const hits = keywords.filter((kw) => lower.includes(kw));
   const uncertaintyAcknowledged =
-    /\b(maybe|perhaps|might|uncertain|depend|depends|variation|if|unless|likely)\b/i.test(explanationText);
+    /\b(maybe|perhaps|might|uncertain|not sure|unsure|depend|depends|variation|variations|if|unless|likely|could be|hard to read)\b/i.test(
+      explanationText,
+    );
+  const distinctMentioned = new Set(audit.mentionedCoords);
+  const comparedAlternatives =
+    /\b(instead of|rather than|versus|vs\.?|compare|compared|comparing|comparison|better than|worse than|stronger than|weaker than|alternative|alternatives|unlike|whereas|on the other hand|trade-off|tradeoff)\b/i.test(
+      explanationText,
+    ) ||
+    /\bif\s+(?:black|white|i|we|they|opponent)\s+(?:play|plays|respond|responds|answer|answers|cut|cuts|connect|connects|block|blocks|capture|captures)\b/i.test(
+      explanationText,
+    ) ||
+    (distinctMentioned.size >= 2 && factualErrors.length === 0);
+
+  const keywordBase = hits.length > 0 ? 0.45 + Math.min(0.3, hits.length * 0.12) : 0.18;
+  const moveBonus = moveQualityBand === 'strong' ? 0.2 : moveQualityBand === 'playable' ? 0.12 : 0;
+  const comparisonBonus = comparedAlternatives ? 0.12 : 0;
+  const uncertaintyBonus = uncertaintyAcknowledged ? 0.08 : 0;
+  const errorPenalty = Math.min(0.45, factualErrors.length * 0.22);
+
   const conceptualAlignment = Number(
-    Math.min(
-      1,
-      (hits.length > 0 ? 0.45 + Math.min(0.35, hits.length * 0.15) : 0.2) +
-        (soundChoice ? 0.2 : 0) -
-        Math.min(0.4, factualErrors.length * 0.2),
-    ).toFixed(2),
+    Math.min(1, Math.max(0, keywordBase + moveBonus + comparisonBonus + uncertaintyBonus - errorPenalty)).toFixed(2),
   );
 
   let feedback = '';
@@ -356,8 +885,9 @@ export async function evaluateComprehensionResponse(input: {
       theme: input.theme ?? 'xianxia',
       prompt: [
         'Evaluate a Go learner response to an optional reflection exercise. Stay concise, encouraging, and grounded ONLY in verified facts.',
-        `Concept: ${exercise.conceptId} | Sound coords: ${exercise.expectedSoundCoords.join(', ')}`,
-        `Selected coord: ${normalizedPick ?? 'none'} | Sound choice: ${soundChoice}`,
+        `Concept: ${exercise.conceptId} | Strong coords: ${exercise.expectedSoundCoords.join(', ')} | Playable backups: ${playableCoords.join(', ') || 'none'}`,
+        `Selected coord: ${normalizedPick ?? 'none'} | Quality band: ${moveQualityBand} | Sound choice: ${soundChoice}`,
+        `Compared alternatives: ${comparedAlternatives} | Honest uncertainty: ${uncertaintyAcknowledged}`,
         `Factual errors detected deterministically: ${factualErrors.join('; ') || 'none'}`,
         `Learner explanation: ${explanationText}`,
         'Return strict JSON {"feedback":"..."} under 450 characters.',
@@ -379,44 +909,88 @@ export async function evaluateComprehensionResponse(input: {
       extractLeakageText: (d) => d.feedback,
     });
     if (llmRes.ok && llmRes.data.feedback) {
-      feedback = llmRes.data.feedback;
+      const feedbackAudit = verifyBoardClaims(session, llmRes.data.feedback, syntheticAlts);
+      if (feedbackAudit.contradictedClaims.length === 0) {
+        feedback = llmRes.data.feedback;
+      }
     }
   }
 
   if (!feedback) {
     const parts: string[] = [];
-    if (soundChoice) {
-      parts.push(`Strong eye — ${normalizedPick ?? exercise.expectedSoundCoords[0]} aligns with the main tactical priority.`);
-    } else if (normalizedPick) {
-      parts.push(`${normalizedPick} is playable or secondary here; compare it with ${exercise.expectedSoundCoords[0]}.`);
+    if (moveQualityBand === 'strong') {
+      parts.push(`Strong choice — ${normalizedPick} hits the main priority here.`);
+    } else if (moveQualityBand === 'playable') {
+      parts.push(
+        `Playable choice — ${normalizedPick} keeps a solid balance; also compare it against ${exercise.expectedSoundCoords.join(' / ')}.`,
+      );
+    } else if (moveQualityBand === 'illegal') {
+      parts.push(
+        `${normalizedPick} is illegal on this board — examine ${exercise.expectedSoundCoords.join(' / ')} instead.`,
+      );
+    } else if (moveQualityBand === 'questionable') {
+      parts.push(
+        `${normalizedPick} looks secondary or passive here; compare its urgency against ${exercise.expectedSoundCoords.join(' / ')}.`,
+      );
     } else {
-      parts.push(`Sound continuations in this position include ${exercise.expectedSoundCoords.join(' / ')}.`);
+      parts.push(
+        `Sound continuations in this position include ${exercise.expectedSoundCoords.join(' / ')}${playableCoords.length > 0 ? ` (playable: ${playableCoords.join(', ')})` : ''}.`,
+      );
     }
+
     if (factualErrors.length > 0) {
       parts.push(`Board check note: ${factualErrors[0]}.`);
     } else if (hits.length > 0) {
       parts.push(`Your reasoning connected cleanly to ${hits.slice(0, 2).join(' & ')}.`);
     } else {
-      parts.push('Try tying your idea explicitly to group liberties, eye space, or cutting seams.');
+      parts.push('Try tying your idea explicitly to liberties, cutting seams, or whole-board urgency.');
+    }
+
+    if (comparedAlternatives) {
+      parts.push('Great counterfactual habit comparing alternative continuations.');
+    }
+    if (uncertaintyAcknowledged) {
+      parts.push('Good calibration noting open variations rather than forcing false certainty.');
     }
     feedback = parts.join(' ');
   }
 
+  const hasSubstantiveReasoning = hits.length >= 1 || comparedAlternatives;
   const awardedEvidenceType: ComprehensionExerciseEvaluation['awardedEvidenceType'] =
-    factualErrors.length === 0 && (soundChoice || conceptualAlignment >= 0.65)
-      ? exercise.kind
-      : null;
+    factualErrors.length > 0
+      ? null
+      : exercise.kind === 'recognition'
+        ? soundChoice || conceptualAlignment >= 0.65
+          ? 'recognition'
+          : null
+        : exercise.kind === 'contextual_mastery'
+          ? soundChoice && conceptualAlignment >= 0.55 && hasSubstantiveReasoning
+            ? 'contextual_mastery'
+            : null
+          : (soundChoice && conceptualAlignment >= 0.45 && hasSubstantiveReasoning) ||
+              (moveQualityBand === 'none' && conceptualAlignment >= 0.65 && hasSubstantiveReasoning)
+            ? exercise.kind
+            : null;
+
+  const finalFeedback =
+    soundChoice && awardedEvidenceType === null && exercise.kind !== 'recognition'
+      ? `${feedback} Add why this principle works (liberties, shape, whole-board priority, or comparing alternatives) to record comprehension evidence.`
+      : feedback;
 
   return {
     exerciseId: exercise.exerciseId,
     conceptId: exercise.conceptId,
     selectedCoord: normalizedPick,
     soundChoice,
+    moveQualityBand,
     expectedSoundCoords: exercise.expectedSoundCoords,
+    playableCoords,
     factualErrors,
     conceptualAlignment,
     uncertaintyAcknowledged,
-    feedback,
+    comparedAlternatives,
+    ...(exercise.revealSummary ? { revealedContext: exercise.revealSummary } : {}),
+    feedback: finalFeedback,
     awardedEvidenceType,
   };
 }

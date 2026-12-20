@@ -212,7 +212,12 @@ export interface AwardedExerciseEvidenceRecord {
   readonly exerciseId: string;
   readonly sourceGameId: string;
   readonly sourceGameRev: number;
-  readonly awardedType: 'recognition' | 'explanation' | 'discovery' | 'transfer';
+  readonly awardedType:
+    | 'recognition'
+    | 'explanation'
+    | 'discovery'
+    | 'transfer'
+    | 'contextual_mastery';
   readonly snippet: ConceptEvidenceSnippet;
 }
 
@@ -230,6 +235,8 @@ export interface ConceptComprehensionPayload {
   readonly distinctGameIds: readonly string[];
   readonly explanationEvidenceCount: number;
   readonly transferEvidenceCount: number;
+  readonly contextualEvidenceCount?: number;
+  readonly qualitativeSummary?: string;
   readonly awardedExercises?: readonly AwardedExerciseEvidenceRecord[];
   readonly recentEvidence: readonly ConceptEvidenceSnippet[];
   readonly whyChanged: string;
@@ -420,11 +427,38 @@ export interface MentorValidationReport {
 // Issue #2: Optional Comprehension Exercises
 // ---------------------------------------------------------------------------
 
+export type ComprehensionExerciseKind =
+  | 'recognition'
+  | 'explanation'
+  | 'discovery'
+  | 'transfer'
+  | 'contextual_mastery';
+
+export type ComprehensionExerciseOrigin =
+  | 'real_game'
+  | 'transformed_game'
+  | 'synthetic_corpus';
+
+export type SymmetryTransformKind =
+  | 'identity'
+  | 'rot90'
+  | 'rot180'
+  | 'rot270'
+  | 'flip_h'
+  | 'flip_v';
+
+export type ExerciseMoveQualityBand =
+  | 'strong'
+  | 'playable'
+  | 'questionable'
+  | 'illegal'
+  | 'none';
+
 export interface ComprehensionExercise {
   readonly exerciseId: string;
   readonly conceptId: GoConceptId;
   readonly stageTarget: ComprehensionStage;
-  readonly kind: 'recognition' | 'explanation' | 'discovery' | 'transfer';
+  readonly kind: ComprehensionExerciseKind;
   readonly sourceGameId: string;
   readonly sourceMoveNumber: number;
   readonly boardSize: BoardSize;
@@ -433,23 +467,35 @@ export interface ComprehensionExercise {
   readonly prompt: string;
   readonly candidateOptions?: readonly string[];
   readonly expectedSoundCoords: readonly string[];
+  readonly playableCoords?: readonly string[];
   readonly explanationPrompt: string;
   readonly novelVariationNote?: string;
+  readonly origin?: ComprehensionExerciseOrigin;
+  readonly symmetryTransform?: SymmetryTransformKind;
+  readonly predictionBeforeReveal?: boolean;
+  readonly revealSummary?: string;
 }
 
-export type PublicComprehensionExercise = Omit<ComprehensionExercise, 'expectedSoundCoords'>;
+export type PublicComprehensionExercise = Omit<
+  ComprehensionExercise,
+  'expectedSoundCoords' | 'playableCoords' | 'revealSummary'
+>;
 
 export interface ComprehensionExerciseEvaluation {
   readonly exerciseId: string;
   readonly conceptId: GoConceptId;
   readonly selectedCoord?: string | null;
   readonly soundChoice: boolean;
+  readonly moveQualityBand?: ExerciseMoveQualityBand;
   readonly expectedSoundCoords?: readonly string[];
+  readonly playableCoords?: readonly string[];
   readonly factualErrors: readonly string[];
   readonly conceptualAlignment: number;
   readonly uncertaintyAcknowledged: boolean;
+  readonly comparedAlternatives?: boolean;
+  readonly revealedContext?: string;
   readonly feedback: string;
-  readonly awardedEvidenceType: 'recognition' | 'explanation' | 'discovery' | 'transfer' | null;
+  readonly awardedEvidenceType: ComprehensionExerciseKind | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -522,6 +568,8 @@ export interface GenerateExerciseRequest {
   readonly conceptId?: GoConceptId;
   readonly gameId?: string;
   readonly kind?: ComprehensionExercise['kind'];
+  readonly excludeKeys?: readonly string[];
+  readonly theme?: 'xianxia' | 'classic';
 }
 
 export interface EvaluateExerciseRequest {

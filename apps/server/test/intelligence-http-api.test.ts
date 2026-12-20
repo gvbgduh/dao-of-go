@@ -1071,4 +1071,92 @@ describe('Intelligence, Persona Memory, Exercise & Journal HTTP API', () => {
     expect(reviewAfterDismiss.status).toBe(200);
     expect(reviewAfterDismiss.body.candidates.some((c) => c.candidateId === cand.candidateId)).toBe(false);
   });
+
+  it('supports contextual_mastery exercises, excludeKeys rotation, stripped answer/reveal fields, novel:* evaluation, and takeaway journaling over HTTP', async () => {
+    const { baseUrl } = await startSqliteServer();
+
+    const gen1 = await jsonRequest<{ exercise: PublicComprehensionExercise | null }>(
+      `${baseUrl}/api/intelligence/exercises/generate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          conceptId: 'initiative_sente',
+          kind: 'contextual_mastery',
+          theme: 'classic',
+        }),
+      },
+    );
+    expect(gen1.status).toBe(200);
+    expect(gen1.body.exercise).not.toBeNull();
+    const ex1 = gen1.body.exercise!;
+    expect(ex1.kind).toBe('contextual_mastery');
+    expect(ex1.origin).toBe('synthetic_corpus');
+    expect(ex1.predictionBeforeReveal).toBe(true);
+    expect(ex1.sourceGameId).toBe('novel:contextual_tenuki_bigger_board');
+    expect('expectedSoundCoords' in ex1).toBe(false);
+    expect('playableCoords' in ex1).toBe(false);
+    expect('revealSummary' in ex1).toBe(false);
+
+    const genRotated = await jsonRequest<{ exercise: PublicComprehensionExercise | null }>(
+      `${baseUrl}/api/intelligence/exercises/generate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'contextual_mastery',
+          excludeKeys: [`${ex1.sourceGameId}:${ex1.sourceMoveNumber}`],
+          theme: 'xianxia',
+        }),
+      },
+    );
+    expect(genRotated.status).toBe(200);
+    expect(genRotated.body.exercise).not.toBeNull();
+    expect(genRotated.body.exercise!.sourceGameId).not.toBe(ex1.sourceGameId);
+
+    const evalRes = await jsonRequest<ComprehensionExerciseEvaluation>(
+      `${baseUrl}/api/intelligence/exercises/evaluate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          exerciseId: ex1.exerciseId,
+          selectedCoord: 'E6',
+          explanationText:
+            'Tenuki to E6 instead of crawling heavily at H3; whole board urgency outweighs a single stone in contact.',
+        }),
+      },
+    );
+    expect(evalRes.status).toBe(200);
+    expect(evalRes.body.moveQualityBand).toBe('strong');
+    expect(evalRes.body.soundChoice).toBe(true);
+    expect(evalRes.body.comparedAlternatives).toBe(true);
+    expect(evalRes.body.revealedContext).toContain('H3');
+    expect(evalRes.body.awardedEvidenceType).toBe('contextual_mastery');
+
+    const overviewAfter = await jsonRequest<IntelligenceOverviewResponse>(
+      `${baseUrl}/api/intelligence/overview`,
+    );
+    expect(overviewAfter.status).toBe(200);
+    const senteConcept = overviewAfter.body.concepts.find(
+      (c) => c.conceptId === 'initiative_sente',
+    );
+    expect(senteConcept?.contextualEvidenceCount).toBe(1);
+    expect(senteConcept?.distinctGameIds.some((id) => id.startsWith('novel:'))).toBe(false);
+
+    const takeawayRes = await jsonRequest<{ entry: JournalEntryRecord }>(
+      `${baseUrl}/api/journal`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          conceptTags: [ex1.conceptId],
+          playerNote: '[Initiative & Whole-Board Flow · Contextual Mastery] Choice E6 over crawling H3.',
+          mentorReflection: evalRes.body.feedback,
+          confirmedByPlayer: true,
+          theme: 'classic',
+          spoilerEligible: false,
+        }),
+      },
+    );
+    expect(takeawayRes.status).toBe(201);
+    expect(takeawayRes.body.entry.gameId).toBeNull();
+    expect(takeawayRes.body.entry.conceptTags).toEqual(['initiative_sente']);
+  });
 });
