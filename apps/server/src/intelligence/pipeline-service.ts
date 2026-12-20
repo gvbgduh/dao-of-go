@@ -694,12 +694,20 @@ export class IntelligenceService {
       game.settings.theme === 'xianxia' && game.settings.spoilerSettings.spoilersEnabled === true;
 
     let mentorSummary = extracted.deterministicSummary;
+    let journalCandidates = extracted.journalCandidates;
     let llmSynthesized = false;
     let modelMeta: string | null = null;
 
     if (this.orchestrator && game.settings.aiConfig.providerId !== 'offline_demo') {
+      const candSpec = journalCandidates
+        .map((c) => `${c.candidateId}: M${c.moveNumber} ${c.coord} (${c.engineEvidence})`)
+        .join('; ');
       const llmOutcome = await this.orchestrator.executeStructuredJson<{
         readonly mentorSummary: string;
+        readonly candidateReflections?: ReadonlyArray<{
+          readonly candidateId: string;
+          readonly reflection: string;
+        }>;
       }>({
         aiConfig: game.settings.aiConfig,
         theme: game.settings.theme,
@@ -709,29 +717,78 @@ export class IntelligenceService {
           `Deterministic overview: ${extracted.deterministicSummary}`,
           `Turning points: ${extracted.turningPoints.map((tp) => `M${tp.moveNumber} ${tp.coord} (${tp.tacticalSummary})`).join('; ') || 'none'}`,
           `Strong moments: ${extracted.strongMoments.map((sm) => `M${sm.moveNumber} ${sm.coord}`).join('; ') || 'none'}`,
-          'Return strict JSON {"mentorSummary":"..."}.',
+          candSpec
+            ? `Optional journal draft anchors (polish each reflection under 260 chars in candidateReflections): ${candSpec}`
+            : 'No journal draft anchors; return candidateReflections: [].',
+          'Return strict JSON {"mentorSummary":"...","candidateReflections":[{"candidateId":"...","reflection":"..."}]}.',
         ].join('\n'),
         outputSchema: {
           type: 'object',
           additionalProperties: false,
-          required: ['mentorSummary'],
+          required: ['mentorSummary', 'candidateReflections'],
           properties: {
             mentorSummary: { type: 'string', minLength: 1, maxLength: 900 },
+            candidateReflections: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['candidateId', 'reflection'],
+                properties: {
+                  candidateId: { type: 'string', minLength: 1, maxLength: 240 },
+                  reflection: { type: 'string', minLength: 1, maxLength: 280 },
+                },
+              },
+            },
           },
         },
         parse: (parsed) => {
           if (!parsed || typeof parsed !== 'object') throw new Error('Expected object');
           const m = (parsed as { mentorSummary?: unknown }).mentorSummary;
           if (typeof m !== 'string' || !m.trim()) throw new Error('Missing mentorSummary');
-          return { mentorSummary: m.trim() };
+          const rawRefs = (parsed as { candidateReflections?: unknown }).candidateReflections;
+          const candidateReflections = Array.isArray(rawRefs)
+            ? rawRefs
+                .filter(
+                  (r): r is { candidateId: string; reflection: string } =>
+                    Boolean(r) &&
+                    typeof r === 'object' &&
+                    typeof (r as { candidateId?: unknown }).candidateId === 'string' &&
+                    typeof (r as { reflection?: unknown }).reflection === 'string',
+                )
+                .map((r) => ({
+                  candidateId: r.candidateId.trim(),
+                  reflection: r.reflection.trim(),
+                }))
+                .filter((r) => r.candidateId.length > 0 && r.reflection.length > 0)
+            : [];
+          return { mentorSummary: m.trim(), candidateReflections };
         },
-        extractLeakageText: (d) => d.mentorSummary,
+        extractLeakageText: (d) =>
+          [d.mentorSummary, ...(d.candidateReflections ?? []).map((c) => c.reflection)].join('\n'),
       });
 
       if (llmOutcome.ok && !hasOutOfBoundsCoordClaim(llmOutcome.data.mentorSummary, game.rules.boardSize)) {
         mentorSummary = llmOutcome.data.mentorSummary;
         llmSynthesized = true;
         modelMeta = `${llmOutcome.providerId}:${llmOutcome.model ?? 'default'}`;
+
+        const refById = new Map<string, string>();
+        for (const item of llmOutcome.data.candidateReflections ?? []) {
+          if (
+            item.reflection.length <= 280 &&
+            !hasOutOfBoundsCoordClaim(item.reflection, game.rules.boardSize) &&
+            this.projectTextAllowed(item.reflection, game.settings.theme, allowSpoilers)
+          ) {
+            refById.set(item.candidateId, item.reflection);
+          }
+        }
+        if (refById.size > 0) {
+          journalCandidates = journalCandidates.map((cand) => {
+            const polished = refById.get(cand.candidateId);
+            return polished ? { ...cand, suggestedReflection: polished } : cand;
+          });
+        }
       }
     }
 
@@ -836,7 +893,7 @@ export class IntelligenceService {
 
         const candPayload: JournalCandidateArtifactPayload = {
           gameId: game.gameId,
-          candidates: extracted.journalCandidates,
+          candidates: journalCandidates,
         };
         batch.push({
           category: 'journal_candidate',
@@ -844,11 +901,11 @@ export class IntelligenceService {
           gameId: game.gameId,
           gameRev: game.gameRevision,
           confidence: 0.75,
-          coverage: extracted.journalCandidates.length > 0 ? 'emerging' : 'sparse',
+          coverage: journalCandidates.length > 0 ? 'emerging' : 'sparse',
           modelMeta: INTELLIGENCE_PROMPT_VERSION,
           theme: game.settings.theme,
           spoilerEligible: allowSpoilers,
-          summary: `${extracted.journalCandidates.length} optional journal candidate(s) from ${game.gameId}`,
+          summary: `${journalCandidates.length} optional journal candidate(s) from ${game.gameId}`,
           payload: JSON.stringify(candPayload),
           dependencies: [gameDep, { ...gameDep, sourceArtifactId: reviewArtifactId }],
           expectedHeadVersion: prevCandHead?.version ?? null,
@@ -859,7 +916,7 @@ export class IntelligenceService {
           action: prevCandHead ? 'updated' : 'created',
           previousVersion: prevCandHead?.version ?? null,
           newVersion: (prevCandHead?.version ?? 0) + 1,
-          whyChanged: `Extracted ${extracted.journalCandidates.length} non-intrusive journal candidate(s)`,
+          whyChanged: `Extracted ${journalCandidates.length} non-intrusive journal candidate(s)`,
         });
 
         // Hydrate concept heads in-memory so context_pack matches the atomic commit.

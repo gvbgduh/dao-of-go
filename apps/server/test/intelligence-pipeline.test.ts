@@ -128,6 +128,7 @@ async function seedFinishedSyntheticGame(
     readonly settings?: Partial<GameSettings>;
     readonly turnSpecs?: readonly SyntheticTurnSpec[];
     readonly updatedAt?: string;
+    readonly winnerOverride?: 'B' | 'W' | 'Draw';
   },
 ): Promise<StoredGame> {
   const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'chinese' });
@@ -325,7 +326,14 @@ async function seedFinishedSyntheticGame(
   if (!pass1.ok || !pass2.ok) {
     throw new Error(`Expected pass moves to transition ${options.gameId} to scoring`);
   }
-  const finalScore = scoreGame(session.getBoard(), [], rules);
+  const rawScore = scoreGame(session.getBoard(), [], rules);
+  const finalScore = options.winnerOverride
+    ? {
+        ...rawScore,
+        winner: options.winnerOverride,
+        margin: options.winnerOverride === 'Draw' ? 0 : Math.max(2.5, rawScore.margin || 2.5),
+      }
+    : rawScore;
   const allMoves: readonly PlayedMove[] = session.getMoves();
   const finalRevision = turns.length + 2;
   const finishedAt = options.updatedAt ?? new Date(baseMs + 30_000).toISOString();
@@ -1031,6 +1039,7 @@ describe('M9 Intelligence Pipeline', () => {
     const { repo, service } = await createMemoryFixture();
     const smoothGame = await seedFinishedSyntheticGame(repo, {
       gameId: 'clean-win-fallback-game',
+      winnerOverride: 'B',
       settings: { theme: 'classic', spoilerSettings: { spoilersEnabled: false } },
       turnSpecs: [
         {
@@ -1085,7 +1094,7 @@ describe('M9 Intelligence Pipeline', () => {
     expect(status.status).toBe('ready');
     expect(status.review?.turningPoints).toHaveLength(0);
     expect(status.review?.strongMoments).toHaveLength(0);
-    expect(status.candidates).toHaveLength(1);
+    expect(status.candidates).toHaveLength(2);
 
     const cand = status.candidates[0]!;
     expect(cand.moveNumber).toBe(3);
@@ -1096,11 +1105,13 @@ describe('M9 Intelligence Pipeline', () => {
     expect(cand.boardSnapshot).toContain('"boardSize":9');
     expect(textContainsXianxiaTerms(cand.relevantDialogue)).toBe(false);
     expect(textContainsXianxiaTerms(cand.suggestedReflection)).toBe(false);
+    expect(cand.suggestedReflection).not.toMatch(/\b[a-z]+_[a-z]+\b/);
     expect(containsSpoilerOrLoreTerms(cand.relevantDialogue, await getCatalog())).toBe(false);
 
     // Also confirm unevaluated offline-demo turns still fall back cleanly
     const unevaluatedGame = await seedFinishedSyntheticGame(repo, {
       gameId: 'clean-win-unevaluated-game',
+      winnerOverride: 'B',
       settings: { theme: 'classic', spoilerSettings: { spoilersEnabled: false } },
       turnSpecs: [
         {
@@ -1123,5 +1134,220 @@ describe('M9 Intelligence Pipeline', () => {
     expect(unevalStatus.candidates).toHaveLength(1);
     expect(unevalStatus.candidates[0]!.coord).toBe('E5');
     expect(unevalStatus.candidates[0]!.engineEvidence).toContain('fallback=clean_game');
+  });
+
+  it('produces rich multi-angle journal drafts on losses (turning points + bright spot + Q&A + loss_review) and filters LLM polish safely', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-go-m9-loss-'));
+    cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const dbPath = path.join(dir, 'm9-loss.sqlite');
+    const catalog = await getCatalog();
+    const repo = new SqliteGameRepository(dbPath);
+    await repo.init();
+    cleanups.push(() => repo.close());
+
+    const mockOrch = {
+      executeStructuredJson: async () => ({
+        ok: true as const,
+        providerId: 'openai_api',
+        model: 'mock-polish',
+        latencyMs: 5,
+        rawText: '{}',
+        data: {
+          mentorSummary: 'Focused review of the 9x9 loss.',
+          candidateReflections: [
+            {
+              candidateId: 'cand_loss-rich-game_m3',
+              reflection: 'Notice how E4 held the center seam before the corner fight escalated.',
+            },
+            {
+              candidateId: 'cand_loss-rich-game_m1',
+              reflection: 'Bad polish mentioning illegal K5 on 9x9 and Cultivation Qi.',
+            },
+          ],
+        },
+      }),
+    } as unknown as AiOrchestrator;
+
+    const service = new IntelligenceService({
+      repo,
+      catalog,
+      orchestrator: mockOrch,
+      autoStartWorker: false,
+    });
+    cleanups.push(() => service.close());
+
+    // 1. Loss with 2 turning points + 1 strong moment + 1 Q&A highlight -> 4 rich candidates
+    const lossRichGame = await seedFinishedSyntheticGame(repo, {
+      gameId: 'loss-rich-game',
+      winnerOverride: 'W',
+      settings: {
+        theme: 'classic',
+        spoilerSettings: { spoilersEnabled: false },
+        aiConfig: { providerId: 'openai_api', model: 'mock-polish', thinkingLevel: null },
+      },
+      turnSpecs: [
+        {
+          blackGtp: 'D4',
+          whiteGtp: 'F6',
+          playerAssessment: {
+            moveQuality: 'brilliant',
+            scoreLoss: 0,
+            rootScoreSwing: 0.9,
+            topPlayerAlternatives: [
+              { gtpCoord: 'D4', winrate: 0.55, scoreLead: 0.9, visits: 50, pv: ['D4', 'F6'] },
+            ],
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 4,
+              isSelfAtari: false,
+              adjacentAtariCount: 0,
+              isKoCapture: false,
+              summary: 'Strong corner-side foundation.',
+            },
+          },
+          recommendationTelemetry: {
+            available: true,
+            shownAtCommit: false,
+            revealedDuringTurn: false,
+            countShown: 0,
+            moveSource: 'board',
+            source: 'live_client',
+          },
+          aiMessage: 'Cultivation Daoist qi note stays filtered in Classic mode.',
+        },
+        {
+          blackGtp: 'C3',
+          whiteGtp: 'E5',
+          playerAssessment: {
+            moveQuality: 'mistake',
+            scoreLoss: 2.6,
+            rootScoreSwing: -2.6,
+            topPlayerAlternatives: [
+              { gtpCoord: 'E4', winrate: 0.56, scoreLead: 1.2, visits: 55, pv: ['E4', 'E5'] },
+            ],
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 2,
+              isSelfAtari: false,
+              adjacentAtariCount: 1,
+              isKoCapture: false,
+              summary: 'Left cutting point near E4 exposed.',
+            },
+          },
+          aiMessage: 'E4 kept your center connected before stepping down.',
+        },
+        {
+          blackGtp: 'G4',
+          whiteGtp: 'D6',
+          playerAssessment: {
+            moveQuality: 'mistake',
+            scoreLoss: 1.8,
+            rootScoreSwing: -1.8,
+            topPlayerAlternatives: [
+              { gtpCoord: 'C5', winrate: 0.51, scoreLead: 0.2, visits: 40, pv: ['C5', 'D6'] },
+            ],
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 3,
+              isSelfAtari: false,
+              adjacentAtariCount: 0,
+              isKoCapture: false,
+              summary: 'Allowed White to press the left side uncontested.',
+            },
+          },
+          aiMessage: 'Check C5 before tenukiing.',
+        },
+        {
+          blackGtp: 'E3',
+          whiteGtp: 'G5',
+          playerAssessment: {
+            moveQuality: 'good',
+            scoreLoss: 0.5,
+            topPlayerAlternatives: [
+              { gtpCoord: 'E3', winrate: 0.45, scoreLead: -1.2, visits: 35, pv: ['E3', 'G5'] },
+            ],
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 4,
+              isSelfAtari: false,
+              adjacentAtariCount: 0,
+              isKoCapture: false,
+              summary: 'Stayed calm after asking why.',
+            },
+          },
+          playerMessage: 'Did E3 fix my lower shape or was C5 still bigger?',
+          aiMessage: 'E3 repaired the lower seam cleanly; try comparing C5 earlier too.',
+        },
+      ],
+    });
+    await service.enqueuePostGameReview(lossRichGame.gameId, lossRichGame.gameRevision);
+    await service.processAllPendingJobs();
+
+    const lossRichStatus = await service.getGameReviewStatus(lossRichGame.gameId);
+    expect(lossRichStatus.candidates).toHaveLength(4);
+    expect(lossRichStatus.candidates.some((c) => c.suggestedReflection.includes('Bright spot despite the'))).toBe(true);
+    expect(lossRichStatus.candidates.some((c) => c.engineEvidence.includes('qa_highlight'))).toBe(true);
+    // Clean LLM candidate reflection accepted for m3, unsafe K5/Xianxia polish rejected for m1
+    const m3 = lossRichStatus.candidates.find((c) => c.moveNumber === 3)!;
+    const m1 = lossRichStatus.candidates.find((c) => c.moveNumber === 1)!;
+    expect(m3.suggestedReflection).toBe('Notice how E4 held the center seam before the corner fight escalated.');
+    expect(m1.suggestedReflection).not.toContain('K5');
+    expect(m1.suggestedReflection).toContain('Unassisted');
+    for (const c of lossRichStatus.candidates) {
+      expect(textContainsXianxiaTerms(c.suggestedReflection)).toBe(false);
+      expect(textContainsXianxiaTerms(c.relevantDialogue)).toBe(false);
+      expect(c.suggestedReflection).not.toMatch(/\b[a-z]+_[a-z]+\b/);
+    }
+
+    // 2. Smooth/unassessed loss with zero turning points -> emits fallback=loss_review
+    const smoothLossGame = await seedFinishedSyntheticGame(repo, {
+      gameId: 'loss-smooth-fallback-game',
+      winnerOverride: 'W',
+      settings: { theme: 'classic', spoilerSettings: { spoilersEnabled: false } },
+      turnSpecs: [
+        {
+          blackGtp: 'D4',
+          whiteGtp: 'F6',
+          playerAssessment: {
+            moveQuality: 'good',
+            scoreLoss: 0.45,
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 4,
+              isSelfAtari: false,
+              adjacentAtariCount: 0,
+              isKoCapture: false,
+              summary: 'Opening drift on the fourth line.',
+            },
+          },
+          aiMessage: 'Steady opening.',
+        },
+        {
+          blackGtp: 'F4',
+          whiteGtp: 'C6',
+          playerAssessment: {
+            moveQuality: 'good',
+            scoreLoss: 0.55,
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 4,
+              isSelfAtari: false,
+              adjacentAtariCount: 0,
+              isKoCapture: false,
+              summary: 'Slightly thin expansion after komi pressure.',
+            },
+          },
+          aiMessage: 'Keep counting territory carefully.',
+        },
+      ],
+    });
+    await service.enqueuePostGameReview(smoothLossGame.gameId, smoothLossGame.gameRevision);
+    await service.processAllPendingJobs();
+
+    const smoothLossStatus = await service.getGameReviewStatus(smoothLossGame.gameId);
+    expect(smoothLossStatus.candidates).toHaveLength(2);
+    expect(smoothLossStatus.candidates[0]!.engineEvidence).toContain('fallback=loss_review');
+    expect(smoothLossStatus.candidates[0]!.suggestedReflection).toContain('Loss takeaway');
+    expect(smoothLossStatus.candidates[0]!.suggestedReflection).not.toMatch(/\b[a-z]+_[a-z]+\b/);
   });
 });

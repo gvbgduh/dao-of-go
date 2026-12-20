@@ -1,6 +1,7 @@
 import { GoGameSession } from '@dao-of-go/go-core';
 import {
   DEFAULT_SPOILER_SETTINGS,
+  GO_CONCEPT_RUBRIC,
   getPersonaById,
   type AlternativeMove,
   type BoardSize,
@@ -215,6 +216,34 @@ function formatFinalResultLabel(game: StoredGame): string | null {
   }
   if (game.finalScore.winner === 'Draw') return 'Draw';
   return `${game.finalScore.winner}+${game.finalScore.margin}`;
+}
+
+function formatConceptName(conceptId: GoConceptId | undefined, theme: ThemeMode): string {
+  if (!conceptId) return theme === 'classic' ? 'Shape & Balance' : 'Stone Shape';
+  const entry = GO_CONCEPT_RUBRIC.find((r) => r.id === conceptId);
+  if (!entry) return conceptId.replace(/_/g, ' ');
+  return theme === 'classic' ? entry.classicLabel : entry.label;
+}
+
+function classifyGameOutcome(game: StoredGame): {
+  readonly outcome: 'win' | 'loss' | 'draw' | 'neutral';
+  readonly resultLabel: string | null;
+} {
+  const resultLabel = formatFinalResultLabel(game);
+  if (game.settings.opponentMode === 'human_local') {
+    return { outcome: 'neutral', resultLabel };
+  }
+  const playerColor = game.settings.playerColor ?? 'B';
+  if (game.finalScore) {
+    if (game.finalScore.winner === 'Draw') {
+      return { outcome: 'draw', resultLabel };
+    }
+    return {
+      outcome: game.finalScore.winner === playerColor ? 'win' : 'loss',
+      resultLabel,
+    };
+  }
+  return { outcome: 'neutral', resultLabel };
 }
 
 function isBanterEligibleForExtraction(
@@ -448,8 +477,11 @@ export function extractGameEvidence(
   ).filter(
     (b) =>
       (theme !== 'classic' || b.theme !== 'xianxia') &&
-      [b.speakerName, b.message, b.coaching ?? ''].every((fragment) =>
-        isBanterEligibleForExtraction(fragment, theme, spoilersAllowed, catalog),
+      b.message.trim().length > 0 &&
+      [b.speakerName, b.message, b.coaching ?? ''].every(
+        (fragment) =>
+          !fragment.trim() ||
+          isBanterEligibleForExtraction(fragment, theme, spoilersAllowed, catalog),
       ),
   );
 
@@ -458,76 +490,204 @@ export function extractGameEvidence(
     return theme === 'classic' ? 'Player' : entry.speakerName;
   };
 
+  const { outcome, resultLabel } = classifyGameOutcome(game);
+  const resultNote = resultLabel ? ` (${resultLabel})` : '';
   const journalCandidates: JournalCandidateItem[] = [];
   const usedMoves = new Set<number>();
-  for (const tp of turningPoints.slice(0, 2)) {
-    usedMoves.add(tp.moveNumber);
+
+  const appendCandidate = (
+    turn: {
+      readonly turnNumber: number;
+      readonly moveNumber: number;
+      readonly coord: string;
+      readonly concepts: readonly GoConceptId[];
+      readonly moveQuality: MoveQuality | null;
+      readonly scoreLoss: number | null;
+      readonly assisted: boolean | null;
+      readonly topAlternatives: readonly AlternativeMove[];
+    },
+    options: {
+      readonly suggestedReflection: string;
+      readonly dialogueOverride?: string;
+      readonly extraEvidenceTag?: string;
+    },
+  ) => {
+    usedMoves.add(turn.moveNumber);
     const banterLine = eligibleBanter.find(
-      (b) => b.turnNumber === tp.turnNumber && b.speakerRole === 'ai',
+      (b) => b.turnNumber === turn.turnNumber && b.speakerRole === 'ai',
     );
-    const bestAlt = tp.topAlternatives[0]?.gtpCoord;
-    const altNote = bestAlt ? ` Alternative ${bestAlt} kept stronger balance.` : '';
+    const bestAlt = turn.topAlternatives[0]?.gtpCoord;
+    const assistPart =
+      turn.assisted === false ? ', unassisted' : turn.assisted === true ? ', assisted' : '';
+    const extraPart = options.extraEvidenceTag ? `, ${options.extraEvidenceTag}` : '';
+    const altPart = bestAlt && bestAlt !== turn.coord ? `, topAlt=${bestAlt}` : '';
     journalCandidates.push({
-      candidateId: `cand_${game.gameId}_m${tp.moveNumber}`,
+      candidateId: `cand_${game.gameId}_m${turn.moveNumber}`,
       gameId: game.gameId,
-      moveNumber: tp.moveNumber,
-      coord: tp.coord,
-      conceptTags: tp.concepts,
-      boardSnapshot: snapshotsByMoveNumber.get(tp.moveNumber) ?? '{}',
-      relevantDialogue: banterLine ? `${safeSpeakerLabel(banterLine)}: ${banterLine.message}` : '',
-      suggestedReflection: `At move ${tp.moveNumber} (${tp.color} ${tp.coord}), examine ${tp.concepts[0] ?? 'shape'}: ${tp.tacticalSummary}.${altNote}`,
-      engineEvidence: `quality=${tp.moveQuality ?? 'unknown'}, scoreLoss=${tp.scoreLoss !== null ? tp.scoreLoss.toFixed(1) : 'n/a'}${bestAlt ? `, topAlt=${bestAlt}` : ''}`,
+      moveNumber: turn.moveNumber,
+      coord: turn.coord,
+      conceptTags: turn.concepts,
+      boardSnapshot: snapshotsByMoveNumber.get(turn.moveNumber) ?? '{}',
+      relevantDialogue:
+        options.dialogueOverride ??
+        (banterLine ? `${safeSpeakerLabel(banterLine)}: ${banterLine.message}` : ''),
+      suggestedReflection: options.suggestedReflection,
+      engineEvidence: `quality=${turn.moveQuality ?? 'steady'}, scoreLoss=${turn.scoreLoss !== null ? turn.scoreLoss.toFixed(1) : 'n/a'}${assistPart}${altPart}${extraPart}`,
       promotedEntryId: null,
     });
-  }
-  if (journalCandidates.length < 2 && strongMoments[0] && !usedMoves.has(strongMoments[0].moveNumber)) {
-    const sm = strongMoments[0];
-    const banterLine = eligibleBanter.find(
-      (b) => b.turnNumber === sm.turnNumber && b.speakerRole === 'ai',
-    );
-    journalCandidates.push({
-      candidateId: `cand_${game.gameId}_m${sm.moveNumber}`,
-      gameId: game.gameId,
-      moveNumber: sm.moveNumber,
-      coord: sm.coord,
-      conceptTags: sm.concepts,
-      boardSnapshot: snapshotsByMoveNumber.get(sm.moveNumber) ?? '{}',
-      relevantDialogue: banterLine ? `${safeSpeakerLabel(banterLine)}: ${banterLine.message}` : '',
-      suggestedReflection: `Good intuition at move ${sm.moveNumber} (${sm.color} ${sm.coord}): ${sm.tacticalSummary}.`,
-      engineEvidence: `quality=${sm.moveQuality ?? 'good'}, scoreLoss=${sm.scoreLoss !== null ? sm.scoreLoss.toFixed(1) : '0.0'}`,
-      promotedEntryId: null,
-    });
-  }
-  if (journalCandidates.length === 0 && turnEvidences.length > 0) {
-    const evaluatedNonPass = turnEvidences
-      .filter((t) => !t.isPass && t.scoreLoss !== null)
-      .sort((a, b) => a.scoreLoss! - b.scoreLoss! || a.moveNumber - b.moveNumber);
-    const nonPass = turnEvidences.filter((t) => !t.isPass);
-    const pick =
-      evaluatedNonPass[0] ??
-      nonPass[Math.floor((nonPass.length - 1) / 2)] ??
-      turnEvidences[turnEvidences.length - 1];
-    if (pick) {
-      const banterLine = eligibleBanter.find(
-        (b) => b.turnNumber === pick.turnNumber && b.speakerRole === 'ai',
-      );
-      const bestAlt = pick.topAlternatives[0]?.gtpCoord;
-      const altNote = bestAlt && bestAlt !== pick.coord ? ` Compare with ${bestAlt}.` : '';
-      const resultLabel = formatFinalResultLabel(game);
-      const resultNote = resultLabel ? ` (${resultLabel})` : '';
-      journalCandidates.push({
-        candidateId: `cand_${game.gameId}_m${pick.moveNumber}`,
-        gameId: game.gameId,
-        moveNumber: pick.moveNumber,
-        coord: pick.coord,
-        conceptTags: pick.concepts,
-        boardSnapshot: snapshotsByMoveNumber.get(pick.moveNumber) ?? '{}',
-        relevantDialogue: banterLine ? `${safeSpeakerLabel(banterLine)}: ${banterLine.message}` : '',
-        suggestedReflection: `Steady game takeaway${resultNote} at move ${pick.moveNumber} (${pick.color} ${pick.coord}): ${pick.tacticalSummary}.${altNote}`,
-        engineEvidence: `quality=${pick.moveQuality ?? 'steady'}, scoreLoss=${pick.scoreLoss !== null ? pick.scoreLoss.toFixed(1) : 'n/a'}, fallback=clean_game`,
-        promotedEntryId: null,
+  };
+
+  // Pass 1: Key turning points (plus minor inaccuracies on losses if < 2 turning points).
+  const turningPointPool: GameTurningPoint[] = [...turningPoints.slice(0, 2)];
+  if (turningPointPool.length < 2 && outcome === 'loss') {
+    const minorSlips = [...turnEvidences]
+      .filter(
+        (t) =>
+          !t.isPass &&
+          !turningPointPool.some((tp) => tp.moveNumber === t.moveNumber) &&
+          ((t.scoreLoss ?? 0) >= 0.6 || t.moveQuality === 'inaccuracy'),
+      )
+      .sort((a, b) => (b.scoreLoss ?? 0) - (a.scoreLoss ?? 0) || a.moveNumber - b.moveNumber);
+    for (const ms of minorSlips) {
+      if (turningPointPool.length >= 2) break;
+      turningPointPool.push({
+        turnId: ms.turnId,
+        turnNumber: ms.turnNumber,
+        moveNumber: ms.moveNumber,
+        color: ms.color,
+        coord: ms.coord,
+        moveQuality: ms.moveQuality,
+        scoreLoss: ms.scoreLoss,
+        winrateAfter: ms.winrateAfter,
+        tacticalSummary: ms.tacticalSummary,
+        topAlternatives: ms.topAlternatives,
+        concepts: ms.concepts,
+        assisted: ms.assisted,
       });
     }
+  }
+
+  for (const tp of turningPointPool.slice(0, 2)) {
+    const bestAlt = tp.topAlternatives[0]?.gtpCoord;
+    const altNote =
+      bestAlt && bestAlt !== tp.coord ? ` Alternative ${bestAlt} kept stronger balance.` : '';
+    const conceptName = formatConceptName(tp.concepts[0], theme);
+    const question =
+      bestAlt && bestAlt !== tp.coord
+        ? ` What did you read after ${tp.coord}, and how would ${bestAlt} change the exchange?`
+        : ' What shape or liberty priority would you re-check here next time?';
+    const prefix =
+      outcome === 'loss'
+        ? `Key turning point in loss${resultNote} at move ${tp.moveNumber} (${tp.color} ${tp.coord}, ${conceptName})`
+        : `At move ${tp.moveNumber} (${tp.color} ${tp.coord}, ${conceptName})`;
+    appendCandidate(tp, {
+      suggestedReflection: `${prefix}: ${tp.tacticalSummary}.${altNote}${question}`,
+    });
+  }
+
+  // Pass 2: Always surface a bright-spot / strong decision alongside turning points (wins OR losses).
+  const brightSpot =
+    strongMoments.find((sm) => !usedMoves.has(sm.moveNumber)) ??
+    (turningPointPool.length > 0
+      ? [...turnEvidences]
+          .filter((t) => !t.isPass && !usedMoves.has(t.moveNumber) && t.scoreLoss !== null && t.scoreLoss <= 0.8)
+          .sort((a, b) => a.scoreLoss! - b.scoreLoss! || a.moveNumber - b.moveNumber)[0]
+      : undefined);
+
+  if (brightSpot && journalCandidates.length < 4) {
+    const conceptName = formatConceptName(brightSpot.concepts[0], theme);
+    const assistTag = brightSpot.assisted === false ? ' · Unassisted' : '';
+    const reflection =
+      outcome === 'loss'
+        ? `Bright spot despite the${resultLabel ? ` ${resultLabel}` : ''} loss at move ${brightSpot.moveNumber} (${brightSpot.color} ${brightSpot.coord}, ${conceptName}${assistTag}): ${brightSpot.tacticalSummary}. What reading here can you carry forward?`
+        : `Good intuition at move ${brightSpot.moveNumber} (${brightSpot.color} ${brightSpot.coord}, ${conceptName}${assistTag}): ${brightSpot.tacticalSummary}. What pattern made this choice stand out?`;
+    const brightTopAlts: readonly AlternativeMove[] =
+      turnEvidences.find((t) => t.moveNumber === brightSpot.moveNumber)?.topAlternatives ?? [];
+    appendCandidate(
+      {
+        turnNumber: brightSpot.turnNumber,
+        moveNumber: brightSpot.moveNumber,
+        coord: brightSpot.coord,
+        concepts: brightSpot.concepts,
+        moveQuality: brightSpot.moveQuality,
+        scoreLoss: brightSpot.scoreLoss,
+        assisted: brightSpot.assisted,
+        topAlternatives: brightTopAlts,
+      },
+      { suggestedReflection: reflection },
+    );
+  }
+
+  // Pass 3: Highlight an interactive player Q&A moment when available.
+  const qaAsk = eligibleBanter.find(
+    (b) => b.speakerRole === 'player' && b.message.trim().length >= 8 && b.turnNumber > 0,
+  );
+  if (qaAsk && journalCandidates.length < 4) {
+    const askTurn = turnEvidences.find(
+      (t) => t.turnNumber === qaAsk.turnNumber && !t.isPass && !usedMoves.has(t.moveNumber),
+    );
+    if (askTurn) {
+      const reply = eligibleBanter.find(
+        (b) => b.turnId === qaAsk.turnId && b.speakerRole === 'ai',
+      );
+      const conceptName = formatConceptName(askTurn.concepts[0], theme);
+      const qAndA = [
+        `${safeSpeakerLabel(qaAsk)}: ${qaAsk.message}`,
+        reply ? `${safeSpeakerLabel(reply)}: ${reply.message}` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+      appendCandidate(askTurn, {
+        dialogueOverride: qAndA,
+        suggestedReflection: `Question moment at move ${askTurn.moveNumber} (${askTurn.color} ${askTurn.coord}, ${conceptName}): summarize in one note what clicked or what still feels open here.`,
+        extraEvidenceTag: 'qa_highlight',
+      });
+    }
+  }
+
+  // Pass 4: Outcome-aware fallback so smooth wins AND smooth/unassessed losses yield fruitful drafts.
+  const targetMinCandidates = Math.min(2, turnEvidences.length);
+  while (journalCandidates.length < targetMinCandidates) {
+    const unusedAll = turnEvidences.filter((t) => !usedMoves.has(t.moveNumber));
+    const unusedNonPass = unusedAll.filter((t) => !t.isPass);
+    const pool = unusedNonPass.length > 0 ? unusedNonPass : unusedAll;
+    if (pool.length === 0) break;
+
+    let pick: ExtractedTurnEvidence | undefined;
+    if (outcome === 'loss') {
+      const sorted = [...pool].sort((a, b) => {
+        if (a.scoreLoss !== null && b.scoreLoss !== null && a.scoreLoss !== b.scoreLoss) {
+          return b.scoreLoss - a.scoreLoss;
+        }
+        if (a.scoreLoss !== null && b.scoreLoss === null) return -1;
+        if (a.scoreLoss === null && b.scoreLoss !== null) return 1;
+        return a.moveNumber - b.moveNumber;
+      });
+      pick = sorted[0] ?? pool[Math.floor((pool.length - 1) / 2)];
+    } else {
+      const evaluated = pool
+        .filter((t) => t.scoreLoss !== null)
+        .sort((a, b) => a.scoreLoss! - b.scoreLoss! || a.moveNumber - b.moveNumber);
+      pick =
+        evaluated[0] ??
+        pool[Math.floor((pool.length - 1) / 2)] ??
+        pool[pool.length - 1];
+    }
+    if (!pick) break;
+
+    const bestAlt = pick.topAlternatives[0]?.gtpCoord;
+    const altNote = bestAlt && bestAlt !== pick.coord ? ` Compare with ${bestAlt}.` : '';
+    const conceptName = formatConceptName(pick.concepts[0], theme);
+    const fallbackTag = outcome === 'loss' ? 'fallback=loss_review' : 'fallback=clean_game';
+    const suggestedReflection =
+      outcome === 'loss'
+        ? `Loss takeaway${resultNote} at move ${pick.moveNumber} (${pick.color} ${pick.coord}, ${conceptName}): ${pick.tacticalSummary}.${altNote} Where did momentum shift, and what whole-board alternative would you test next game?`
+        : `Steady game takeaway${resultNote} at move ${pick.moveNumber} (${pick.color} ${pick.coord}, ${conceptName}): ${pick.tacticalSummary}.${altNote} What habit or reading kept the board balanced?`;
+
+    appendCandidate(pick, {
+      suggestedReflection,
+      extraEvidenceTag: fallbackTag,
+    });
   }
 
   const personaMoments: PersonaMemoryItem[] = [];

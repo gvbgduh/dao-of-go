@@ -10,7 +10,7 @@
 | [#2 — Comprehension](https://github.com/gvbgduh/dao-of-go/issues/2) | Recognition, explanation, discovery, transfer, contextual mastery (`M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Active Upgrade In Progress on `main`** | Open (upgrading depth: transfer/contextual mastery, prediction-before-reveal, multi-answer scoring) |
 | [#3 — Longitudinal feedback](https://github.com/gvbgduh/dao-of-go/issues/3) | Recommendation telemetry (`M8-1 (Recommendation telemetry & unassisted coaching)`), historical evidence, shared retrieval (`M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Implemented & Verified on `main`** | Open (ready; awaiting owner close) |
 | [#4 — Fellow Daoist relationships](https://github.com/gvbgduh/dao-of-go/issues/4) | Persona-specific shared memories and banter (`M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Implemented & Verified on `main`** | Open (ready; awaiting owner close) |
-| [#5 — Comprehension journal](https://github.com/gvbgduh/dao-of-go/issues/5) | Optional player-owned discoveries and replay (`journal_entries` table in `M8-2 (Relational SQLite storage & live migration)`; UI, pipelines & future-only win/loss draft fallback in `M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Upgrading Future Win/Loss Drafts** (zero backfill of 6 existing games) | Open |
+| [#5 — Comprehension journal](https://github.com/gvbgduh/dao-of-go/issues/5) | Optional player-owned discoveries and replay (`journal_entries` table in `M8-2 (Relational SQLite storage & live migration)`; UI, pipelines & future-only win/loss drafts in `M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Implemented & Verified on `main`** (win/loss multi-angle + `loss_review`/`clean_game` future drafts shipped; zero backfill of 6 existing games) | Open (ready; awaiting owner close) |
 
 ## Shipped `M8 (Telemetry, Relational SQLite & Private Backup)` & `M9 (Post-Game Review & Historical Intelligence Pipeline)` Summary
 
@@ -44,7 +44,7 @@ Entertainment through banter and comprehension over win rate. Self-paced 9×9 pl
 
 ## Maintenance
 
-Refresh this index when issues are created, closed or materially changed. Keep detailed discussion in GitHub and link implementation tasks here. Issue `#1` (`M9-1 (Mentor validation & grounded counterfactuals)`) is now live-validated across 5 models (**Opus 5.5**, **Neon**, **Carbon**, **Sol 6.2**, **Astra 6.3** — documented in [docs/mentor-validation.md](../docs/mentor-validation.md)) and closed, while Issue `#2` (`M9-2 (Comprehension tracking & transfer mastery)`) and future-only win/loss journal drafts (`M9-5 (Player comprehension journal & replay)`, zero backfill of the 6 existing games) are actively being upgraded on `main`. Issues `#3`–`#4` remain open pending owner confirmation to close.
+Refresh this index when issues are created, closed or materially changed. Keep detailed discussion in GitHub and link implementation tasks here. Issue `#1` (`M9-1 (Mentor validation & grounded counterfactuals)`) is closed with the 5-model report in [docs/mentor-validation.md](../docs/mentor-validation.md). Future-only win/loss `journal_candidate` draft upgrades (`M9-5 (Player comprehension journal & replay)`, zero backfill of the 6 existing games) are now shipped on `main`. Issue `#2` (`M9-2 (Comprehension tracking & transfer mastery)`) is actively being upgraded on `main`, while Issues `#3`–`#5` await owner confirmation to close.
 
 ## Approved decisions — 2026-12-19
 
