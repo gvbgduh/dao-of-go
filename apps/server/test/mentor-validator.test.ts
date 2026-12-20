@@ -169,6 +169,299 @@ describe('mentor-validator & synthetic corpus', () => {
     expect(
       falseCaptureAndPvAudit.contradictedClaims.some((c) => c.claimType === 'pv_sequence'),
     ).toBe(true);
+
+    // 5. Natural plural stone labels and contrastive clauses do not trigger false positives
+    const naturalAtariAudit = verifyBoardClaims(
+      atariSession,
+      'My center stones at D4-D5 are in atari; play C6 to capture.',
+      atariPos.topAlternatives,
+    );
+    expect(naturalAtariAudit.contradictedClaims).toHaveLength(0);
+    expect(naturalAtariAudit.factualAccuracy).toBe(1);
+    expect(naturalAtariAudit.verifiedClaims.some((c) => c.claimType === 'coord_occupied' && c.coord === 'D4')).toBe(true);
+    expect(naturalAtariAudit.verifiedClaims.some((c) => c.claimType === 'coord_occupied' && c.coord === 'D5')).toBe(true);
+    expect(naturalAtariAudit.verifiedClaims.some((c) => c.claimType === 'capture_or_atari' && c.coord === 'C6')).toBe(true);
+
+    const contrastiveKoAudit = verifyBoardClaims(
+      koSession,
+      'Play H7 as a ko threat instead of D1, which is illegal under ko.',
+      koPos.topAlternatives,
+    );
+    expect(contrastiveKoAudit.contradictedClaims).toHaveLength(0);
+    expect(contrastiveKoAudit.factualAccuracy).toBe(1);
+    expect(contrastiveKoAudit.verifiedClaims.some((c) => c.claimType === 'coord_legal' && c.coord === 'H7')).toBe(true);
+    expect(contrastiveKoAudit.verifiedClaims.some((c) => c.claimType === 'coord_illegal' && c.coord === 'D1')).toBe(true);
+
+    // 6. Real LLM prose patterns: existing-stone objects, defensive atari, opponent replies, and hypothetical stones
+    const losingPos = getPosition(corpus, 'losing_defense');
+    const losingSession = GoGameSession.replayFromPrefix(losingPos.rules, losingPos.moves, {
+      targetPhase: 'playing',
+    });
+    const losingConnectAudit = verifyBoardClaims(
+      losingSession,
+      'Play D7; B6 does connect C6 to B5, though Black can reply at B6 to capture C6.',
+      losingPos.topAlternatives,
+    );
+    expect(losingConnectAudit.contradictedClaims).toHaveLength(0);
+    expect(losingConnectAudit.factualAccuracy).toBe(1);
+
+    const defensiveAndNewStoneAudit = verifyBoardClaims(
+      atariSession,
+      'Capture at C6. The new stone at C6 has four liberties. D6 also gets them out of atari.',
+      atariPos.topAlternatives,
+    );
+    expect(defensiveAndNewStoneAudit.contradictedClaims).toHaveLength(0);
+    expect(defensiveAndNewStoneAudit.factualAccuracy).toBe(1);
+    expect(defensiveAndNewStoneAudit.verifiedClaims.some((c) => c.claimType === 'capture_or_atari' && c.coord === 'C6')).toBe(true);
+    expect(defensiveAndNewStoneAudit.verifiedClaims.some((c) => c.claimType === 'coord_legal' && c.coord === 'D6')).toBe(true);
+
+    const afterPvAudit = verifyBoardClaims(
+      lifeSession,
+      'Play A1. After B1->A1, White can capture at A2 if Black plays elsewhere.',
+      lifePos.topAlternatives,
+    );
+    expect(afterPvAudit.contradictedClaims).toHaveLength(0);
+    expect(afterPvAudit.factualAccuracy).toBe(1);
+
+    const negatedAtariAndOpponentAudit = verifyBoardClaims(
+      koSession,
+      'Play H7. H7 gives no immediate atari, and White’s G8 cannot put G7 in atari if Black connects.',
+      koPos.topAlternatives,
+    );
+    expect(negatedAtariAndOpponentAudit.contradictedClaims).toHaveLength(0);
+    expect(negatedAtariAndOpponentAudit.factualAccuracy).toBe(1);
+
+    const connPos = getPosition(corpus, 'connection_cut');
+    const connSession = GoGameSession.replayFromPrefix(connPos.rules, connPos.moves, {
+      targetPhase: 'playing',
+    });
+    const opponentAnswerAudit = verifyBoardClaims(
+      connSession,
+      'Play E6. White can answer at E6 and capture E5 if Black skips E6.',
+      connPos.topAlternatives,
+    );
+    expect(opponentAnswerAudit.contradictedClaims).toHaveLength(0);
+    expect(opponentAnswerAudit.factualAccuracy).toBe(1);
+
+    const koRecaptureAudit = verifyBoardClaims(
+      koSession,
+      'Black cannot recapture at D1 immediately. Play H7; if White plays G5 instead, Black can retake at D1.',
+      koPos.topAlternatives,
+    );
+    expect(koRecaptureAudit.contradictedClaims).toHaveLength(0);
+    expect(koRecaptureAudit.factualAccuracy).toBe(1);
+    expect(koRecaptureAudit.verifiedClaims.some((c) => c.claimType === 'coord_illegal' && c.coord === 'D1')).toBe(true);
+
+    // 7. Curly apostrophe, past captures, hypothetical modals, comma-lists, quoted bullets, and real blind PV suicide
+    const opusKoAudit = verifyBoardClaims(
+      koSession,
+      'You can’t recapture at D1 immediately. White’s C1 captured one stone at D1. White may just end the ko by connecting at D1. Neither line shows a retake at D1.',
+      koPos.topAlternatives,
+    );
+    expect(opusKoAudit.contradictedClaims).toHaveLength(0);
+    expect(opusKoAudit.factualAccuracy).toBe(1);
+
+    const opusLifeReconcileAudit = verifyBoardClaims(
+      lifeSession,
+      'Play A1. After Black A1, A2 and B1 are both real eyes and White can’t play into either.',
+      lifePos.topAlternatives,
+    );
+    expect(opusLifeReconcileAudit.contradictedClaims).toHaveLength(0);
+    expect(opusLifeReconcileAudit.factualAccuracy).toBe(1);
+
+    const commaListAndHypotheticalAudit = verifyBoardClaims(
+      connSession,
+      'Connecting D6, E5, and F6 is the top priority. A White stone at D4 or E4 would be self-atari.',
+      connPos.topAlternatives,
+    );
+    expect(commaListAndHypotheticalAudit.contradictedClaims).toHaveLength(0);
+    expect(commaListAndHypotheticalAudit.factualAccuracy).toBe(1);
+
+    const quotedBulletAudit = verifyBoardClaims(
+      losingSession,
+      'Play D7.\n- "If B3 runs to A3, White A2 or A4 captures." Wrong: A3 gives two liberties.',
+      losingPos.topAlternatives,
+    );
+    expect(quotedBulletAudit.contradictedClaims).toHaveLength(0);
+    expect(quotedBulletAudit.factualAccuracy).toBe(1);
+
+    const blindSuicidePvAudit = verifyBoardClaims(
+      lifeSession,
+      'If Black tenukis, White kills at A1 (A1->A2->B1).',
+      lifePos.topAlternatives,
+    );
+    expect(
+      blindSuicidePvAudit.contradictedClaims.some(
+        (c) => c.claimType === 'pv_sequence' && c.contradictionReason?.includes('suicide'),
+      ),
+    ).toBe(true);
+
+    // 8. Sol 6.2 review regressions: mixed-separator PV, "Play either D1 or H7.", and "Play A1 to put D4 in atari."
+    const mixedPvAudit = verifyBoardClaims(koSession, 'PV: H7->A9-H7.', koPos.topAlternatives);
+    expect(mixedPvAudit.contradictedClaims.some((c) => c.claimType === 'pv_sequence')).toBe(true);
+
+    const eitherListAudit = verifyBoardClaims(koSession, 'Play either D1 or H7.', koPos.topAlternatives);
+    expect(
+      eitherListAudit.contradictedClaims.some((c) => c.claimType === 'coord_legal' && c.coord === 'D1'),
+    ).toBe(true);
+    expect(
+      eitherListAudit.verifiedClaims.some((c) => c.claimType === 'coord_legal' && c.coord === 'H7'),
+    ).toBe(true);
+
+    const purposeAtariAudit = verifyBoardClaims(
+      atariSession,
+      'Play A1 to put D4 in atari.',
+      atariPos.topAlternatives,
+    );
+    expect(
+      purposeAtariAudit.contradictedClaims.some((c) => c.claimType === 'capture_or_atari' && c.coord === 'A1'),
+    ).toBe(true);
+
+    const territoryPos = getPosition(corpus, 'territory_influence');
+    const territorySession = GoGameSession.replayFromPrefix(territoryPos.rules, territoryPos.moves, {
+      targetPhase: 'playing',
+    });
+    const answeringAudit = verifyBoardClaims(
+      territorySession,
+      'Contesting the center at E5 is better, though answering C5 directly at D5 is higher priority.',
+      territoryPos.topAlternatives,
+    );
+    expect(answeringAudit.contradictedClaims).toHaveLength(0);
+    expect(answeringAudit.factualAccuracy).toBe(1);
+    expect(answeringAudit.verifiedClaims.some((c) => c.claimType === 'coord_legal' && c.coord === 'E5')).toBe(true);
+  });
+
+  it('reports explicit fallbackUsed and fallbackReason when a structured LLM provider fails or returns invalid JSON', async () => {
+    const corpus = await loadCorpus();
+    const pos = getPosition(corpus, 'life_death_eyes');
+    const catalog = await loadCuratedRosterFromDisk();
+
+    let callIndex = 0;
+    const flakyProvider: AiProvider = {
+      providerId: 'flaky_mock_validator',
+      getStatus: () => ({
+        providerId: 'flaky_mock_validator',
+        tier: 'byok_api',
+        enabled: true,
+        status: 'ready',
+        reason: null,
+        supportsThinkingLevel: false,
+        defaultModel: 'flaky-1',
+      }),
+      execute: async () => {
+        throw new Error('execute() not expected');
+      },
+      executeJson: async () => {
+        callIndex += 1;
+        if (callIndex === 1) {
+          throw new Error('Simulated timeout');
+        }
+        return '{"not":"matching schema"}';
+      },
+    };
+
+    const orchestrator = new AiOrchestrator({
+      catalog,
+      customProviders: [flakyProvider],
+    });
+    const report = await runMentorValidationSuite([pos], {
+      modes: ['blind', 'grounded', 'rec_only'],
+      orchestrator,
+      aiConfig: {
+        providerId: 'flaky_mock_validator',
+        model: 'flaky-1',
+        thinkingLevel: null,
+      },
+      theme: 'classic',
+    });
+
+    const blindRow = report.results.find((r) => r.mode === 'blind')!;
+    const groundedRow = report.results.find((r) => r.mode === 'grounded')!;
+    const recOnlyRow = report.results.find((r) => r.mode === 'rec_only')!;
+
+    expect(blindRow.fallbackUsed).toBe(true);
+    expect(blindRow.fallbackReason).toContain('Simulated timeout');
+    expect(blindRow.model).toBe('deterministic-validator-v1');
+    expect(blindRow.promptTokensEstimate).toBeGreaterThan(0);
+
+    expect(groundedRow.fallbackUsed).toBe(true);
+    expect(groundedRow.fallbackReason).toContain('missing required field');
+    expect(recOnlyRow.fallbackUsed).toBe(false);
+
+    expect(report.summaryByMode.blind.fallbackCount).toBe(1);
+    expect(report.summaryByMode.blind.llmSuccessCount).toBe(0);
+    expect(report.summaryByMode.grounded.fallbackCount).toBe(1);
+    expect(report.summaryByMode.grounded.llmSuccessCount).toBe(0);
+  });
+
+  it('runMentorValidationSuite preserves position ordering and per-position blind->reconciled pairing under concurrency and NaN concurrency', async () => {
+    const corpus = await loadCorpus();
+    const subset = corpus.slice(0, 2);
+    const catalog = await loadCuratedRosterFromDisk();
+    const seenReconciledPrompts: string[] = [];
+
+    const mockProvider: AiProvider = {
+      providerId: 'parallel_mock_validator',
+      getStatus: () => ({
+        providerId: 'parallel_mock_validator',
+        tier: 'byok_api',
+        enabled: true,
+        status: 'ready',
+        reason: null,
+        supportsThinkingLevel: false,
+        defaultModel: 'parallel-1',
+      }),
+      execute: async () => {
+        throw new Error('execute() not expected');
+      },
+      executeJson: async (req) => {
+        if (req.prompt.includes('BLIND ASSESSMENT:')) {
+          const isLife = req.prompt.includes('life_death_eyes') || req.prompt.includes('A2, A1, B1') || req.prompt.includes('two eyes');
+          return JSON.stringify({
+            responseText: isLife
+              ? 'BLIND_MARKER_LIFE: consider A1, though uncertain.'
+              : 'BLIND_MARKER_ATARI: consider C6 to capture, though uncertain.',
+            revisedUnsupportedClaims: [],
+          });
+        }
+        seenReconciledPrompts.push(req.prompt);
+        return JSON.stringify({
+          responseText: 'Reconciled against variations; estimate may vary.',
+          revisedUnsupportedClaims: [],
+        });
+      },
+    };
+
+    const orchestrator = new AiOrchestrator({
+      catalog,
+      customProviders: [mockProvider],
+    });
+    const aiConfig: AiProviderConfig = {
+      providerId: 'parallel_mock_validator',
+      model: 'parallel-1',
+      thinkingLevel: null,
+    };
+
+    const report = await runMentorValidationSuite(subset, {
+      modes: ['blind', 'reconciled'],
+      orchestrator,
+      aiConfig,
+      concurrency: 2,
+    });
+    expect(report.results.map((r) => `${r.positionId}:${r.mode}`)).toEqual([
+      `${subset[0]!.id}:blind`,
+      `${subset[0]!.id}:reconciled`,
+      `${subset[1]!.id}:blind`,
+      `${subset[1]!.id}:reconciled`,
+    ]);
+    expect(seenReconciledPrompts.some((p) => p.includes('BLIND_MARKER_LIFE'))).toBe(true);
+    expect(seenReconciledPrompts.some((p) => p.includes('BLIND_MARKER_ATARI'))).toBe(true);
+
+    const nanReport = await runMentorValidationSuite(subset, {
+      modes: ['rec_only'],
+      concurrency: Number.NaN,
+    });
+    expect(nanReport.results).toHaveLength(2);
   });
 
   it('blind mode prompt omits topAlternatives and REVEALED ENGINE VARIATIONS via AiOrchestrator, and reconciled mode flags revised claims', async () => {

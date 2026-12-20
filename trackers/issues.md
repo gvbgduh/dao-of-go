@@ -2,15 +2,15 @@
 
 > Living index; GitHub Issues are authoritative for status and detailed acceptance criteria. This is an optional research backlog, not a milestone commitment. See [tasks](tasks.md), [status](status.md), [handoff](prompt.md), and [roster reconciliation](roster-reconciliation.md).
 
-## Research issues status (`2026-12-19`; `M9 (Post-Game Review & Historical Intelligence Pipeline)`)
+## Research issues status (`2026-12-20`; `M9 (Post-Game Review & Historical Intelligence Pipeline)`)
 
 | Issue | Scope | Repo Implementation | GitHub Status |
 | --- | --- | --- | --- |
-| [#1 — Mentor validation](https://github.com/gvbgduh/dao-of-go/issues/1) | Blind/grounded explanations, counterfactuals, retrieval validation (`M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Harness & Deterministic Checks Shipped** (live `agy`/`codex` validation + failure report queued next) | Open (awaiting live LLM run) |
-| [#2 — Comprehension](https://github.com/gvbgduh/dao-of-go/issues/2) | Recognition, explanation, discovery, transfer, contextual mastery (`M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Implemented & Verified on `main`** | Open (awaiting owner close) |
-| [#3 — Longitudinal feedback](https://github.com/gvbgduh/dao-of-go/issues/3) | Recommendation telemetry (`M8-1 (Recommendation telemetry & unassisted coaching)`), historical evidence, shared retrieval (`M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Implemented & Verified on `main`** | Open (awaiting owner close) |
-| [#4 — Fellow Daoist relationships](https://github.com/gvbgduh/dao-of-go/issues/4) | Persona-specific shared memories and banter (`M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Implemented & Verified on `main`** | Open (awaiting owner close) |
-| [#5 — Comprehension journal](https://github.com/gvbgduh/dao-of-go/issues/5) | Optional player-owned discoveries and replay (`journal_entries` table in `M8-2 (Relational SQLite storage & live migration)`; UI & pipelines in `M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Implemented & Verified on `main`** (future-only clean-win draft fallback queued; no prior backfill) | Open (awaiting owner close) |
+| [#1 — Mentor validation](https://github.com/gvbgduh/dao-of-go/issues/1) | Blind/grounded explanations, counterfactuals, retrieval validation (`M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Live-Validated & Closed** (Opus 5.5 `agy`, Neon `agy`, Sol 6.2 `codex` across 8-position synthetic corpus) | Closed (`2026-12-20`) |
+| [#2 — Comprehension](https://github.com/gvbgduh/dao-of-go/issues/2) | Recognition, explanation, discovery, transfer, contextual mastery (`M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Implemented & Verified on `main`** | Open (ready; awaiting owner close) |
+| [#3 — Longitudinal feedback](https://github.com/gvbgduh/dao-of-go/issues/3) | Recommendation telemetry (`M8-1 (Recommendation telemetry & unassisted coaching)`), historical evidence, shared retrieval (`M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Implemented & Verified on `main`** | Open (ready; awaiting owner close) |
+| [#4 — Fellow Daoist relationships](https://github.com/gvbgduh/dao-of-go/issues/4) | Persona-specific shared memories and banter (`M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Implemented & Verified on `main`** | Open (ready; awaiting owner close) |
+| [#5 — Comprehension journal](https://github.com/gvbgduh/dao-of-go/issues/5) | Optional player-owned discoveries and replay (`journal_entries` table in `M8-2 (Relational SQLite storage & live migration)`; UI, pipelines & future-only clean-win fallback in `M9 (Post-Game Review & Historical Intelligence Pipeline)`) | **Implemented & Verified on `main`** (future-only clean-win draft fallback shipped; zero prior backfill) | Open (ready; awaiting owner close) |
 
 ## Shipped `M8 (Telemetry, Relational SQLite & Private Backup)` & `M9 (Post-Game Review & Historical Intelligence Pipeline)` Summary
 
@@ -44,7 +44,7 @@ Entertainment through banter and comprehension over win rate. Self-paced 9×9 pl
 
 ## Maintenance
 
-Refresh this index when issues are created, closed or materially changed. Keep detailed discussion in GitHub and link implementation tasks here. `M9 (Post-Game Review & Historical Intelligence Pipeline)` deliverables (`#1`–`#5`) are shipped on `main`; next session runs live `agy`/`codex` validation (`scripts/validate-mentor.mjs` probe loading + failure report) to verify & close `#1` alongside adding a future-only clean-win journal draft fallback (`M9-5 (Player comprehension journal & replay)`, no backfill of the 6 existing games) and closing `#2`–`#5`.
+Refresh this index when issues are created, closed or materially changed. Keep detailed discussion in GitHub and link implementation tasks here. Issue `#1` (`M9-1 (Mentor validation & grounded counterfactuals)`) is now live-validated across **Opus 5.5** (`agy` / `claude-opus-5-5-medium`), **Neon** (`agy` / `gemini-4-neon-medium`), and **Sol 6.2** (`codex` / `gpt-6.2-sol`) and closed, and the future-only clean-win journal draft fallback (`M9-5 (Player comprehension journal & replay)`, zero backfill of the 6 existing games) is shipped on `main`. Issues `#2`–`#5` remain open only pending owner confirmation to close.
 
 ## Approved decisions — 2026-12-19
 

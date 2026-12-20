@@ -1026,4 +1026,102 @@ describe('M9 Intelligence Pipeline', () => {
     expect(afterDisableG3.payload!.memories).toHaveLength(countBeforeDisable);
     expect(afterDisableG3.payload!.memories.some((m) => m.sourceGameId === g3.gameId)).toBe(false);
   });
+
+  it('produces a clean-game journal candidate fallback on smooth wins without turning points or <=0.4 strong moments', async () => {
+    const { repo, service } = await createMemoryFixture();
+    const smoothGame = await seedFinishedSyntheticGame(repo, {
+      gameId: 'clean-win-fallback-game',
+      settings: { theme: 'classic', spoilerSettings: { spoilersEnabled: false } },
+      turnSpecs: [
+        {
+          blackGtp: 'D4',
+          whiteGtp: 'F6',
+          playerAssessment: {
+            moveQuality: 'good',
+            scoreLoss: 0.7,
+            rootScoreSwing: 0.1,
+            topPlayerAlternatives: [
+              { gtpCoord: 'C6', winrate: 0.53, scoreLead: 0.9, visits: 40, pv: ['C6', 'F6'] },
+            ],
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 4,
+              isSelfAtari: false,
+              adjacentAtariCount: 0,
+              isKoCapture: false,
+              summary: 'Balanced opening corner anchor.',
+            },
+          },
+          aiMessage: 'Solid opening anchor at D4.',
+        },
+        {
+          blackGtp: 'F4',
+          whiteGtp: 'D6',
+          playerAssessment: {
+            moveQuality: 'good',
+            scoreLoss: 0.55,
+            rootScoreSwing: 0.2,
+            topPlayerAlternatives: [
+              { gtpCoord: 'F4', winrate: 0.54, scoreLead: 1.0, visits: 45, pv: ['F4', 'D6'] },
+            ],
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 4,
+              isSelfAtari: false,
+              adjacentAtariCount: 0,
+              isKoCapture: false,
+              summary: 'Clean side extension keeping both corners steady.',
+            },
+          },
+          aiMessage: 'Cultivation Daoist says F4 seals your Qi.',
+        },
+      ],
+    });
+
+    await service.enqueuePostGameReview(smoothGame.gameId, smoothGame.gameRevision);
+    await service.processAllPendingJobs();
+
+    const status = await service.getGameReviewStatus(smoothGame.gameId);
+    expect(status.status).toBe('ready');
+    expect(status.review?.turningPoints).toHaveLength(0);
+    expect(status.review?.strongMoments).toHaveLength(0);
+    expect(status.candidates).toHaveLength(1);
+
+    const cand = status.candidates[0]!;
+    expect(cand.moveNumber).toBe(3);
+    expect(cand.coord).toBe('F4');
+    expect(cand.engineEvidence).toContain('fallback=clean_game');
+    expect(cand.engineEvidence).toContain('scoreLoss=0.6');
+    expect(cand.suggestedReflection).toContain('Steady game takeaway');
+    expect(cand.boardSnapshot).toContain('"boardSize":9');
+    expect(textContainsXianxiaTerms(cand.relevantDialogue)).toBe(false);
+    expect(textContainsXianxiaTerms(cand.suggestedReflection)).toBe(false);
+    expect(containsSpoilerOrLoreTerms(cand.relevantDialogue, await getCatalog())).toBe(false);
+
+    // Also confirm unevaluated offline-demo turns still fall back cleanly
+    const unevaluatedGame = await seedFinishedSyntheticGame(repo, {
+      gameId: 'clean-win-unevaluated-game',
+      settings: { theme: 'classic', spoilerSettings: { spoilersEnabled: false } },
+      turnSpecs: [
+        {
+          blackGtp: 'E5',
+          whiteGtp: 'D4',
+          playerAssessment: {
+            moveQuality: null,
+            scoreLoss: null,
+            unknownReason: 'offline_demo',
+            topPlayerAlternatives: [],
+          },
+          aiMessage: 'A steady opening exchange in the center.',
+        },
+      ],
+    });
+    await service.enqueuePostGameReview(unevaluatedGame.gameId, unevaluatedGame.gameRevision);
+    await service.processAllPendingJobs();
+
+    const unevalStatus = await service.getGameReviewStatus(unevaluatedGame.gameId);
+    expect(unevalStatus.candidates).toHaveLength(1);
+    expect(unevalStatus.candidates[0]!.coord).toBe('E5');
+    expect(unevalStatus.candidates[0]!.engineEvidence).toContain('fallback=clean_game');
+  });
 });

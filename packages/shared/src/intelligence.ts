@@ -387,6 +387,10 @@ export interface MentorValidationResult {
   readonly revisedUnsupportedClaims: readonly string[];
   readonly unsupportedClaimFlags: readonly string[];
   readonly latencyMs: number;
+  readonly fallbackUsed?: boolean;
+  readonly fallbackReason?: string | null;
+  readonly promptTokensEstimate?: number;
+  readonly responseTokensEstimate?: number;
 }
 
 export interface MentorValidationReport {
@@ -402,6 +406,12 @@ export interface MentorValidationReport {
       readonly avgCounterfactualConsistency: number;
       readonly avgCalibrationScore: number;
       readonly unsupportedFlagCount: number;
+      readonly avgPedagogicalScore?: number;
+      readonly llmSuccessCount?: number;
+      readonly fallbackCount?: number;
+      readonly avgLatencyMs?: number;
+      readonly totalPromptTokensEstimate?: number;
+      readonly totalResponseTokensEstimate?: number;
     }
   >;
 }

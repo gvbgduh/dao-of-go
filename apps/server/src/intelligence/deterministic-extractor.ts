@@ -498,6 +498,37 @@ export function extractGameEvidence(
       promotedEntryId: null,
     });
   }
+  if (journalCandidates.length === 0 && turnEvidences.length > 0) {
+    const evaluatedNonPass = turnEvidences
+      .filter((t) => !t.isPass && t.scoreLoss !== null)
+      .sort((a, b) => a.scoreLoss! - b.scoreLoss! || a.moveNumber - b.moveNumber);
+    const nonPass = turnEvidences.filter((t) => !t.isPass);
+    const pick =
+      evaluatedNonPass[0] ??
+      nonPass[Math.floor((nonPass.length - 1) / 2)] ??
+      turnEvidences[turnEvidences.length - 1];
+    if (pick) {
+      const banterLine = eligibleBanter.find(
+        (b) => b.turnNumber === pick.turnNumber && b.speakerRole === 'ai',
+      );
+      const bestAlt = pick.topAlternatives[0]?.gtpCoord;
+      const altNote = bestAlt && bestAlt !== pick.coord ? ` Compare with ${bestAlt}.` : '';
+      const resultLabel = formatFinalResultLabel(game);
+      const resultNote = resultLabel ? ` (${resultLabel})` : '';
+      journalCandidates.push({
+        candidateId: `cand_${game.gameId}_m${pick.moveNumber}`,
+        gameId: game.gameId,
+        moveNumber: pick.moveNumber,
+        coord: pick.coord,
+        conceptTags: pick.concepts,
+        boardSnapshot: snapshotsByMoveNumber.get(pick.moveNumber) ?? '{}',
+        relevantDialogue: banterLine ? `${safeSpeakerLabel(banterLine)}: ${banterLine.message}` : '',
+        suggestedReflection: `Steady game takeaway${resultNote} at move ${pick.moveNumber} (${pick.color} ${pick.coord}): ${pick.tacticalSummary}.${altNote}`,
+        engineEvidence: `quality=${pick.moveQuality ?? 'steady'}, scoreLoss=${pick.scoreLoss !== null ? pick.scoreLoss.toFixed(1) : 'n/a'}, fallback=clean_game`,
+        promotedEntryId: null,
+      });
+    }
+  }
 
   const personaMoments: PersonaMemoryItem[] = [];
   const finalLabel = formatFinalResultLabel(game);
