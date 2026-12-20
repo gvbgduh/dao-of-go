@@ -460,6 +460,9 @@ export const BUILTIN_CLI_HARNESSES: readonly CliHarnessDescriptor[] = [
     usesStdinPrompt: true,
     defaultModel: 'gpt-6.2-sol',
     contextWindowTokens: 272_000,
+    startupTimeoutMs: 25_000,
+    idleTimeoutMs: 60_000,
+    totalTimeoutMs: 120_000,
     isolationNotes:
       'Runs via stdin (-) with --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check -C <emptyDir> -s read-only -c features.hooks=false -c features.shell_tool=false -c mcp_servers={} --output-schema <schema> -o <outFile>.',
     buildInvocation: ({ workDir, schemaFile, outFile, prompt, model, thinkingLevel }) => {
@@ -551,8 +554,8 @@ export const BUILTIN_CLI_HARNESSES: readonly CliHarnessDescriptor[] = [
     defaultModel: 'gemini-4-neon-medium',
     contextWindowTokens: 1_000_000,
     startupTimeoutMs: 25_000,
-    idleTimeoutMs: 90_000,
-    totalTimeoutMs: 150_000,
+    idleTimeoutMs: 150_000,
+    totalTimeoutMs: 210_000,
     isolationNotes:
       'Runs via stream-json stdin with --input-format stream-json --output-format stream-json --disable-slash-commands --sandbox --settings <deny-all> --json-schema <schemaFile>.',
     buildInvocation: ({ schemaFile, prompt, model, thinkingLevel }) => {

@@ -244,7 +244,7 @@ KataGo understands the position. Your mentor explains it, answers questions and 
 | Local JSON storage and relational SQLite schema v2 | Available |
 | SQLite migration, integrity checks and SGF export | Available |
 | Optional private GitHub backup and snapshot verification | Available |
-| [#1 — Validate mentor explanations and explore alternatives](https://github.com/gvbgduh/dao-of-go/issues/1) | Planned |
+| [#1 — Validate mentor explanations and explore alternatives](https://github.com/gvbgduh/dao-of-go/issues/1) | Available ([5-model validation](docs/mentor-validation.md)) |
 | [#2 — Track strategic comprehension and independent learning](https://github.com/gvbgduh/dao-of-go/issues/2) | Planned |
 | [#3 — Automatic post-scoring review and longitudinal retrieval](https://github.com/gvbgduh/dao-of-go/issues/3) | Planned — SQLite schema ready |
 | [#4 — Fellow Daoist relationships and shared memories](https://github.com/gvbgduh/dao-of-go/issues/4) | Planned |
@@ -268,6 +268,7 @@ No streaks, compulsory lessons or rank targets. If you enjoy playing 9×9, there
 | [Backend services](docs/backend-services.md) | `GameService`, HTTP and SSE contracts, turn processing, scoring and backup orchestration |
 | [SQLite schema](docs/sqlite-schema.md) | Relational `v2` ER diagram, `STRICT` tables, PRAGMAs, indexes, serialization and integrity checks |
 | [Historical intelligence](docs/historical-intelligence-design.md) | Post-game review, memory, retrieval and recovery architecture |
+| [Mentor validation](docs/mentor-validation.md) | Live 5-model mentor validation methodology, trust verdict and empirical benchmarks |
 | [Go stack analysis](docs/m1-1-go-stack-analysis.md) | Rules libraries, engine selection and technical trade-offs |
 | [Fellow Daoists](docs/fellow-daoists-roster.md) | Character roster and spoiler-safety design |
 | [Roster package](fellow-daoists/README.md) | Runtime character definitions |

@@ -22,7 +22,7 @@ const OCCUPIED_STONE_PREFIX_REGEX =
 const OCCUPIED_STONE_SUFFIX_REGEX =
   /^\s*(?:[-–]\s*[A-HJ-T](?:1[0-9]|[1-9])\s*)?(?:is|are)\s+(?:already\s+)?(?:occupied|an?\s+existing\s+(?:black|white\s+)?stone|not\s+empty)\b|^\s*(?:already\s+)?(?:has|holds)\s+an?\s+(?:black|white)?\s*stone\b/i;
 const HYPOTHETICAL_STONE_PREFIX_REGEX =
-  /\b(?:new|throw[- ]?in|offered|placed|resulting|captured)\s+(?:black\s+|white\s+)?stones?\s+(?:at|on)\s*$/i;
+  /\b(?:new|throw[- ]?in|sacrificed|offered|placed|resulting|captured)\s+(?:black\s+|white\s+)?stones?\s+(?:at|on)\s*$/i;
 const PAST_CAPTURE_STONE_PREFIX_REGEX =
   /\b(?:captured|took|removed)\s+(?:a|one|\d+)?\s*(?:black\s+|white\s+)?stones?\s+(?:at|on)\s*$/i;
 const HYPOTHETICAL_MODAL_AFTER_REGEX =
@@ -44,7 +44,7 @@ interface TextSpan {
 }
 
 function findSentenceSpan(text: string, index: number, length: number): TextSpan {
-  const maxRadius = 160;
+  const maxRadius = 400;
   const minStart = Math.max(0, index - maxRadius);
   const maxEnd = Math.min(text.length, index + length + maxRadius);
 
@@ -351,9 +351,7 @@ export function verifyBoardClaims(
     const hasExplicitOccupiedPrefix =
       !PAST_CAPTURE_STONE_PREFIX_REGEX.test(strippedRangeBefore) &&
       (OCCUPIED_STONE_PREFIX_REGEX.test(strippedRangeBefore) ||
-        /\b(occupied|existing stones?|already played|(?:black|white)\s+stones?\s+(?:at|on)|stones?\s+(?:at|on)|group\s+(?:at|on))\b/.test(
-          localPred.before,
-        ));
+        /\b(occupied|existing stones?|already played)\b/.test(localPred.before));
     const mentionsFutureResultingStone =
       proposedCoords.has(coord) &&
       /\b(?:the|this|that)\s+stones?\s+(?:at|on)\s*$/i.test(strippedRangeBefore) &&

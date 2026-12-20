@@ -21,6 +21,7 @@ Keep durable product/architecture documentation strictly separate from living op
   - `docs/backend-services.md` — `GameService` coordinator, HTTP/SSE contracts, two-stage turns, unassisted coaching, scoring, and backup orchestration
   - `docs/sqlite-schema.md` — Relational SQLite `v2` ER schema, `STRICT` tables, PRAGMAs, indexes, lossless round-trip serialization, and snapshots
   - `docs/historical-intelligence-design.md` — Post-game intelligence pipeline, memory/retrieval direction, and SQLite/Git backup architecture
+  - `docs/mentor-validation.md` — Live multi-model mentor validation methodology, trust verdict, and empirical results
   - `docs/m1-1-go-stack-analysis.md` — `M1-1 (Go rules & assessor analysis)` pros/cons trade-offs & backend runtime decision
 - **`trackers/` — Living Operational Trackers & Handoff** *(update continuously on every completed task or session)*:
   - `trackers/status.md` — Current milestone phase, roadmap (`M0 (Foundation & design)` through `M6 (Tailscale & OSS launch)`), open architectural decisions, risk register
@@ -50,14 +51,15 @@ Before planning, editing code, or modifying architecture, every agent or contrib
 1. Read `trackers/prompt.md` for the current handoff, priorities, runtime/restart/verification checklist, and watch-outs.
 2. Read `trackers/status.md` for current milestone phase, active risks, and open decisions.
 3. Read `trackers/tasks.md` for the prioritized task backlog and acceptance criteria, plus `trackers/issues.md` for GitHub issue tracking.
-4. Read the relevant sections of `docs/requirements.md`, `docs/game-overview.md`, `docs/design-overview.md`, `docs/backend-services.md`, `docs/sqlite-schema.md`, `docs/historical-intelligence-design.md`, and `docs/m1-1-go-stack-analysis.md` for the area being touched.
-5. Check git status (`git status`, `git log -n 5 --oneline`) to confirm a clean starting point.
+4. Read the relevant sections of `docs/requirements.md`, `docs/game-overview.md`, `docs/design-overview.md`, `docs/backend-services.md`, `docs/sqlite-schema.md`, `docs/historical-intelligence-design.md`, `docs/mentor-validation.md`, and `docs/m1-1-go-stack-analysis.md` for the area being touched.
+5. **Post-Compaction Re-Read Rule:** Whenever a conversation resumes after context compaction or receives a truncated context summary handoff, immediately re-read `trackers/prompt.md`, `trackers/status.md`, `trackers/tasks.md`, and `trackers/issues.md` before taking further actions, so live state, completed milestones, and user priorities are never lost or stale.
+6. Check git status (`git status`, `git log -n 5 --oneline`) to confirm a clean starting point.
 
 ---
 
 ## Continuous Tracker & Documentation Update Contract
 
-Trackers (`trackers/status.md`, `trackers/tasks.md`, and `trackers/prompt.md`) and affected specs are a mandatory part of every deliverable—not an afterthought. Update them **regularly at every intermediate logical checkpoint (after each completed subtask/slice, architecture decision, review round, or migration step—not only at session end)** so context compaction never loses state, and at the end of every work session:
+Trackers (`trackers/status.md`, `trackers/tasks.md`, `trackers/issues.md`, and `trackers/prompt.md`) and affected specs are a mandatory part of every deliverable—not an afterthought. Update them **regularly at every intermediate logical checkpoint (after each completed subtask/slice, architecture decision, review round, or migration step—not only at session end)** so context compaction never loses state, re-read them immediately after any compaction (per the **Post-Compaction Re-Read Rule** above), and refresh them at the end of every work session:
 
 1. Update `trackers/tasks.md` (mark completed tasks `Done`, add newly discovered subtasks, refine acceptance criteria).
 2. Update `trackers/status.md` (advance milestone progress, log verified decisions, update the risk/open-decision register).

@@ -329,6 +329,34 @@ describe('mentor-validator & synthetic corpus', () => {
     expect(answeringAudit.contradictedClaims).toHaveLength(0);
     expect(answeringAudit.factualAccuracy).toBe(1);
     expect(answeringAudit.verifiedClaims.some((c) => c.claimType === 'coord_legal' && c.coord === 'E5')).toBe(true);
+
+    // 9. Long PV-containing snapback prose, "group at once", and "sacrificed stone at" exclusions
+    const longCarbonSnapbackAudit = verifyBoardClaims(
+      snapSession,
+      'Sacrificing at B9 puts White in immediate atari. Following B9->A9->B9, White captures the throw-in stone at A9, but that five-stone White shape has only a single remaining liberty at B9, allowing Black to recapture the entire group at once (and if White ignores B9, Black captures directly at A9).',
+      snapPos.topAlternatives,
+    );
+    expect(longCarbonSnapbackAudit.contradictedClaims).toHaveLength(0);
+    expect(longCarbonSnapbackAudit.factualAccuracy).toBe(1);
+
+    const sacrificedStoneSnapbackAudit = verifyBoardClaims(
+      snapSession,
+      'The sequence A9->B9->A9 is a snapback. White captures the sacrificed stone at B9, leaving only one liberty at A9.',
+      snapPos.topAlternatives,
+    );
+    expect(sacrificedStoneSnapbackAudit.contradictedClaims).toHaveLength(0);
+    expect(sacrificedStoneSnapbackAudit.factualAccuracy).toBe(1);
+
+    const genuineStaticEmptyClaimAudit = verifyBoardClaims(
+      snapSession,
+      "White's stone at B9 is already safe.",
+      snapPos.topAlternatives,
+    );
+    expect(
+      genuineStaticEmptyClaimAudit.contradictedClaims.some(
+        (c) => c.claimType === 'coord_occupied' && c.coord === 'B9',
+      ),
+    ).toBe(true);
   });
 
   it('reports explicit fallbackUsed and fallbackReason when a structured LLM provider fails or returns invalid JSON', async () => {
