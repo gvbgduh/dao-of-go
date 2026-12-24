@@ -2,7 +2,7 @@
 
 > Related: [GitHub issues tracker](issues.md) — `M9 (Post-Game Review & Historical Intelligence Pipeline)` (`M9-1 (Mentor validation & grounded counterfactuals)` through `M9-5 (Player comprehension journal & replay)` matching Issues `#1`–`#5`; `#1` closed `2026-12-20`).
 
-## Project State at Handoff (`2026-12-20`)
+## Project State at Handoff (`2026-12-24`)
 
 **Repository:** `/home/gvbgduh/dao-of-go` (`https://github.com/gvbgduh/dao-of-go`, branch `main`)  
 **Live Runtime:** `https://darksteel.tailee1762.ts.net:8445/` -> `dao-of-go.service` (`127.0.0.1:5179`, `DAO_OF_GO_STATIC_DIR=apps/web/dist`, `DAO_OF_GO_STORAGE=sqlite`)
@@ -66,9 +66,9 @@
 - **WSL Project Workspace Tip:** Mobile file previews require attaching `\\wsl.localhost\Ubuntu-24.04\home\gvbgduh\dao-of-go` as the active workspace in Antigravity.
 
 ### Primary Focus & Top Priorities
-1. **Issues `#2`–`#5` Owner Review & Live Playtesting (`M9 (Post-Game Review & Historical Intelligence Pipeline)`):**
-   - Checkpoints #1 (`fd147a7`: 5-model live mentor validation + `docs/mentor-validation.md` + Post-Compaction Re-Read Rule), #2 (`586947b`: future-only win/loss `journal_candidate` drafts, zero backfill of existing `6` games), and #3 (`M9-2 (Comprehension tracking & transfer mastery)` comprehension/transfer upgrade + `11` **Sol 6.2** fixes + `3`-viewport Playwright E2E) are shipped and live on `main` / `:8445`.
-   - Next session: confirm owner playtesting feedback on the upgraded reflection exercises, `"Save Takeaway to My Journal"`, and future-game win/loss journal drafts, and close GitHub Issues `#2`–`#5` upon owner sign-off.
+1. **Incoming Live-Play Feedback & Issues `#2`–`#5` Owner Review (`M9 (Post-Game Review & Historical Intelligence Pipeline)`):**
+   - Checkpoints #1 (`fd147a7`: 5-model live mentor validation + `docs/mentor-validation.md` + Post-Compaction Re-Read Rule), #2 (`586947b`: future-only win/loss `journal_candidate` drafts, zero backfill of existing `6` games), and #3 (`1bd1ff7`: `M9-2 (Comprehension tracking & transfer mastery)` comprehension/transfer upgrade + `11` **Sol 6.2** fixes + `3`-viewport Playwright E2E) are shipped and live on `main` / `:8445`.
+   - Next session: **start by triaging the owner's new live-play feedback on the game**, plus review the upgraded reflection exercises, `"Save Takeaway to My Journal"`, and future-game win/loss journal drafts, and close GitHub Issues `#2`–`#5` (`M9-2 (Comprehension tracking & transfer mastery)` through `M9-5 (Player comprehension journal & replay)`) upon owner sign-off.
 2. **Conceptual Coaching Default Decision (`M8-1 (Recommendation telemetry & unassisted coaching)`):** Decide after further live play whether conceptual coaching should also be default when board recommendations are ON (currently unchanged pending owner feedback).
 3. **Physical iPhone / iPad Safari Hardware QA (`M3-5 (Responsive polish & mobile frame-time QA)`):** Continue checking real-device Safari on live `:8445` (single-row `InsightsView` iPhone header & iPad date clearance, `MatchView` header thinking pill & footer status readout, docked collapsible scoring bar, playing White, toast scrolling/dismissal, backup status drawer, and `19×19` frame times `p95 <= 33 ms`).
 4. **Bundle & Content Polish (`M6-3 (OSS contributor onboarding)`, `M5-2b (Scriptures Pavilion: reading, slang, history & wisdom)`):** Code-split the `~1.55 MB` Vite Three.js bundle chunk (`vite build` warning), keep `codex`/`agy` probes healthy with `claude`/`kimi` disabled, keep `D8 (Spoiler Mode toggle)` OFF by default, and leave `who-let-him-cultivate-immortal-ensemble` (`status: source_review_required`) gated unless reviewing primary novel sources.
@@ -85,7 +85,7 @@
 
 - **Task & Decision ID Disclosure Rule:** NEVER emit bare IDs like `M1-3` or `D4` in prose, headings, commits, or replies—always include a short parenthetical disclosure (`M1-3b (3D glass material & proportion rework)`).
 - **Commit Often & Keep Workspace Clean:** Small, verified, logical commits pushed to `origin/main` ([AGENTS.md](../AGENTS.md)).
-- **Model Governance:** **Helium** (proactive subagents/bulk worker — Antigravity `flash` / `gemini-helium-medium`/`high`), **Sol 6.2** (`gpt-6.2-sol`) implementation checker, **Astra 6.3** (`gpt-6.3-astra`) high-level review/design/visuals/docs polishing, **Carbon** (`gemini-4-carbon-medium`/`high`) selective oracle, **Opus 5.5** optional cross-family critical review, **Neon** orchestrator/primary implementer, and **never use Fable**. Keep `claude` & `kimi` disabled (`unsubscribed`).
+- **Model Governance:** Default Antigravity session mode is **Orchestrator (`Gemini Neon (High)` planner + `Gemini Helium (High)` executor)**—optionally bumping only the planner to `Neon (Extra)` for gnarly concurrency/architecture tasks rather than raising Helium past `High`. Supporting roles: **Helium** (proactive subagents/bulk worker — Antigravity `flash` / `gemini-helium-medium`/`high`), **Sol 6.2** (`gpt-6.2-sol`) implementation checker, **Astra 6.3** (`gpt-6.3-astra`) high-level review/design/visuals/docs polishing, **Carbon** (`gemini-4-carbon-medium`/`high`) selective oracle, **Opus 5.5** optional cross-family critical review, **Neon** orchestrator/primary implementer, and **never use Fable**. Keep `claude` & `kimi` disabled (`unsubscribed`).
 - **Spoiler Mode OFF by Default (`D8 (Spoiler Mode toggle)`):** Keep default docs, bios, and prompts 100% spoiler-free.
 - **Docs vs. Trackers & Sync:** Durable specs in `docs/`, living trackers in `trackers/`, `AGENTS.md === CLAUDE.md` (`cmp -s`), `.gitignore`d `data/` & `.env.local` on WSL `ext4`.
 - **Tailscale Safety:** Never touch `:8443`, `:8444`, `:8787`, or `:9119`; `:8445` serves `dao-of-go`.
