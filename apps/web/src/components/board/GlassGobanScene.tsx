@@ -173,7 +173,7 @@ function FpsMonitor({ onFps, onPerfWindow, resetKey }: {
 }) {
   const samples = useRef<number[]>([]);
   const elapsed = useRef(0);
-  const warmupUntil = useRef(performance.now() + 3000);
+  const warmupUntil = useRef(performance.now() + 2500);
   useEffect(() => {
     samples.current = [];
     elapsed.current = 0;
@@ -208,9 +208,9 @@ function FpsMonitor({ onFps, onPerfWindow, resetKey }: {
       return;
     }
     samples.current.push(ms);
-    if (samples.current.length > 90) samples.current.shift();
+    if (samples.current.length > 144) samples.current.shift();
     elapsed.current += ms;
-    if (elapsed.current < 750 || samples.current.length < 8) return;
+    if (elapsed.current < 1000 || samples.current.length < 8) return;
     const windowSamples = samples.current.splice(0);
     elapsed.current = 0;
     const sorted = windowSamples.sort((a, b) => a - b);
@@ -447,15 +447,12 @@ function BoardPointerInput({
 
 const mobileCrystal: THREE.MeshStandardMaterial['onBeforeCompile'] = shader => {
   shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
-    #ifdef ENVMAP_TYPE_CUBE_UV
-      vec3 through = refract(-normalize(vViewPosition), normal, 1.0 / 1.5);
-      vec3 direction = inverseTransformDirection(through, viewMatrix);
-      vec3 transmitted = textureCubeUV(envMap, envMapRotation * direction, .065).rgb;
-      float incidence = clamp(dot(normalize(vViewPosition), normal), 0., 1.);
-      float rim = pow(1.0 - incidence, 3.0);
-      outgoingLight += rim * vec3(.10,.46,.55);
-      outgoingLight += .65 * transmitted * mix(vec3(.36,.74,.78), vec3(.84,.93,.94), incidence);
-    #endif
+    float NoV = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
+    float fresnel = pow(1.0 - NoV, 3.0);
+    vec3 worldN = inverseTransformDirection(normal, viewMatrix);
+    float bevel = 1.0 - smoothstep(0.04, 0.22, abs(abs(worldN.y) - 0.7071));
+    outgoingLight += vec3(0.035, 0.16, 0.21) * fresnel + vec3(0.018, 0.075, 0.10) * bevel;
+    diffuseColor.a = clamp(opacity + 0.38 * fresnel + 0.12 * bevel, 0.0, 0.72);
     #include <opaque_fragment>
   `);
 };
@@ -899,7 +896,7 @@ function GobanBoardAndStones({
       whiteMeshRef.current.instanceMatrix.needsUpdate = true;
       whiteReflRef.current.instanceMatrix.needsUpdate = true;
     }
-  }, [blackCoords, whiteCoords, size, stoneScale]);
+  }, [blackCoords, whiteCoords, size, stoneScale, goishiGeo]);
 
   const validLiberties = useMemo(
     () => (libertyCoords ?? []).filter(pt => isBoardCoord(pt, size) && board[pt.row * size + pt.col] === 0),
@@ -1004,12 +1001,40 @@ function GobanBoardAndStones({
         <planeGeometry args={[11.9,11.9]} />
         <meshBasicMaterial map={shadow} transparent opacity={.72} depthWrite={false} />
       </mesh>
-      <mesh geometry={rim}>
+      <mesh geometry={rim} renderOrder={0}>
         {useTransmissionBezel ? (
-          <meshPhysicalMaterial color="#e0faff" transmission={.96} ior={1.5} thickness={.50}
-            attenuationColor="#6ad9e8" attenuationDistance={1.25} envMapIntensity={2.15} clearcoat={1} clearcoatRoughness={.045} roughness={.055} emissiveIntensity={0} />
+          <meshPhysicalMaterial
+            color="#e0faff"
+            transmission={.96}
+            opacity={1}
+            transparent={false}
+            ior={1.5}
+            thickness={.50}
+            attenuationColor="#6ad9e8"
+            attenuationDistance={1.25}
+            envMapIntensity={2.15}
+            clearcoat={1}
+            clearcoatRoughness={.045}
+            roughness={.055}
+            metalness={0}
+            emissiveIntensity={0}
+            side={THREE.FrontSide}
+          />
         ) : (
-          <meshStandardMaterial onBeforeCompile={mobileCrystal} customProgramCacheKey={() => 'mobile-crystal-bezel-v1'} color="#356873" metalness={.64} roughness={.065} envMapIntensity={1.05} />
+          <meshStandardMaterial
+            onBeforeCompile={mobileCrystal}
+            customProgramCacheKey={() => 'mobile-crystal-bezel-v2'}
+            color="#82c9df"
+            metalness={0}
+            roughness={.085}
+            envMapIntensity={1.35}
+            transparent
+            opacity={.18}
+            depthTest
+            depthWrite={false}
+            side={THREE.FrontSide}
+            blending={THREE.NormalBlending}
+          />
         )}
       </mesh>
       <mesh position={[0,(BOARD_TOP_Y - TOP)/2,0]}>
@@ -1032,7 +1057,7 @@ function GobanBoardAndStones({
       </instancedMesh>
 
       {/* Instanced Smoked Teal-Obsidian Black Crystal Glass Stones (single-pass Fresnel for 19x19 mobile safety) */}
-      <instancedMesh ref={blackMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false}>
+      <instancedMesh ref={blackMeshRef} args={[undefined, undefined, 361]} geometry={goishiGeo} frustumCulled={false}>
         <meshPhysicalMaterial
           color="#051620" roughness={.035} metalness={.08} ior={1.52} clearcoat={1} clearcoatRoughness={.02}
           envMapIntensity={1.65} onBeforeCompile={blackCrystalStone} customProgramCacheKey={() => 'black-crystal-stone-v3'}
@@ -1040,7 +1065,7 @@ function GobanBoardAndStones({
       </instancedMesh>
 
       {/* Instanced Luminous Pearl-Crystal White Glass Stones (opaque single-pass crystal prevents depth-sorting artifacts) */}
-      <instancedMesh ref={whiteMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false}>
+      <instancedMesh ref={whiteMeshRef} args={[undefined, undefined, 361]} geometry={goishiGeo} frustumCulled={false}>
         <meshPhysicalMaterial
           color="#dce8f2" roughness={.035} metalness={.04} ior={1.53} clearcoat={1} clearcoatRoughness={.018}
           envMapIntensity={1.50}
@@ -1137,26 +1162,36 @@ export function GlassGobanScene(props: GlassGobanSceneProps) {
 
 interface PerfStep {
   readonly dpr: [number, number];
-  readonly transmissionBezel: boolean;
+  readonly transmissionScale: number;
 }
 
 const HIGH_PERF_STEPS: readonly PerfStep[] = [
-  { dpr: [1, 2], transmissionBezel: true },
-  { dpr: [1, 2], transmissionBezel: false },
-  { dpr: [1, 1.75], transmissionBezel: false },
-  { dpr: [1, 1.5], transmissionBezel: false },
-  { dpr: [1, 1.25], transmissionBezel: false },
+  { dpr: [1, 2], transmissionScale: 0.50 },
+  { dpr: [1, 2], transmissionScale: 0.35 },
+  { dpr: [1, 1.75], transmissionScale: 0.35 },
+  { dpr: [1, 1.5], transmissionScale: 0.25 },
+  { dpr: [1, 1.25], transmissionScale: 0.25 },
+  { dpr: [1, 1], transmissionScale: 0.25 },
 ];
 
 const MOBILE_PERF_STEPS: readonly PerfStep[] = [
-  { dpr: [1, 1.75], transmissionBezel: false },
-  { dpr: [1, 1.5], transmissionBezel: false },
-  { dpr: [1, 1.25], transmissionBezel: false },
+  { dpr: [1, 1.75], transmissionScale: 0 },
+  { dpr: [1, 1.5], transmissionScale: 0 },
+  { dpr: [1, 1.25], transmissionScale: 0 },
+  { dpr: [1, 1], transmissionScale: 0 },
 ];
+
+function TransmissionQuality({ scale }: { scale: number }) {
+  const gl = useThree(state => state.gl);
+  useLayoutEffect(() => {
+    if (scale > 0) gl.transmissionResolutionScale = scale;
+  }, [gl, scale]);
+  return null;
+}
 
 function GobanCanvas(props: GlassGobanSceneProps) {
   const [perfStep, setPerfStep] = useState(0);
-  const streakRef = useRef({ slow: 0, fast: 0 });
+  const streakRef = useRef({ severe: 0, slow: 0, marginal: 0, fast: 0 });
   const cooldownUntilRef = useRef(0);
   const theme = BACKDROP_CONFIG[props.backdrop];
   const steps = props.quality === 'high' ? HIGH_PERF_STEPS : MOBILE_PERF_STEPS;
@@ -1164,17 +1199,17 @@ function GobanCanvas(props: GlassGobanSceneProps) {
 
   useEffect(() => {
     setPerfStep(0);
-    streakRef.current = { slow: 0, fast: 0 };
+    streakRef.current = { severe: 0, slow: 0, marginal: 0, fast: 0 };
     cooldownUntilRef.current = 0;
   }, [props.quality, props.size]);
 
   useEffect(() => {
-    streakRef.current = { slow: 0, fast: 0 };
+    streakRef.current = { severe: 0, slow: 0, marginal: 0, fast: 0 };
   }, [props.paused]);
 
   useEffect(() => {
     const onVisibility = () => {
-      streakRef.current = { slow: 0, fast: 0 };
+      streakRef.current = { severe: 0, slow: 0, marginal: 0, fast: 0 };
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
@@ -1184,31 +1219,39 @@ function GobanCanvas(props: GlassGobanSceneProps) {
     if (document.hidden || props.paused) return;
     const now = performance.now();
     if (now < cooldownUntilRef.current) return;
+    const streak = streakRef.current;
     if (p95 > 33) {
-      streakRef.current.slow += 1;
-      streakRef.current.fast = 0;
-      if (streakRef.current.slow >= 2) {
-        streakRef.current.slow = 0;
+      streak.fast = 0;
+      streak.marginal += 1;
+      streak.slow = p95 > 36 ? streak.slow + 1 : 0;
+      streak.severe = p95 > 50 ? streak.severe + 1 : 0;
+      if (streak.severe >= 2 || streak.slow >= 3 || streak.marginal >= 8) {
+        streak.severe = 0;
+        streak.slow = 0;
+        streak.marginal = 0;
         setPerfStep((current) => {
           const next = Math.min(steps.length - 1, current + 1);
-          if (next !== current) cooldownUntilRef.current = now + 5000;
-          return next;
-        });
-      }
-    } else if (p95 < 24) {
-      streakRef.current.fast += 1;
-      streakRef.current.slow = 0;
-      if (streakRef.current.fast >= 6) {
-        streakRef.current.fast = 0;
-        setPerfStep((current) => {
-          const next = Math.max(0, current - 1);
-          if (next !== current) cooldownUntilRef.current = now + 5000;
+          if (next !== current) cooldownUntilRef.current = now + 8000;
           return next;
         });
       }
     } else {
-      streakRef.current.slow = 0;
-      streakRef.current.fast = 0;
+      streak.severe = 0;
+      streak.slow = 0;
+      streak.marginal = 0;
+      if (p95 < 23) {
+        streak.fast += 1;
+        if (streak.fast >= 10) {
+          streak.fast = 0;
+          setPerfStep((current) => {
+            const next = Math.max(0, current - 1);
+            if (next !== current) cooldownUntilRef.current = now + 8000;
+            return next;
+          });
+        }
+      } else {
+        streak.fast = 0;
+      }
     }
   }
 
@@ -1219,9 +1262,9 @@ function GobanCanvas(props: GlassGobanSceneProps) {
       dpr={activeStep.dpr}
       camera={{ position: [-4.8, 5.4, 8.9], fov: 44, near: 0.1, far: 100 }}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
-      onCreated={({ gl }) => { gl.transmissionResolutionScale = 0.5; }}
       style={{ touchAction: 'none', width: '100%', height: '100%' }}
     >
+      <TransmissionQuality scale={activeStep.transmissionScale} />
       <ContextLossListener onError={props.onWebglError} />
       {props.interactive !== false && !props.paused && <BoardPointerInput {...props} />}
       <fog attach="fog" args={[theme.bg, 30, 70]} />
@@ -1252,7 +1295,7 @@ function GobanCanvas(props: GlassGobanSceneProps) {
         ghostCoord={props.ghostCoord}
         playerTurnColor={props.playerTurnColor}
         backdrop={props.backdrop}
-        useTransmissionBezel={activeStep.transmissionBezel}
+        useTransmissionBezel={props.quality === 'high'}
         xianxiaTheme={props.xianxiaTheme}
         quality={props.quality}
       />
