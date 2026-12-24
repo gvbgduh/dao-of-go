@@ -91,6 +91,20 @@ function compactLegalityReason(reason: string): string {
   }
 }
 
+const CAMERA_ANGLE_STORAGE_KEY = 'dao-of-go:camera-angle';
+
+function readSavedAngle(): ThreeDAnglePreset {
+  try {
+    const saved = window.localStorage.getItem(CAMERA_ANGLE_STORAGE_KEY);
+    if (saved && THREE_D_ANGLES.some(preset => preset.id === saved)) {
+      return saved as ThreeDAnglePreset;
+    }
+  } catch {
+    // Ignore storage access failures.
+  }
+  return 'front';
+}
+
 export function MatchView(props: MatchViewProps) {
   const game = useGameController(props.gameId);
   const { snapshot, boardView, previewMoveCount, pendingStage } = game;
@@ -185,8 +199,8 @@ export function MatchView(props: MatchViewProps) {
   const [clarity, setClarity] = useState(false);
   const [lost, setLost] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
-  const [camera, setCamera] = useState<CameraPreset>('orbit');
-  const [angle, setAngle] = useState<ThreeDAnglePreset>('orbit');
+  const [angle, setAngle] = useState<ThreeDAnglePreset>(readSavedAngle);
+  const [camera, setCamera] = useState<CameraPreset>(angle);
   const [cameraRevision, bumpCamera] = useState(0);
   const [restorePose, setRestorePose] = useState(false);
   const savedPose = useRef<CameraPose | null>(null);
@@ -759,6 +773,11 @@ export function MatchView(props: MatchViewProps) {
                         setRestorePose(false);
                         setAngle(preset.id);
                         setCamera(preset.id);
+                        try {
+                          window.localStorage.setItem(CAMERA_ANGLE_STORAGE_KEY, preset.id);
+                        } catch {
+                          // Ignore storage quota/access failures.
+                        }
                         bumpCamera(n => n + 1);
                         if (clarity) toggleRenderer();
                       }}>{preset.label}</button>

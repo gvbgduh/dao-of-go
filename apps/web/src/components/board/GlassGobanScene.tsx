@@ -522,8 +522,9 @@ function computeFitted3DPose(
     );
     target.set(0, TOP, 0.25);
   } else if (preset === 'front') {
-    dir.set(0, 7.2, 9.6);
-    target.set(0, -0.1, -0.35);
+    const elevation = THREE.MathUtils.degToRad(60);
+    dir.set(0, Math.sin(elevation), Math.cos(elevation));
+    target.set(0, 0, -0.55);
   } else {
     dir.set(-4.8, 5.4, 8.9);
     target.set(0, -0.1, -0.25);
@@ -534,8 +535,8 @@ function computeFitted3DPose(
   const up = new THREE.Vector3().crossVectors(right, forward).normalize();
   const tanV = Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV_DEG) / 2);
   const tanH = tanV * Math.max(0.35, aspect);
-  const padV = preset === 'horizon' ? 0.90 : 0.88;
-  const padH = 0.90;
+  const padV = preset === 'horizon' ? 0.90 : preset === 'front' ? 0.82 : 0.88;
+  const padH = preset === 'front' ? 0.94 : 0.90;
   const rel = new THREE.Vector3();
   let distance = 10.5;
   for (const corner of BEZEL_CORNERS) {
@@ -548,6 +549,11 @@ function computeFitted3DPose(
       px / (tanH * padH) - pz,
       py / (tanV * padV) - pz,
     );
+  }
+  if (preset === 'front') {
+    // Keep the top of OpponentPresence cleanly inside frame on landscape desktop too.
+    rel.set(0, 2.35, -7.2).sub(target);
+    distance = Math.max(distance, Math.abs(rel.dot(up)) / (tanV * 0.90) - rel.dot(forward));
   }
   return {
     position: dir.multiplyScalar(distance).add(target),
@@ -1260,7 +1266,7 @@ function GobanCanvas(props: GlassGobanSceneProps) {
       key={props.canvasRetryKey}
       frameloop={props.paused ? 'never' : 'always'}
       dpr={activeStep.dpr}
-      camera={{ position: [-4.8, 5.4, 8.9], fov: 44, near: 0.1, far: 100 }}
+      camera={{ position: [0, 14.5, 8.4], fov: 44, near: 0.1, far: 100 }}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
       style={{ touchAction: 'none', width: '100%', height: '100%' }}
     >

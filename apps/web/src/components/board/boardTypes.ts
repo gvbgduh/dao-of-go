@@ -4,11 +4,11 @@ import type { BoardCoord } from '../../go/boardState';
 export type ThreeDAnglePreset = 'orbit' | 'side34' | 'compare65' | 'horizon' | 'front';
 export type CameraPreset = ThreeDAnglePreset | 'topdown';
 export const THREE_D_ANGLES: Array<{ id: ThreeDAnglePreset; label: string }> = [
+  { id: 'front', label: 'Front (Centered)' },
   { id: 'orbit', label: 'Orbit (Hero)' },
   { id: 'compare65', label: '65° Compare' },
   { id: 'side34', label: 'Side 3/4' },
   { id: 'horizon', label: 'Low Horizon' },
-  { id: 'front', label: 'Front' },
 ];
 export function isBoardSize(size: number): size is BoardSize {
   return size === 9 || size === 13 || size === 19;
