@@ -9,7 +9,7 @@ import {
 } from '../cli-runner.js';
 import { type HarnessRegistry, resolveAgyModelAndEffort } from '../isolation-probe.js';
 import { validateAiOutput } from '../output-validator.js';
-import type { AiProviderConfig } from '@dao-of-go/shared';
+import type { AiModelOption, AiProviderConfig } from '@dao-of-go/shared';
 import type {
   AiJsonPromptRequest,
   AiProvider,
@@ -29,10 +29,16 @@ export class CliHarnessAiProvider implements AiProvider {
   readonly providerId: AiProviderStatus['providerId'];
   private readonly harnessId: string;
   private readonly registry: HarnessRegistry;
+  private readonly getAvailableModels?: () => readonly AiModelOption[] | undefined;
 
-  constructor(harnessId: string, registry: HarnessRegistry) {
+  constructor(
+    harnessId: string,
+    registry: HarnessRegistry,
+    getAvailableModels?: () => readonly AiModelOption[] | undefined,
+  ) {
     this.harnessId = harnessId;
     this.registry = registry;
+    this.getAvailableModels = getAvailableModels;
     this.providerId = harnessId as AiProviderStatus['providerId'];
   }
 
@@ -45,7 +51,7 @@ export class CliHarnessAiProvider implements AiProvider {
       enabled: Boolean(probe?.enabled && desc?.verifiedSandboxFlags && desc?.usesStdinPrompt),
       status: probe ? probe.status : 'unconfigured',
       reason: probe?.reason ?? desc?.isolationNotes ?? 'Isolation probe has not run yet',
-      supportsThinkingLevel: this.harnessId === 'codex',
+      supportsThinkingLevel: this.harnessId === 'codex' || this.harnessId === 'agy',
       defaultModel: desc?.defaultModel ?? null,
       lastProbedAt: probe?.probedAt ?? null,
     };
@@ -120,6 +126,7 @@ export class CliHarnessAiProvider implements AiProvider {
           aiConfig.model,
           aiConfig.thinkingLevel,
           desc.defaultModel ?? 'gemini-4-neon-medium',
+          this.getAvailableModels?.(),
         )
       : null;
     const requestedModel = agyResolved ? agyResolved.model : (aiConfig.model ?? desc.defaultModel ?? null);

@@ -915,3 +915,155 @@ it('applies owner legacy recommendation telemetry backfill accurately during mig
   // JSON source files remain untouched (no recommendationTelemetry added to source JSON)
   expect((await source.loadGame(withRecGame.gameId)).turns[1]?.recommendationTelemetry).toBeUndefined();
 });
+
+it('persists undo_events with verbatim banter, analysis-grade undoneTurns, and candidateSelectionTelemetry, and upgrades existing v2 DBs cleanly', async () => {
+  const { dbPath, open } = await fixture();
+
+  // First create a real v2 DB, then simulate an older v2 DB lacking undo_events and candidate_selection_telemetry_json.
+  const seedRepo = new SqliteGameRepository(dbPath);
+  await seedRepo.init();
+  await seedRepo.close();
+  const preDb = new DatabaseSync(dbPath);
+  preDb.exec(`
+    DROP TABLE undo_events;
+    CREATE TABLE game_turns_old (
+      game_id TEXT NOT NULL REFERENCES games(game_id) ON DELETE CASCADE,
+      turn_id TEXT NOT NULL, seq INTEGER NOT NULL, turn_number INTEGER NOT NULL,
+      request_id TEXT NOT NULL, attempt_id TEXT NOT NULL, pre_turn_revision INTEGER NOT NULL,
+      game_revision INTEGER NOT NULL, phase TEXT NOT NULL, player_color TEXT NOT NULL,
+      player_move_number INTEGER NOT NULL, player_move_gtp TEXT NOT NULL, player_move_sgf TEXT NOT NULL,
+      player_captured_count INTEGER NOT NULL, player_message TEXT, ai_color TEXT, ai_move_number INTEGER,
+      ai_move_gtp TEXT, ai_move_sgf TEXT, ai_captured_count INTEGER NOT NULL DEFAULT 0,
+      selected_candidate_id TEXT, ai_message TEXT, ai_mood TEXT, ai_coaching TEXT,
+      fallback_used INTEGER, fallback_reason TEXT, player_move_quality TEXT, player_score_loss REAL,
+      player_winrate_before REAL, player_winrate_after REAL, player_score_lead_before REAL,
+      player_score_lead_after REAL, player_root_score_swing REAL, player_human_policy REAL,
+      player_visits INTEGER, player_move_visits INTEGER, player_is_self_atari INTEGER,
+      player_is_ko_capture INTEGER, player_adjacent_atari_count INTEGER, player_unknown_reason TEXT,
+      rec_available INTEGER, rec_shown_at_commit INTEGER, rec_revealed_during_turn INTEGER,
+      rec_count_shown INTEGER, rec_matched_shown_coord INTEGER, rec_move_source TEXT,
+      rec_telemetry_source TEXT, rec_shown_coords_json TEXT, player_assessment_detail_json TEXT,
+      ai_assessment_detail_json TEXT, recommended_next_moves_json TEXT,
+      candidate_shortlist_json TEXT NOT NULL DEFAULT '[]', null_fields_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(game_id, turn_id)
+    ) STRICT;
+    DROP TABLE game_turns;
+    ALTER TABLE game_turns_old RENAME TO game_turns;
+  `);
+  preDb.close();
+
+  const repo = open();
+  await repo.init();
+
+  const rules = createRulesConfig({ boardSize: 9, komi: 7.5 });
+  const created = await repo.createGame({
+    gameId: 'undo-events-sqlite',
+    rules,
+    settings: { ...settings, flow: 'tutor' },
+  });
+
+  const s = GoGameSession.create(rules);
+  const b1 = s.playGtp('B', 'D4');
+  const w1 = s.playGtp('W', 'F6');
+  if (!b1.ok || !w1.ok) throw new Error('expected legal moves');
+
+  const t1 = await repo.createOrResumeTurn({
+    gameId: created.gameId,
+    expectedGameRevision: created.gameRevision,
+    requestId: 'ue-1',
+    attemptId: 'ue-a1',
+    playerColor: 'B',
+    playerMove: b1.move,
+    nextPhaseAfterPlayer: 'playing',
+    playerMessage: 'Try a sharper move next time.',
+  });
+  const selTelemetry = {
+    shownCandidateIds: ['cand_1', 'cand_2'],
+    shownCoords: ['F6', 'C3'],
+    shownStyleTags: ['human_sl_sampled', 'engine_strong'],
+    defaultCandidateId: 'cand_1',
+    defaultCoord: 'F6',
+    pickedCandidateId: 'cand_1',
+    pickedCoord: 'F6',
+    pickedIndex: 0,
+    pickedStyleTag: 'human_sl_sampled',
+    pickedNonDefault: false,
+    pickedStrongCandidate: false,
+    avoidedRecentlyUndone: false,
+    recentlyUndoneCoords: [],
+    undoContextCount: 0,
+    fallbackUsed: false,
+  };
+  const eng = await repo.commitEngineTurnResult({
+    gameId: created.gameId,
+    turnId: t1.turn.turnId,
+    attemptId: 'ue-a1',
+    expectedGameRevision: t1.game.gameRevision,
+    playerAssessment: null,
+    aiColor: 'W',
+    aiMove: w1.move,
+    nextPhaseAfterAi: 'playing',
+    aiAssessment: null,
+    candidateShortlist: [],
+    candidateSelectionTelemetry: selTelemetry,
+  });
+  const done = await repo.completeTurnNarration({
+    gameId: created.gameId,
+    turnId: t1.turn.turnId,
+    attemptId: 'ue-a1',
+    expectedGameRevision: eng.gameRevision,
+    selectedCandidateId: 'cand_1',
+    aiMessage: 'I played F6.',
+    aiMood: 'calm',
+    aiCoaching: null,
+    speakerName: 'Mentor',
+    playerSpeakerName: 'Player',
+    containsReminiscenceLore: false,
+  });
+  expect(done.game.turns[0]?.candidateSelectionTelemetry).toEqual(selTelemetry);
+
+  const undone = await repo.undoToMoveCount({
+    gameId: created.gameId,
+    expectedGameRevision: done.game.gameRevision,
+    targetMoveCount: 0,
+  });
+  expect(undone.moves).toHaveLength(0);
+  expect(undone.undoneBranches).toHaveLength(1);
+  const branch = undone.undoneBranches![0]!;
+  expect(branch.fromMoveCount).toBe(2);
+  expect(branch.toMoveCount).toBe(0);
+  expect(branch.undoneMoves.map((m) => m.gtpCoord)).toEqual(['D4', 'F6']);
+  expect(branch.undoneTurns).toHaveLength(1);
+  expect(branch.undoneTurns[0]?.playerMoveGtp).toBe('D4');
+  expect(branch.undoneTurns[0]?.aiMoveGtp).toBe('F6');
+  expect(branch.undoneTurns[0]?.candidateSelectionTelemetry).toEqual(selTelemetry);
+  expect(branch.undoneBanter.map((b) => b.message)).toEqual([
+    'Try a sharper move next time.',
+    'I played F6.',
+  ]);
+
+  const reopened = open();
+  await reopened.init();
+  const reloaded = await reopened.loadGame(created.gameId);
+  expect(reloaded.undoneBranches).toEqual(undone.undoneBranches);
+
+  const rawDb = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const schemaRow = rawDb.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number };
+    expect(schemaRow.v).toBe(2);
+    const undoRow = rawDb
+      .prepare('SELECT undone_move_count, undone_turn_count, undone_banter_count FROM undo_events WHERE game_id = ?')
+      .get(created.gameId) as { undone_move_count: number; undone_turn_count: number; undone_banter_count: number };
+    expect(undoRow).toEqual({ undone_move_count: 2, undone_turn_count: 1, undone_banter_count: 2 });
+  } finally {
+    rawDb.close();
+  }
+
+  // Explicit empty undoneBranches: [] round-trips losslessly.
+  const emptySaved = await reopened.saveGame(
+    { ...reloaded, undoneBranches: [] },
+    reloaded.gameRevision,
+  );
+  expect(emptySaved.undoneBranches).toEqual([]);
+  expect((await reopened.loadGame(created.gameId)).undoneBranches).toEqual([]);
+});

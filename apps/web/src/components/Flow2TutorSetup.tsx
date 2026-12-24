@@ -15,11 +15,12 @@ import type {
   RulesetPreset,
   StoneColor,
 } from '@dao-of-go/shared';
-import type {
-  BackdropId,
-  Flow2TutorSetupProps,
-  Flow3DuelSetupProps,
-  LocalHumanSetupProps,
+import {
+  resolveModelAndThinkingSelection,
+  type BackdropId,
+  type Flow2TutorSetupProps,
+  type Flow3DuelSetupProps,
+  type LocalHumanSetupProps,
 } from './entryTypes';
 
 type Setup =
@@ -92,11 +93,16 @@ export function MatchSetup(props: Setup) {
     ?? providers.find(p => p.enabled && ['agy', 'codex'].includes(p.providerId))
     ?? providers.find(p => p.enabled && p.providerId === 'offline_demo');
   const modelOptions = provider?.availableModels ?? [];
-  const activeModelId = model || provider?.defaultModel || '';
-  const selectedModelOption = modelOptions.find(m => m.id === activeModelId) ?? null;
+  const resolvedModel = resolveModelAndThinkingSelection(
+    model,
+    thinking,
+    modelOptions,
+    provider?.defaultModel,
+  );
+  const selectedModelOption = resolvedModel.matchedOption;
   const thinkingOptions = selectedModelOption?.supportedThinkingLevels
     ?? (provider?.supportsThinkingLevel ? ['low', 'medium', 'high'] : []);
-  const usingCustomModel = customModel || (model !== '' && !modelOptions.some(m => m.id === model));
+  const usingCustomModel = customModel || (model !== '' && resolvedModel.isCustom);
   const engineMode = engine ?? (settings.providersInfo?.kataGoAvailable ? 'katago_human_sl' : 'offline_demo');
   const personas = humanLocal
     ? [...(settings.roster?.mentors ?? []), ...(settings.roster?.opponents ?? [])]
@@ -267,7 +273,12 @@ export function MatchSetup(props: Setup) {
             } else {
               setCustomModel(false);
               setModel(val);
-              setThinking('');
+              const nextOpts = val
+                ? (modelOptions.find(m => m.id === val)?.supportedThinkingLevels ?? [])
+                : (resolveModelAndThinkingSelection('', '', modelOptions, provider?.defaultModel).matchedOption?.supportedThinkingLevels ?? []);
+              if (thinking && !nextOpts.includes(thinking)) {
+                setThinking('');
+              }
             }
           }}
         >
@@ -284,9 +295,11 @@ export function MatchSetup(props: Setup) {
         </label>
       )}
       {provider?.supportsThinkingLevel && thinkingOptions.length > 0 && (
-        <label>Thinking Level
+        <label>Reasoning Level
           <select value={thinking} onChange={e => setThinking(e.target.value)}>
-            <option value="">Provider default</option>
+            <option value="">
+              Provider default{!model && resolvedModel.inferredThinkingLevel ? ` (${resolvedModel.inferredThinkingLevel})` : ''}
+            </option>
             {thinkingOptions.map(v => <option key={v} value={v}>{v}</option>)}
           </select>
         </label>

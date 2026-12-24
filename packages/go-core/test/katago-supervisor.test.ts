@@ -274,12 +274,154 @@ describe('KataGo + Human-SL supervisor, policy sampler & OfflineDemoEngineAdapte
     if (!play.ok) throw new Error('expected ok');
 
     const selection = adapter.selectCandidateShortlist(session, 'W', 2);
-    expect(selection.candidates.length).toBeGreaterThanOrEqual(2);
+    expect(selection.candidates).toHaveLength(6);
+    expect(selection.candidates.every((c) => Boolean(c.tacticalFacts?.summary))).toBe(true);
     expect(selection.chosenMove.gameRevision).toBe(2);
     expect(session.validateVertex('W', selection.chosenMove.vertex)).toBeNull();
 
     const assessment = adapter.assessMove(session, 'B', 'rank_15k', play.tacticalFacts);
     expect(assessment.moveQuality).toBeNull();
     expect(assessment.unknownReason).toBe('offline_demo');
+  });
+
+  it('issues dedicated allowMoves queries capped at visits without policy/ownership for thin bestMove and absent playedMove', async () => {
+    const allowMeta: Array<{ move: string; maxVisits: unknown; includePolicy: unknown; includeOwnership: unknown }> = [];
+    const supervisor = new KataGoSupervisor({
+      modelPath: 'std.bin.gz',
+      humanModelPath: 'human.bin.gz',
+      queryTimeoutMs: 2_000,
+      warmupTimeoutMs: 2_000,
+      maxVisits: 25,
+      spawnProcess: () => {
+        const child = new MockKataGoChild((msg, c) => {
+          const id = String(msg.id);
+          const turnNumber = Array.isArray(msg.moves) ? msg.moves.length : 0;
+          if (id.startsWith('warmup_')) {
+            const hpWarm = new Array<number>(82).fill(0);
+            hpWarm[40] = 1;
+            c.emitSplitStdout(JSON.stringify({
+              id, turnNumber, isDuringSearch: false,
+              rootInfo: { visits: 1, winrate: 0.5, scoreLead: 0 },
+              moveInfos: [], humanPolicy: hpWarm,
+            }));
+            return;
+          }
+          if (Array.isArray(msg.allowMoves)) {
+            const move = ((msg.allowMoves[0] as { moves: string[] }).moves[0]) ?? 'D4';
+            allowMeta.push({
+              move,
+              maxVisits: msg.maxVisits,
+              includePolicy: msg.includePolicy,
+              includeOwnership: msg.includeOwnership,
+            });
+            const scoreLead = move === 'G7' ? 3.5 : -1.0;
+            c.emitSplitStdout(JSON.stringify({
+              id, turnNumber, isDuringSearch: false,
+              rootInfo: { visits: Number(msg.maxVisits), winrate: 0.55, scoreLead },
+              moveInfos: [{ move, visits: Number(msg.maxVisits), winrate: 0.55, scoreLead, order: 0 }],
+            }));
+            return;
+          }
+          const hp = new Array<number>(82).fill(0);
+          hp[40] = 1;
+          c.emitSplitStdout(JSON.stringify({
+            id, turnNumber, isDuringSearch: false,
+            rootInfo: { visits: 25, winrate: 0.6, scoreLead: 3.2 },
+            moveInfos: [{ move: 'G7', visits: 11, winrate: 0.6, scoreLead: 3.2, order: 0 }],
+            humanPolicy: hp,
+          }));
+        });
+        return child;
+      },
+    });
+    const rules = createRulesConfig({ boardSize: 9, komi: 7.5 });
+    const parentSession = GoGameSession.create(rules);
+    const childSession = GoGameSession.replayFromPrefix(rules, []);
+    const play = childSession.playGtp('B', 'C3');
+    if (!play.ok) throw new Error('expected legal move');
+    const out = await supervisor.analyzeAndSampleTurn({
+      parentSession,
+      session: childSession,
+      playerMove: play.move,
+      playerMover: 'B',
+      engineMode: 'katago_human_sl',
+      humanSLProfile: 'rank_15k',
+      gameRevision: 2,
+      tacticalFacts: play.tacticalFacts,
+      maxVisits: 25,
+      randomFn: () => 0.1,
+    });
+    expect(allowMeta).toEqual([
+      { move: 'G7', maxVisits: 25, includePolicy: false, includeOwnership: false },
+      { move: 'C3', maxVisits: 25, includePolicy: false, includeOwnership: false },
+    ]);
+    expect(out.playerAssessment.unknownReason).toBeNull();
+    expect(out.playerAssessment.moveQuality).toBe('blunder');
+    expect(out.playerAssessment.scoreLoss).toBeCloseTo(4.5);
+    await supervisor.shutdown();
+  });
+
+  it('builds a generic 6-candidate menu preserving natural rank sample at cand_1 plus engine_strong options and tacticalFacts', () => {
+    const rules = createRulesConfig({ boardSize: 9, komi: 7.5 });
+    const session = GoGameSession.create(rules);
+    session.playGtp('B', 'B9');
+    session.playGtp('W', 'E5');
+    session.playGtp('B', 'C9');
+
+    // A9 [0,0] is a 1-liberty self-atari; Human-SL gives it 85% weight -> natural cand_1 MUST remain A9 (zero guardrails!).
+    const hp = new Array<number>(82).fill(0);
+    hp[0] = 0.85;           // A9 (self-atari)
+    hp[4 * 9 + 6] = 0.06;   // G5
+    hp[3 * 9 + 3] = 0.04;   // D6
+    hp[5 * 9 + 5] = 0.03;   // F4
+    hp[2 * 9 + 2] = 0.02;   // C7
+
+    const picked = sampleHumanSLMove({
+      session,
+      mover: 'W',
+      gameRevision: 4,
+      humanPolicy: hp,
+      moveInfos: [
+        { move: 'G7', visits: 50, winrate: 0.55, scoreLead: -2.0, order: 0 },
+        { move: 'C3', visits: 40, winrate: 0.52, scoreLead: -1.5, order: 1 },
+        { move: 'G5', visits: 20, winrate: 0.50, scoreLead: 0.0, order: 2 },
+      ],
+      randomFn: () => 0.01,
+    });
+
+    expect(picked.candidates).toHaveLength(6);
+    expect(picked.chosenMove.gtpCoord).toBe('A9');
+    expect(picked.candidates[0]?.styleTag).toBe('human_sl_sampled');
+    expect(picked.candidates[0]?.tacticalFacts?.isSelfAtari).toBe(true);
+    expect(picked.candidates.slice(1, 4).map((c) => c.styleTag)).toEqual([
+      'human_sl_alternative',
+      'human_sl_alternative',
+      'human_sl_alternative',
+    ]);
+    expect(picked.candidates.slice(4, 6).map((c) => c.gtpCoord)).toEqual(['G7', 'C3']);
+    expect(picked.candidates.slice(4, 6).map((c) => c.styleTag)).toEqual([
+      'engine_strong',
+      'engine_strong',
+    ]);
+    for (const c of picked.candidates) {
+      expect(c.tacticalFacts?.summary).toBeTruthy();
+    }
+
+    // Even when top engine moves overlap highest-weight Human-SL alternatives, engine_strong stays reserved!
+    const overlapPick = sampleHumanSLMove({
+      session,
+      mover: 'W',
+      gameRevision: 4,
+      humanPolicy: hp,
+      moveInfos: [
+        { move: 'G5', visits: 60, winrate: 0.55, scoreLead: -1.0, order: 0 },
+        { move: 'D6', visits: 50, winrate: 0.53, scoreLead: -1.2, order: 1 },
+      ],
+      randomFn: () => 0.01,
+    });
+    expect(overlapPick.candidates.filter((c) => c.styleTag === 'engine_strong').map((c) => c.gtpCoord)).toEqual([
+      'G5',
+      'D6',
+    ]);
   });
 });

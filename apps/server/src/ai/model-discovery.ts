@@ -5,20 +5,34 @@ import path from 'node:path';
 import type { AiModelOption, AiProviderId } from '@dao-of-go/shared';
 import { resolveBinaryPath } from './cli-runner.js';
 
+export const THINKING_LEVEL_ORDER: readonly string[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+const EFFORT_SUFFIX_RE = /^(.+)-(none|low|medium|high|xhigh|max)$/i;
+const EFFORT_LABEL_SUFFIX_RE = /\s*\((?:none|low|medium|high|xhigh|max)\)\s*$/i;
+
+export function parseEffortSuffixedModelId(
+  id: string,
+): { readonly baseId: string; readonly level: string } | null {
+  const match = EFFORT_SUFFIX_RE.exec(id.trim());
+  if (!match || !match[1] || !match[2]) return null;
+  return { baseId: match[1], level: match[2].toLowerCase() };
+}
+
+function sortThinkingLevels(levels: readonly string[]): readonly string[] {
+  return [...levels].sort((a, b) => {
+    const ai = THINKING_LEVEL_ORDER.indexOf(a);
+    const bi = THINKING_LEVEL_ORDER.indexOf(b);
+    return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+  });
+}
+
 const AGY_FALLBACK_MODELS: readonly AiModelOption[] = [
-  { id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
-  { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
-  { id: 'gemini-4-neon-low', label: 'Gemini 4 Neon (Low)' },
-  { id: 'gemini-helium-medium', label: 'Gemini Helium (Medium)' },
-  { id: 'gemini-helium-high', label: 'Gemini Helium (High)' },
-  { id: 'gemini-helium-xhigh', label: 'Gemini Helium (XHigh)' },
-  { id: 'gemini-helium-low', label: 'Gemini Helium (Low)' },
-  { id: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)' },
-  { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
-  { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)' },
-  { id: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)' },
-  { id: 'claude-sonnet-5-5-medium', label: 'Claude Sonnet 5.5 (Medium)' },
-  { id: 'claude-opus-5-5-medium', label: 'Claude Opus 5.5 (Medium)' },
+  { id: 'gemini-4-neon', label: 'Gemini Neon', supportedThinkingLevels: ['low', 'medium', 'high', 'xhigh'] },
+  { id: 'gemini-4-carbon', label: 'Gemini Carbon', supportedThinkingLevels: ['low', 'medium', 'high'] },
+  { id: 'gemini-helium', label: 'Gemini Helium', supportedThinkingLevels: ['low', 'medium', 'high', 'xhigh'] },
+  { id: 'gemini-4-hydrogen', label: 'Gemini Hydrogen', supportedThinkingLevels: ['low', 'medium', 'high', 'xhigh'] },
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', supportedThinkingLevels: ['low', 'medium', 'high'] },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', supportedThinkingLevels: ['low', 'medium', 'high'] },
 ];
 
 const CODEX_FALLBACK_MODELS: readonly AiModelOption[] = [
@@ -79,19 +93,65 @@ function isAllowedCatalogModel(id: string): boolean {
 }
 
 export function parseAgyModelsOutput(stdout: string): readonly AiModelOption[] {
-  const seen = new Set<string>();
-  const options: AiModelOption[] = [];
+  const seenRaw = new Set<string>();
+  const families = new Map<string, { label: string; levels: string[]; rawByLevel: Record<string, string> }>();
+  const standaloneIds = new Map<string, string>();
+  const order: Array<{ readonly kind: 'family' | 'standalone'; readonly optionId: string }> = [];
+  const emittedOrderIds = new Set<string>();
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith('Fetching available models')) continue;
     const match = /^([a-zA-Z0-9._:-]+)(?:\t|\s{2,})(.+)$/.exec(line);
     const id = ((match ? match[1] : line.split(/\s+/)[0]) ?? '').trim();
-    const label = ((match ? match[2] : id) ?? id).trim();
-    if (!isAllowedCatalogModel(id) || seen.has(id)) continue;
-    seen.add(id);
-    options.push({ id, label });
+    const rawLabel = ((match ? match[2] : id) ?? id).trim();
+    if (!isAllowedCatalogModel(id) || seenRaw.has(id)) continue;
+    seenRaw.add(id);
+
+    const parsed = parseEffortSuffixedModelId(id);
+    if (parsed) {
+      const cleanLabel = rawLabel.replace(EFFORT_LABEL_SUFFIX_RE, '').trim() || parsed.baseId;
+      const existing = families.get(parsed.baseId);
+      if (existing) {
+        if (!existing.levels.includes(parsed.level)) existing.levels.push(parsed.level);
+        existing.rawByLevel[parsed.level] = id;
+      } else {
+        families.set(parsed.baseId, {
+          label: cleanLabel,
+          levels: [parsed.level],
+          rawByLevel: { [parsed.level]: id },
+        });
+        if (!emittedOrderIds.has(parsed.baseId)) {
+          emittedOrderIds.add(parsed.baseId);
+          order.push({ kind: 'family', optionId: parsed.baseId });
+        }
+      }
+    } else {
+      standaloneIds.set(id, rawLabel);
+      if (!emittedOrderIds.has(id)) {
+        emittedOrderIds.add(id);
+        order.push({ kind: 'standalone', optionId: id });
+      }
+    }
   }
-  return options;
+  return order.map((entry) => {
+    const fam = families.get(entry.optionId);
+    if (fam) {
+      const rawMap: Record<string, string> = { ...fam.rawByLevel };
+      const levels = fam.levels.slice();
+      if (standaloneIds.has(entry.optionId) && !rawMap.none) {
+        rawMap.none = entry.optionId;
+        if (!levels.includes('none')) levels.push('none');
+      }
+      return {
+        id: entry.optionId,
+        label: fam.label,
+        supportedThinkingLevels: sortThinkingLevels(levels),
+        thinkingLevelModelIds: rawMap,
+      };
+    }
+    const label = standaloneIds.get(entry.optionId) ?? entry.optionId;
+    return { id: entry.optionId, label };
+  });
 }
 
 export function parseCodexModelsCache(rawJson: string): readonly AiModelOption[] {

@@ -1,4 +1,5 @@
 import type {
+  AiModelOption,
   AiProviderConfig,
   BoardSize,
   CoachingFrequency,
@@ -83,4 +84,98 @@ export interface LocalHumanSetupProps extends MatchSetupProps {
   readonly defaultBoardSize?: BoardSize;
   readonly selectedBackdrop: BackdropId;
   readonly onBackdropChange: (backdrop: BackdropId) => void;
+}
+
+const EFFORT_SUFFIX_PATTERN = /^(.+)-(none|low|medium|high|xhigh|max)$/i;
+
+export interface ResolvedModelSelection {
+  readonly baseModelId: string;
+  readonly inferredThinkingLevel: string | null;
+  readonly matchedOption: AiModelOption | null;
+  readonly isCustom: boolean;
+}
+
+export function resolveModelAndThinkingSelection(
+  modelId: string,
+  thinkingLevel: string,
+  modelOptions: readonly AiModelOption[],
+  defaultModel: string | null | undefined,
+): ResolvedModelSelection {
+  const trimmedModel = modelId.trim();
+  const trimmedThinking = thinkingLevel.trim().toLowerCase();
+
+  if (!trimmedModel) {
+    const cleanDefault = defaultModel?.trim() || '';
+    if (cleanDefault) {
+      const exactDefault = modelOptions.find((m) => m.id === cleanDefault) ?? null;
+      if (exactDefault) {
+        return {
+          baseModelId: '',
+          inferredThinkingLevel: trimmedThinking || null,
+          matchedOption: exactDefault,
+          isCustom: false,
+        };
+      }
+      const parsedDefault = EFFORT_SUFFIX_PATTERN.exec(cleanDefault);
+      if (parsedDefault?.[1] && parsedDefault[2]) {
+        const baseId = parsedDefault[1];
+        const level = parsedDefault[2].toLowerCase();
+        const family = modelOptions.find(
+          (m) =>
+            m.id.toLowerCase() === baseId.toLowerCase() &&
+            (!m.supportedThinkingLevels?.length || m.supportedThinkingLevels.includes(level)),
+        ) ?? null;
+        if (family) {
+          return {
+            baseModelId: '',
+            inferredThinkingLevel: trimmedThinking || level,
+            matchedOption: family,
+            isCustom: false,
+          };
+        }
+      }
+    }
+    return {
+      baseModelId: '',
+      inferredThinkingLevel: trimmedThinking || null,
+      matchedOption: null,
+      isCustom: false,
+    };
+  }
+
+  const exact = modelOptions.find((m) => m.id === trimmedModel) ?? null;
+  if (exact) {
+    return {
+      baseModelId: exact.id,
+      inferredThinkingLevel: trimmedThinking || null,
+      matchedOption: exact,
+      isCustom: false,
+    };
+  }
+
+  const parsed = EFFORT_SUFFIX_PATTERN.exec(trimmedModel);
+  if (parsed?.[1] && parsed[2]) {
+    const baseId = parsed[1];
+    const level = parsed[2].toLowerCase();
+    const family = modelOptions.find(
+      (m) =>
+        m.id.toLowerCase() === baseId.toLowerCase() &&
+        (!m.supportedThinkingLevels?.length || m.supportedThinkingLevels.includes(level)),
+    ) ?? null;
+    if (family) {
+      return {
+        baseModelId: family.id,
+        inferredThinkingLevel: trimmedThinking || level,
+        matchedOption: family,
+        isCustom: false,
+      };
+    }
+  }
+
+  return {
+    baseModelId: trimmedModel,
+    inferredThinkingLevel: trimmedThinking || null,
+    matchedOption: null,
+    isCustom: true,
+  };
 }

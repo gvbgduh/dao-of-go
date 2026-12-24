@@ -8,7 +8,22 @@ import type { BoardCellValue as CellValue, BoardCoord as Coord, BoardStoneSign a
 import { coordKey } from '../../go/boardState';
 import type { BackdropId } from '../entryTypes';
 import type { QualityTier } from '../matchTypes';
-import { MIN_ZOOM, MAX_ZOOM, ZOOM_PRESETS, clampZoom, panLimit, isBoardCoord, isBoardSize, RECOMMENDATION_TIER_COLORS, type CameraPreset, type BoardOverlays } from './boardTypes';
+import {
+  MIN_ZOOM,
+  MAX_ZOOM,
+  ZOOM_PRESETS,
+  clampZoom,
+  panLimit,
+  isBoardCoord,
+  isBoardSize,
+  getMaxTapDisplacementPx,
+  resolveTapCoordinate,
+  TAP_POLICY,
+  RECOMMENDATION_TIER_COLORS,
+  type CameraPreset,
+  type BoardOverlays,
+  type GestureDiagnosticReason,
+} from './boardTypes';
 
 import { crystalFrame, fieldTexture, tableGrain, plinthMask, contactShadow, reflection, skyTexture, type Surroundings,
   FIELD as BOARD_INNER, SPAN as BOARD_SPAN, TOP } from './crystalSurfaces';
@@ -21,6 +36,7 @@ export interface CameraPose {
 interface GlassGobanSceneProps extends BoardOverlays {
   canvasRetryKey: number;
   boardRevision: number;
+  tapResetKey?: string;
   size: BoardSize;
   board: CellValue[];
   lastMove: Coord | null;
@@ -41,6 +57,7 @@ interface GlassGobanSceneProps extends BoardOverlays {
   paused?: boolean;
   onSelectCoord: (coord: Coord) => void;
   onHoverCoord: (coord: Coord | null) => void;
+  onGestureEvent?: (reason: GestureDiagnosticReason) => void;
   onFps: (metrics: Metrics) => void;
   onWebglError: () => void;
 }
@@ -107,7 +124,7 @@ const StudioEnvironment = memo(function StudioEnvironment({ accent }: { accent: 
             }`}
           fragmentShader={`varying vec2 panelUv;
             void main() {
-              float glow = 1.0 - smoothstep(0.0, 0.5, distance(panelUv, vec2(0.5)));
+              float glow = 1.0 - smoothstep(0.12, 0.46, distance(panelUv, vec2(0.5)));
               gl_FragColor = vec4(mix(vec3(.086,.138,.188), vec3(1.4,1.6,1.8), glow), 1.0);
             }`}
         />
@@ -133,33 +150,59 @@ function coordToWorld(coord: Coord, size: BoardSize): [number, number] {
   return [-half + coord.col * step, -half + coord.row * step];
 }
 
-function createGoishiGeometry(): THREE.LatheGeometry {
+function createGoishiGeometry(radialSegments = 36, profileSteps = 16): THREE.LatheGeometry {
   const pts: THREE.Vector2[] = [];
   const r = 0.43;
   const h = 0.30;
-  const steps = 16;
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
+  for (let i = 0; i <= profileSteps; i++) {
+    const t = i / profileSteps;
     const angle = t * Math.PI;
-    const x = i === steps ? 0 : Math.sin(angle) * r;
+    const x = i === profileSteps ? 0 : Math.sin(angle) * r;
     const y = Math.max(0, ((1 - Math.cos(angle)) / 2 - .04) * h / .96);
     pts.push(new THREE.Vector2(x, y));
   }
-  return new THREE.LatheGeometry(pts, 36);
+  return new THREE.LatheGeometry(pts, radialSegments);
 }
 
 export type Metrics = { fps: number; p95: number };
 
-function FpsMonitor({ onFps, onPerfWindow }: {
+function FpsMonitor({ onFps, onPerfWindow, resetKey }: {
   onFps: (metrics: Metrics) => void;
   onPerfWindow?: (p95: number) => void;
+  resetKey: string;
 }) {
   const samples = useRef<number[]>([]);
   const elapsed = useRef(0);
-  const warmupUntil = useRef(performance.now() + 2000);
+  const warmupUntil = useRef(performance.now() + 3000);
+  useEffect(() => {
+    samples.current = [];
+    elapsed.current = 0;
+    warmupUntil.current = performance.now() + 2500;
+  }, [resetKey]);
+  useEffect(() => {
+    const onVisibility = () => {
+      samples.current = [];
+      elapsed.current = 0;
+      if (!document.hidden) {
+        warmupUntil.current = performance.now() + 2500;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
   useFrame((_, delta) => {
+    if (document.hidden) {
+      samples.current = [];
+      elapsed.current = 0;
+      return;
+    }
     const ms = delta * 1000;
-    if (!Number.isFinite(ms) || ms <= 0 || (ms > 2000 && document.hidden)) {
+    if (!Number.isFinite(ms) || ms <= 0 || ms > 2000) {
+      samples.current = [];
+      elapsed.current = 0;
+      return;
+    }
+    if (performance.now() < warmupUntil.current) {
       samples.current = [];
       elapsed.current = 0;
       return;
@@ -168,13 +211,12 @@ function FpsMonitor({ onFps, onPerfWindow }: {
     if (samples.current.length > 90) samples.current.shift();
     elapsed.current += ms;
     if (elapsed.current < 750 || samples.current.length < 8) return;
+    const windowSamples = samples.current.splice(0);
     elapsed.current = 0;
-    const sorted = [...samples.current].sort((a, b) => a - b);
+    const sorted = windowSamples.sort((a, b) => a - b);
     const p95 = sorted[Math.ceil(sorted.length * .95) - 1]!;
     onFps({ fps: Math.round(1000 * sorted.length / sorted.reduce((a, b) => a + b)), p95 });
-    if (performance.now() >= warmupUntil.current) {
-      onPerfWindow?.(p95);
-    }
+    onPerfWindow?.(p95);
   });
   return null;
 }
@@ -224,22 +266,26 @@ class CanvasErrorBoundary extends Component<{ children: ReactNode; onError: () =
 const BOARD_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BOARD_TOP_Y);
 
 function BoardPointerInput({
-  size, board, boardRevision, cameraPreset, cameraRevision, zoomRevision, onSelectCoord, onHoverCoord,
-}: Pick<GlassGobanSceneProps, 'size' | 'board' | 'boardRevision' | 'cameraPreset' | 'cameraRevision' | 'zoomRevision'
-  | 'onSelectCoord' | 'onHoverCoord'>) {
+  size, boardRevision, tapResetKey, cameraPreset, cameraRevision, zoomRevision, onSelectCoord, onHoverCoord, onGestureEvent,
+}: Pick<GlassGobanSceneProps, 'size' | 'boardRevision' | 'tapResetKey' | 'cameraPreset' | 'cameraRevision' | 'zoomRevision'
+  | 'onSelectCoord' | 'onHoverCoord' | 'onGestureEvent'>) {
   const canvas = useThree(state => state.gl.domElement);
   const get = useThree(state => state.get);
   const activePointerId = useRef<number | null>(null);
-  const handlers = useRef({ size, onSelectCoord, onHoverCoord });
+  const handlers = useRef({ size, onSelectCoord, onHoverCoord, onGestureEvent });
 
   useLayoutEffect(() => {
-    handlers.current = { size, onSelectCoord, onHoverCoord };
-  }, [size, onSelectCoord, onHoverCoord]);
+    handlers.current = { size, onSelectCoord, onHoverCoord, onGestureEvent };
+  }, [size, onSelectCoord, onHoverCoord, onGestureEvent]);
 
+  const effectiveResetKey = tapResetKey ?? `${boardRevision}`;
   useLayoutEffect(() => {
+    if (activePointerId.current !== null) {
+      handlers.current.onGestureEvent?.('reset');
+    }
     activePointerId.current = null;
     onHoverCoord(null);
-  }, [board, boardRevision, cameraPreset, cameraRevision, zoomRevision, onHoverCoord]);
+  }, [effectiveResetKey, cameraPreset, cameraRevision, zoomRevision, onHoverCoord]);
 
   useLayoutEffect(() => {
     const controller = new AbortController();
@@ -249,9 +295,12 @@ function BoardPointerInput({
     const hit = new THREE.Vector3();
     const raycaster = new THREE.Raycaster();
     const pointers = new Set<number>();
+    const startCameraPos = new THREE.Vector3();
+    const startCameraQuat = new THREE.Quaternion();
     let startX = 0;
     let startY = 0;
     let downCoord: Coord | null = null;
+    let downPointerType = 'touch';
 
     function pick(event: PointerEvent): Coord | null {
       const { size } = handlers.current;
@@ -275,7 +324,10 @@ function BoardPointerInput({
       return isBoardCoord(coord, size) ? coord : null;
     }
 
-    function abortTap() {
+    function abortTap(reason?: GestureDiagnosticReason) {
+      if (reason && activePointerId.current !== null) {
+        handlers.current.onGestureEvent?.(reason);
+      }
       activePointerId.current = null;
       downCoord = null;
       handlers.current.onHoverCoord(null);
@@ -283,29 +335,36 @@ function BoardPointerInput({
 
     // Observe the gesture without changing capture or intercepting OrbitControls events.
     function handlePointerDown(event: PointerEvent) {
+      if (event.target !== canvas && activePointerId.current === null) return;
       pointers.add(event.pointerId);
       if (pointers.size > 1) {
-        abortTap();
+        abortTap('cancelled');
         return;
       }
       const initialCoord = pick(event);
       if (event.target !== canvas || !event.isPrimary || event.button !== 0 || !initialCoord) return;
       activePointerId.current = event.pointerId;
       downCoord = initialCoord;
+      downPointerType = event.pointerType || 'touch';
       startX = event.clientX;
       startY = event.clientY;
+      startCameraPos.copy(get().camera.position);
+      startCameraQuat.copy(get().camera.quaternion);
+    }
+
+    function displacementPx(event: PointerEvent) {
+      return Math.hypot(event.clientX - startX, event.clientY - startY);
     }
 
     function movedPastThreshold(event: PointerEvent) {
-      const distance = Math.hypot(event.clientX - startX, event.clientY - startY);
-      return distance > 8;
+      return displacementPx(event) > getMaxTapDisplacementPx(downPointerType);
     }
 
     function handlePointerMove(event: PointerEvent) {
       if (pointers.size) {
         if (activePointerId.current !== event.pointerId) return;
         if (movedPastThreshold(event) || event.getCoalescedEvents?.().some(movedPastThreshold)) {
-          abortTap();
+          abortTap('moved');
           return;
         }
       } else if (event.target !== canvas || event.pointerType === 'touch') {
@@ -315,23 +374,48 @@ function BoardPointerInput({
     }
 
     function handlePointerUp(event: PointerEvent) {
-      const coord = activePointerId.current === event.pointerId && !movedPastThreshold(event)
-        && canvas.ownerDocument.elementFromPoint(event.clientX, event.clientY) === canvas
-        ? pick(event) : null;
-      const matched = coord && downCoord && coord.col === downCoord.col && coord.row === downCoord.row
-        ? coord : null;
-      if (activePointerId.current === event.pointerId) abortTap();
+      const wasActive = activePointerId.current === event.pointerId;
       pointers.delete(event.pointerId);
-      if (matched) handlers.current.onSelectCoord(matched);
+      if (!wasActive) return;
+
+      const dist = displacementPx(event);
+      if (dist > getMaxTapDisplacementPx(downPointerType)) {
+        abortTap('moved');
+        return;
+      }
+      if (canvas.ownerDocument.elementFromPoint(event.clientX, event.clientY) !== canvas) {
+        abortTap('obscured');
+        return;
+      }
+      const upCoord = pick(event);
+      const activeCam = get().camera;
+      const cameraDrifted =
+        activeCam.position.distanceTo(startCameraPos) > TAP_POLICY.maxCameraDrift ||
+        activeCam.quaternion.angleTo(startCameraQuat) > 0.005;
+      const resolved = resolveTapCoordinate({
+        downCoord,
+        upCoord,
+        displacementPx: dist,
+        pointerType: downPointerType,
+        cameraDrifted,
+      });
+      abortTap();
+      if (!resolved.ok) {
+        handlers.current.onGestureEvent?.(resolved.reason);
+        return;
+      }
+      handlers.current.onGestureEvent?.('accepted');
+      handlers.current.onSelectCoord(resolved.coord);
     }
 
     function handlePointerCancel(event: PointerEvent) {
-      if (activePointerId.current === event.pointerId) abortTap();
       pointers.delete(event.pointerId);
+      if (activePointerId.current === event.pointerId) abortTap('cancelled');
     }
 
     function handleLostPointerCapture(event: PointerEvent) {
-      if (activePointerId.current === event.pointerId) abortTap();
+      pointers.delete(event.pointerId);
+      if (activePointerId.current === event.pointerId) abortTap('cancelled');
     }
 
     function handleBlur() {
@@ -339,14 +423,20 @@ function BoardPointerInput({
       pointers.clear();
     }
 
+    function handleVisibilityChange() {
+      if (document.hidden) handleBlur();
+    }
+
     window.addEventListener('pointerdown', handlePointerDown, capture);
     window.addEventListener('pointermove', handlePointerMove, capture);
     window.addEventListener('pointerup', handlePointerUp, capture);
     window.addEventListener('pointercancel', handlePointerCancel, capture);
     window.addEventListener('blur', handleBlur, local);
+    window.addEventListener('pagehide', handleBlur, local);
+    document.addEventListener('visibilitychange', handleVisibilityChange, local);
     window.addEventListener('lostpointercapture', handleLostPointerCapture, capture);
     canvas.addEventListener('pointerleave', () => handlers.current.onHoverCoord(null), local);
-    canvas.addEventListener('wheel', abortTap, { ...capture, passive: true });
+    canvas.addEventListener('wheel', () => abortTap('cancelled'), { ...capture, passive: true });
     return () => {
       controller.abort();
       handleBlur();
@@ -373,8 +463,8 @@ const mobileCrystal: THREE.MeshStandardMaterial['onBeforeCompile'] = shader => {
 const blackCrystalStone: THREE.MeshPhysicalMaterial['onBeforeCompile'] = shader => {
   shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
     float viewDot = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
-    float edgeFresnel = pow(1.0 - viewDot, 2.5);
-    outgoingLight += edgeFresnel * vec3(0.16, 0.44, 0.54);
+    float edgeFresnel = pow(1.0 - viewDot, 3.0);
+    outgoingLight += edgeFresnel * vec3(0.18, 0.48, 0.58);
     #ifdef ENVMAP_TYPE_CUBE_UV
       vec3 refr = refract(-normalize(vViewPosition), normal, 1.0 / 1.52);
       vec3 refrWorld = inverseTransformDirection(refr, viewMatrix);
@@ -387,12 +477,12 @@ const blackCrystalStone: THREE.MeshPhysicalMaterial['onBeforeCompile'] = shader 
 const whiteCrystalStone: THREE.MeshPhysicalMaterial['onBeforeCompile'] = shader => {
   shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
     float viewDot = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
-    float edgeFresnel = pow(1.0 - viewDot, 2.4);
-    outgoingLight += edgeFresnel * vec3(0.42, 0.48, 0.56);
+    float edgeFresnel = pow(1.0 - viewDot, 3.2);
+    outgoingLight += edgeFresnel * vec3(0.38, 0.44, 0.52);
     #ifdef ENVMAP_TYPE_CUBE_UV
       vec3 refr = refract(-normalize(vViewPosition), normal, 1.0 / 1.53);
       vec3 refrWorld = inverseTransformDirection(refr, viewMatrix);
-      outgoingLight += 0.32 * textureCubeUV(envMap, envMapRotation * refrWorld, 0.05).rgb * vec3(0.88, 0.94, 1.0);
+      outgoingLight += 0.20 * textureCubeUV(envMap, envMapRotation * refrWorld, 0.04).rgb * vec3(0.88, 0.94, 1.0);
     #endif
     #include <opaque_fragment>
   `);
@@ -700,8 +790,9 @@ function GobanBoardAndStones({
   ghostCoord,
   playerTurnColor,
   backdrop,
-  quality,
+  useTransmissionBezel,
   xianxiaTheme,
+  quality,
 }: {
   size: BoardSize;
   board: CellValue[];
@@ -709,14 +800,22 @@ function GobanBoardAndStones({
   ghostCoord: Coord | null;
   playerTurnColor: StoneColor;
   backdrop: BackdropId;
-  quality: QualityTier;
+  useTransmissionBezel: boolean;
   xianxiaTheme: boolean;
+  quality: QualityTier;
 } & BoardOverlays) {
   const cellStep = BOARD_SPAN / (size - 1);
   const stoneScale = cellStep;
   const theme = BACKDROP_CONFIG[backdrop];
 
-  const goishiGeo = useMemo(() => createGoishiGeometry(), []);
+  const isLightGeo = size > 13 || quality === 'mobile';
+  const ringSegs = isLightGeo ? 36 : 48;
+  const dotSegs = isLightGeo ? 24 : 32;
+  const reticleSegs = isLightGeo ? 48 : 64;
+  const goishiGeo = useMemo(
+    () => createGoishiGeometry(isLightGeo ? 36 : 48, isLightGeo ? 16 : 20),
+    [isLightGeo],
+  );
   useEffect(() => () => goishiGeo.dispose(), [goishiGeo]);
 
   const renderer = useThree(state => state.gl);
@@ -906,7 +1005,7 @@ function GobanBoardAndStones({
         <meshBasicMaterial map={shadow} transparent opacity={.72} depthWrite={false} />
       </mesh>
       <mesh geometry={rim}>
-        {quality === 'high' ? (
+        {useTransmissionBezel ? (
           <meshPhysicalMaterial color="#e0faff" transmission={.96} ior={1.5} thickness={.50}
             attenuationColor="#6ad9e8" attenuationDistance={1.25} envMapIntensity={2.15} clearcoat={1} clearcoatRoughness={.045} roughness={.055} emissiveIntensity={0} />
         ) : (
@@ -925,27 +1024,27 @@ function GobanBoardAndStones({
       {/* Soft Under-Stone Mirror Reflections on Piano-Black Glass */}
       <instancedMesh ref={blackReflRef} args={[undefined, undefined, 361]} frustumCulled={false}>
         <planeGeometry args={[1, 1]} />
-        <meshBasicMaterial map={blackReflTex} opacity={.28} transparent depthWrite={false} />
+        <meshBasicMaterial map={blackReflTex} opacity={.20} transparent depthWrite={false} />
       </instancedMesh>
       <instancedMesh ref={whiteReflRef} args={[undefined, undefined, 361]} frustumCulled={false}>
         <planeGeometry args={[1, 1]} />
-        <meshBasicMaterial map={whiteReflTex} opacity={.34} transparent depthWrite={false} />
+        <meshBasicMaterial map={whiteReflTex} opacity={.24} transparent depthWrite={false} />
       </instancedMesh>
 
       {/* Instanced Smoked Teal-Obsidian Black Crystal Glass Stones (single-pass Fresnel for 19x19 mobile safety) */}
       <instancedMesh ref={blackMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false}>
         <meshPhysicalMaterial
-          color="#051620" roughness={.04} metalness={.08} ior={1.52} clearcoat={1} clearcoatRoughness={.025}
-          envMapIntensity={1.65} onBeforeCompile={blackCrystalStone} customProgramCacheKey={() => 'black-crystal-stone-v2'}
+          color="#051620" roughness={.035} metalness={.08} ior={1.52} clearcoat={1} clearcoatRoughness={.02}
+          envMapIntensity={1.65} onBeforeCompile={blackCrystalStone} customProgramCacheKey={() => 'black-crystal-stone-v3'}
         />
       </instancedMesh>
 
-      {/* Instanced Luminous Diamond-Crystal White Glass Stones (opaque single-pass crystal prevents depth-sorting artifacts) */}
+      {/* Instanced Luminous Pearl-Crystal White Glass Stones (opaque single-pass crystal prevents depth-sorting artifacts) */}
       <instancedMesh ref={whiteMeshRef} args={[goishiGeo, undefined, 361]} frustumCulled={false}>
         <meshPhysicalMaterial
-          color="#eaf2fa" roughness={.035} metalness={.04} ior={1.53} clearcoat={1} clearcoatRoughness={.02}
-          envMapIntensity={1.85}
-          onBeforeCompile={whiteCrystalStone} customProgramCacheKey={() => 'white-crystal-stone-v2'}
+          color="#dce8f2" roughness={.035} metalness={.04} ior={1.53} clearcoat={1} clearcoatRoughness={.018}
+          envMapIntensity={1.50}
+          onBeforeCompile={whiteCrystalStone} customProgramCacheKey={() => 'white-crystal-stone-v3'}
         />
       </instancedMesh>
 
@@ -959,11 +1058,11 @@ function GobanBoardAndStones({
         return (
           <group key={coordKey(point)} position={[x, BOARD_TOP_Y + .012, z]}>
             <mesh rotation={[-Math.PI / 2, 0, 0]}>
-              <ringGeometry args={[cellStep * (isTop ? .345 : .36), cellStep * (isTop ? .485 : .47), 32]} />
+              <ringGeometry args={[cellStep * (isTop ? .345 : .36), cellStep * (isTop ? .485 : .47), ringSegs]} />
               <meshBasicMaterial color="#080b10" transparent opacity={.78} toneMapped={false} />
             </mesh>
             <mesh position={[0, 0.001, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-              <ringGeometry args={[cellStep * (isTop ? .365 : .38), cellStep * (isTop ? .465 : .45), 32]} />
+              <ringGeometry args={[cellStep * (isTop ? .365 : .38), cellStep * (isTop ? .465 : .45), ringSegs]} />
               <meshBasicMaterial color={tierColor} transparent opacity={ringOpacity} toneMapped={false} />
             </mesh>
           </group>
@@ -974,26 +1073,26 @@ function GobanBoardAndStones({
         <meshBasicMaterial color="#fb7185" toneMapped={false} />
       </instancedMesh>
       <instancedMesh ref={libertyBgRef} args={[undefined, undefined, 361]} frustumCulled={false}>
-        <circleGeometry args={[1, 20]} />
+        <circleGeometry args={[1, dotSegs]} />
         <meshBasicMaterial color="#081820" toneMapped={false} />
       </instancedMesh>
       <instancedMesh ref={libertyDotRef} args={[undefined, undefined, 361]} frustumCulled={false}>
-        <circleGeometry args={[1, 20]} />
+        <circleGeometry args={[1, dotSegs]} />
         <meshBasicMaterial color="#67ffda" toneMapped={false} />
       </instancedMesh>
       <instancedMesh ref={atariBgRef} args={[undefined, undefined, 361]} frustumCulled={false}>
-        <ringGeometry args={[0.70, 1, 32]} />
+        <ringGeometry args={[0.70, 1, ringSegs]} />
         <meshBasicMaterial color="#0f172a" toneMapped={false} />
       </instancedMesh>
       <instancedMesh ref={atariRingRef} args={[undefined, undefined, 361]} frustumCulled={false}>
-        <ringGeometry args={[0.76, 1, 32]} />
+        <ringGeometry args={[0.76, 1, ringSegs]} />
         <meshBasicMaterial color="#ff936d" toneMapped={false} />
       </instancedMesh>
 
       {/* Last Move Highlight Ring */}
       {lastMovePos && (
         <mesh position={[lastMovePos[0], BOARD_TOP_Y + stoneScale * .304, lastMovePos[1]]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[stoneScale * .145, stoneScale * .22, 24]} />
+          <ringGeometry args={[stoneScale * .145, stoneScale * .22, reticleSegs]} />
           <meshBasicMaterial color={lastMoveColor} toneMapped={false} />
         </mesh>
       )}
@@ -1002,18 +1101,23 @@ function GobanBoardAndStones({
       {ghostPos && (
         <group position={[ghostPos[0], BOARD_TOP_Y + (ghostOccupied ? stoneScale * 0.312 : 0.001), ghostPos[1]]}>
           {!ghostOccupied && (
-            <mesh geometry={goishiGeo} scale={[stoneScale, stoneScale, stoneScale]}>
+            <mesh geometry={goishiGeo} scale={[stoneScale, stoneScale, stoneScale]} renderOrder={2}>
               <meshPhysicalMaterial
-                color={playerTurnColor === 1 ? '#0e2938' : '#f8fafc'}
+                color={playerTurnColor === 1 ? '#0e2938' : '#e6eff7'}
                 transparent
+                depthWrite={false}
                 opacity={0.66}
-                roughness={0.06}
+                roughness={0.05}
                 clearcoat={1}
               />
             </mesh>
           )}
-          <mesh position={[0, 0.007, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[stoneScale * (ghostOccupied ? .39 : .405), stoneScale * (ghostOccupied ? .465 : .475), 32]} />
+          <mesh position={[0, 0.006, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={3}>
+            <ringGeometry args={[stoneScale * (ghostOccupied ? .375 : .39), stoneScale * (ghostOccupied ? .48 : .49), reticleSegs]} />
+            <meshBasicMaterial color="#080b10" transparent opacity={0.78} toneMapped={false} />
+          </mesh>
+          <mesh position={[0, 0.008, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={4}>
+            <ringGeometry args={[stoneScale * (ghostOccupied ? .39 : .405), stoneScale * (ghostOccupied ? .465 : .475), reticleSegs]} />
             <meshBasicMaterial color={ghostOccupied ? '#fb7185' : theme.accent} transparent opacity={0.95} toneMapped={false} />
           </mesh>
         </group>
@@ -1031,33 +1135,76 @@ export function GlassGobanScene(props: GlassGobanSceneProps) {
   );
 }
 
-const HIGH_DPR_TIERS: ReadonlyArray<[number, number]> = [[1, 2], [1, 1.75], [1, 1.5]];
+interface PerfStep {
+  readonly dpr: [number, number];
+  readonly transmissionBezel: boolean;
+}
+
+const HIGH_PERF_STEPS: readonly PerfStep[] = [
+  { dpr: [1, 2], transmissionBezel: true },
+  { dpr: [1, 2], transmissionBezel: false },
+  { dpr: [1, 1.75], transmissionBezel: false },
+  { dpr: [1, 1.5], transmissionBezel: false },
+  { dpr: [1, 1.25], transmissionBezel: false },
+];
+
+const MOBILE_PERF_STEPS: readonly PerfStep[] = [
+  { dpr: [1, 1.75], transmissionBezel: false },
+  { dpr: [1, 1.5], transmissionBezel: false },
+  { dpr: [1, 1.25], transmissionBezel: false },
+];
 
 function GobanCanvas(props: GlassGobanSceneProps) {
-  const [dprTier, setDprTier] = useState(0);
+  const [perfStep, setPerfStep] = useState(0);
   const streakRef = useRef({ slow: 0, fast: 0 });
+  const cooldownUntilRef = useRef(0);
   const theme = BACKDROP_CONFIG[props.backdrop];
+  const steps = props.quality === 'high' ? HIGH_PERF_STEPS : MOBILE_PERF_STEPS;
+  const activeStep = steps[Math.min(perfStep, steps.length - 1)]!;
 
   useEffect(() => {
-    setDprTier(0);
+    setPerfStep(0);
     streakRef.current = { slow: 0, fast: 0 };
+    cooldownUntilRef.current = 0;
   }, [props.quality, props.size]);
 
+  useEffect(() => {
+    streakRef.current = { slow: 0, fast: 0 };
+  }, [props.paused]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      streakRef.current = { slow: 0, fast: 0 };
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
   function handlePerfWindow(p95: number) {
-    if (props.quality !== 'high') return;
-    if (p95 > 36) {
+    if (document.hidden || props.paused) return;
+    const now = performance.now();
+    if (now < cooldownUntilRef.current) return;
+    if (p95 > 33) {
       streakRef.current.slow += 1;
       streakRef.current.fast = 0;
-      if (streakRef.current.slow >= 3) {
+      if (streakRef.current.slow >= 2) {
         streakRef.current.slow = 0;
-        setDprTier(t => Math.min(HIGH_DPR_TIERS.length - 1, t + 1));
+        setPerfStep((current) => {
+          const next = Math.min(steps.length - 1, current + 1);
+          if (next !== current) cooldownUntilRef.current = now + 5000;
+          return next;
+        });
       }
-    } else if (p95 < 25) {
+    } else if (p95 < 24) {
       streakRef.current.fast += 1;
       streakRef.current.slow = 0;
-      if (streakRef.current.fast >= 3) {
+      if (streakRef.current.fast >= 6) {
         streakRef.current.fast = 0;
-        setDprTier(t => Math.max(0, t - 1));
+        setPerfStep((current) => {
+          const next = Math.max(0, current - 1);
+          if (next !== current) cooldownUntilRef.current = now + 5000;
+          return next;
+        });
       }
     } else {
       streakRef.current.slow = 0;
@@ -1069,7 +1216,7 @@ function GobanCanvas(props: GlassGobanSceneProps) {
     <Canvas
       key={props.canvasRetryKey}
       frameloop={props.paused ? 'never' : 'always'}
-      dpr={props.quality === 'high' ? HIGH_DPR_TIERS[dprTier]! : [1, 1.5]}
+      dpr={activeStep.dpr}
       camera={{ position: [-4.8, 5.4, 8.9], fov: 44, near: 0.1, far: 100 }}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
       onCreated={({ gl }) => { gl.transmissionResolutionScale = 0.5; }}
@@ -1105,8 +1252,9 @@ function GobanCanvas(props: GlassGobanSceneProps) {
         ghostCoord={props.ghostCoord}
         playerTurnColor={props.playerTurnColor}
         backdrop={props.backdrop}
-        quality={props.quality}
+        useTransmissionBezel={activeStep.transmissionBezel}
         xianxiaTheme={props.xianxiaTheme}
+        quality={props.quality}
       />
 
       <OpponentPresence
@@ -1131,6 +1279,7 @@ function GobanCanvas(props: GlassGobanSceneProps) {
 
       <FpsMonitor
         key={`${props.quality}-${props.size}`}
+        resetKey={`${props.quality}-${props.size}-${perfStep}-${Boolean(props.paused)}`}
         onFps={props.onFps}
         onPerfWindow={handlePerfWindow}
       />

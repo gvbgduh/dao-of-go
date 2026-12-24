@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { CandidateMove } from '@dao-of-go/shared';
+import type { AiModelOption, CandidateMove } from '@dao-of-go/shared';
 import {
   buildMinimalSubprocessEnv,
   readBoundedRegularFile,
@@ -416,25 +416,48 @@ export async function runHarnessIsolationProbe(
   }
 }
 
+export const AGY_EFFORT_ENCODED_FAMILY_PATTERN =
+  /^(?:gemini-4-(?:neon|carbon|hydrogen)|gemini-helium|claude-(?:opus|sonnet|haiku)-[\d.-]+)$/i;
+
 export function resolveAgyModelAndEffort(
   model: string | null | undefined,
   thinkingLevel: string | null | undefined,
   defaultModel = 'gemini-4-neon-medium',
+  availableModels?: readonly AiModelOption[],
 ): { readonly model: string; readonly effort: string | null } {
   const cleanModel = model?.trim() || '';
   const cleanThinking = thinkingLevel?.trim().toLowerCase() || '';
   const effortSuffixPattern = /-(none|low|medium|high|xhigh|max)$/i;
+  const knownEfforts = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 
   if (!cleanModel) {
     if (
       cleanThinking &&
-      ['none', 'low', 'medium', 'high', 'xhigh', 'max'].includes(cleanThinking) &&
+      knownEfforts.includes(cleanThinking) &&
       effortSuffixPattern.test(defaultModel)
     ) {
-      return {
-        model: defaultModel.replace(effortSuffixPattern, `-${cleanThinking}`),
-        effort: null,
-      };
+      const defaultBase = defaultModel.replace(effortSuffixPattern, '');
+      const defaultFamily = availableModels?.find(
+        (opt) => opt.id.toLowerCase() === defaultBase.toLowerCase(),
+      );
+      if (defaultFamily?.supportedThinkingLevels?.length) {
+        const allowed = defaultFamily.supportedThinkingLevels.map((l) => l.toLowerCase());
+        if (allowed.includes(cleanThinking)) {
+          const mapped = defaultFamily.thinkingLevelModelIds?.[cleanThinking];
+          return {
+            model: mapped ?? (cleanThinking === 'none' ? defaultFamily.id : `${defaultBase}-${cleanThinking}`),
+            effort: null,
+          };
+        }
+        return { model: defaultModel, effort: null };
+      }
+      if (!availableModels || availableModels.length === 0) {
+        return {
+          model: defaultModel.replace(effortSuffixPattern, `-${cleanThinking}`),
+          effort: null,
+        };
+      }
+      return { model: defaultModel, effort: null };
     }
     if (effortSuffixPattern.test(defaultModel)) {
       return { model: defaultModel, effort: null };
@@ -445,6 +468,36 @@ export function resolveAgyModelAndEffort(
   // Models enumerated by `agy models` embed the reasoning tier in their suffix and reject `--effort`.
   if (effortSuffixPattern.test(cleanModel)) {
     return { model: cleanModel, effort: null };
+  }
+
+  // Check exact match against catalog first: preserve standalone models verbatim without appending effort suffixes.
+  const exactCatalogMatch = availableModels?.find(
+    (opt) => opt.id.toLowerCase() === cleanModel.toLowerCase(),
+  );
+  if (exactCatalogMatch && !exactCatalogMatch.supportedThinkingLevels?.length) {
+    return { model: exactCatalogMatch.id, effort: null };
+  }
+
+  // Resolve grouped base family IDs (e.g. `gemini-4-neon` + `high` -> exact catalog raw ID or `gemini-4-neon-high`).
+  const matchedFamily =
+    exactCatalogMatch && exactCatalogMatch.supportedThinkingLevels?.length
+      ? exactCatalogMatch
+      : undefined;
+  if (matchedFamily || AGY_EFFORT_ENCODED_FAMILY_PATTERN.test(cleanModel)) {
+    const allowed = matchedFamily?.supportedThinkingLevels?.length
+      ? matchedFamily.supportedThinkingLevels.map((l) => l.toLowerCase())
+      : ['low', 'medium', 'high', 'xhigh'];
+    const effectiveLevel =
+      cleanThinking && allowed.includes(cleanThinking)
+        ? cleanThinking
+        : allowed.includes('medium')
+          ? 'medium'
+          : allowed[0]!;
+    const mappedRaw = matchedFamily?.thinkingLevelModelIds?.[effectiveLevel];
+    return {
+      model: mappedRaw ?? (effectiveLevel === 'none' && matchedFamily ? matchedFamily.id : `${matchedFamily?.id ?? cleanModel}-${effectiveLevel}`),
+      effort: null,
+    };
   }
 
   return { model: cleanModel, effort: cleanThinking || null };
@@ -559,7 +612,10 @@ export const BUILTIN_CLI_HARNESSES: readonly CliHarnessDescriptor[] = [
     isolationNotes:
       'Runs via stream-json stdin with --input-format stream-json --output-format stream-json --disable-slash-commands --sandbox --settings <deny-all> --json-schema <schemaFile>.',
     buildInvocation: ({ schemaFile, prompt, model, thinkingLevel }) => {
-      const resolved = resolveAgyModelAndEffort(model, thinkingLevel, 'gemini-4-neon-medium');
+      const resolved =
+        !thinkingLevel?.trim() && model?.trim()
+          ? { model: model.trim(), effort: null }
+          : resolveAgyModelAndEffort(model, thinkingLevel, 'gemini-4-neon-medium');
       const args = [
         '--input-format',
         'stream-json',

@@ -40,9 +40,13 @@ import type {
   TerminalReason,
   ThemeMode,
   TurnAssessment,
+  TurnCandidateSelectionTelemetry,
   TurnPhase,
   TurnRecommendationTelemetry,
   TurnRecord,
+  UndoneBranchRecord,
+  UndoneMoveSummary,
+  UndoneTurnSummary,
 } from '@dao-of-go/shared';
 import { assertValidGameId, GameRepositoryBase } from './json-file-repository.js';
 import {
@@ -93,6 +97,7 @@ interface SettingsExtraPayload {
   extraFields?: Record<string, unknown>;
   __aiConfigExtra?: Record<string, unknown>;
   __spoilerExtra?: Record<string, unknown>;
+  __hasEmptyUndoneBranches?: boolean;
 }
 
 function pickExtraFields(
@@ -108,7 +113,7 @@ function pickExtraFields(
   return extra;
 }
 
-function serializeSettingsExtra(settings: GameSettings): string {
+function serializeSettingsExtra(settings: GameSettings, hasEmptyUndoneBranches = false): string {
   const presentOptionalKeys: string[] = [];
   for (const key of OPTIONAL_SETTINGS_KEYS) {
     if (Object.prototype.hasOwnProperty.call(settings, key) && settings[key] !== undefined) {
@@ -126,6 +131,7 @@ function serializeSettingsExtra(settings: GameSettings): string {
     ...(Object.keys(extraFields).length > 0 ? { extraFields } : {}),
     ...(Object.keys(aiConfigExtra).length > 0 ? { __aiConfigExtra: aiConfigExtra } : {}),
     ...(Object.keys(spoilerExtra).length > 0 ? { __spoilerExtra: spoilerExtra } : {}),
+    ...(hasEmptyUndoneBranches ? { __hasEmptyUndoneBranches: true } : {}),
   };
   return JSON.stringify(payload);
 }
@@ -498,6 +504,35 @@ export class SqliteGameRepository extends GameRepositoryBase {
               'ALTER TABLE backup_runs ADD COLUMN change_generation INTEGER NOT NULL DEFAULT 0;',
             );
           }
+          const turnCols = database
+            .prepare('PRAGMA table_info(game_turns)')
+            .all() as Array<{ name: unknown }>;
+          if (!turnCols.some((c) => String(c.name) === 'candidate_selection_telemetry_json')) {
+            database.exec(
+              'ALTER TABLE game_turns ADD COLUMN candidate_selection_telemetry_json TEXT;',
+            );
+          }
+          database.exec(`
+            CREATE TABLE IF NOT EXISTS undo_events (
+              game_id TEXT NOT NULL REFERENCES games(game_id) ON DELETE CASCADE,
+              undo_id TEXT NOT NULL,
+              seq INTEGER NOT NULL,
+              from_revision INTEGER NOT NULL,
+              to_revision INTEGER NOT NULL,
+              from_move_count INTEGER NOT NULL,
+              to_move_count INTEGER NOT NULL,
+              undone_move_count INTEGER NOT NULL,
+              undone_turn_count INTEGER NOT NULL,
+              undone_banter_count INTEGER NOT NULL,
+              undone_moves_json TEXT NOT NULL DEFAULT '[]',
+              undone_turns_json TEXT NOT NULL DEFAULT '[]',
+              undone_banter_json TEXT NOT NULL DEFAULT '[]',
+              undone_at TEXT NOT NULL,
+              PRIMARY KEY(game_id, undo_id)
+            ) STRICT;
+            CREATE INDEX IF NOT EXISTS idx_undo_events_game_seq
+              ON undo_events(game_id, seq);
+          `);
         }
         database
           .prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)')
@@ -792,6 +827,14 @@ export class SqliteGameRepository extends GameRepositoryBase {
       if (recommendationTelemetry !== undefined) {
         turn.recommendationTelemetry = recommendationTelemetry;
       }
+      if (
+        row.candidate_selection_telemetry_json !== undefined &&
+        row.candidate_selection_telemetry_json !== null
+      ) {
+        turn.candidateSelectionTelemetry = JSON.parse(
+          String(row.candidate_selection_telemetry_json),
+        ) as TurnCandidateSelectionTelemetry;
+      }
       if (row.fallback_used !== null) {
         turn.fallbackUsed = Boolean(row.fallback_used);
       }
@@ -836,6 +879,21 @@ export class SqliteGameRepository extends GameRepositoryBase {
       return entry as unknown as BanterEntry;
     });
 
+    const undoRows = database
+      .prepare('SELECT * FROM undo_events WHERE game_id = ? ORDER BY seq ASC')
+      .all(gameId) as Array<Record<string, unknown>>;
+    const undoneBranches: UndoneBranchRecord[] = undoRows.map((row) => ({
+      undoId: String(row.undo_id),
+      undoneAt: String(row.undone_at),
+      fromRevision: Number(row.from_revision),
+      toRevision: Number(row.to_revision),
+      fromMoveCount: Number(row.from_move_count),
+      toMoveCount: Number(row.to_move_count),
+      undoneMoves: JSON.parse(String(row.undone_moves_json)) as readonly UndoneMoveSummary[],
+      undoneTurns: JSON.parse(String(row.undone_turns_json)) as readonly UndoneTurnSummary[],
+      undoneBanter: JSON.parse(String(row.undone_banter_json)) as readonly BanterEntry[],
+    }));
+
     return {
       schemaVersion: Number(gameRow.schema_version) as 1,
       gameId: String(gameRow.game_id),
@@ -849,6 +907,9 @@ export class SqliteGameRepository extends GameRepositoryBase {
       settings: settings as unknown as GameSettings,
       turns,
       banterHistory,
+      ...(undoneBranches.length > 0 || settingsExtra.__hasEmptyUndoneBranches
+        ? { undoneBranches }
+        : {}),
       deadStoneVertices: JSON.parse(String(gameRow.dead_stones_json)) as readonly BoardVertex[],
       finalScore:
         gameRow.final_score_json !== null
@@ -958,7 +1019,7 @@ export class SqliteGameRepository extends GameRepositoryBase {
         game.moves.length,
         game.latestEventId,
         JSON.stringify(game.rules),
-        serializeSettingsExtra(settings),
+        serializeSettingsExtra(settings, Array.isArray(game.undoneBranches) && game.undoneBranches.length === 0),
         JSON.stringify(game.deadStoneVertices),
         game.finalScore ? JSON.stringify(game.finalScore) : null,
         JSON.stringify(game.revisionCheckpoints),
@@ -1000,8 +1061,8 @@ export class SqliteGameRepository extends GameRepositoryBase {
         player_adjacent_atari_count, player_unknown_reason, rec_available, rec_shown_at_commit,
         rec_revealed_during_turn, rec_count_shown, rec_matched_shown_coord, rec_move_source,
         rec_telemetry_source, rec_shown_coords_json, player_assessment_detail_json,
-        ai_assessment_detail_json, recommended_next_moves_json, candidate_shortlist_json,
-        null_fields_json, created_at, updated_at
+        ai_assessment_detail_json, recommended_next_moves_json, candidate_selection_telemetry_json,
+        candidate_shortlist_json, null_fields_json, created_at, updated_at
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
@@ -1010,10 +1071,10 @@ export class SqliteGameRepository extends GameRepositoryBase {
         ?, ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?, ?,
+        ?, ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?, ?,
         ?, ?, ?, ?,
-        ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?
       )
@@ -1092,6 +1153,9 @@ export class SqliteGameRepository extends GameRepositoryBase {
         turn.recommendedNextMoves !== undefined
           ? JSON.stringify(turn.recommendedNextMoves)
           : null,
+        turn.candidateSelectionTelemetry !== undefined
+          ? JSON.stringify(turn.candidateSelectionTelemetry)
+          : null,
         JSON.stringify(turn.candidateShortlist),
         JSON.stringify(nullFields),
         turn.createdAt,
@@ -1145,6 +1209,37 @@ export class SqliteGameRepository extends GameRepositoryBase {
         JSON.stringify(nullFields),
         entry.createdAt,
       );
+    }
+
+    database.prepare('DELETE FROM undo_events WHERE game_id = ?').run(game.gameId);
+    const undoneBranches = game.undoneBranches ?? [];
+    if (undoneBranches.length > 0) {
+      const insertUndoStmt = database.prepare(`
+        INSERT INTO undo_events (
+          game_id, undo_id, seq, from_revision, to_revision, from_move_count, to_move_count,
+          undone_move_count, undone_turn_count, undone_banter_count, undone_moves_json,
+          undone_turns_json, undone_banter_json, undone_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (let seq = 0; seq < undoneBranches.length; seq++) {
+        const b = undoneBranches[seq]!;
+        insertUndoStmt.run(
+          game.gameId,
+          b.undoId,
+          seq,
+          b.fromRevision,
+          b.toRevision,
+          b.fromMoveCount,
+          b.toMoveCount,
+          b.undoneMoves.length,
+          b.undoneTurns.length,
+          b.undoneBanter.length,
+          JSON.stringify(b.undoneMoves),
+          JSON.stringify(b.undoneTurns),
+          JSON.stringify(b.undoneBanter),
+          b.undoneAt,
+        );
+      }
     }
 
     if (game.phase !== 'finished') {

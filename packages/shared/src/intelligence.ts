@@ -192,6 +192,11 @@ export interface GameReviewArtifactPayload {
   readonly turningPoints: readonly GameTurningPoint[];
   readonly strongMoments: readonly GameStrongMoment[];
   readonly conceptObservations: readonly GameConceptObservation[];
+  readonly undoStats?: {
+    readonly undoCount: number;
+    readonly undoneTurnCount: number;
+    readonly nonDefaultAiPickCount: number;
+  };
   readonly mentorSummary: string;
   readonly llmSynthesized: boolean;
   readonly modelMeta: string | null;

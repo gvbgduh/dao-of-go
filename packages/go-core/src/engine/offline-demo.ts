@@ -95,7 +95,7 @@ export class OfflineDemoEngineAdapter {
     session: GoGameSession,
     mover: StoneColor,
     gameRevision: number,
-    maxCandidates = 4,
+    maxCandidates = 6,
   ): OfflineDemoMoveSelection {
     const size = session.rules.boardSize;
     const scored: Array<{
@@ -118,22 +118,27 @@ export class OfflineDemoEngineAdapter {
 
     const candidates: CandidateMove[] = scored
       .slice(0, maxCandidates)
-      .map((entry, idx) => ({
-        candidateId: `cand_${idx + 1}`,
-        gtpCoord: vertexToGtp(entry.vertex, size),
-        sgfCoord: vertexToSgf(entry.vertex, size),
-        vertex: entry.vertex,
-        isPass: false,
-        gameRevision,
-        humanPolicy: null,
-        prior: null,
-        winrate: null,
-        scoreLead: null,
-        pv: [],
-        styleTag: entry.styleTag,
-      }));
+      .map((entry, idx) => {
+        const tacticalFacts = session.probeMoveTacticalFacts(mover, entry.vertex);
+        return {
+          candidateId: `cand_${idx + 1}`,
+          gtpCoord: vertexToGtp(entry.vertex, size),
+          sgfCoord: vertexToSgf(entry.vertex, size),
+          vertex: entry.vertex,
+          isPass: false,
+          gameRevision,
+          humanPolicy: null,
+          prior: null,
+          winrate: null,
+          scoreLead: null,
+          pv: [],
+          styleTag: entry.styleTag,
+          ...(tacticalFacts ? { tacticalFacts } : {}),
+        };
+      });
 
     if (candidates.length === 0) {
+      const tacticalFacts = session.probeMoveTacticalFacts(mover, null);
       const passCand: CandidateMove = {
         candidateId: 'cand_1',
         gtpCoord: 'pass',
@@ -147,6 +152,7 @@ export class OfflineDemoEngineAdapter {
         scoreLead: null,
         pv: [],
         styleTag: 'pass',
+        ...(tacticalFacts ? { tacticalFacts } : {}),
       };
       return { chosenMove: passCand, candidates: [passCand] };
     }

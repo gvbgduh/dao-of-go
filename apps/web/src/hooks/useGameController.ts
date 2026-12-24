@@ -79,6 +79,7 @@ export function useGameController(gameId: string | null) {
   const [notice, setNotice] = useState<string | null>(null);
   const [sseStatus, setSseStatus] = useState<SseStatus>('closed');
   const [localStage, setLocalStage] = useState<PendingTurnStage>('idle');
+  const [mutationBusy, setMutationBusy] = useState(false);
   const [streamingNarration, setStreamingNarration] = useState<StreamingNarration | null>(null);
   const [optimisticMove, setOptimisticMove] = useState<{ color: StoneColor; coord: BoardCoord } | null>(null);
   const [proposal, setProposal] = useState<DeadGroupProposal | null>(null);
@@ -230,6 +231,7 @@ export function useGameController(gameId: string | null) {
     setNotice(null);
     setSseStatus('closed');
     setLocalStage('idle');
+    setMutationBusy(false);
     setStreamingNarration(null);
     setOptimisticMove(null);
     setProposal(null);
@@ -272,6 +274,7 @@ export function useGameController(gameId: string | null) {
   ): Promise<T | null> {
     if (session.busy) return null;
     session.busy = true;
+    setMutationBusy(true);
     setError(null);
     setNotice(null);
     setLocalStage(stage);
@@ -286,6 +289,7 @@ export function useGameController(gameId: string | null) {
     } finally {
       session.busy = false;
       if (active.current === session) {
+        setMutationBusy(false);
         setLocalStage('idle');
         if (stage === 'submitting') setOptimisticMove(null);
       }
@@ -314,8 +318,24 @@ export function useGameController(gameId: string | null) {
   ): Promise<boolean> {
     const session = currentSession();
     const game = session?.snapshot;
-    if (!session || !game || session.busy || previewMoveCount !== null || !matchesRenderedRevision(game) ||
-        game.phase !== 'playing' || pendingTurnPhase(game)) return false;
+    if (!session || !game) return false;
+    if (session.busy) {
+      setNotice('Finishing previous action…');
+      return false;
+    }
+    if (previewMoveCount !== null) {
+      setNotice('Return to live board to place a stone.');
+      return false;
+    }
+    if (!matchesRenderedRevision(game)) return false;
+    if (game.phase !== 'playing') {
+      setNotice('Moves are paused outside play.');
+      return false;
+    }
+    if (pendingTurnPhase(game)) {
+      setNotice('Waiting for the current turn to finish.');
+      return false;
+    }
     let move = 'pass';
     if (coord) {
       const result = validateLocalMove(game.rules, game.moves, coord);
@@ -480,7 +500,7 @@ export function useGameController(gameId: string | null) {
     ? localStage : pendingTurnPhase(snapshot) ?? localStage;
 
   return {
-    snapshot, visibleMoves, loading, error, notice, sseStatus, pendingStage, localStage, streamingNarration, optimisticMove,
+    snapshot, visibleMoves, loading, error, notice, sseStatus, pendingStage, localStage, mutationBusy, streamingNarration, optimisticMove,
     proposal, previewMoveCount, setPreviewMoveCount, boardView, deadStoneKeys, highlightCoords, recommendedCoords,
     latestVisualMood, refreshSnapshot,
     placeMove: (

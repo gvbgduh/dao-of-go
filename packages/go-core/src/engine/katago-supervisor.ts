@@ -23,6 +23,8 @@ import {
 } from '../rules.js';
 import {
   buildTurnAssessment,
+  COMPARABLE_VISIT_RATIO,
+  MIN_ASSESSMENT_VISITS,
   type KataGoAnalysisResultRaw,
   type KataGoMoveInfoRaw,
 } from './assessment.js';
@@ -561,8 +563,9 @@ export class KataGoSupervisor {
     }
   }
 
-  private writeLineSerialized(payload: string): Promise<void> {
+  private writeLineSerialized(payload: string, shouldWrite?: () => boolean): Promise<void> {
     const next = this.writeQueue.then(async () => {
+      if (shouldWrite && !shouldWrite()) return;
       const stdin = this.proc?.stdin;
       if (!stdin || stdin.destroyed || !stdin.writable) {
         throw new KataGoSupervisorError('KataGo stdin is closed');
@@ -646,8 +649,14 @@ export class KataGoSupervisor {
       });
     });
 
+    // Attach no-op handler immediately so timeout during stdin backpressure never causes an unhandled rejection.
+    responsePromise.catch(() => {});
+
     try {
-      await this.writeLineSerialized(JSON.stringify(payload));
+      await this.writeLineSerialized(
+        JSON.stringify(payload),
+        () => this.pending.has(queryId),
+      );
     } catch (err) {
       const entry = this.pending.get(queryId);
       if (entry) {
@@ -732,6 +741,7 @@ export class KataGoSupervisor {
     humanSLProfile: HumanSLProfile,
     maxVisits: number,
     allowMoves?: readonly string[],
+    options?: { readonly includePolicy?: boolean; readonly includeOwnership?: boolean },
   ): Record<string, unknown> & { readonly id: string } {
     const moves = session.getMoves();
     const id = `q_g${this.daemonGeneration}_t${moves.length}_${this.nextQuerySeq++}`;
@@ -745,8 +755,8 @@ export class KataGoSupervisor {
       boardXSize: session.rules.boardSize,
       boardYSize: session.rules.boardSize,
       maxVisits,
-      includePolicy: true,
-      includeOwnership: true,
+      includePolicy: options?.includePolicy ?? true,
+      includeOwnership: options?.includeOwnership ?? true,
       overrideSettings: {
         reportAnalysisWinratesAs: 'BLACK',
         ...(engineMode === 'katago_human_sl'
@@ -815,31 +825,102 @@ export class KataGoSupervisor {
       visits,
     );
 
-    // Explicitly query playedMove if absent or undersampled relative to best move visits.
-    const bestVisits =
-      (beforeAnalysis.moveInfos ?? []).slice().sort((a, b) => (a.order ?? 999) - (b.order ?? 999))[0]
-        ?.visits ?? 0;
+    // Explicitly query bestMove and/or playedMove if absent or undersampled relative to thresholds.
+    const sortedBeforeInfos = (beforeAnalysis.moveInfos ?? [])
+      .slice()
+      .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+    const topBest = sortedBeforeInfos[0] ?? null;
+    const parentVisits = beforeAnalysis.rootInfo?.visits ?? topBest?.visits ?? 0;
     const upperPlayed = input.playerMove.gtpCoord.trim().toUpperCase();
-    const matched = (beforeAnalysis.moveInfos ?? []).find(
+    const isPlayedTopBest = Boolean(
+      topBest && topBest.move.trim().toUpperCase() === upperPlayed,
+    );
+    const matched = sortedBeforeInfos.find(
       (m) => m.move.trim().toUpperCase() === upperPlayed,
     );
-    const minComparableVisits = Math.max(15, Math.floor(bestVisits * 0.25));
+
+    const probeBudgetMs = Math.min(this.queryTimeoutMs, 12_000);
+    const probeDeadline = Date.now() + probeBudgetMs;
+    const canProbe = visits >= MIN_ASSESSMENT_VISITS && parentVisits >= MIN_ASSESSMENT_VISITS;
+
+    // Step A: ensure topBest has >= MIN_ASSESSMENT_VISITS when parent analysis spread visits thinly.
+    let dedicatedBestMoveInfo: KataGoMoveInfoRaw | null = null;
+    if (canProbe && topBest && topBest.visits < MIN_ASSESSMENT_VISITS && !isPlayedTopBest) {
+      const remainingMs = probeDeadline - Date.now();
+      if (remainingMs >= 1_500) {
+        try {
+          const bestTargetVisits = Math.min(visits, 40);
+          const upperBest = topBest.move.trim().toUpperCase();
+          const bestToken = upperBest === 'PASS' ? 'pass' : topBest.move;
+          const allowBestPayload = this.buildAnalysisPayload(
+            input.parentSession,
+            input.playerMover,
+            input.engineMode,
+            input.humanSLProfile,
+            bestTargetVisits,
+            [bestToken],
+            { includePolicy: false, includeOwnership: false },
+          );
+          const targetedBest = await this.sendRawQuery(
+            allowBestPayload,
+            input.parentSession.getMoves().length,
+            remainingMs,
+          );
+          dedicatedBestMoveInfo =
+            (targetedBest.moveInfos ?? []).find(
+              (m) => m.move.trim().toUpperCase() === upperBest,
+            ) ?? null;
+        } catch {
+          // Non-fatal: keep parent topBest if dedicated query fails.
+        }
+      }
+    }
+
+    // Step B: ensure playedMove has comparable visits relative to effectiveBestVisits.
+    const effectiveBestVisits = Math.max(
+      topBest?.visits ?? 0,
+      dedicatedBestMoveInfo?.visits ?? 0,
+    );
+    const minComparableVisits = Math.max(
+      MIN_ASSESSMENT_VISITS,
+      Math.floor(effectiveBestVisits * COMPARABLE_VISIT_RATIO),
+    );
     let dedicatedPlayedMoveInfo: KataGoMoveInfoRaw | null = null;
-    if (!matched || matched.visits < minComparableVisits) {
-      const targetedVisits = Math.max(25, Math.min(visits, bestVisits || 50));
-      const allowPayload = this.buildAnalysisPayload(
-        input.parentSession,
-        input.playerMover,
-        input.engineMode,
-        input.humanSLProfile,
-        targetedVisits,
-        [input.playerMove.gtpCoord],
-      );
-      const targeted = await this.sendRawQuery(allowPayload, input.parentSession.getMoves().length);
-      dedicatedPlayedMoveInfo =
-        (targeted.moveInfos ?? []).find(
-          (m) => m.move.trim().toUpperCase() === upperPlayed,
-        ) ?? null;
+    if (canProbe && (!matched || matched.visits < minComparableVisits)) {
+      const remainingMs = probeDeadline - Date.now();
+      if (remainingMs >= 1_500) {
+        try {
+          const targetedVisits = Math.min(visits, Math.max(effectiveBestVisits, 30));
+          const allowMoveToken = input.playerMove.isPass ? 'pass' : input.playerMove.gtpCoord;
+          const allowPayload = this.buildAnalysisPayload(
+            input.parentSession,
+            input.playerMover,
+            input.engineMode,
+            input.humanSLProfile,
+            targetedVisits,
+            [allowMoveToken],
+            { includePolicy: false, includeOwnership: false },
+          );
+          const targeted = await this.sendRawQuery(
+            allowPayload,
+            input.parentSession.getMoves().length,
+            remainingMs,
+          );
+          dedicatedPlayedMoveInfo =
+            (targeted.moveInfos ?? []).find(
+              (m) => m.move.trim().toUpperCase() === upperPlayed,
+            ) ?? null;
+          if (
+            isPlayedTopBest &&
+            dedicatedPlayedMoveInfo &&
+            dedicatedPlayedMoveInfo.visits >= (topBest?.visits ?? 0)
+          ) {
+            dedicatedBestMoveInfo = dedicatedPlayedMoveInfo;
+          }
+        } catch {
+          // Non-fatal: keep parent move info if dedicated query fails (e.g. edge-case pass).
+        }
+      }
     }
 
     const playerAssessment = buildTurnAssessment({
@@ -854,6 +935,7 @@ export class KataGoSupervisor {
       beforeAnalysis,
       afterAnalysis,
       dedicatedPlayedMoveInfo,
+      dedicatedBestMoveInfo,
     });
 
     if (input.session.getPhase() !== 'playing') {

@@ -62,6 +62,11 @@ export interface ExtractedGameEvidence {
   readonly turningPoints: readonly GameTurningPoint[];
   readonly strongMoments: readonly GameStrongMoment[];
   readonly conceptObservations: readonly GameConceptObservation[];
+  readonly undoStats?: {
+    readonly undoCount: number;
+    readonly undoneTurnCount: number;
+    readonly nonDefaultAiPickCount: number;
+  };
   readonly journalCandidates: readonly JournalCandidateItem[];
   readonly personaMoments: readonly PersonaMemoryItem[];
   readonly deterministicSummary: string;
@@ -776,10 +781,25 @@ export function extractGameEvidence(
     avgScoreLossUnassisted: avgLossUnassisted,
   };
 
+  const undoCount = game.undoneBranches?.length ?? 0;
+  const undoneTurnCount = (game.undoneBranches ?? []).reduce((sum, b) => sum + b.undoneTurns.length, 0);
+  const nonDefaultAiPickCount = game.turns.filter(
+    (t) => t.candidateSelectionTelemetry?.pickedNonDefault === true,
+  ).length;
+  const undoStats =
+    undoCount > 0 || nonDefaultAiPickCount > 0
+      ? { undoCount, undoneTurnCount, nonDefaultAiPickCount }
+      : undefined;
+
   const summaryParts = [
     `${game.rules.boardSize}x${game.rules.boardSize} ${game.rules.rulesetPreset ?? 'chinese'} match (${game.moves.length} moves${finalLabel ? `, ${finalLabel}` : ''}).`,
     `Turns: ${unassistedTurns} unassisted, ${assistedTurns} assisted, ${unknownTurns} unknown telemetry.`,
   ];
+  if (undoStats) {
+    summaryParts.push(
+      `Undo/steering: ${undoStats.undoCount} takeback(s) (${undoStats.undoneTurnCount} undone turn(s)), ${undoStats.nonDefaultAiPickCount} non-default AI pick(s).`,
+    );
+  }
   if (turningPoints[0]) {
     summaryParts.push(
       `Primary turning point: Move ${turningPoints[0].moveNumber} (${turningPoints[0].coord}, loss ${turningPoints[0].scoreLoss?.toFixed(1) ?? 'n/a'}).`,
@@ -807,6 +827,7 @@ export function extractGameEvidence(
     turningPoints,
     strongMoments,
     conceptObservations,
+    ...(undoStats ? { undoStats } : {}),
     journalCandidates,
     personaMoments,
     deterministicSummary: summaryParts.join(' '),

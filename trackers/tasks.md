@@ -112,7 +112,7 @@
 
 ---
 
-## `M9 (Post-Game Review & Historical Intelligence Pipeline)` — Post-Game Intelligence, Retrieval & Journal (`Issues #1–#5`)
+## `M9 (Post-Game Review & Historical Intelligence Pipeline)` — Post-Game Intelligence, Retrieval & Journal (`Issues #1–#5`, topological order: `#1` Closed → `#3` → `#2` → `#4` → `#5`)
 
 | ID | Task | Owner / Tier | Status | Acceptance Criteria |
 | --- | --- | --- | --- | --- |

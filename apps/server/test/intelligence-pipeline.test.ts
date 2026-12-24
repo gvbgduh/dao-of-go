@@ -33,6 +33,7 @@ import {
   transformMoves,
   transformRules,
 } from '../src/intelligence/comprehension.js';
+import { extractGameEvidence } from '../src/intelligence/deterministic-extractor.js';
 import { NOVEL_POSITIONS } from '../src/intelligence/novel-positions.js';
 import { IntelligenceService } from '../src/intelligence/pipeline-service.js';
 import { SqliteGameRepository } from '../src/repository/sqlite-repository.js';
@@ -1776,5 +1777,78 @@ describe('M9 Intelligence Pipeline', () => {
     const latestNote = senteArt?.recentEvidence[senteArt.recentEvidence.length - 1]?.note ?? '';
     expect(textContainsXianxiaTerms(latestNote)).toBe(false);
     expect(containsSpoilerOrLoreTerms(latestNote, (await getCatalog()))).toBe(false);
+  });
+
+  it('extracts undoStats cleanly when a game has registered undoneBranches and non-default AI picks', async () => {
+    const { repo } = await createMemoryFixture();
+    const baseGame = await seedFinishedSyntheticGame(repo, { gameId: 'undo-stats-game' });
+    const withUndo: StoredGame = {
+      ...baseGame,
+      turns: baseGame.turns.map((t, idx) =>
+        idx === 0
+          ? {
+              ...t,
+              candidateSelectionTelemetry: {
+                shownCandidateIds: ['cand_1', 'cand_2'],
+                shownCoords: ['F6', 'C3'],
+                shownStyleTags: ['human_sl_sampled', 'engine_strong'],
+                defaultCandidateId: 'cand_1',
+                defaultCoord: 'F6',
+                pickedCandidateId: 'cand_2',
+                pickedCoord: 'C3',
+                pickedIndex: 1,
+                pickedStyleTag: 'engine_strong',
+                pickedNonDefault: true,
+                pickedStrongCandidate: true,
+                avoidedRecentlyUndone: true,
+                recentlyUndoneCoords: ['F6'],
+                undoContextCount: 1,
+                fallbackUsed: false,
+              },
+            }
+          : t,
+      ),
+      undoneBranches: [
+        {
+          undoId: 'undo_1',
+          undoneAt: '2026-12-25T00:00:00.000Z',
+          fromRevision: 4,
+          toRevision: 5,
+          fromMoveCount: 2,
+          toMoveCount: 0,
+          undoneMoves: [
+            { moveNumber: 1, color: 'B', gtpCoord: 'D4', capturedCount: 0 },
+            { moveNumber: 2, color: 'W', gtpCoord: 'F6', capturedCount: 0 },
+          ],
+          undoneTurns: [
+            {
+              turnId: 'turn_old_1',
+              turnNumber: 1,
+              playerColor: 'B',
+              playerMoveNumber: 1,
+              playerMoveGtp: 'D4',
+              playerMessage: 'Try again.',
+              playerMoveQuality: 'good',
+              playerScoreLoss: 0.2,
+              playerTacticalSummary: '4 liberties',
+              aiColor: 'W',
+              aiMoveNumber: 2,
+              aiMoveGtp: 'F6',
+              aiTacticalSummary: '4 liberties',
+              selectedCandidateId: 'cand_1',
+              pickedNonDefault: false,
+            },
+          ],
+          undoneBanter: [],
+        },
+      ],
+    };
+    const extracted = extractGameEvidence(withUndo, await getCatalog());
+    expect(extracted.undoStats).toEqual({
+      undoCount: 1,
+      undoneTurnCount: 1,
+      nonDefaultAiPickCount: 1,
+    });
+    expect(extracted.deterministicSummary).toContain('Undo/steering: 1 takeback(s) (1 undone turn(s)), 1 non-default AI pick(s).');
   });
 });

@@ -175,6 +175,20 @@ function buildGameReviewSummary(game: StoredGame): string {
       );
     }
   }
+  const undoneBranches = game.undoneBranches ?? [];
+  if (undoneBranches.length > 0) {
+    const undoneTurns = undoneBranches.flatMap((b) => b.undoneTurns);
+    lines.push(`Takebacks / Undone Turns: ${undoneBranches.length} undo event(s), ${undoneTurns.length} undone turn(s)`);
+    for (const b of undoneBranches.slice(-6)) {
+      const moveList = b.undoneMoves.map((m) => `${m.moveNumber}.${m.color} ${m.gtpCoord}`).join(', ');
+      const qualNotes = b.undoneTurns
+        .map((ut) => `T${ut.turnNumber}(${ut.playerColor} ${ut.playerMoveGtp}${ut.playerMoveQuality ? `:${ut.playerMoveQuality}` : ''}${ut.aiMoveGtp ? ` / ${ut.aiColor ?? 'AI'} ${ut.aiMoveGtp}` : ''})`)
+        .join(', ');
+      lines.push(
+        `- Rewound moves ${b.fromMoveCount}->${b.toMoveCount}${moveList ? ` [${moveList}]` : ''}${qualNotes ? `; turns: ${qualNotes}` : ''}`,
+      );
+    }
+  }
   return lines.join('\n');
 }
 
@@ -327,7 +341,7 @@ function buildStaticPrefix(input: {
 
   lines.push(
     mode === 'turn'
-      ? 'Output strictly valid JSON matching { selectedCandidateId, mood, message, coaching: null }. Choose selectedCandidateId ONLY from Reply Move Options below; NEVER invent coordinates or mention candidateId/options in prose.'
+      ? 'Output strictly valid JSON matching { selectedCandidateId, mood, message, coaching: null }. When multiple Reply Move Options are listed, DEFAULT to cand_1 ([DEFAULT PICK]) on ordinary turns to preserve natural calibrated play. Pick another option (cand_2..cand_N) ONLY when the player explicitly steered you in chat, Ask, or an undone branch (for example, undoing to avoid repeating a [RECENTLY UNDONE BY PLAYER] move, asking to play fiercer/stronger, or asking for a different reply). Base any description of your reply’s liberties/captures on that candidate’s verified tactical summary. NEVER invent coordinates or mention candidateId/internal tags in prose.'
       : mode === 'comment'
         ? 'Output strictly valid JSON matching { selectedCandidateId: null, mood, message, coaching: null }. Comment faithfully as referee on the board state and eligible history; invent no board states or lore.'
         : 'Output strictly valid JSON matching { selectedCandidateId: null, mood, message, coaching: null }. Answer the player question faithfully using ONLY provided Go facts and eligible history; invent no board states or lore.',
@@ -499,9 +513,94 @@ function compactSlices(slices: readonly PromptTurnSlice[], denseMode: boolean): 
   };
 }
 
+export function collectRecentlyUndoneAiCoords(
+  undoneBranches: StoredGame['undoneBranches'],
+  currentMoveCount: number,
+  mode: 'turn' | 'comment' | 'ask',
+): ReadonlySet<string> {
+  const coords = new Set<string>();
+  for (const branch of undoneBranches ?? []) {
+    for (const ut of branch.undoneTurns) {
+      if (!ut.aiMoveGtp || ut.aiMoveNumber === null) continue;
+      const matchesPly =
+        mode === 'turn'
+          ? ut.aiMoveNumber === currentMoveCount + 1
+          : ut.aiMoveNumber === currentMoveCount + 1 || ut.aiMoveNumber === currentMoveCount + 2;
+      if (matchesPly) {
+        coords.add(ut.aiMoveGtp.trim().toUpperCase());
+      }
+    }
+  }
+  return coords;
+}
+
+function renderUndoneBranchesSection(
+  game: StoredGame,
+  catalog: CuratedRosterCatalog,
+  classicAiSpeakerName: string | null,
+  textAllowed: (text: string) => boolean,
+  maxBranches?: number,
+): string | null {
+  const allBranches = game.undoneBranches ?? [];
+  if (allBranches.length === 0) return null;
+  const branches = maxBranches !== undefined ? allBranches.slice(-maxBranches) : allBranches;
+  if (branches.length === 0) return null;
+  const { settings } = game;
+  const blocks: string[] = [];
+  if (maxBranches !== undefined && allBranches.length > maxBranches) {
+    blocks.push(`(${allBranches.length - maxBranches} older undo branch(es) omitted for context budget)`);
+  }
+  const offset = allBranches.length - branches.length;
+  for (let i = 0; i < branches.length; i++) {
+    const branch = branches[i]!;
+    const undoNum = offset + i + 1;
+    const movesStr = branch.undoneMoves.length > 0
+      ? branch.undoneMoves.map((m) => `${m.moveNumber}.${m.color} ${m.gtpCoord}`).join(', ')
+      : '(none)';
+    const lines: string[] = [
+      `[Undo #${undoNum}: rewound moves from ${branch.fromMoveCount} -> ${branch.toMoveCount} | Undone moves: ${movesStr}]`,
+    ];
+    const banterPlayerTurnIds = new Set(
+      branch.undoneBanter
+        .filter((b) => b.speakerRole === 'player')
+        .map((b) => b.turnId),
+    );
+    for (const ut of branch.undoneTurns) {
+      const pPart = `${ut.playerColor} ${ut.playerMoveGtp}${ut.playerMoveQuality ? ` (${ut.playerMoveQuality})` : ''}`;
+      const aPart = ut.aiMoveGtp
+        ? ` / ${ut.aiColor ?? 'AI'} ${ut.aiMoveGtp}${ut.aiTacticalSummary ? ` (${ut.aiTacticalSummary})` : ''}`
+        : '';
+      lines.push(`  Turn ${ut.turnNumber}: ${pPart}${aPart}`);
+      if (
+        ut.playerMessage &&
+        ut.playerMessage.trim().length > 0 &&
+        !banterPlayerTurnIds.has(ut.turnId) &&
+        textAllowed(ut.playerMessage)
+      ) {
+        lines.push(`  T${ut.turnNumber}(${ut.turnId}) [Player]: ${ut.playerMessage}`);
+      }
+    }
+    const eligibleUndoneBanter = filterEligibleHistory(
+      branch.undoneBanter.map((b) => ({ ...b, id: b.entryId })),
+      settings.spoilerSettings,
+      settings.theme,
+    ).filter(
+      (entry) =>
+        (settings.theme !== 'classic' || entry.theme !== 'xianxia') &&
+        [entry.speakerName, entry.message, entry.coaching ?? ''].every(textAllowed),
+    );
+    for (const entry of eligibleUndoneBanter) {
+      lines.push(`  ${formatBanterLine(entry, catalog, classicAiSpeakerName, settings.theme)}`);
+    }
+    blocks.push(lines.join('\n'));
+  }
+  return blocks.join('\n\n');
+}
+
 function renderPacket(parts: {
   readonly staticPrefix: string;
   readonly historicalContext?: string | null;
+  readonly undoneContext?: string | null;
   readonly compactedBlocks: readonly CompactedTurnBlock[];
   readonly verbatimSlices: readonly PromptTurnSlice[];
   readonly dynamicSuffix: string;
@@ -519,6 +618,13 @@ function renderPacket(parts: {
           '<historical_data>',
           parts.historicalContext,
           '</historical_data>',
+        ]
+      : []),
+    ...(parts.undoneContext
+      ? [
+          '',
+          '=== UNDONE BRANCHES / TAKEBACKS (VERBATIM HISTORY) ===',
+          parts.undoneContext,
         ]
       : []),
     '',
@@ -566,6 +672,7 @@ export function buildMaxContextPrompt(input: {
   readonly playerQuestion?: string | null;
   readonly recommendationsActive?: boolean;
   readonly historicalContext?: string | null;
+  readonly replyAlreadyCommitted?: boolean;
   readonly wisdomHint?: { readonly title: string; readonly quote: string };
   readonly contextWindowTokens?: number;
   readonly reservedOutputTokens?: number;
@@ -711,18 +818,52 @@ export function buildMaxContextPrompt(input: {
     ...transitions,
   ];
 
+  const currentMoveCount = input.session.getMoves().length;
+  const recentlyUndoneAiCoords = collectRecentlyUndoneAiCoords(
+    input.game.undoneBranches,
+    currentMoveCount,
+    input.mode,
+  );
+
   if (input.mode === 'turn' && input.candidateShortlist && input.candidateShortlist.length > 0) {
-    const committedOnly =
-      input.candidateShortlist.length === 1 && input.candidateShortlist[0]?.styleTag === 'committed';
+    const replyCommitted = input.replyAlreadyCommitted === true;
+    const defaultCand = input.candidateShortlist[0]!;
     suffixParts.push(
       '',
-      committedOnly
+      replyCommitted
         ? `Reply Move Already Placed on Board (gameRevision=${input.game.gameRevision}):`
-        : `Reply Move Options (gameRevision=${input.game.gameRevision}):`,
+        : `Reply Move Options (gameRevision=${input.game.gameRevision}, after Player's move, before your reply):`,
     );
-    for (const c of input.candidateShortlist) {
+    for (let i = 0; i < input.candidateShortlist.length; i++) {
+      const c = input.candidateShortlist[i]!;
       const hp = c.humanPolicy !== null ? `${(c.humanPolicy * 100).toFixed(1)}%` : 'n/a';
-      suffixParts.push(`- ${c.candidateId}: ${c.gtpCoord} (style=${c.styleTag}, humanLike=${hp})`);
+      const roleLabel = replyCommitted
+        ? `style=${c.styleTag}`
+        : i === 0 && c.styleTag === 'human_sl_sampled'
+          ? '[DEFAULT PICK · natural rank]'
+          : i === 0 && c.styleTag === 'standard_top'
+            ? '[DEFAULT PICK · strong]'
+            : i === 0
+              ? `[DEFAULT PICK · ${c.styleTag}]`
+              : c.styleTag === 'engine_strong'
+                ? '[FIERCE / STRONG PLAY]'
+                : c.styleTag === 'human_sl_alternative'
+                  ? '[natural rank alternative]'
+                  : `[${c.styleTag}]`;
+      const scoreDelta =
+        !replyCommitted &&
+        i > 0 &&
+        c.scoreLead !== null &&
+        defaultCand.scoreLead !== null
+          ? `, scoreVsDefault=${(c.scoreLead - defaultCand.scoreLead >= 0 ? '+' : '')}${(c.scoreLead - defaultCand.scoreLead).toFixed(1)}`
+          : '';
+      const tacticalPart = c.tacticalFacts?.summary ? `, tactical=${c.tacticalFacts.summary}` : '';
+      const undoneTag = recentlyUndoneAiCoords.has(c.gtpCoord.trim().toUpperCase())
+        ? ' [RECENTLY UNDONE BY PLAYER]'
+        : '';
+      suffixParts.push(
+        `- ${c.candidateId}: ${c.gtpCoord} ${roleLabel} (humanLike=${hp}${scoreDelta}${tacticalPart})${undoneTag}`,
+      );
     }
   }
   const latestTurn = input.game.turns.at(-1);
@@ -786,11 +927,21 @@ export function buildMaxContextPrompt(input: {
       ? input.historicalContext.trim()
       : null;
 
+  const fullUndoneContext = renderUndoneBranchesSection(
+    input.game,
+    input.catalog,
+    classicAiSpeakerName,
+    textAllowed,
+  );
   const newestSlice = slices.length > 0 ? [slices[slices.length - 1]!] : [];
-  const resolveForHistory = (activeHistoricalContext: string | null): BudgetedPromptResult | null => {
+  const resolveForContext = (
+    activeHistoricalContext: string | null,
+    activeUndoneContext: string | null,
+  ): BudgetedPromptResult | null => {
     const floorPrompt = renderPacket({
       staticPrefix,
       historicalContext: activeHistoricalContext,
+      undoneContext: activeUndoneContext,
       compactedBlocks: [],
       verbatimSlices: newestSlice,
       dynamicSuffix,
@@ -803,6 +954,7 @@ export function buildMaxContextPrompt(input: {
     const fullPrompt = renderPacket({
       staticPrefix,
       historicalContext: activeHistoricalContext,
+      undoneContext: activeUndoneContext,
       compactedBlocks: [],
       verbatimSlices: slices,
       dynamicSuffix,
@@ -827,6 +979,7 @@ export function buildMaxContextPrompt(input: {
       const candidate = renderPacket({
         staticPrefix,
         historicalContext: activeHistoricalContext,
+        undoneContext: activeUndoneContext,
         compactedBlocks: blocks,
         verbatimSlices: slices.slice(startIdx),
         dynamicSuffix,
@@ -872,17 +1025,35 @@ export function buildMaxContextPrompt(input: {
   };
 
   if (safeHistoricalContext !== null) {
-    const withHistory = resolveForHistory(safeHistoricalContext);
+    const withHistory = resolveForContext(safeHistoricalContext, fullUndoneContext);
     if (withHistory) return withHistory;
   }
 
-  const withoutHistory = resolveForHistory(null);
+  const withoutHistory = resolveForContext(null, fullUndoneContext);
   if (withoutHistory) return withoutHistory;
+
+  const totalBranches = input.game.undoneBranches?.length ?? 0;
+  for (let keep = Math.min(totalBranches - 1, 5); keep >= 1; keep--) {
+    const trimmedUndone = renderUndoneBranchesSection(
+      input.game,
+      input.catalog,
+      classicAiSpeakerName,
+      textAllowed,
+      keep,
+    );
+    const hit = resolveForContext(null, trimmedUndone);
+    if (hit) return hit;
+  }
+  if (fullUndoneContext !== null) {
+    const withoutUndone = resolveForContext(null, null);
+    if (withoutUndone) return withoutUndone;
+  }
 
   const baseFloorTokens = estimateTokens(
     renderPacket({
       staticPrefix,
       historicalContext: null,
+      undoneContext: null,
       compactedBlocks: [],
       verbatimSlices: newestSlice,
       dynamicSuffix,

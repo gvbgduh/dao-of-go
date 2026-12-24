@@ -2,7 +2,18 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BoardSize } from '@dao-of-go/shared';
 import type { BoardCellValue as CellValue, BoardCoord as Coord, BoardStoneSign as StoneColor } from '../../go/boardState';
 import { getGtpColumns, getHoshiPoints, coordKey } from '../../go/boardState';
-import { clampZoom, panLimit, ZOOM_PRESETS, isBoardCoord, isBoardSize, RECOMMENDATION_TIER_COLORS, type BoardOverlays } from './boardTypes';
+import {
+  clampZoom,
+  panLimit,
+  ZOOM_PRESETS,
+  isBoardCoord,
+  isBoardSize,
+  getMaxTapDisplacementPx,
+  resolveTapCoordinate,
+  RECOMMENDATION_TIER_COLORS,
+  type BoardOverlays,
+  type GestureDiagnosticReason,
+} from './boardTypes';
 
 interface ClarityBoard2DProps extends BoardOverlays {
   tapResetKey?: string | number;
@@ -15,6 +26,7 @@ interface ClarityBoard2DProps extends BoardOverlays {
   ghostCoord: Coord | null;
   playerTurnColor: StoneColor;
   onHoverCoord?: (coord: Coord | null) => void;
+  onGestureEvent?: (reason: GestureDiagnosticReason) => void;
   onSelectCoord: (coord: Coord) => void;
 }
 
@@ -42,7 +54,7 @@ export function ClarityBoard2D({
   lastMove,
   ghostCoord,
   playerTurnColor,
-  onSelectCoord, onHoverCoord,
+  onSelectCoord, onHoverCoord, onGestureEvent,
 }: ClarityBoard2DProps) {
   const [zoom, setZoom] = useState(() => clampZoom(controlledZoom ?? 1));
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -52,13 +64,15 @@ export function ClarityBoard2D({
   const panRef = useRef(pan);
   const onSelectRef = useRef(onSelectCoord);
   const onZoomChangeRef = useRef(onZoomChange);
+  const onGestureEventRef = useRef(onGestureEvent);
   zoomRef.current = zoom;
   panRef.current = pan;
   onSelectRef.current = onSelectCoord;
   onZoomChangeRef.current = onZoomChange;
+  onGestureEventRef.current = onGestureEvent;
 
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
-  const tapRef = useRef<{ id: number; startX: number; startY: number; downCoord: Coord | null; aborted: boolean } | null>(null);
+  const tapRef = useRef<{ id: number; pointerType: string; startX: number; startY: number; downCoord: Coord | null; aborted: boolean } | null>(null);
   const pinchRef = useRef<{
     dist: number;
     dx: number;
@@ -99,6 +113,9 @@ export function ClarityBoard2D({
   }, [controlledZoom, zoomRevision, ghostCoord, size]);
 
   useLayoutEffect(() => {
+    if (tapRef.current && !tapRef.current.aborted) {
+      onGestureEventRef.current?.('reset');
+    }
     tapRef.current = null;
     const pointers = pointersRef.current;
     function cancelGesture() {
@@ -107,12 +124,19 @@ export function ClarityBoard2D({
       pinchRef.current = null;
       onHoverCoord?.(null);
     }
+    function handleVisibility() {
+      if (document.hidden) cancelGesture();
+    }
     window.addEventListener('blur', cancelGesture);
+    window.addEventListener('pagehide', cancelGesture);
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       window.removeEventListener('blur', cancelGesture);
+      window.removeEventListener('pagehide', cancelGesture);
+      document.removeEventListener('visibilitychange', handleVisibility);
       cancelGesture();
     };
-  }, [tapResetKey, interactive, onHoverCoord, size]);
+  }, [tapResetKey, zoomRevision, interactive, onHoverCoord, size]);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -195,6 +219,7 @@ export function ClarityBoard2D({
     if (pointers.size === 1 && event.isPrimary && event.button === 0) {
       tapRef.current = {
         id: event.pointerId,
+        pointerType: event.pointerType || 'touch',
         startX: event.clientX,
         startY: event.clientY,
         downCoord: clientToGridCoord(event.clientX, event.clientY),
@@ -257,8 +282,9 @@ export function ClarityBoard2D({
     if (pointers.size === 1 && tapRef.current?.id === event.pointerId) {
       if (!tapRef.current.aborted) {
         const distFromStart = Math.hypot(event.clientX - tapRef.current.startX, event.clientY - tapRef.current.startY);
-        if (distFromStart <= 8) return;
+        if (distFromStart <= getMaxTapDisplacementPx(tapRef.current.pointerType)) return;
         tapRef.current.aborted = true;
+        onGestureEventRef.current?.('moved');
       }
       const dx = event.clientX - prevPoint.x;
       const dy = event.clientY - prevPoint.y;
@@ -277,16 +303,31 @@ export function ClarityBoard2D({
     const tap = tapRef.current;
     const wasSingle = pointers.size === 1 && tap?.id === event.pointerId;
 
-    if (allowTap && wasSingle && !tap.aborted &&
-        event.currentTarget.contains(document.elementFromPoint(event.clientX, event.clientY))) {
-      const dist = Math.hypot(event.clientX - tap.startX, event.clientY - tap.startY);
-      if (dist <= 8) {
-        const coord = clientToGridCoord(event.clientX, event.clientY);
-        if (interactive && coord && tap.downCoord &&
-            coord.col === tap.downCoord.col && coord.row === tap.downCoord.row) {
-          onSelectRef.current(coord);
+    if (allowTap && wasSingle && !tap.aborted) {
+      if (!event.currentTarget.contains(document.elementFromPoint(event.clientX, event.clientY))) {
+        onGestureEventRef.current?.('obscured');
+      } else {
+        const dist = Math.hypot(event.clientX - tap.startX, event.clientY - tap.startY);
+        if (dist > getMaxTapDisplacementPx(tap.pointerType)) {
+          onGestureEventRef.current?.('moved');
+        } else {
+          const upCoord = clientToGridCoord(event.clientX, event.clientY);
+          const resolved = resolveTapCoordinate({
+            downCoord: tap.downCoord,
+            upCoord,
+            displacementPx: dist,
+            pointerType: tap.pointerType,
+          });
+          if (!resolved.ok) {
+            onGestureEventRef.current?.(resolved.reason);
+          } else if (interactive) {
+            onGestureEventRef.current?.('accepted');
+            onSelectRef.current(resolved.coord);
+          }
         }
       }
+    } else if (!allowTap && wasSingle && !tap.aborted) {
+      onGestureEventRef.current?.('cancelled');
     }
 
     onHoverCoord?.(null);

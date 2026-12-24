@@ -13,6 +13,7 @@ import type {
   StoneColor,
   StoredGame,
   TurnAssessment,
+  TurnCandidateSelectionTelemetry,
   TurnRecommendationTelemetry,
   TurnRecord,
 } from '@dao-of-go/shared';
@@ -108,6 +109,7 @@ export interface CommitEngineTurnInput {
   readonly nextPhaseAfterAi: GamePhase;
   readonly aiAssessment: TurnAssessment | null;
   readonly recommendedNextMoves?: readonly AlternativeMove[];
+  readonly candidateSelectionTelemetry?: TurnCandidateSelectionTelemetry;
   readonly candidateShortlist: readonly CandidateMove[];
 }
 

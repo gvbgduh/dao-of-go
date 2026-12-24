@@ -36,6 +36,7 @@ import {
   type StoredGame,
   type ThemeMode,
   type TurnAssessment,
+  type TurnCandidateSelectionTelemetry,
   type TurnRecommendationTelemetry,
   type TurnRecord,
   type UndoTurnRequest,
@@ -69,7 +70,7 @@ import {
   resolvePersonaPromptContext,
   textContainsXianxiaTerms,
 } from '../ai/fellow-daoists-bridge.js';
-import { shouldCommentTurn } from '../ai/prompt-builder.js';
+import { collectRecentlyUndoneAiCoords, shouldCommentTurn } from '../ai/prompt-builder.js';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
 import type { BackupService } from '../backup/backup-service.js';
 import type { IntelligenceService } from '../intelligence/index.js';
@@ -1343,6 +1344,7 @@ export class GameService {
         playerMessage,
         recommendationsActive,
         historicalContext,
+        replyAlreadyCommitted: true,
       });
 
       const coaching = null;
@@ -1381,56 +1383,59 @@ export class GameService {
       // Only broadcast SSE events if THIS call actually completed the transition cleanly,
       // and project against finalGame.settings so concurrent theme/spoiler switches never leak.
       if (narrationCommit.committed) {
-        const committedAiBanter = finalGame.banterHistory.find(
-          (b) => b.turnId === committedTurn.turnId && b.speakerRole === 'ai',
-        );
-        const rawCombined = aiResult.output.message;
-        const hideUnderFinalSettings =
-          (committedAiBanter !== undefined &&
-            this.isBanterEntryHiddenBySettings(committedAiBanter, finalGame.settings)) ||
-          (finalGame.settings.theme === 'classic' &&
-            (gameInNarrationPending.settings.theme === 'xianxia' ||
-              textContainsXianxiaTerms(rawCombined) ||
-              containsSpoilerOrLoreTerms(rawCombined, this.catalog))) ||
-          (finalGame.settings.spoilerSettings.spoilersEnabled !== true &&
-            (containsLore || containsSpoilerOrLoreTerms(rawCombined, this.catalog)));
-        const safeText = hideUnderFinalSettings
-          ? '[Content hidden under current Spoiler/Theme settings]'
-          : aiResult.output.message;
-        const safeCoaching = null;
-        const doneTurn = finalGame.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+        const latestForSse = await this.repo.loadGame(gameId);
+        const doneTurn = latestForSse.turns.find((t) => t.turnId === committedTurn.turnId);
+        if (doneTurn) {
+          const committedAiBanter = latestForSse.banterHistory.find(
+            (b) => b.turnId === committedTurn.turnId && b.speakerRole === 'ai',
+          );
+          const rawCombined = aiResult.output.message;
+          const hideUnderFinalSettings =
+            (committedAiBanter !== undefined &&
+              this.isBanterEntryHiddenBySettings(committedAiBanter, latestForSse.settings)) ||
+            (latestForSse.settings.theme === 'classic' &&
+              (gameInNarrationPending.settings.theme === 'xianxia' ||
+                textContainsXianxiaTerms(rawCombined) ||
+                containsSpoilerOrLoreTerms(rawCombined, this.catalog))) ||
+            (latestForSse.settings.spoilerSettings.spoilersEnabled !== true &&
+              (containsLore || containsSpoilerOrLoreTerms(rawCombined, this.catalog)));
+          const safeText = hideUnderFinalSettings
+            ? '[Content hidden under current Spoiler/Theme settings]'
+            : aiResult.output.message;
+          const safeCoaching = null;
 
-        const deltaEvId = this.sseHub.reserveEventId(gameId, finalGame.latestEventId);
-        const completeEvId = this.sseHub.reserveEventId(gameId, deltaEvId);
-        await this.commitAndPublishEvents(gameId, [
-          {
-            eventId: deltaEvId,
-            gameRevision: finalGame.gameRevision,
-            type: 'narration_delta',
-            payload: {
-              turnId: committedTurn.turnId,
-              text: safeText,
-              mood: aiResult.output.mood,
-              coaching: safeCoaching,
-              containsReminiscenceLore: containsLore,
-              theme: finalGame.settings.theme,
-              ...(hideUnderFinalSettings ? { redacted: true } : {}),
+          const deltaEvId = this.sseHub.reserveEventId(gameId, latestForSse.latestEventId);
+          const completeEvId = this.sseHub.reserveEventId(gameId, deltaEvId);
+          await this.commitAndPublishEvents(gameId, [
+            {
+              eventId: deltaEvId,
+              gameRevision: latestForSse.gameRevision,
+              type: 'narration_delta',
+              payload: {
+                turnId: committedTurn.turnId,
+                text: safeText,
+                mood: aiResult.output.mood,
+                coaching: safeCoaching,
+                containsReminiscenceLore: containsLore,
+                theme: latestForSse.settings.theme,
+                ...(hideUnderFinalSettings ? { redacted: true } : {}),
+              },
             },
-          },
-          {
-            eventId: completeEvId,
-            gameRevision: finalGame.gameRevision,
-            type: 'turn_completed',
-            payload: {
-              turnId: doneTurn.turnId,
-              turnNumber: doneTurn.turnNumber,
-              phase: finalGame.phase,
-              selectedCandidateId: doneTurn.selectedCandidateId,
-              aiMove: doneTurn.aiMoveGtp,
-              fallbackUsed: aiResult.fallbackUsed,
+            {
+              eventId: completeEvId,
+              gameRevision: latestForSse.gameRevision,
+              type: 'turn_completed',
+              payload: {
+                turnId: doneTurn.turnId,
+                turnNumber: doneTurn.turnNumber,
+                phase: latestForSse.phase,
+                selectedCandidateId: doneTurn.selectedCandidateId,
+                aiMove: doneTurn.aiMoveGtp,
+                fallbackUsed: aiResult.fallbackUsed,
+              },
             },
-          },
-        ]);
+          ]);
+        }
       }
 
       const reloaded = await this.repo.loadGame(gameId);
@@ -1515,10 +1520,87 @@ export class GameService {
       return completed;
     }
 
+    // Stage 2b (AI turn): present full generic candidate menu (defaulting to cand_1) so the LLM can
+    // intentionally pick another legal candidate when steered in chat, Ask, or undone branches.
+    const menuShortlist: readonly CandidateMove[] = (
+      candidateShortlist.length > 0 ? candidateShortlist : [chosenMove]
+    ).map((c) => ({ ...c, gameRevision: begin.game.gameRevision }));
+    const recommendationsActive = begin.turn.recommendationTelemetry
+      ? begin.turn.recommendationTelemetry.shownAtCommit
+      : true;
+    const historicalContext = this.intelligenceService
+      ? await this.intelligenceService.getPromptContext(
+          begin.game,
+          playerMessage,
+          {
+            includePrivateNotes: shouldSharePrivateHistoryWithProvider(
+              begin.game.settings.aiConfig.providerId,
+            ),
+          },
+        )
+      : null;
+    const promptTurns = begin.game.turns.map((t) =>
+      t.turnId === begin.turn.turnId
+        ? { ...t, playerAssessment }
+        : t,
+    );
+    const promptGame: StoredGame = { ...begin.game, turns: promptTurns };
+    const aiResult = await this.orchestrator.narrateTurn({
+      game: promptGame,
+      session: afterPlayerSession,
+      candidateShortlist: menuShortlist,
+      latestPlayerAssessment: playerAssessment,
+      latestCapturedCount: playerMove.capturedCount,
+      playerMessage,
+      recommendationsActive,
+      historicalContext,
+      replyAlreadyCommitted: false,
+    });
+
+    const pickedIdxRaw = menuShortlist.findIndex(
+      (c) => c.candidateId === aiResult.output.selectedCandidateId,
+    );
+    const pickedIndex = pickedIdxRaw >= 0 ? pickedIdxRaw : 0;
+    const selectedCand = menuShortlist[pickedIndex]!;
+    const defaultCand = menuShortlist[0]!;
+
+    const currentMoveCount = begin.game.moves.length;
+    const recentlyUndoneSet = collectRecentlyUndoneAiCoords(
+      begin.game.undoneBranches,
+      currentMoveCount,
+      'turn',
+    );
+    const recentlyUndoneCoords = Array.from(recentlyUndoneSet);
+    const pickedUpper = selectedCand.gtpCoord.trim().toUpperCase();
+    const defaultUpper = defaultCand.gtpCoord.trim().toUpperCase();
+    const candidateSelectionTelemetry: TurnCandidateSelectionTelemetry = {
+      shownCandidateIds: menuShortlist.map((c) => c.candidateId),
+      shownCoords: menuShortlist.map((c) => c.gtpCoord),
+      shownStyleTags: menuShortlist.map((c) => c.styleTag),
+      defaultCandidateId: defaultCand.candidateId,
+      defaultCoord: defaultCand.gtpCoord,
+      pickedCandidateId: selectedCand.candidateId,
+      pickedCoord: selectedCand.gtpCoord,
+      pickedIndex,
+      pickedStyleTag: selectedCand.styleTag,
+      pickedNonDefault: pickedIndex > 0,
+      pickedStrongCandidate:
+        selectedCand.styleTag === 'engine_strong' ||
+        selectedCand.styleTag === 'strong_alternative',
+      avoidedRecentlyUndone:
+        !aiResult.fallbackUsed &&
+        pickedIndex > 0 &&
+        recentlyUndoneSet.has(defaultUpper) &&
+        !recentlyUndoneSet.has(pickedUpper),
+      recentlyUndoneCoords,
+      undoContextCount: begin.game.undoneBranches?.length ?? 0,
+      fallbackUsed: aiResult.fallbackUsed,
+    };
+
     const aiColor = afterPlayerSession.getCurrentTurn();
-    const aiPlay = afterPlayerSession.playGtp(aiColor, chosenMove.gtpCoord);
+    const aiPlay = afterPlayerSession.playGtp(aiColor, selectedCand.gtpCoord);
     if (!aiPlay.ok) {
-      throw new Error(`Engine selected illegal AI candidate ${chosenMove.gtpCoord}: ${aiPlay.message}`);
+      throw new Error(`Engine selected illegal AI candidate ${selectedCand.gtpCoord}: ${aiPlay.message}`);
     }
     const aiAssessment = this.offlineAdapter.assessMove(
       afterPlayerSession,
@@ -1568,7 +1650,8 @@ export class GameService {
       aiMove: aiPlay.move,
       nextPhaseAfterAi: afterPlayerSession.getPhase(),
       aiAssessment,
-      candidateShortlist,
+      candidateShortlist: menuShortlist,
+      candidateSelectionTelemetry,
       ...(recommendedNextMoves ? { recommendedNextMoves } : {}),
     });
 
@@ -1589,7 +1672,99 @@ export class GameService {
 
     const committedTurn =
       afterEngine.turns.find((t) => t.turnId === begin.turn.turnId) ?? begin.turn;
-    const completed = await runNarrationStage(afterEngine, committedTurn, attemptId);
+    const playerSpeakerName = 'Player';
+    const combined = aiResult.output.message;
+    const containsLore =
+      (afterEngine.settings.theme === 'xianxia' &&
+        afterEngine.settings.spoilerSettings.spoilersEnabled &&
+        personaCtx.reminiscenceDirective !== null) ||
+      containsSpoilerOrLoreTerms(combined, this.catalog);
+    const playerContainsLore = playerMessage
+      ? containsLore || containsSpoilerOrLoreTerms(playerMessage, this.catalog)
+      : false;
+
+    const narrationCommit = await this.repo.completeTurnNarration({
+      gameId,
+      turnId: committedTurn.turnId,
+      attemptId,
+      expectedGameRevision: afterEngine.gameRevision,
+      selectedCandidateId: selectedCand.candidateId,
+      aiMessage: aiResult.output.message,
+      aiMood: aiResult.output.mood,
+      aiCoaching: null,
+      speakerName,
+      playerSpeakerName,
+      containsReminiscenceLore: containsLore,
+      playerContainsReminiscenceLore: playerContainsLore,
+      theme: afterEngine.settings.theme,
+      personaId: afterEngine.settings.personaId,
+      providerId: aiResult.providerId,
+      model: aiResult.model,
+      fallbackUsed: aiResult.fallbackUsed,
+      fallbackReason: aiResult.fallbackReason,
+    });
+    const finalGame = narrationCommit.game;
+
+    if (narrationCommit.committed) {
+      const latestForSse = await this.repo.loadGame(gameId);
+      const doneTurn = latestForSse.turns.find((t) => t.turnId === committedTurn.turnId);
+      if (doneTurn) {
+        const committedAiBanter = latestForSse.banterHistory.find(
+          (b) => b.turnId === committedTurn.turnId && b.speakerRole === 'ai',
+        );
+        const hideUnderFinalSettings =
+          (committedAiBanter !== undefined &&
+            this.isBanterEntryHiddenBySettings(committedAiBanter, latestForSse.settings)) ||
+          (latestForSse.settings.theme === 'classic' &&
+            (begin.game.settings.theme === 'xianxia' ||
+              textContainsXianxiaTerms(combined) ||
+              containsSpoilerOrLoreTerms(combined, this.catalog))) ||
+          (latestForSse.settings.spoilerSettings.spoilersEnabled !== true &&
+            (containsLore || containsSpoilerOrLoreTerms(combined, this.catalog)));
+        const safeText = hideUnderFinalSettings
+          ? '[Content hidden under current Spoiler/Theme settings]'
+          : aiResult.output.message;
+        const deltaEvId = this.sseHub.reserveEventId(gameId, latestForSse.latestEventId);
+        const completeEvId = this.sseHub.reserveEventId(gameId, deltaEvId);
+        await this.commitAndPublishEvents(gameId, [
+          {
+            eventId: deltaEvId,
+            gameRevision: latestForSse.gameRevision,
+            type: 'narration_delta',
+            payload: {
+              turnId: committedTurn.turnId,
+              text: safeText,
+              mood: aiResult.output.mood,
+              coaching: null,
+              containsReminiscenceLore: containsLore,
+              theme: latestForSse.settings.theme,
+              ...(hideUnderFinalSettings ? { redacted: true } : {}),
+            },
+          },
+          {
+            eventId: completeEvId,
+            gameRevision: latestForSse.gameRevision,
+            type: 'turn_completed',
+            payload: {
+              turnId: doneTurn.turnId,
+              turnNumber: doneTurn.turnNumber,
+              phase: latestForSse.phase,
+              selectedCandidateId: doneTurn.selectedCandidateId,
+              aiMove: doneTurn.aiMoveGtp,
+              fallbackUsed: aiResult.fallbackUsed,
+            },
+          },
+        ]);
+      }
+    }
+
+    const reloaded = await this.repo.loadGame(gameId);
+    const doneTurn = reloaded.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+    const completed: PlayTurnResponse = {
+      snapshot: this.buildSnapshot(reloaded),
+      turn: this.projectTurnRecord(doneTurn, reloaded),
+      idempotentHit: begin.idempotentHit || !narrationCommit.committed,
+    };
 
     if (
       completed.snapshot.phase === 'playing' &&
@@ -1807,12 +1982,12 @@ export class GameService {
       },
     ]);
 
-    const latest = await this.repo.loadGame(gameId);
-    const storedAnswer = latest.banterHistory.find((entry) => entry.turnId === askTurnId && entry.speakerRole === 'ai');
+    const finalLatest = await this.repo.loadGame(gameId);
+    const storedAnswer = finalLatest.banterHistory.find((entry) => entry.turnId === askTurnId && entry.speakerRole === 'ai');
     return {
-      snapshot: this.buildSnapshot(latest),
-      result: storedAnswer && this.isBanterEntryHiddenBySettings(storedAnswer, latest.settings)
-        ? { ...answer, output: this.buildProjectedAskResult(latest, askTurnId, storedAnswer).output }
+      snapshot: this.buildSnapshot(finalLatest),
+      result: storedAnswer && this.isBanterEntryHiddenBySettings(storedAnswer, finalLatest.settings)
+        ? { ...answer, output: this.buildProjectedAskResult(finalLatest, askTurnId, storedAnswer).output }
         : answer,
       idempotentHit: false,
     };

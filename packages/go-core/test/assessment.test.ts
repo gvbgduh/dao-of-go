@@ -137,4 +137,84 @@ describe('TurnAssessment v1 calibration & perspective checks', () => {
     });
     expect(obviousGood.moveQuality).toBe('good');
   });
+
+  it('promotes dedicated bestMove/playedMove measurements when parent visits spread thinly', () => {
+    const promotedSame = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_18k',
+      perspective: 'B',
+      playedMoveGtp: 'J6',
+      playedVertex: [8, 3],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 63, winrate: 0.9, scoreLead: 36.9 },
+        moveInfos: [
+          { move: 'J6', visits: 7, winrate: 0.9, scoreLead: 36.9, order: 0 },
+          { move: 'J7', visits: 6, winrate: 0.89, scoreLead: 36.1, order: 1 },
+        ],
+      },
+      afterAnalysis: {
+        rootInfo: { visits: 63, winrate: 0.9, scoreLead: 36.8 },
+        moveInfos: [],
+      },
+      dedicatedPlayedMoveInfo: { move: 'J6', visits: 26, winrate: 0.91, scoreLead: 37.0, order: 0 },
+    });
+    expect(promotedSame.unknownReason).toBeNull();
+    expect(promotedSame.moveQuality).toBe('good');
+    expect(promotedSame.scoreLoss).toBe(0);
+
+    const promotedDifferent = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_18k',
+      perspective: 'B',
+      playedMoveGtp: 'C3',
+      playedVertex: [2, 6],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 63, winrate: 0.9, scoreLead: 31.2 },
+        moveInfos: [
+          { move: 'G7', visits: 11, winrate: 0.9, scoreLead: 31.2, order: 0 },
+        ],
+      },
+      afterAnalysis: {
+        rootInfo: { visits: 63, winrate: 0.8, scoreLead: 18.1 },
+        moveInfos: [],
+      },
+      dedicatedBestMoveInfo: { move: 'G7', visits: 30, winrate: 0.91, scoreLead: 31.5, order: 0 },
+      dedicatedPlayedMoveInfo: { move: 'C3', visits: 26, winrate: 0.82, scoreLead: 26.2, order: 0 },
+    });
+    expect(promotedDifferent.unknownReason).toBeNull();
+    expect(promotedDifferent.moveQuality).toBe('blunder');
+    expect(promotedDifferent.scoreLoss).toBeCloseTo(5.3);
+
+    // Coordinate-mismatch guard: never promote a dedicated entry belonging to a different coordinate!
+    const mismatched = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_18k',
+      perspective: 'B',
+      playedMoveGtp: 'C3',
+      playedVertex: [2, 6],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 63, winrate: 0.9, scoreLead: 31.2 },
+        moveInfos: [
+          { move: 'G7', visits: 11, winrate: 0.9, scoreLead: 31.2, order: 0 },
+        ],
+      },
+      afterAnalysis: {
+        rootInfo: { visits: 63, winrate: 0.8, scoreLead: 18.1 },
+        moveInfos: [],
+      },
+      dedicatedBestMoveInfo: { move: 'D4', visits: 30, winrate: 0.95, scoreLead: 40.0, order: 0 },
+      dedicatedPlayedMoveInfo: { move: 'F5', visits: 26, winrate: 0.2, scoreLead: -20.0, order: 0 },
+    });
+    expect(mismatched.unknownReason).toBe('low_visits');
+    expect(mismatched.scoreLoss).toBeNull();
+  });
 });

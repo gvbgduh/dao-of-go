@@ -116,6 +116,7 @@ export const SQLITE_V2_SCHEMA_SQL = `
     player_assessment_detail_json TEXT,
     ai_assessment_detail_json TEXT,
     recommended_next_moves_json TEXT,
+    candidate_selection_telemetry_json TEXT,
     candidate_shortlist_json TEXT NOT NULL DEFAULT '[]',
     null_fields_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
@@ -128,6 +129,27 @@ export const SQLITE_V2_SCHEMA_SQL = `
 
   CREATE INDEX IF NOT EXISTS idx_game_turns_quality_rec
     ON game_turns(player_move_quality, rec_shown_at_commit);
+
+  CREATE TABLE IF NOT EXISTS undo_events (
+    game_id TEXT NOT NULL REFERENCES games(game_id) ON DELETE CASCADE,
+    undo_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    from_revision INTEGER NOT NULL,
+    to_revision INTEGER NOT NULL,
+    from_move_count INTEGER NOT NULL,
+    to_move_count INTEGER NOT NULL,
+    undone_move_count INTEGER NOT NULL,
+    undone_turn_count INTEGER NOT NULL,
+    undone_banter_count INTEGER NOT NULL,
+    undone_moves_json TEXT NOT NULL DEFAULT '[]',
+    undone_turns_json TEXT NOT NULL DEFAULT '[]',
+    undone_banter_json TEXT NOT NULL DEFAULT '[]',
+    undone_at TEXT NOT NULL,
+    PRIMARY KEY(game_id, undo_id)
+  ) STRICT;
+
+  CREATE INDEX IF NOT EXISTS idx_undo_events_game_seq
+    ON undo_events(game_id, seq);
 
   CREATE TABLE IF NOT EXISTS banter_entries (
     game_id TEXT NOT NULL REFERENCES games(game_id) ON DELETE CASCADE,

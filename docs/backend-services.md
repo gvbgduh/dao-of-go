@@ -134,8 +134,9 @@ Client telemetry (`apps/web/src/go/recommendationTelemetry.ts`) tracks whether r
 
 `GameService.playTurn` splits execution into two durable stages so a slow or interrupted LLM call never drops a committed board move or allows duplicate engine/AI execution:
 
-1. **Stage 1 (`engine_pending -> narration_pending`):** Validates `recommendationTelemetry` (`normalizeRecommendationTelemetry`) and move legality (`GoGameSession`), runs `repo.createOrResumeTurn` (`expectedGameRevision` CAS, `requestId` idempotency, `attemptId` fencing), persists & broadcasts `turn_started` and player `move_committed`, assesses the player move and runs KataGo/Human-SL move selection (or leaves `aiMoveGtp: null` for `M7-1 (Local Human vs. Human Pass-and-Play)` and double-pass scoring) plus optional post-move `recommendedNextMoves` extraction (for both AI turns and local-human turns when KataGo is active), commits `commitEngineTurnResult`, and broadcasts AI `move_committed` (kept hidden on the client board until narration finishes via `getVisibleMovesForDisplay`).
-2. **Stage 2 (`narration_pending -> complete`):** On double-pass scoring (`aiMoveGtp === null` and `phase === 'scoring'`), commits a fixed scoring notice and emits `game_updated` (`turn_scoring`). In `M7-1 (Local Human vs. Human Pass-and-Play)`, if `!shouldCommentTurn(...)`, completes immediately without an LLM call and emits `turn_completed`. Otherwise runs `AiOrchestrator.narrateTurn` (or `narrateCommentTurn`) using `buildMaxContextPrompt`; when `recommendationsActive` is `false` (`shownAtCommit === false`), `unassistedMode` injects `Unassisted Play Mode (Board Recommendations OFF)` rules and omits `Strongest continuations`, `Weaker board candidates`, and `best=[...]` coordinates across **all** historical turn slices. Finally, `completeTurnNarration` commits the dialogue, broadcasts `narration_delta` + `turn_completed`, and starts background `kataGo.ponderPosition`.
+1. **Stage 1 (`engine_pending -> narration_pending`):** Validates `recommendationTelemetry` (`normalizeRecommendationTelemetry`) and move legality (`GoGameSession`), runs `repo.createOrResumeTurn` (`expectedGameRevision` CAS, `requestId` idempotency, `attemptId` fencing), persists & broadcasts `turn_started` and player `move_committed`, assesses the player move (including bounded targeted `allowMoves` probes when absent/thin, across normal moves and `pass`) and generates the generic 6-candidate `Human-SL` / engine menu (or leaves `aiMoveGtp: null` for `M7-1 (Local Human vs. Human Pass-and-Play)` and double-pass scoring). For `human_local` or double-pass scoring, commits `commitEngineTurnResult` immediately and proceeds to Stage 2.
+2. **Stage 2a — Pre-Commit AI Candidate Selection (live AI turns):** Calls `AiOrchestrator.narrateTurn` **before** `commitEngineTurnResult` with the full generic 6-candidate menu (`cand_1` untouched default `human_sl_sampled`, up to `2` reserved `engine_strong` options, `tacticalFacts`, `replyAlreadyCommitted: false`) plus verbatim eligible banter and undone branch history (`undoneBranches`). Resolves `selectedCandidateId` (defaulting to `cand_1`), records `candidateSelectionTelemetry` (including `avoidedRecentlyUndone` against `collectRecentlyUndoneAiCoords` at the exact reply ply), plays the chosen move, computes post-AI `recommendedNextMoves` on the **actual** chosen board, commits `commitEngineTurnResult`, and broadcasts AI `move_committed` (kept hidden on the client board until narration finishes via `getVisibleMovesForDisplay`).
+3. **Stage 2b (`narration_pending -> complete` & recovery):** On double-pass scoring (`aiMoveGtp === null` and `phase === 'scoring'`), commits a fixed scoring notice and emits `game_updated` (`turn_scoring`). In `M7-1 (Local Human vs. Human Pass-and-Play)`, if `!shouldCommentTurn(...)`, completes immediately without an LLM call and emits `turn_completed`. On crashed/retried `narration_pending` AI turns, `runNarrationStage` invokes `orchestrator.narrateTurn` locked to the already-committed move with `replyAlreadyCommitted: true`. When `recommendationsActive` is `false` (`shownAtCommit === false`), `unassistedMode` injects `Unassisted Play Mode (Board Recommendations OFF)` rules and omits `Strongest continuations`, `Weaker board candidates`, and `best=[...]` coordinates across **all** historical turn slices. Finally, `completeTurnNarration` commits the dialogue, reloads `latestForSse` to suppress removed turns and re-project against the latest Classic/`D8 (Spoiler Mode toggle)` settings before publishing `narration_delta` + `turn_completed`, and starts background `kataGo.ponderPosition`. *(On `Undo`, `buildUndoState` appends a full `UndoneBranchRecord` to `undo_events` retaining undone moves, analysis-grade `undoneTurns`, and untruncated verbatim `undoneBanter`.)*
 
 ```mermaid
 sequenceDiagram
@@ -156,30 +157,34 @@ sequenceDiagram
     GS->>SSE: dispatch turn_started + player move_committed
 
     alt AI opponent and phase == playing
-        GS->>Go: assess player move, sample Human-SL candidate, extract recommendedNextMoves
-    else M7-1 (Local Human vs. Human Pass-and-Play) or double pass
-        GS->>Go: assess player move and extract optional recommendedNextMoves (chosenMove = null)
-    end
-
-    GS->>Repo: commitEngineTurnResult (narration_pending, attemptId)
-    opt aiMove != null
+        GS->>Go: assess player move (targeted allowMoves if thin), build generic 6-candidate menu
+        Note over GS,AI: replyAlreadyCommitted = false; recommendationsActive = telemetry.shownAtCommit (false => Unassisted Play Mode)
+        GS->>AI: narrateTurn with full 6-candidate menu + verbatim undoneBranches
+        AI-->>GS: selectedCandidateId (defaults cand_1), mood, message, coaching = null
+        GS->>Go: play selectedCand, compute post-AI recommendedNextMoves on actual chosen board
+        GS->>Repo: commitEngineTurnResult (candidateSelectionTelemetry, narration_pending, attemptId)
         GS->>Repo: recordLatestEventId
         GS->>SSE: dispatch ai move_committed (client hides stone via getVisibleMovesForDisplay)
-    end
-
-    alt Double-pass scoring (phase == scoring and aiMoveGtp == null)
-        GS->>Repo: completeTurnNarration (fixed scoring notice)
-        GS->>SSE: dispatch game_updated turn_scoring
-    else M7-1 (Local Human vs. Human Pass-and-Play) with shouldCommentTurn false
-        GS->>Repo: completeTurnNarration (silent move, aiMessage = null)
-        GS->>SSE: dispatch turn_completed
-    else AI narration or M7-1 (Local Human vs. Human Pass-and-Play) comment
-        Note over GS,AI: recommendationsActive = telemetry.shownAtCommit (defaults true if telemetry absent); false activates Unassisted Play Mode
-        GS->>AI: narrateTurn or narrateCommentTurn
-        AI-->>GS: selectedCandidateId, mood, message, coaching = null
         GS->>Repo: completeTurnNarration (phase = complete, attemptId)
+        GS->>Repo: loadGame latestForSse (skip if turn undone; re-project Classic/Spoiler)
         GS->>Repo: recordLatestEventId
         GS->>SSE: dispatch narration_delta + turn_completed (projected)
+    else M7-1 (Local Human vs. Human Pass-and-Play) or double pass
+        GS->>Go: assess player move and extract optional recommendedNextMoves (chosenMove = null)
+        GS->>Repo: commitEngineTurnResult (narration_pending, attemptId)
+        alt Double-pass scoring (phase == scoring and aiMoveGtp == null)
+            GS->>Repo: completeTurnNarration (fixed scoring notice)
+            GS->>SSE: dispatch game_updated turn_scoring
+        else M7-1 (Local Human vs. Human Pass-and-Play) with shouldCommentTurn false
+            GS->>Repo: completeTurnNarration (silent move, aiMessage = null)
+            GS->>SSE: dispatch turn_completed
+        else M7-1 (Local Human vs. Human Pass-and-Play) comment
+            GS->>AI: narrateCommentTurn
+            AI-->>GS: mood, message, coaching = null
+            GS->>Repo: completeTurnNarration (phase = complete, attemptId)
+            GS->>Repo: recordLatestEventId
+            GS->>SSE: dispatch narration_delta + turn_completed (projected)
+        end
     end
 
     opt phase == playing and KataGo active

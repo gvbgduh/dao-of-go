@@ -831,6 +831,7 @@ export class IntelligenceService {
       turningPoints: extracted.turningPoints,
       strongMoments: extracted.strongMoments,
       conceptObservations: extracted.conceptObservations,
+      ...(extracted.undoStats ? { undoStats: extracted.undoStats } : {}),
       mentorSummary,
       llmSynthesized,
       modelMeta,

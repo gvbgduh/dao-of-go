@@ -131,3 +131,61 @@
   color: #0f766e;
   box-shadow: 0 0 10px rgba(13, 148, 136, 0.28), inset 0 0 6px rgba(13, 148, 136, 0.10);
 }
+
+.match-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.match-composer-field {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+}
+
+.match-composer textarea {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  max-height: min(156px, 32dvh);
+  box-sizing: border-box;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 16px;
+  line-height: 22px;
+  resize: none;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-glass);
+}
+
+.match-composer textarea:placeholder-shown {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.match-composer-actions {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 479px) {
+  .match-composer[data-expanded="true"] {
+    flex-wrap: wrap;
+  }
+  .match-composer[data-expanded="true"] .match-composer-field {
+    flex: 1 1 100%;
+  }
+  .match-composer[data-expanded="true"] .match-composer-actions {
+    margin-left: auto;
+  }
+}

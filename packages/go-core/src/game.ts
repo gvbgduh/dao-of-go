@@ -379,32 +379,72 @@ export class GoGameSession {
     return GoGameSession.replayFromPrefix(this.rules, kept, { targetPhase: 'playing' });
   }
 
+  probeMoveTacticalFacts(color: StoneColor, vertex: BoardVertex | null): TacticalFacts | null {
+    if (this.validateVertex(color, vertex) !== null) {
+      return null;
+    }
+    if (vertex === null) {
+      return this.computeTacticalFactsOnBoard(this.board, color, null, 0, false);
+    }
+    const sign = colorToSign(color);
+    const v: Vertex = [vertex[0], vertex[1]];
+    const prevCaptures = this.board.getCaptures(sign);
+    const nextBoard = this.board.makeMove(sign, v, {
+      preventOverwrite: true,
+      preventSuicide: !this.rules.suicideAllowed,
+      preventKo: false,
+    });
+    const capturedCount = Math.max(0, nextBoard.getCaptures(sign) - prevCaptures);
+    let isKoCapture = false;
+    if (capturedCount === 1) {
+      const libs = nextBoard.getLiberties(v);
+      const chain = nextBoard.getChain(v);
+      isKoCapture = chain.length === 1 && libs.length === 1;
+    }
+    return this.computeTacticalFactsOnBoard(nextBoard, color, v, capturedCount, isKoCapture);
+  }
+
   private computeTacticalFacts(move: PlayedMove, isKoCapture: boolean): TacticalFacts {
-    if (move.vertex === null) {
+    return this.computeTacticalFactsOnBoard(
+      this.board,
+      move.color,
+      move.vertex ? [move.vertex[0], move.vertex[1]] : null,
+      move.capturedCount,
+      isKoCapture,
+    );
+  }
+
+  private computeTacticalFactsOnBoard(
+    board: SabakiGoBoard,
+    color: StoneColor,
+    vertex: Vertex | null,
+    capturedCount: number,
+    isKoCapture: boolean,
+  ): TacticalFacts {
+    if (vertex === null) {
       return {
         capturedStones: 0,
         placedGroupLiberties: 0,
         isSelfAtari: false,
         adjacentAtariCount: 0,
         isKoCapture: false,
-        summary: `${move.color} passed`,
+        summary: `${color} passed`,
       };
     }
 
-    const v: Vertex = [move.vertex[0], move.vertex[1]];
-    const placedLibs = this.board.get(v) === 0 ? 0 : this.board.getLiberties(v).length;
+    const placedLibs = board.get(vertex) === 0 ? 0 : board.getLiberties(vertex).length;
     const isSelfAtari = placedLibs === 1;
 
-    const enemySign = colorToSign(oppositeColor(move.color));
+    const enemySign = colorToSign(oppositeColor(color));
     const visitedChains = new Set<string>();
     let adjacentAtariCount = 0;
-    for (const neighbor of this.board.getNeighbors(v)) {
-      if (this.board.get(neighbor) === enemySign) {
-        const chain = this.board.getChain(neighbor);
+    for (const neighbor of board.getNeighbors(vertex)) {
+      if (board.get(neighbor) === enemySign) {
+        const chain = board.getChain(neighbor);
         const key = chain.map(([cx, cy]) => `${cx},${cy}`).sort().join(';');
         if (!visitedChains.has(key)) {
           visitedChains.add(key);
-          if (this.board.getLiberties(neighbor).length === 1) {
+          if (board.getLiberties(neighbor).length === 1) {
             adjacentAtariCount++;
           }
         }
@@ -413,13 +453,13 @@ export class GoGameSession {
 
     const parts: string[] = [];
     parts.push(`${placedLibs} ${placedLibs === 1 ? 'liberty' : 'liberties'}`);
-    if (move.capturedCount > 0) parts.push(`captured ${move.capturedCount}`);
+    if (capturedCount > 0) parts.push(`captured ${capturedCount}`);
     if (isSelfAtari) parts.push('self-atari');
     if (adjacentAtariCount > 0) parts.push(`puts ${adjacentAtariCount} enemy group(s) in atari`);
     if (isKoCapture) parts.push('ko capture');
 
     return {
-      capturedStones: move.capturedCount,
+      capturedStones: capturedCount,
       placedGroupLiberties: placedLibs,
       isSelfAtari,
       adjacentAtariCount,

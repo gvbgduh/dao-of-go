@@ -161,6 +161,7 @@ export interface BuildTurnAssessmentInput {
   readonly beforeAnalysis: KataGoAnalysisResultRaw;
   readonly afterAnalysis: KataGoAnalysisResultRaw;
   readonly dedicatedPlayedMoveInfo?: KataGoMoveInfoRaw | null;
+  readonly dedicatedBestMoveInfo?: KataGoMoveInfoRaw | null;
 }
 
 function toAlternatives(
@@ -178,6 +179,9 @@ function toAlternatives(
     pv: m.pv ? m.pv.slice(0, 8) : [],
   }));
 }
+
+export const MIN_ASSESSMENT_VISITS = 15;
+export const COMPARABLE_VISIT_RATIO = 0.25;
 
 /**
  * Constructs calibrated TurnAssessment v1 from Black-perspective KataGo parent & child analyses.
@@ -198,6 +202,7 @@ export function buildTurnAssessment(input: BuildTurnAssessmentInput): TurnAssess
     beforeAnalysis,
     afterAnalysis,
     dedicatedPlayedMoveInfo,
+    dedicatedBestMoveInfo,
   } = input;
 
   const beforeRoot = beforeAnalysis.rootInfo;
@@ -212,19 +217,39 @@ export function buildTurnAssessment(input: BuildTurnAssessmentInput): TurnAssess
   const matchedInParent =
     sortedBest.find((m) => m.move.trim().toUpperCase() === normalizedPlayedGtp) ?? null;
 
-  // Prefer dedicated allowMoves measurement when parent had fewer visits than dedicated query.
+  // Prefer dedicated allowMoves measurement only when it matches the played coordinate and meets or beats parent visits.
   const playedInfo =
     dedicatedPlayedMoveInfo &&
+    dedicatedPlayedMoveInfo.move.trim().toUpperCase() === normalizedPlayedGtp &&
     (!matchedInParent || dedicatedPlayedMoveInfo.visits >= matchedInParent.visits)
       ? dedicatedPlayedMoveInfo
       : matchedInParent;
 
-  const bestMoveVisits = bestMove?.visits ?? 0;
+  const normalizedBestGtp = bestMove ? bestMove.move.trim().toUpperCase() : null;
+  const isTopBestMove = Boolean(
+    normalizedBestGtp && normalizedBestGtp === normalizedPlayedGtp,
+  );
+
+  // Promote dedicated measurement for bestMove when coordinates match and parent spread visits thinly.
+  const effectiveBestMove =
+    isTopBestMove &&
+    dedicatedPlayedMoveInfo &&
+    dedicatedPlayedMoveInfo.move.trim().toUpperCase() === normalizedBestGtp &&
+    (!bestMove || dedicatedPlayedMoveInfo.visits >= bestMove.visits)
+      ? dedicatedPlayedMoveInfo
+      : dedicatedBestMoveInfo &&
+          normalizedBestGtp &&
+          dedicatedBestMoveInfo.move.trim().toUpperCase() === normalizedBestGtp &&
+          (!bestMove || dedicatedBestMoveInfo.visits >= bestMove.visits)
+        ? dedicatedBestMoveInfo
+        : bestMove;
+
+  const bestMoveVisits = effectiveBestMove?.visits ?? 0;
   const playedMoveVisits = playedInfo?.visits ?? 0;
   const secondBestVisits = secondMove?.visits ?? 0;
 
-  const bestScorePersp = bestMove
-    ? convertBlackScoreLeadToPerspective(bestMove.scoreLead, perspective)
+  const bestScorePersp = effectiveBestMove
+    ? convertBlackScoreLeadToPerspective(effectiveBestMove.scoreLead, perspective)
     : null;
 
   const secondScorePersp = secondMove
@@ -240,12 +265,12 @@ export function buildTurnAssessment(input: BuildTurnAssessmentInput): TurnAssess
     ? convertBlackScoreLeadToPerspective(playedInfo.scoreLead, perspective)
     : null;
 
-  // Require both bestMove and playedInfo visits >= 15 and comparable visit ratio (>= 0.25x) to compute scoreLoss.
+  // Require both bestMove and playedInfo visits >= MIN_ASSESSMENT_VISITS and comparable visit ratio (>= COMPARABLE_VISIT_RATIO).
   const comparableVisits =
-    bestMoveVisits >= 15 &&
-    playedMoveVisits >= 15 &&
-    playedMoveVisits >= Math.min(15, bestMoveVisits) &&
-    (bestMoveVisits <= 30 || playedMoveVisits >= Math.floor(bestMoveVisits * 0.25));
+    bestMoveVisits >= MIN_ASSESSMENT_VISITS &&
+    playedMoveVisits >= MIN_ASSESSMENT_VISITS &&
+    playedMoveVisits >= Math.min(MIN_ASSESSMENT_VISITS, bestMoveVisits) &&
+    (bestMoveVisits <= 30 || playedMoveVisits >= Math.floor(bestMoveVisits * COMPARABLE_VISIT_RATIO));
 
   const scoreLoss =
     comparableVisits && bestScorePersp !== null && playedScorePersp !== null
@@ -276,10 +301,6 @@ export function buildTurnAssessment(input: BuildTurnAssessmentInput): TurnAssess
     beforeAnalysis.humanPolicy,
     playedVertex,
     rules.boardSize,
-  );
-
-  const isTopBestMove = Boolean(
-    bestMove && bestMove.move.trim().toUpperCase() === normalizedPlayedGtp,
   );
 
   const quality = classifyMoveQuality({

@@ -19,11 +19,11 @@ import type {
   UpdateSettingsRequest,
 } from '@dao-of-go/shared';
 import { fetchBackupStatus, fetchRoster, triggerBackupRun } from '../api/client';
-import type { AppearanceTheme, BackdropId } from './entryTypes';
+import { resolveModelAndThinkingSelection, type AppearanceTheme, type BackdropId } from './entryTypes';
 import { backdrops, classicBackdrops } from './Flow2TutorSetup';
 import type { MatchSettingsDrawerProps, QualityTier } from './matchTypes';
 
-type ThinkingLevel = '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+type ThinkingLevel = '' | 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
 
 interface SettingsDraft {
   readonly providerId: string;
@@ -39,7 +39,7 @@ interface SettingsDraft {
   readonly spoilersEnabled: boolean;
 }
 
-const THINKING_LEVELS: readonly Exclude<ThinkingLevel, ''>[] = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+const THINKING_LEVELS: readonly Exclude<ThinkingLevel, ''>[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
 const ENGINE_OPTIONS: readonly { readonly value: EngineMode; readonly label: string }[] = [
   { value: 'katago_human_sl', label: 'KataGo + Human-SL' },
@@ -68,7 +68,7 @@ const STATUS_LABELS: Record<AiProviderStatus['status'], string> = {
 const rankLabel = (profile: HumanSLProfile): string => profile.replace('rank_', '');
 
 function toThinkingLevel(value: string | null): ThinkingLevel {
-  return value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh' || value === 'max' || value === 'ultra'
+  return value === 'none' || value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh' || value === 'max' || value === 'ultra'
     ? value
     : '';
 }
@@ -234,6 +234,7 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
     onQualityChange,
     sgfUrl,
     metrics,
+    gestureStats,
   } = props;
 
   const settings = snapshot.settings;
@@ -371,13 +372,30 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
   const providers = providersInfo?.providers ?? [];
   const selectedProvider = providers.find(p => p.providerId === draft.providerId) ?? null;
   const modelOptions = selectedProvider?.availableModels ?? [];
-  const activeModelId = draft.model || selectedProvider?.defaultModel || '';
-  const selectedModelOption = modelOptions.find(m => m.id === activeModelId) ?? null;
+  const resolvedModel = resolveModelAndThinkingSelection(
+    draft.model,
+    draft.thinkingLevel,
+    modelOptions,
+    selectedProvider?.defaultModel,
+  );
+  const selectedModelOption = resolvedModel.matchedOption;
   const thinkingOptions = selectedModelOption?.supportedThinkingLevels ?? THINKING_LEVELS;
   const [customModelMode, setCustomModelMode] = useState(() =>
-    Boolean(settings.aiConfig.model) && !modelOptions.some(m => m.id === settings.aiConfig.model),
+    Boolean(settings.aiConfig.model) &&
+    resolveModelAndThinkingSelection(
+      settings.aiConfig.model ?? '',
+      settings.aiConfig.thinkingLevel ?? '',
+      modelOptions,
+      selectedProvider?.defaultModel,
+    ).isCustom,
   );
-  const usingCustomModel = customModelMode || (draft.model !== '' && !modelOptions.some(m => m.id === draft.model));
+  const usingCustomModel = customModelMode || (draft.model !== '' && resolvedModel.isCustom);
+  const displayModelValue = usingCustomModel ? '__custom__' : resolvedModel.baseModelId;
+  const displayThinkingValue: ThinkingLevel = draft.thinkingLevel
+    ? draft.thinkingLevel
+    : resolvedModel.baseModelId && resolvedModel.baseModelId !== draft.model
+      ? toThinkingLevel(resolvedModel.inferredThinkingLevel)
+      : '';
   const selectedPersona = personas.find(p => p.id === draft.personaId) ?? null;
 
   const recCountOptions = (RECOMMENDATION_COUNT_OPTIONS as readonly number[]).includes(draft.recommendationCount)
@@ -388,7 +406,14 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
     const next: { -readonly [K in keyof Omit<UpdateSettingsRequest, 'expectedGameRevision'>]: Omit<UpdateSettingsRequest, 'expectedGameRevision'>[K] } = {};
     const { aiConfig } = settings;
     const providerId = dirtyFields.has('providerId') ? draft.providerId : aiConfig.providerId;
-    const model = dirtyFields.has('model') ? draft.model.trim() || null : aiConfig.model;
+    const model = dirtyFields.has('model')
+      ? (draft.model.trim() || null)
+      : dirtyFields.has('thinkingLevel') &&
+          aiConfig.model !== null &&
+          resolvedModel.baseModelId &&
+          resolvedModel.baseModelId !== aiConfig.model
+        ? resolvedModel.baseModelId
+        : aiConfig.model;
     const thinkingLevel = dirtyFields.has('thinkingLevel') ? draft.thinkingLevel || null : aiConfig.thinkingLevel;
     if (providerId !== aiConfig.providerId || model !== aiConfig.model || thinkingLevel !== aiConfig.thinkingLevel) {
       next.aiConfig = { providerId, model, thinkingLevel };
@@ -526,28 +551,46 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
               ]}
               onChange={onQualityChange}
             />
-            {(metrics || sgfUrl) && (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '.5rem', flexWrap: 'wrap', paddingTop: '.2rem' }}>
-                {metrics && (
-                  <span style={{ fontSize: '.75rem', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                    3D Telemetry: {metrics.fps} FPS · p95 {Math.round(metrics.p95)} ms
-                  </span>
-                )}
-                {sgfUrl && (
-                  <a
-                    href={sgfUrl}
-                    download={`${snapshot.gameId}.sgf`}
-                    style={{
-                      ...buttonBase,
-                      marginLeft: 'auto',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      textDecoration: 'none',
-                    }}
-                  >
-                    Export .sgf
-                  </a>
+            {(metrics || sgfUrl || gestureStats) && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '.45rem', paddingTop: '.2rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '.5rem', flexWrap: 'wrap' }}>
+                  {metrics && (
+                    <span style={{ fontSize: '.75rem', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                      3D Telemetry: {metrics.fps} FPS · p95 {Math.round(metrics.p95)} ms
+                    </span>
+                  )}
+                  {sgfUrl && (
+                    <a
+                      href={sgfUrl}
+                      download={`${snapshot.gameId}.sgf`}
+                      style={{
+                        ...buttonBase,
+                        marginLeft: 'auto',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        textDecoration: 'none',
+                      }}
+                    >
+                      Export .sgf
+                    </a>
+                  )}
+                </div>
+                {gestureStats && (
+                  <details style={{ fontSize: '.72rem', color: 'var(--text-muted)' }}>
+                    <summary style={{ cursor: 'pointer', minHeight: 44, display: 'flex', alignItems: 'center' }}>
+                      Tap diagnostics ({gestureStats.accepted} accepted)
+                    </summary>
+                    <dl style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '.2rem .75rem', margin: '.25rem 0 0', fontVariantNumeric: 'tabular-nums' }}>
+                      <dt>Accepted taps</dt><dd style={{ margin: 0 }}>{gestureStats.accepted}</dd>
+                      <dt>Movement exceeded</dt><dd style={{ margin: 0 }}>{gestureStats.moved}</dd>
+                      <dt>Intersection changed</dt><dd style={{ margin: 0 }}>{gestureStats.boundary}</dd>
+                      <dt>Position reset</dt><dd style={{ margin: 0 }}>{gestureStats.reset}</dd>
+                      <dt>Pointer cancelled</dt><dd style={{ margin: 0 }}>{gestureStats.cancelled}</dd>
+                      <dt>Overlay intercepted</dt><dd style={{ margin: 0 }}>{gestureStats.obscured}</dd>
+                      <dt>Controller busy</dt><dd style={{ margin: 0 }}>{gestureStats.busy}</dd>
+                    </dl>
+                  </details>
                 )}
               </div>
             )}
@@ -588,14 +631,21 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
             <label style={fieldStyle}>
               Model
               <select
-                value={usingCustomModel ? '__custom__' : draft.model}
+                value={displayModelValue}
                 onChange={event => {
                   const value = event.target.value;
                   if (value === '__custom__') {
                     setCustomModelMode(true);
                   } else {
                     setCustomModelMode(false);
-                    update({ model: value, thinkingLevel: '' });
+                    const nextOpts = value
+                      ? (modelOptions.find(m => m.id === value)?.supportedThinkingLevels ?? THINKING_LEVELS)
+                      : (resolveModelAndThinkingSelection('', '', modelOptions, selectedProvider?.defaultModel).matchedOption?.supportedThinkingLevels ?? THINKING_LEVELS);
+                    const preserveThinking =
+                      displayThinkingValue && nextOpts.includes(displayThinkingValue)
+                        ? displayThinkingValue
+                        : '';
+                    update({ model: value, thinkingLevel: preserveThinking });
                   }
                 }}
                 style={controlStyle}
@@ -626,13 +676,15 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
             )}
             {selectedProvider?.supportsThinkingLevel && thinkingOptions.length > 0 && (
               <label style={fieldStyle}>
-                Thinking Level
+                Reasoning Level
                 <select
-                  value={draft.thinkingLevel}
+                  value={displayThinkingValue}
                   onChange={event => update({ thinkingLevel: toThinkingLevel(event.target.value) })}
                   style={controlStyle}
                 >
-                  <option value="">Provider default</option>
+                  <option value="">
+                    Provider default{!draft.model && resolvedModel.inferredThinkingLevel ? ` (${resolvedModel.inferredThinkingLevel})` : ''}
+                  </option>
                   {thinkingOptions.map(level => (
                     <option key={level} value={level}>{level}</option>
                   ))}

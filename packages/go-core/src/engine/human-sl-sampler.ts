@@ -96,6 +96,11 @@ function sampleWeightedIndex(slots: readonly ScoredLegalSlot[], randomValue: num
  * Samples rank-calibrated moves strictly from KataGo's `humanPolicy` (including pass slot `size*size`)
  * filtered through local `GoGameSession` legality. When `requireHumanPolicy` is true, refuses to fall
  * back silently to superhuman `moveInfos[0]`.
+ *
+ * Returns a generic candidate menu (`maxCandidates = 6` by default) preserving the untouched
+ * natural `Human-SL` sample at slot 0 (`cand_1`, `human_sl_sampled`), up to 3 natural rank
+ * alternatives (`human_sl_alternative`), and up to 2 distinct top engine continuations
+ * (`engine_strong`) so an LLM may intentionally steer moves when explicitly asked or after Undo.
  */
 export function sampleHumanSLMove(input: SampleHumanSLMoveInput): SampledHumanSLResult {
   const {
@@ -107,7 +112,7 @@ export function sampleHumanSLMove(input: SampleHumanSLMoveInput): SampledHumanSL
     moveInfos = [],
     requireHumanPolicy = false,
     randomFn = Math.random,
-    maxCandidates = 4,
+    maxCandidates = 6,
   } = input;
 
   if (session.getPhase() !== 'playing') {
@@ -119,6 +124,17 @@ export function sampleHumanSLMove(input: SampleHumanSLMoveInput): SampledHumanSL
   for (const info of moveInfos) {
     infoMap.set(info.move.trim().toUpperCase(), info);
   }
+  const sortedLegalInfos = moveInfos
+    .slice()
+    .sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
+    .filter((info) => {
+      try {
+        const vertex = gtpToVertex(info.move, size);
+        return session.validateVertex(mover, vertex) === null;
+      } catch {
+        return false;
+      }
+    });
 
   const buildCandidate = (
     idx: number,
@@ -132,6 +148,7 @@ export function sampleHumanSLMove(input: SampleHumanSLMoveInput): SampledHumanSL
     const hpRaw = humanPolicy?.[policyIdx];
     const spRaw = standardPolicy?.[policyIdx];
     const info = infoMap.get(gtpCoord.toUpperCase());
+    const tacticalFacts = session.probeMoveTacticalFacts(mover, vertex);
 
     return {
       candidateId: `cand_${idx + 1}`,
@@ -146,6 +163,7 @@ export function sampleHumanSLMove(input: SampleHumanSLMoveInput): SampledHumanSL
       scoreLead: info ? convertBlackScoreLeadToPerspective(info.scoreLead, mover) : null,
       pv: info?.pv ? info.pv.slice(0, 6) : [],
       styleTag,
+      ...(tacticalFacts ? { tacticalFacts } : {}),
     };
   };
 
@@ -154,26 +172,88 @@ export function sampleHumanSLMove(input: SampleHumanSLMoveInput): SampledHumanSL
     const pickedIdx = sampleWeightedIndex(humanSlots, randomFn());
     const chosenSlot = humanSlots[pickedIdx]!;
 
-    const sorted = humanSlots.slice().sort((a, b) => b.weight - a.weight);
-    const orderedSlots: ScoredLegalSlot[] = [chosenSlot];
-    const seen = new Set<string>([chosenSlot.gtpCoord]);
-    for (const slot of sorted) {
-      if (orderedSlots.length >= maxCandidates) break;
-      if (!seen.has(slot.gtpCoord)) {
-        seen.add(slot.gtpCoord);
-        orderedSlots.push(slot);
+    const sortedByWeight = humanSlots.slice().sort((a, b) => b.weight - a.weight);
+    const defaultEntry = {
+      gtpCoord: chosenSlot.gtpCoord,
+      sgfCoord: chosenSlot.sgfCoord,
+      vertex: chosenSlot.vertex,
+      isPass: chosenSlot.isPass,
+      styleTag: 'human_sl_sampled',
+    };
+    const seen = new Set<string>([chosenSlot.gtpCoord.toUpperCase()]);
+
+    // Reserve up to 2 distinct highest-ranked legal engine continuations FIRST so natural overlap
+    // can never crowd out engine_strong steering options when engine data is present.
+    const strongCap = Math.min(2, Math.max(0, maxCandidates - 1));
+    const reservedStrong: Array<{
+      readonly gtpCoord: string;
+      readonly sgfCoord: string;
+      readonly vertex: readonly [number, number] | null;
+      readonly isPass: boolean;
+      readonly styleTag: string;
+    }> = [];
+    for (const info of sortedLegalInfos) {
+      if (reservedStrong.length >= strongCap) break;
+      const vertex = gtpToVertex(info.move, size);
+      const gtpCoord = vertexToGtp(vertex, size);
+      const upper = gtpCoord.toUpperCase();
+      if (!seen.has(upper)) {
+        seen.add(upper);
+        reservedStrong.push({
+          gtpCoord,
+          sgfCoord: vertexToSgf(vertex, size),
+          vertex,
+          isPass: vertex === null,
+          styleTag: 'engine_strong',
+        });
       }
     }
 
-    const candidates = orderedSlots.map((slot, i) =>
-      buildCandidate(
-        i,
-        slot.gtpCoord,
-        slot.sgfCoord,
-        slot.vertex,
-        slot.isPass,
-        i === 0 ? 'human_sl_sampled' : 'human_sl_alternative',
-      ),
+    const pickedEntries: Array<{
+      readonly gtpCoord: string;
+      readonly sgfCoord: string;
+      readonly vertex: readonly [number, number] | null;
+      readonly isPass: boolean;
+      readonly styleTag: string;
+    }> = [defaultEntry];
+
+    // Fill natural Human-SL alternatives up to remaining capacity before appending reserved engine_strong options.
+    const naturalAltCap = Math.max(0, maxCandidates - 1 - reservedStrong.length);
+    for (const slot of sortedByWeight) {
+      if (pickedEntries.length - 1 >= naturalAltCap) break;
+      const upper = slot.gtpCoord.toUpperCase();
+      if (!seen.has(upper)) {
+        seen.add(upper);
+        pickedEntries.push({
+          gtpCoord: slot.gtpCoord,
+          sgfCoord: slot.sgfCoord,
+          vertex: slot.vertex,
+          isPass: slot.isPass,
+          styleTag: 'human_sl_alternative',
+        });
+      }
+    }
+
+    pickedEntries.push(...reservedStrong);
+
+    // Backfill any unused capacity (e.g. if fewer than 2 engine moves were available) with more Human-SL slots.
+    for (const slot of sortedByWeight) {
+      if (pickedEntries.length >= maxCandidates) break;
+      const upper = slot.gtpCoord.toUpperCase();
+      if (!seen.has(upper)) {
+        seen.add(upper);
+        pickedEntries.push({
+          gtpCoord: slot.gtpCoord,
+          sgfCoord: slot.sgfCoord,
+          vertex: slot.vertex,
+          isPass: slot.isPass,
+          styleTag: 'human_sl_alternative',
+        });
+      }
+    }
+
+    const candidates = pickedEntries.map((entry, i) =>
+      buildCandidate(i, entry.gtpCoord, entry.sgfCoord, entry.vertex, entry.isPass, entry.styleTag),
     );
     return {
       chosenMove: candidates[0]!,
@@ -186,20 +266,8 @@ export function sampleHumanSLMove(input: SampleHumanSLMoveInput): SampledHumanSL
     throw new HumanSLPolicyUnavailableError();
   }
 
-  const sortedInfos = moveInfos
-    .slice()
-    .sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
-    .filter((info) => {
-      try {
-        const vertex = gtpToVertex(info.move, size);
-        return session.validateVertex(mover, vertex) === null;
-      } catch {
-        return false;
-      }
-    });
-
-  if (sortedInfos.length > 0) {
-    const candidates = sortedInfos.slice(0, maxCandidates).map((info, i) => {
+  if (sortedLegalInfos.length > 0) {
+    const candidates = sortedLegalInfos.slice(0, maxCandidates).map((info, i) => {
       const vertex = gtpToVertex(info.move, size);
       const isPass = vertex === null;
       return buildCandidate(

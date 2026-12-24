@@ -1723,4 +1723,178 @@ describe('Backend HTTP & Resumable SSE API', () => {
     const degradedHealth = (await (await fetch(`${baseUrl}/api/health`)).json()) as HealthResponse;
     expect(degradedHealth.backupWarning).toBe('Backup needs attention');
   });
+
+  it('passes full verbatim undo history to LLM and commits non-default selectedCandidateId with telemetry', async () => {
+    const capturedPrompts: string[] = [];
+    const capturedShortlists: Array<readonly { candidateId: string; gtpCoord: string }[]> = [];
+    let nextPick = 'cand_1';
+    const probeProvider: AiProvider = {
+      providerId: 'openai_api',
+      getStatus: () => ({
+        providerId: 'openai_api',
+        tier: 'byok_api',
+        enabled: true,
+        status: 'ready',
+        reason: null,
+        supportsThinkingLevel: false,
+        defaultModel: 'probe-model',
+        lastProbedAt: null,
+      }),
+      async execute(req) {
+        capturedPrompts.push(req.prompt);
+        if (req.kind === 'turn') {
+          capturedShortlists.push(req.candidateShortlist.map((c) => ({ candidateId: c.candidateId, gtpCoord: c.gtpCoord })));
+        }
+        return {
+          selectedCandidateId: req.kind === 'turn' ? nextPick : null,
+          mood: 'calm',
+          message: `Picking ${nextPick}.`,
+          coaching: null,
+        };
+      },
+    };
+    const { app, baseUrl } = await startTestServer({ customProviders: [probeProvider] });
+
+    const created = ((await (await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gameId: 'undo-steer-e2e',
+        boardSize: 9,
+        flow: 'tutor',
+        theme: 'xianxia',
+        spoilerSettings: { spoilersEnabled: false },
+        aiConfig: { providerId: 'openai_api', model: 'probe-model', thinkingLevel: null },
+      }),
+    })).json()) as { snapshot: GameSnapshot }).snapshot;
+
+    // Turn 1 picks default cand_1.
+    const t1Resp = await fetch(`${baseUrl}/api/games/undo-steer-e2e/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: created.gameRevision,
+        requestId: 'steer_t1',
+        move: 'D4',
+        playerMessage: 'Let us test an undo branch VERBATIM_UNDO_MARKER.',
+      }),
+    });
+    expect(t1Resp.status).toBe(200);
+    const t1 = (await t1Resp.json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    expect(capturedShortlists[0]!.length).toBeGreaterThanOrEqual(2);
+    const firstAiCoord = capturedShortlists[0]![0]!.gtpCoord;
+    const altCand = capturedShortlists[0]![1]!;
+    expect(t1.turn.aiMoveGtp).toBe(firstAiCoord);
+    expect(t1.turn.candidateSelectionTelemetry?.pickedNonDefault).toBe(false);
+    expect(t1.turn.candidateSelectionTelemetry?.defaultCoord).toBe(firstAiCoord);
+
+    // Undo back to move 0.
+    const undoResp = await fetch(`${baseUrl}/api/games/undo-steer-e2e/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedGameRevision: t1.snapshot.gameRevision, targetMoveCount: 0 }),
+    });
+    expect(undoResp.status).toBe(200);
+    const undone = ((await undoResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(undone.moves).toHaveLength(0);
+    // Unredacted undoneBranches must NOT be exposed in GameSnapshot!
+    expect((undone as unknown as Record<string, unknown>).undoneBranches).toBeUndefined();
+
+    // Retry Turn 2 steering LLM to pick cand_2 instead of cand_1.
+    nextPick = 'cand_2';
+    const t2Resp = await fetch(`${baseUrl}/api/games/undo-steer-e2e/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: undone.gameRevision,
+        requestId: 'steer_t2',
+        move: 'D4',
+        playerMessage: 'Please try another reply after undo.',
+      }),
+    });
+    expect(t2Resp.status).toBe(200);
+    const t2 = (await t2Resp.json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    const t2Prompt = capturedPrompts[1]!;
+    expect(t2Prompt).toContain('=== UNDONE BRANCHES / TAKEBACKS (VERBATIM HISTORY) ===');
+    expect(t2Prompt).toContain('VERBATIM_UNDO_MARKER');
+    expect(t2Prompt).toContain(`[RECENTLY UNDONE BY PLAYER]`);
+    expect(t2Prompt).toContain('tactical=4 liberties');
+    expect(t2Prompt).toContain(`- cand_1: ${firstAiCoord}`);
+    expect(t2.turn.aiMoveGtp).toBe(altCand.gtpCoord);
+    expect(t2.turn.selectedCandidateId).toBe('cand_2');
+    expect(t2.turn.candidateSelectionTelemetry).toMatchObject({
+      defaultCandidateId: 'cand_1',
+      defaultCoord: firstAiCoord,
+      pickedCandidateId: 'cand_2',
+      pickedCoord: altCand.gtpCoord,
+      pickedIndex: 1,
+      pickedNonDefault: true,
+      avoidedRecentlyUndone: true,
+      undoContextCount: 1,
+    });
+    expect(t2.turn.candidateSelectionTelemetry?.recentlyUndoneCoords).toContain(firstAiCoord.toUpperCase());
+
+    // Classic mode redacts xianxia/lore undone banter cleanly.
+    const classicPatch = await fetch(`${baseUrl}/api/games/undo-steer-e2e/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedGameRevision: t2.snapshot.gameRevision, theme: 'classic' }),
+    });
+    expect(classicPatch.status).toBe(200);
+    const classicSnap = ((await classicPatch.json()) as { snapshot: GameSnapshot }).snapshot;
+    const askClassic = await fetch(`${baseUrl}/api/games/undo-steer-e2e/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: classicSnap.gameRevision,
+        requestId: 'steer_ask_classic',
+        question: 'What changed after our undo?',
+      }),
+    });
+    expect(askClassic.status).toBe(200);
+    expect(capturedPrompts[2]).toContain('=== UNDONE BRANCHES / TAKEBACKS (VERBATIM HISTORY) ===');
+
+    // Pre-narration undo (playerMessage on undoneTurns without matching banter entry) still renders verbatim in next prompt!
+    const preUndoGame = await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gameId: 'undo-orphan-msg',
+        boardSize: 9,
+        flow: 'tutor',
+        aiConfig: { providerId: 'openai_api', model: 'probe-model', thinkingLevel: null },
+      }),
+    });
+    const preCreated = ((await preUndoGame.json()) as { snapshot: GameSnapshot }).snapshot;
+    const { GoGameSession } = await import('@dao-of-go/go-core');
+    const preSession = GoGameSession.create(preCreated.rules);
+    const pm = preSession.playGtp('B', 'D4');
+    if (!pm.ok) throw new Error('expected legal D4');
+    const pendingTurn = await app.gameService.repo.createOrResumeTurn({
+      gameId: 'undo-orphan-msg',
+      expectedGameRevision: preCreated.gameRevision,
+      requestId: 'orphan_1',
+      attemptId: 'orphan_att_1',
+      playerColor: 'B',
+      playerMove: pm.move,
+      nextPhaseAfterPlayer: 'playing',
+      playerMessage: 'ORPHAN_PRE_NARRATION_NOTE',
+    });
+    const undoneOrphan = await fetch(`${baseUrl}/api/games/undo-orphan-msg/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedGameRevision: pendingTurn.game.gameRevision, targetMoveCount: 0 }),
+    });
+    const orphanSnap = ((await undoneOrphan.json()) as { snapshot: GameSnapshot }).snapshot;
+    await fetch(`${baseUrl}/api/games/undo-orphan-msg/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: orphanSnap.gameRevision,
+        requestId: 'orphan_ask',
+        question: 'Did you see my earlier undone note?',
+      }),
+    });
+    expect(capturedPrompts[3]).toContain('ORPHAN_PRE_NARRATION_NOTE');
+  });
 });

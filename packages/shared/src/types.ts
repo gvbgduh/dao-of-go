@@ -151,6 +151,64 @@ export interface CandidateMove {
   readonly scoreLead: number | null;
   readonly pv: readonly string[];
   readonly styleTag: string;
+  readonly tacticalFacts?: TacticalFacts;
+}
+
+export interface TurnCandidateSelectionTelemetry {
+  readonly shownCandidateIds: readonly string[];
+  readonly shownCoords: readonly string[];
+  readonly shownStyleTags: readonly string[];
+  readonly defaultCandidateId: string;
+  readonly defaultCoord: string;
+  readonly pickedCandidateId: string;
+  readonly pickedCoord: string;
+  readonly pickedIndex: number;
+  readonly pickedStyleTag: string;
+  readonly pickedNonDefault: boolean;
+  readonly pickedStrongCandidate: boolean;
+  readonly avoidedRecentlyUndone: boolean;
+  readonly recentlyUndoneCoords: readonly string[];
+  readonly undoContextCount: number;
+  readonly fallbackUsed: boolean;
+}
+
+export interface UndoneMoveSummary {
+  readonly moveNumber: number;
+  readonly color: StoneColor;
+  readonly gtpCoord: string;
+  readonly capturedCount: number;
+}
+
+export interface UndoneTurnSummary {
+  readonly turnId: string;
+  readonly turnNumber: number;
+  readonly playerColor: StoneColor;
+  readonly playerMoveNumber: number;
+  readonly playerMoveGtp: string;
+  readonly playerMessage: string | null;
+  readonly playerMoveQuality: MoveQuality | null;
+  readonly playerScoreLoss: number | null;
+  readonly playerTacticalSummary: string | null;
+  readonly aiColor: StoneColor | null;
+  readonly aiMoveNumber: number | null;
+  readonly aiMoveGtp: string | null;
+  readonly aiTacticalSummary: string | null;
+  readonly selectedCandidateId: string | null;
+  readonly pickedNonDefault: boolean;
+  readonly candidateSelectionTelemetry?: TurnCandidateSelectionTelemetry;
+  readonly recommendationTelemetry?: TurnRecommendationTelemetry;
+}
+
+export interface UndoneBranchRecord {
+  readonly undoId: string;
+  readonly undoneAt: string;
+  readonly fromRevision: number;
+  readonly toRevision: number;
+  readonly fromMoveCount: number;
+  readonly toMoveCount: number;
+  readonly undoneMoves: readonly UndoneMoveSummary[];
+  readonly undoneTurns: readonly UndoneTurnSummary[];
+  readonly undoneBanter: readonly BanterEntry[];
 }
 
 export interface TurnAssessment {
@@ -264,6 +322,7 @@ export interface TurnRecord {
   readonly aiAssessment: TurnAssessment | null;
   readonly recommendedNextMoves?: readonly AlternativeMove[];
   readonly recommendationTelemetry?: TurnRecommendationTelemetry;
+  readonly candidateSelectionTelemetry?: TurnCandidateSelectionTelemetry;
   readonly candidateShortlist: readonly CandidateMove[];
   readonly selectedCandidateId: string | null;
   readonly aiMessage: string | null;
@@ -310,6 +369,7 @@ export interface StoredGame {
   readonly settings: GameSettings;
   readonly turns: readonly TurnRecord[];
   readonly banterHistory: readonly BanterEntry[];
+  readonly undoneBranches?: readonly UndoneBranchRecord[];
   readonly deadStoneVertices: readonly BoardVertex[];
   readonly finalScore: ChineseAreaScoreBreakdown | null;
   readonly revisionCheckpoints: readonly RevisionCheckpoint[];
@@ -397,6 +457,7 @@ export interface AiModelOption {
   readonly id: string;
   readonly label: string;
   readonly supportedThinkingLevels?: readonly string[];
+  readonly thinkingLevelModelIds?: Readonly<Record<string, string>>;
 }
 
 export interface AiProviderStatus {

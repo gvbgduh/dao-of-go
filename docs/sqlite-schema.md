@@ -136,10 +136,28 @@ erDiagram
         TEXT player_assessment_detail_json
         TEXT ai_assessment_detail_json
         TEXT recommended_next_moves_json
+        TEXT candidate_selection_telemetry_json
         TEXT candidate_shortlist_json
         TEXT null_fields_json
         TEXT created_at
         TEXT updated_at
+    }
+
+    undo_events {
+        TEXT game_id PK, FK "-> games.game_id ON DELETE CASCADE"
+        TEXT undo_id PK
+        INTEGER seq
+        INTEGER from_revision
+        INTEGER to_revision
+        INTEGER from_move_count
+        INTEGER to_move_count
+        INTEGER undone_move_count
+        INTEGER undone_turn_count
+        INTEGER undone_banter_count
+        TEXT undone_moves_json
+        TEXT undone_turns_json
+        TEXT undone_banter_json
+        TEXT undone_at
     }
 
     banter_entries {
@@ -265,6 +283,7 @@ erDiagram
 
     games ||--o{ game_moves : "has"
     games ||--o{ game_turns : "has"
+    games ||--o{ undo_events : "records"
     games ||--o{ banter_entries : "has"
     artifacts ||--o{ artifact_heads : "referenced by (app invariant 1 head)"
     artifacts ||--o{ artifact_dependencies : "depends on"
@@ -275,14 +294,15 @@ erDiagram
 
 ## 3. Table, Index & Constraint Reference
 
-All `12` relational tables are `STRICT`, accompanied by `1` virtual FTS5 table (`artifacts_fts`, whose column types shown above are conceptual—FTS5 does not enforce SQL `STRICT` storage classes):
+All `13` relational tables are `STRICT`, accompanied by `1` virtual FTS5 table (`artifacts_fts`, whose column types shown above are conceptual—FTS5 does not enforce SQL `STRICT` storage classes). `openDatabase()` applies an idempotent `v2` boot upgrade creating `undo_events` (and `idx_undo_events_game_seq`) plus adding `game_turns.candidate_selection_telemetry_json` when opening an earlier `v2` database without bumping `SQLITE_SCHEMA_VERSION`:
 
 | Group | Table | Primary Key | Foreign Keys / Constraints | Secondary Indexes & Purpose |
 | --- | --- | --- | --- | --- |
 | **Core Live Game** | `schema_migrations` | `version` | — | Records `SQLITE_SCHEMA_VERSION = 2` |
 | **Core Live Game** | `games` | `game_id` | — | Canonical game header, `revision`, `latest_event_id`, `rules_json`, `settings_extra_json`, `dead_stones_json`, `final_score_json`, `revision_checkpoints_json` |
 | **Core Live Game** | `game_moves` | `(game_id, move_number)` | `game_id -> games(game_id) ON DELETE CASCADE` | Ordered stone/pass move prefix (`vertex_x`, `vertex_y`, `sgf_coord`, `gtp_coord`, `is_pass`, `captured_count`) |
-| **Core Live Game** | `game_turns` | `(game_id, turn_id)` | `game_id -> games(game_id) ON DELETE CASCADE` | `idx_game_turns_game_seq(game_id, seq)` for ordered reconstruction; `idx_game_turns_quality_rec(player_move_quality, rec_shown_at_commit)` for analytics; stores flattened `player_*` assessment and `rec_*` telemetry columns (`M8-1 (Recommendation telemetry & unassisted coaching)`) |
+| **Core Live Game** | `game_turns` | `(game_id, turn_id)` | `game_id -> games(game_id) ON DELETE CASCADE` | `idx_game_turns_game_seq(game_id, seq)` for ordered reconstruction; `idx_game_turns_quality_rec(player_move_quality, rec_shown_at_commit)` for analytics; stores flattened `player_*` assessment, `rec_*` telemetry (`M8-1 (Recommendation telemetry & unassisted coaching)`), and `candidate_selection_telemetry_json` |
+| **Core Live Game** | `undo_events` | `(game_id, undo_id)` | `game_id -> games(game_id) ON DELETE CASCADE` | `idx_undo_events_game_seq(game_id, seq)`; retains full undone moves, analysis-grade `undone_turns_json`, and untruncated verbatim `undone_banter_json` per takeback (never leaked in `GameSnapshot`) |
 | **Core Live Game** | `banter_entries` | `(game_id, seq)` | `game_id -> games(game_id) ON DELETE CASCADE` | `idx_banter_persona_theme_lore(persona_id, theme, contains_reminiscence_lore)` for persona/theme/spoiler-scoped queries |
 | **Intelligence & Jobs** *(schema live via `M8-2 (Relational SQLite migration)`; workers planned in `M9 (Historical intelligence pipeline)`)* | `artifacts` | `artifact_id` | `UNIQUE(category, scope_key, version)` | Immutable versioned derived artifacts with `parent_version`, `confidence`, `coverage`, `model_meta`, `theme`, `spoiler_eligible`, `summary`, and `payload` |
 | **Intelligence & Jobs** | `artifact_heads` | `(category, scope_key)` | `artifact_id -> artifacts(artifact_id) ON DELETE CASCADE` | Atomic latest-pointer table updated alongside `artifacts` inserts or `rollbackArtifactHead` |
@@ -299,7 +319,7 @@ All `12` relational tables are `STRICT`, accompanied by `1` virtual FTS5 table (
 
 - **Deduplicated `rules_json` Normalization:** `rules_json` is persisted once per game row in `games`. `serializeAssessmentDetail` strips repeated `assessment.rules` from `player_assessment_detail_json` and `ai_assessment_detail_json` whenever `isDeepStrictEqual(assessment.rules, game.rules)` holds; `deserializeAssessmentDetail` rehydrates `rules` from the parent game row on read.
 - **Optional Property & Explicit `null` Parity (`settings_extra_json`, `null_fields_json`):**
-  - `settings_extra_json` preserves `presentOptionalKeys`, `proceduralPersona`, unexpected nested fields (`extraFields`), `__aiConfigExtra`, and `__spoilerExtra` so `StoredGame` objects round-trip identically without fabricating missing optional keys.
+  - `settings_extra_json` preserves `presentOptionalKeys`, `proceduralPersona`, unexpected nested fields (`extraFields`), `__aiConfigExtra`, `__spoilerExtra`, and `__hasEmptyUndoneBranches` (so explicit `undoneBranches: []` round-trips losslessly distinct from omitted `undefined`) so `StoredGame` objects round-trip identically without fabricating missing optional keys.
   - `null_fields_json` on `game_turns` and `banter_entries` distinguishes explicit JSON `null` values (e.g., `fallbackReason: null`, `recMatchedShownCoord: null`, `coaching: null`, `model: null`) from omitted (`undefined`) fields.
 - **Telemetry Backfill Boundary:** For historical pre-telemetry JSON records, `migrate.ts` supports an opt-in transform (`applyOwnerLegacyRecommendationBackfill`, enabled via `npm run migrate:sqlite -- --owner-legacy-backfill`) without overwriting existing `live_client` telemetry or mutating source JSON files.
 - **Integrity Checking & Online Snapshots (`npm run db:check`, `BackupService`):**

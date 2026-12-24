@@ -190,8 +190,9 @@ export function contactShadow() {
 
 // Baked virtual stone silhouette and its reflected softbox, faded into the lacquer.
 export function reflection(white: boolean) {
-  const ctx = surface(128);
-  ctx.filter = 'blur(2px)';
+  const ctx = surface(192);
+  ctx.scale(1.5, 1.5);
+  ctx.filter = 'blur(1px)';
   ctx.beginPath();
   ctx.ellipse(64,64,55,47,0,0,2*Math.PI);
   ctx.fillStyle = white ? '#555c62' : '#031116';

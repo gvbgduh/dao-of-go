@@ -160,7 +160,10 @@ export class AiOrchestrator {
 
     this.providers.set('offline_demo', this.demoProvider);
     for (const desc of this.registry.listDescriptors()) {
-      this.providers.set(desc.id, new CliHarnessAiProvider(desc.id, this.registry));
+      this.providers.set(
+        desc.id,
+        new CliHarnessAiProvider(desc.id, this.registry, () => this.discoveredModels.get(desc.id)),
+      );
     }
     this.providers.set('ollama', new OllamaAiProvider());
     this.providers.set('openai_api', new OpenAiCompatibleRestProvider());
@@ -175,7 +178,11 @@ export class AiOrchestrator {
     this.registry.register(descriptor);
     this.providers.set(
       descriptor.id,
-      new CliHarnessAiProvider(descriptor.id, this.registry),
+      new CliHarnessAiProvider(
+        descriptor.id,
+        this.registry,
+        () => this.discoveredModels.get(descriptor.id),
+      ),
     );
   }
 
@@ -323,6 +330,7 @@ export class AiOrchestrator {
     readonly playerMessage: string | null;
     readonly recommendationsActive?: boolean;
     readonly historicalContext?: string | null;
+    readonly replyAlreadyCommitted?: boolean;
     readonly fallbackOnProviderError?: boolean;
   }): Promise<AiProviderExecutionResult> {
     if (input.candidateShortlist.length === 0) {
@@ -360,6 +368,7 @@ export class AiOrchestrator {
           playerQuestion: input.playerMessage,
           recommendationsActive: input.recommendationsActive,
           historicalContext: input.historicalContext,
+          replyAlreadyCommitted: input.replyAlreadyCommitted,
           contextWindowTokens,
         }).prompt,
       makeRequest: (prompt) => ({

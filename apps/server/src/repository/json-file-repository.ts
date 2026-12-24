@@ -8,6 +8,9 @@ import type {
   RevisionCheckpoint,
   StoredGame,
   TurnRecord,
+  UndoneBranchRecord,
+  UndoneMoveSummary,
+  UndoneTurnSummary,
 } from '@dao-of-go/shared';
 import { GoGameSession } from '@dao-of-go/go-core';
 import { exportGameToSgf } from '@dao-of-go/go-core/sgf';
@@ -363,6 +366,7 @@ export abstract class GameRepositoryBase implements GameRepository {
         aiCapturedCount: input.aiMove?.capturedCount ?? 0,
         aiAssessment: input.aiAssessment,
         ...(input.recommendedNextMoves ? { recommendedNextMoves: input.recommendedNextMoves } : {}),
+        ...(input.candidateSelectionTelemetry ? { candidateSelectionTelemetry: input.candidateSelectionTelemetry } : {}),
         candidateShortlist: input.candidateShortlist,
         updatedAt: now,
       };
@@ -596,9 +600,10 @@ export abstract class GameRepositoryBase implements GameRepository {
       if (isHumanLocal || (turn.aiMoveNumber !== null && turn.aiMoveNumber <= targetMoveCount)) {
         keptTurns.push(turn);
       } else {
-        // Player move retained while AI move was undone: strip AI move & narration cleanly.
+        // Player move retained while AI move was undone: strip AI move, selection telemetry & narration cleanly.
+        const { candidateSelectionTelemetry: _droppedSel, ...keptTurnRest } = turn;
         keptTurns.push({
-          ...turn,
+          ...keptTurnRest,
           aiColor: null,
           aiMoveNumber: null,
           aiMoveGtp: null,
@@ -645,6 +650,62 @@ export abstract class GameRepositoryBase implements GameRepository {
     const nextRevision = game.gameRevision + 1;
     const nextPhase = replayed.getPhase();
 
+    const removedMoves: UndoneMoveSummary[] = game.moves.slice(targetMoveCount).map((m) => ({
+      moveNumber: m.moveNumber,
+      color: m.color,
+      gtpCoord: m.gtpCoord,
+      capturedCount: m.capturedCount,
+    }));
+    const keptBanterIds = new Set(keptBanter.map((b) => b.entryId));
+    const removedBanter = game.banterHistory.filter((b) => !keptBanterIds.has(b.entryId));
+    const undoneTurns: UndoneTurnSummary[] = [];
+    for (const turn of game.turns) {
+      const playerUndone = turn.playerMoveNumber > targetMoveCount;
+      const aiUndone = !isHumanLocal && turn.aiMoveNumber !== null && turn.aiMoveNumber > targetMoveCount;
+      if (!playerUndone && !aiUndone) continue;
+      undoneTurns.push({
+        turnId: turn.turnId,
+        turnNumber: turn.turnNumber,
+        playerColor: turn.playerColor,
+        playerMoveNumber: turn.playerMoveNumber,
+        playerMoveGtp: turn.playerMoveGtp,
+        playerMessage: turn.playerMessage,
+        playerMoveQuality: turn.playerAssessment?.moveQuality ?? null,
+        playerScoreLoss: turn.playerAssessment?.scoreLoss ?? null,
+        playerTacticalSummary: turn.playerAssessment?.tacticalFacts.summary ?? null,
+        aiColor: turn.aiColor,
+        aiMoveNumber: turn.aiMoveNumber,
+        aiMoveGtp: turn.aiMoveGtp,
+        aiTacticalSummary: turn.aiAssessment?.tacticalFacts.summary ?? null,
+        selectedCandidateId: turn.selectedCandidateId,
+        pickedNonDefault: turn.candidateSelectionTelemetry?.pickedNonDefault ?? false,
+        ...(turn.candidateSelectionTelemetry
+          ? { candidateSelectionTelemetry: turn.candidateSelectionTelemetry }
+          : {}),
+        ...(turn.recommendationTelemetry
+          ? { recommendationTelemetry: turn.recommendationTelemetry }
+          : {}),
+      });
+    }
+    const existingBranches = game.undoneBranches ?? [];
+    const nextUndoneBranches: UndoneBranchRecord[] =
+      removedMoves.length > 0 || removedBanter.length > 0 || undoneTurns.length > 0
+        ? [
+            ...existingBranches,
+            {
+              undoId: `undo_${crypto.randomUUID()}`,
+              undoneAt: now,
+              fromRevision: game.gameRevision,
+              toRevision: nextRevision,
+              fromMoveCount: game.moves.length,
+              toMoveCount: targetMoveCount,
+              undoneMoves: removedMoves,
+              undoneTurns,
+              undoneBanter: removedBanter,
+            },
+          ]
+        : [...existingBranches];
+
     return {
       ...game,
       gameRevision: nextRevision,
@@ -652,6 +713,7 @@ export abstract class GameRepositoryBase implements GameRepository {
       moves: replayed.getMoves(),
       turns: keptTurns,
       banterHistory: keptBanter,
+      ...(nextUndoneBranches.length > 0 ? { undoneBranches: nextUndoneBranches } : {}),
       deadStoneVertices: [],
       finalScore: null,
       revisionCheckpoints: appendCheckpoint(

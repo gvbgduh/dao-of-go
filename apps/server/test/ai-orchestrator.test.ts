@@ -955,7 +955,7 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
     const agyReg = new HarnessRegistry([agyMockDesc]);
     const agyOrch = new AiOrchestrator({ catalog, harnessRegistry: agyReg });
     const agyStatus = agyOrch.listProviderStatuses().find((s) => s.providerId === 'agy');
-    expect(agyStatus?.supportsThinkingLevel).toBe(false);
+    expect(agyStatus?.supportsThinkingLevel).toBe(true);
     expect(agyStatus?.defaultModel).toBe('gemini-4-neon-medium');
     const agyRun = await agyOrch.narrateTurn({
       game: makeSampleGame({ aiConfig: { providerId: 'agy', model: 'gemini-4-neon-medium', thinkingLevel: 'low' } }),
@@ -979,6 +979,22 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
       model: 'gemini-4-hydrogen-low',
       effort: null,
     });
+    expect(resolveAgyModelAndEffort('gemini-4-neon', 'high')).toEqual({
+      model: 'gemini-4-neon-high',
+      effort: null,
+    });
+    expect(resolveAgyModelAndEffort('gemini-4-neon', null)).toEqual({
+      model: 'gemini-4-neon-medium',
+      effort: null,
+    });
+    expect(
+      resolveAgyModelAndEffort('gemini-future-model', 'xhigh', 'gemini-4-neon-medium', [
+        { id: 'gemini-future-model', label: 'Gemini Future', supportedThinkingLevels: ['low', 'xhigh'] },
+      ]),
+    ).toEqual({
+      model: 'gemini-future-model-xhigh',
+      effort: null,
+    });
     expect(resolveAgyModelAndEffort('custom-base', 'high')).toEqual({
       model: 'custom-base',
       effort: 'high',
@@ -986,14 +1002,36 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
 
     const agyModels = parseAgyModelsOutput([
       'Fetching available models...',
+      'gemini-4-neon-high\tGemini 4 Neon (High)',
+      'gemini-4-neon-low\tGemini 4 Neon (Low)',
       'gemini-4-neon-medium\tGemini 4 Neon (Medium)',
       'gemini-pro-orchestrator-neon\tOrchestrator (Neon)',
       'fable-x\tFable Model',
       'claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)',
+      'claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)',
+      'standalone-model\tStandalone Model',
     ].join('\n'));
     expect(agyModels).toEqual([
-      { id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
-      { id: 'claude-sonnet-5-5-medium', label: 'Claude Sonnet 5.5 (Medium)' },
+      {
+        id: 'gemini-4-neon',
+        label: 'Gemini 4 Neon',
+        supportedThinkingLevels: ['low', 'medium', 'high'],
+        thinkingLevelModelIds: {
+          low: 'gemini-4-neon-low',
+          medium: 'gemini-4-neon-medium',
+          high: 'gemini-4-neon-high',
+        },
+      },
+      {
+        id: 'claude-sonnet-5-5',
+        label: 'Claude Sonnet 5.5',
+        supportedThinkingLevels: ['medium', 'high'],
+        thinkingLevelModelIds: {
+          medium: 'claude-sonnet-5-5-medium',
+          high: 'claude-sonnet-5-5-high',
+        },
+      },
+      { id: 'standalone-model', label: 'Standalone Model' },
     ]);
 
     const codexModels = parseCodexModelsCache(JSON.stringify({
@@ -1370,5 +1408,43 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
       recommendationsActive: false,
     });
     expect(unassistedTurnRes.output.message).not.toContain('F4');
+  });
+
+  it('deduplicates standalone and effort-suffixed agy model IDs and guards unsupported default variants', () => {
+    const parsed = parseAgyModelsOutput([
+      'Fetching available models...',
+      'foo\tFoo Standalone',
+      'foo-high\tFoo (High)',
+      'foo-low\tFoo (Low)',
+      'bar-medium\tBar (Medium)',
+      'solo-model\tSolo Bare Model',
+    ].join('\n'));
+    const fooEntries = parsed.filter((m) => m.id === 'foo');
+    expect(fooEntries).toHaveLength(1);
+    expect(fooEntries[0]?.supportedThinkingLevels).toEqual(['none', 'low', 'high']);
+    expect(fooEntries[0]?.thinkingLevelModelIds).toEqual({
+      none: 'foo',
+      low: 'foo-low',
+      high: 'foo-high',
+    });
+    // Standalone model without effort variants stays bare verbatim.
+    expect(resolveAgyModelAndEffort('solo-model', 'high', 'bar-medium', parsed)).toEqual({
+      model: 'solo-model',
+      effort: null,
+    });
+
+    // Default model family only permits listed levels when availableModels is provided.
+    expect(resolveAgyModelAndEffort(null, 'xhigh', 'bar-medium', parsed)).toEqual({
+      model: 'bar-medium',
+      effort: null,
+    });
+    expect(resolveAgyModelAndEffort(null, 'low', 'foo-high', parsed)).toEqual({
+      model: 'foo-low',
+      effort: null,
+    });
+    expect(resolveAgyModelAndEffort(null, 'none', 'foo-high', parsed)).toEqual({
+      model: 'foo',
+      effort: null,
+    });
   });
 });

@@ -20,7 +20,17 @@ import {
 import { useGameController } from '../hooks/useGameController';
 import { ClarityBoard2D } from './board/ClarityBoard2D';
 import { GlassGobanScene, type CameraPose, type Metrics } from './board/GlassGobanScene';
-import { RECOMMENDATION_TIER_COLORS, THREE_D_ANGLES, ZOOM_PRESETS, type CameraPreset, type ThreeDAnglePreset } from './board/boardTypes';
+import {
+  INITIAL_GESTURE_DIAGNOSTICS,
+  RECOMMENDATION_TIER_COLORS,
+  THREE_D_ANGLES,
+  ZOOM_PRESETS,
+  type CameraPreset,
+  type GestureDiagnosticReason,
+  type GestureDiagnostics,
+  type ThreeDAnglePreset,
+} from './board/boardTypes';
+import { MatchComposer } from './MatchComposer';
 import { trapDialogTabKey } from './dialogA11y';
 import type { AppearanceTheme, BackdropId } from './entryTypes';
 import { getMatchPersonaName, type MatchSettingsDrawerProps, type QualityTier } from './matchTypes';
@@ -103,13 +113,34 @@ export function MatchView(props: MatchViewProps) {
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
-    const syncInset = () => setKeyboardInset(Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop));
+    let rafId: number | null = null;
+    const syncInset = () => {
+      rafId = null;
+      if (viewport.scale > 1.02) {
+        const activeTag = document.activeElement?.tagName;
+        if (activeTag !== 'TEXTAREA' && activeTag !== 'INPUT') {
+          setKeyboardInset(0);
+          return;
+        }
+        const scaledGap = Math.max(0, Math.round(window.innerHeight - viewport.height * viewport.scale));
+        const next = scaledGap > 100 ? scaledGap : 0;
+        setKeyboardInset(prev => (prev === next ? prev : next));
+        return;
+      }
+      const next = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
+      setKeyboardInset(prev => (prev === next ? prev : next));
+    };
+    const schedule = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(syncInset);
+    };
     syncInset();
-    viewport.addEventListener('resize', syncInset);
-    viewport.addEventListener('scroll', syncInset);
+    viewport.addEventListener('resize', schedule);
+    viewport.addEventListener('scroll', schedule);
     return () => {
-      viewport.removeEventListener('resize', syncInset);
-      viewport.removeEventListener('scroll', syncInset);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      viewport.removeEventListener('resize', schedule);
+      viewport.removeEventListener('scroll', schedule);
     };
   }, []);
   const spoilersEnabled = snapshot?.settings.spoilerSettings.spoilersEnabled;
@@ -164,16 +195,27 @@ export function MatchView(props: MatchViewProps) {
   const [zoomRevision, bumpZoom] = useState(0);
   const [quality, setQuality] = useState<QualityTier>('high');
   const metricsRef = useRef<Metrics | null>(null);
+  const gestureStatsRef = useRef<GestureDiagnostics>(INITIAL_GESTURE_DIAGNOSTICS);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsOpenRef = useRef(settingsOpen);
   settingsOpenRef.current = settingsOpen;
   const [diagnosticsMetrics, setDiagnosticsMetrics] = useState<Metrics | null>(null);
+  const [gestureDiagnostics, setGestureDiagnostics] = useState<GestureDiagnostics>(INITIAL_GESTURE_DIAGNOSTICS);
   const handleFps = useCallback((next: Metrics) => {
     metricsRef.current = next;
     if (settingsOpenRef.current) setDiagnosticsMetrics(next);
   }, []);
+  const handleGestureEvent = useCallback((reason: GestureDiagnosticReason) => {
+    const curr = gestureStatsRef.current;
+    const next: GestureDiagnostics = { ...curr, [reason]: curr[reason] + 1 };
+    gestureStatsRef.current = next;
+    if (settingsOpenRef.current) setGestureDiagnostics(next);
+  }, []);
   useEffect(() => {
-    if (settingsOpen) setDiagnosticsMetrics(metricsRef.current);
+    if (settingsOpen) {
+      setDiagnosticsMetrics(metricsRef.current);
+      setGestureDiagnostics(gestureStatsRef.current);
+    }
   }, [settingsOpen]);
   const [reducedMotion, setReducedMotion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {
@@ -359,7 +401,7 @@ export function MatchView(props: MatchViewProps) {
   const legality = useMemo(() => ghost && snapshot?.phase === 'playing' && previewMoveCount === null
     ? validateLocalMove(snapshot.rules, snapshot.moves, ghost) : null, [ghost, snapshot, previewMoveCount]);
 
-  const idle = pendingStage === 'idle' && !updating;
+  const idle = pendingStage === 'idle' && !updating && !game.mutationBusy;
   const live = previewMoveCount === null;
   const playing = live && snapshot?.phase === 'playing';
   const ghostCoord = playing && idle ? ghost : null;
@@ -367,6 +409,15 @@ export function MatchView(props: MatchViewProps) {
   const rules = snapshot?.rules;
   const moves = snapshot ? game.visibleMoves : undefined;
   const activeOptimistic = live ? game.optimisticMove : null;
+  const positionKey = useMemo(() => {
+    if (!snapshot || !boardView) return '';
+    const opt = activeOptimistic
+      ? `${activeOptimistic.color}:${activeOptimistic.coord.col},${activeOptimistic.coord.row}`
+      : '';
+    return `${snapshot.gameId}:${boardView.size}:${boardView.board.join('')}:${boardView.currentTurn}:${snapshot.phase}:${previewMoveCount ?? 'live'}:${opt}`;
+  }, [snapshot, boardView, previewMoveCount, activeOptimistic]);
+  const positionKeyRef = useRef(positionKey);
+  positionKeyRef.current = positionKey;
   const tactical = useMemo(() => {
     if (!rules || !moves || (!showLiberties && !tutorMode)) return null;
     const prefix = previewMoveCount === null ? moves : moves.slice(0, previewMoveCount);
@@ -444,6 +495,9 @@ export function MatchView(props: MatchViewProps) {
   });
   const visibleTactics = showLiberties ? tactical : null;
   function select(coord: BoardCoord) {
+    if (live && !idle && (playing || snapshot?.phase === 'scoring')) {
+      handleGestureEvent('busy');
+    }
     if (idle && live) {
       if (snapshot?.phase === 'scoring') {
         if (board[coord.row * size + coord.col]) void update(() => game.toggleDeadStoneGroup(coord));
@@ -565,7 +619,7 @@ export function MatchView(props: MatchViewProps) {
   const backgroundInert = settingsOpen || mobileDrawerOpen || Boolean(journalDraft) || undefined;
 
   return <main className="flex h-dvh w-full min-w-0 flex-col overflow-x-clip bg-[var(--bg-canvas)] text-[var(--text-primary)]"
-    style={keyboardInset > 0 ? { paddingBottom: keyboardInset + 44, overflowY: 'auto' } : undefined}>
+    style={keyboardInset > 0 ? { paddingBottom: keyboardInset, overflowY: 'auto' } : undefined}>
     <div className="relative flex min-h-0 flex-1 flex-col">
     <div className="flex min-h-0 flex-1 flex-col" inert={backgroundInert}>
     <header inert={finishedModalOpen || undefined} className="fixed inset-x-0 top-0 z-20 flex min-h-[52px] items-center gap-1.5 border-b border-[var(--border-glass)] bg-[var(--bg-header-solid)] px-2 pb-1 pt-[max(0.25rem,env(safe-area-inset-top))] sm:gap-2 sm:px-3 min-w-0">
@@ -639,14 +693,14 @@ export function MatchView(props: MatchViewProps) {
         <section aria-label="Go board" className="relative min-h-0 min-w-0 flex-1 [container-type:size]">
           <div inert={finishedModalOpen || undefined} className="relative h-full w-full">
           {clarity
-            ? <ClarityBoard2D {...boardProps} tapResetKey={`${snapshot.gameRevision}:${boardView.moveCount}:${snapshot.phase}`}
-                zoom={zoom} zoomRevision={zoomRevision} onZoomChange={setDisplayZoom} onHoverCoord={hoverCoord}/>
-            : <GlassGobanScene {...boardProps} canvasRetryKey={retryKey}
+            ? <ClarityBoard2D {...boardProps} tapResetKey={positionKey}
+                zoom={zoom} zoomRevision={zoomRevision} onZoomChange={setDisplayZoom} onHoverCoord={hoverCoord} onGestureEvent={handleGestureEvent}/>
+            : <GlassGobanScene {...boardProps} tapResetKey={positionKey} canvasRetryKey={retryKey}
                 cameraPreset={camera} cameraRevision={cameraRevision} restore3DPose={restorePose} saved3DPose={savedPose}
                 topdownZoom={zoom} zoomRevision={zoomRevision} onTopdownZoomChange={setDisplayZoom} backdrop={props.backdrop}
                 mood={game.latestVisualMood} quality={quality} reducedMotion={reducedMotion} xianxiaTheme={theme === 'xianxia'}
                 paused={boardPaused}
-                onHoverCoord={hoverCoord} onWebglError={loseContext} onFps={handleFps}/>}
+                onHoverCoord={hoverCoord} onGestureEvent={handleGestureEvent} onWebglError={loseContext} onFps={handleFps}/>}
           {!isDesktop && (
             <button ref={drawerTriggerRef} className={control + ' absolute left-2 top-2 gap-1.5'}
               onClick={() => setDrawer(true)}>
@@ -967,30 +1021,45 @@ export function MatchView(props: MatchViewProps) {
           {!isScoring && <button className={controlBase + ' hidden lg:inline-flex'} disabled={!playing || !idle || snapshot.moves.length <= minUndoMoves} onClick={async () => { if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); } }}>Undo</button>}
         </div>
       </div>
-      <div className="flex min-w-0 gap-1">
-        <input aria-label={isHumanLocal ? 'Note or question for referee' : 'Message or question for AI'} placeholder={isScoring ? 'Ask a question about dead stones or scoring' : 'Optional note with Place, or question for Ask'} value={message} onChange={e => setMessage(e.target.value)}
-          className="min-h-11 min-w-0 flex-1 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-2.5 text-base"/>
-        <button className={control + ' min-h-11'} disabled={!trimmed || !idle || !live} title={!live ? 'Return to the live board to ask a question.' : 'Ask a question mid-turn without placing a stone'} onClick={async () => {
-          const outgoing = trimmed;
+      <MatchComposer
+        value={message}
+        onChange={setMessage}
+        ariaLabel={isHumanLocal ? 'Note or question for referee' : 'Message or question for AI'}
+        placeholder={isScoring ? 'Ask a question about dead stones or scoring' : 'Optional note with Place, or question for Ask'}
+        isScoring={isScoring}
+        canAsk={Boolean(trimmed && idle && live)}
+        askTitle={!live ? 'Return to the live board to ask a question.' : 'Ask a question mid-turn without placing a stone'}
+        canPlace={Boolean(canPlace)}
+        placeLabel={'Place' + (ghostCoord ? ' ' + label : '')}
+        pendingStage={pendingStage}
+        keyboardInset={keyboardInset}
+        onAsk={async () => {
+          const outgoing = message.trim();
+          if (!outgoing || !idle || !live) return;
           setMessage('');
           const ok = await game.askQuestion(outgoing, { recommendationsActive: getAskRecommendationsActive() });
           if (!ok) setMessage(current => current || outgoing);
-        }}>{pendingStage === 'asking' ? 'Asking…' : 'Ask'}</button>
-        {!isScoring && (
-          <button className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-azure)] bg-[var(--accent-azure)] px-3 text-sm font-semibold text-[var(--accent-azure-ink)] hover:brightness-110 disabled:opacity-45" disabled={!canPlace} title="Place the selected stone (and send any typed note together)" onClick={async () => {
-            if (!ghostCoord) return;
-            const coord = ghostCoord;
-            const outgoing = trimmed;
-            setGhost(null);
-            setMessage('');
-            const ok = await game.placeMove(coord, outgoing || null, getTurnTelemetry());
-            if (!ok) {
+        }}
+        onPlace={async () => {
+          if (!ghostCoord) return;
+          if (!idle || !live) {
+            handleGestureEvent('busy');
+            return;
+          }
+          const coord = ghostCoord;
+          const outgoing = message.trim();
+          const submittedKey = positionKeyRef.current;
+          setGhost(null);
+          setMessage('');
+          const ok = await game.placeMove(coord, outgoing || null, getTurnTelemetry());
+          if (!ok) {
+            if (positionKeyRef.current === submittedKey) {
               setGhost(current => current ?? coord);
-              setMessage(current => current || outgoing);
             }
-          }}>{pendingStage === 'submitting' ? 'Placing…' : 'Place' + (ghostCoord ? ' ' + label : '')}</button>
-        )}
-      </div>
+            setMessage(current => current || outgoing);
+          }
+        }}
+      />
     </footer>
     </div>
     </div>
@@ -1015,7 +1084,7 @@ export function MatchView(props: MatchViewProps) {
     </div>
     <MatchSettingsDrawer {...props} open={settingsOpen} onClose={closeSettings} snapshot={snapshot} roster={roster}
       providersInfo={providersInfo} probingProviders={probing} onProbeProviders={probe} saving={!idle} onSaveSettings={saveSettings}
-      quality={quality} onQualityChange={setQuality} sgfUrl={sgfUrl} metrics={!clarity ? diagnosticsMetrics : null}/>
+      quality={quality} onQualityChange={setQuality} sgfUrl={sgfUrl} metrics={!clarity ? diagnosticsMetrics : null} gestureStats={gestureDiagnostics}/>
     {journalDraft && snapshot && (
       <div
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3"

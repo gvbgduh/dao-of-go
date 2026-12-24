@@ -11,6 +11,7 @@ import type { SseStatus } from '../api/sse';
 import type { VisualMoodId } from '../go/boardState';
 import type { PendingTurnStage } from '../hooks/useGameController';
 import type { AppearanceTheme, BackdropId } from './entryTypes';
+import type { GestureDiagnostics } from './board/boardTypes';
 
 export function getMatchPersonaName(snapshot: GameSnapshot, roster: PublicRosterSummary | null): string {
   const { personaId, proceduralPersona, theme, flow } = snapshot.settings;
@@ -88,4 +89,5 @@ export interface MatchSettingsDrawerProps {
   readonly onQualityChange: (quality: QualityTier) => void;
   readonly sgfUrl?: string;
   readonly metrics?: { readonly fps: number; readonly p95: number } | null;
+  readonly gestureStats?: GestureDiagnostics | null;
 }
