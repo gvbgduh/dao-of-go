@@ -140,6 +140,7 @@
 }
 
 .match-composer-field {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
   display: flex;
@@ -150,7 +151,7 @@
   width: 100%;
   min-width: 0;
   min-height: 44px;
-  max-height: min(156px, 32dvh);
+  max-height: 156px;
   box-sizing: border-box;
   padding: 10px 12px;
   font: inherit;
@@ -163,6 +164,30 @@
   background: var(--bg-elevated);
   color: var(--text-primary);
   border: 1px solid var(--border-glass);
+}
+
+.match-composer[data-expanded="false"] textarea {
+  height: 44px;
+  overflow: hidden;
+}
+
+.match-composer-field[data-preview="true"] textarea {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: transparent;
+}
+
+.match-composer-preview {
+  position: absolute;
+  inset: 0 13px;
+  display: block;
+  line-height: 44px;
+  font-size: 16px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }
 
 .match-composer textarea:placeholder-shown {

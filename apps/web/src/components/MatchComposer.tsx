@@ -19,7 +19,7 @@ export interface MatchComposerProps {
 }
 
 const MAX_HEIGHT_CAP = 156;
-const RESTING_MULTILINE_CAP = 88;
+const MIN_EXPANDED_CAP = 88;
 const MIN_HEIGHT = 44;
 
 function isFineDesktopPointer(): boolean {
@@ -49,6 +49,7 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
     onPlace,
   } = props;
 
+  const fieldRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const hintId = useId();
   const [focused, setFocused] = useState(false);
@@ -59,8 +60,10 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
   const justFocusedFromBlurRef = useRef(false);
   const userSelectingRef = useRef(false);
   const pendingEndRestoreRafRef = useRef<number | null>(null);
+  const caretWindowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const blurCollapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const actionPointerDownRef = useRef(false);
+  const windowReleaseCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const coarse = window.matchMedia('(pointer: coarse)');
@@ -76,6 +79,15 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
     }
   }, []);
 
+  const disarmCaretRestore = useCallback(() => {
+    justFocusedFromBlurRef.current = false;
+    if (caretWindowTimerRef.current !== null) {
+      clearTimeout(caretWindowTimerRef.current);
+      caretWindowTimerRef.current = null;
+    }
+    cancelPendingCaretRestore();
+  }, [cancelPendingCaretRestore]);
+
   const cancelBlurCollapse = useCallback(() => {
     if (blurCollapseTimerRef.current !== null) {
       clearTimeout(blurCollapseTimerRef.current);
@@ -83,60 +95,49 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
     }
   }, []);
 
+  const clearActionReleaseListeners = useCallback(() => {
+    windowReleaseCleanupRef.current?.();
+    windowReleaseCleanupRef.current = null;
+  }, []);
+
   useEffect(() => {
     return () => {
-      cancelPendingCaretRestore();
+      disarmCaretRestore();
       cancelBlurCollapse();
+      clearActionReleaseListeners();
     };
-  }, [cancelPendingCaretRestore, cancelBlurCollapse]);
+  }, [disarmCaretRestore, cancelBlurCollapse, clearActionReleaseListeners]);
+
+  const showDoneButton = doneLatched || (focused && (isTouch || keyboardInset > 0));
+  const enterSends = !isTouch && isFineDesktopPointer();
+  // Focus-driven only: neither scrollHeight, width, draft length, nor newlines toggle data-expanded.
+  const layoutExpanded = expanded || focused || doneLatched;
+  const showDraftPreview = !layoutExpanded && value.length > 0;
 
   const resizeTextarea = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
-    const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
-    const dynamicMax = Math.min(MAX_HEIGHT_CAP, Math.max(RESTING_MULTILINE_CAP, Math.floor(viewportHeight * 0.32)));
-    const activeCap = expanded || focusedRef.current ? dynamicMax : RESTING_MULTILINE_CAP;
-    const style = window.getComputedStyle(el);
-    const borderY = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
-    if (value.length === 0) {
+    if (!layoutExpanded || value.length === 0) {
       el.style.height = `${MIN_HEIGHT}px`;
+      el.scrollTop = 0;
       return;
     }
+    const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+    const dynamicMax = Math.min(
+      MAX_HEIGHT_CAP,
+      Math.max(MIN_EXPANDED_CAP, Math.floor(viewportHeight * 0.32)),
+    );
+    const style = window.getComputedStyle(el);
+    const borderY = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
     el.style.height = 'auto';
     const measured = el.scrollHeight + borderY;
-    const nextHeight = Math.min(activeCap, Math.max(MIN_HEIGHT, measured));
-    el.style.height = `${nextHeight}px`;
-  }, [expanded, value]);
-
-  useLayoutEffect(() => {
-    resizeTextarea();
-  }, [value, expanded, focused, keyboardInset, resizeTextarea]);
-
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    let lastWidth = el.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (el.clientWidth !== lastWidth) {
-        lastWidth = el.clientWidth;
-        resizeTextarea();
-      }
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [resizeTextarea]);
-
-  const showDoneButton = doneLatched || (focused && (isTouch || keyboardInset > 0));
-  const enterSends = !isTouch && isFineDesktopPointer();
-  // Use content length/newlines (not width-dependent scrollHeight) so narrow mobile wrap never oscillates.
-  const hasLongOrMultilineDraft = value.includes('\n') || value.length >= 24;
-  const layoutExpanded = expanded || hasLongOrMultilineDraft || showDoneButton;
+    el.style.height = `${Math.min(dynamicMax, Math.max(MIN_HEIGHT, measured))}px`;
+  }, [layoutExpanded, value]);
 
   const restoreCaretToEnd = useCallback(() => {
     const active = textareaRef.current;
     if (!active || document.activeElement !== active) return;
-    if (userSelectingRef.current) return;
-    if (active.selectionStart !== active.selectionEnd) return;
+    if (!focusedRef.current || userSelectingRef.current) return;
     const end = active.value.length;
     try {
       active.setSelectionRange(end, end);
@@ -146,16 +147,65 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
     active.scrollTop = active.scrollHeight;
   }, []);
 
+  const scheduleCaretRestore = useCallback(() => {
+    cancelPendingCaretRestore();
+    pendingEndRestoreRafRef.current = requestAnimationFrame(() => {
+      pendingEndRestoreRafRef.current = null;
+      if (justFocusedFromBlurRef.current) restoreCaretToEnd();
+    });
+  }, [cancelPendingCaretRestore, restoreCaretToEnd]);
+
+  useLayoutEffect(() => {
+    resizeTextarea();
+    if (focused && justFocusedFromBlurRef.current) {
+      restoreCaretToEnd();
+    }
+  }, [focused, keyboardInset, resizeTextarea, restoreCaretToEnd]);
+
+  useEffect(() => {
+    const field = fieldRef.current;
+    if (!field || typeof ResizeObserver === 'undefined') return;
+    let lastWidth = field.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (field.clientWidth !== lastWidth) {
+        lastWidth = field.clientWidth;
+        resizeTextarea();
+      }
+    });
+    observer.observe(field);
+    return () => observer.disconnect();
+  }, [resizeTextarea]);
+
   const scheduleBlurCollapse = useCallback((delayMs: number) => {
     cancelBlurCollapse();
     blurCollapseTimerRef.current = setTimeout(() => {
       blurCollapseTimerRef.current = null;
-      if (!focusedRef.current) {
+      if (!focusedRef.current && !actionPointerDownRef.current) {
         setExpanded(false);
         setDoneLatched(false);
       }
     }, delayMs);
   }, [cancelBlurCollapse]);
+
+  const handleActionPointerRelease = useCallback(() => {
+    clearActionReleaseListeners();
+    if (!actionPointerDownRef.current) return;
+    actionPointerDownRef.current = false;
+    if (!focusedRef.current) scheduleBlurCollapse(180);
+  }, [clearActionReleaseListeners, scheduleBlurCollapse]);
+
+  const handleActionPointerDown = () => {
+    actionPointerDownRef.current = true;
+    cancelBlurCollapse();
+    clearActionReleaseListeners();
+    const onWindowRelease = () => handleActionPointerRelease();
+    window.addEventListener('pointerup', onWindowRelease, true);
+    window.addEventListener('pointercancel', onWindowRelease, true);
+    windowReleaseCleanupRef.current = () => {
+      window.removeEventListener('pointerup', onWindowRelease, true);
+      window.removeEventListener('pointercancel', onWindowRelease, true);
+    };
+  };
 
   const handleFocus = () => {
     cancelBlurCollapse();
@@ -166,26 +216,24 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
     if (isTouch || keyboardInset > 0) setDoneLatched(true);
     const el = textareaRef.current;
     if (!wasFocused && el && el.value.length > 0) {
+      userSelectingRef.current = false;
       justFocusedFromBlurRef.current = true;
-      cancelPendingCaretRestore();
-      pendingEndRestoreRafRef.current = requestAnimationFrame(() => {
-        pendingEndRestoreRafRef.current = null;
-        if (!focusedRef.current) return;
-        restoreCaretToEnd();
-      });
+      if (caretWindowTimerRef.current !== null) clearTimeout(caretWindowTimerRef.current);
+      caretWindowTimerRef.current = setTimeout(() => {
+        caretWindowTimerRef.current = null;
+        justFocusedFromBlurRef.current = false;
+      }, 280);
+      scheduleCaretRestore();
     }
   };
 
   const handleBlur = () => {
     focusedRef.current = false;
-    justFocusedFromBlurRef.current = false;
     userSelectingRef.current = false;
-    cancelPendingCaretRestore();
+    disarmCaretRestore();
     setFocused(false);
-    if (actionPointerDownRef.current) {
-      scheduleBlurCollapse(260);
-      return;
-    }
+    // While an action button is held down, keep layout pinned until pointer release.
+    if (actionPointerDownRef.current) return;
     // Defer collapse briefly so a button click starting during Safari keyboard dismissal stays stationary.
     scheduleBlurCollapse(180);
   };
@@ -215,7 +263,11 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
 
   return (
     <div className="match-composer" data-expanded={layoutExpanded ? 'true' : 'false'}>
-      <div className="match-composer-field">
+      <div
+        ref={fieldRef}
+        className="match-composer-field"
+        data-preview={showDraftPreview ? 'true' : 'false'}
+      >
         <textarea
           ref={textareaRef}
           rows={1}
@@ -225,45 +277,46 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
           value={value}
           enterKeyHint="enter"
           onChange={(event) => {
-            justFocusedFromBlurRef.current = false;
-            cancelPendingCaretRestore();
+            disarmCaretRestore();
             userSelectingRef.current = false;
             onChange(event.target.value);
           }}
           onFocus={handleFocus}
           onBlur={handleBlur}
           onKeyDown={(event) => {
-            justFocusedFromBlurRef.current = false;
+            disarmCaretRestore();
             handleKeyDown(event);
           }}
           onPointerDown={() => {
-            if (focusedRef.current && !justFocusedFromBlurRef.current) {
+            if (focusedRef.current) {
+              disarmCaretRestore();
               userSelectingRef.current = true;
-              cancelPendingCaretRestore();
             }
           }}
           onPointerUp={() => {
             if (justFocusedFromBlurRef.current) {
-              cancelPendingCaretRestore();
-              requestAnimationFrame(() => restoreCaretToEnd());
+              scheduleCaretRestore();
             }
           }}
           onClick={() => {
             if (justFocusedFromBlurRef.current) {
-              justFocusedFromBlurRef.current = false;
-              cancelPendingCaretRestore();
               restoreCaretToEnd();
+              scheduleCaretRestore();
             }
           }}
           onSelect={() => {
             const el = textareaRef.current;
-            if (el && el.selectionStart !== el.selectionEnd) {
-              justFocusedFromBlurRef.current = false;
+            if (el && el.selectionStart !== el.selectionEnd && !justFocusedFromBlurRef.current) {
               userSelectingRef.current = true;
-              cancelPendingCaretRestore();
+              disarmCaretRestore();
             }
           }}
         />
+        {showDraftPreview && (
+          <span className="match-composer-preview" aria-hidden="true">
+            {value.replace(/\s+/g, ' ').trim() || 'Draft'}
+          </span>
+        )}
         <span id={hintId} className="sr-only">
           {enterSends
             ? 'Press Enter to ask, Shift plus Enter for a new line, Escape to leave the box. Enter never places a stone.'
@@ -272,18 +325,9 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
       </div>
       <div
         className="match-composer-actions"
-        onPointerDown={() => {
-          actionPointerDownRef.current = true;
-          cancelBlurCollapse();
-        }}
-        onPointerUp={() => {
-          actionPointerDownRef.current = false;
-          if (!focusedRef.current) scheduleBlurCollapse(160);
-        }}
-        onPointerCancel={() => {
-          actionPointerDownRef.current = false;
-          if (!focusedRef.current) scheduleBlurCollapse(160);
-        }}
+        onPointerDown={handleActionPointerDown}
+        onPointerUp={handleActionPointerRelease}
+        onPointerCancel={handleActionPointerRelease}
       >
         {showDoneButton && (
           <button
