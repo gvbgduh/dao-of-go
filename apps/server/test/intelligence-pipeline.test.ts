@@ -36,6 +36,7 @@ import {
 import {
   classifyMoveConcepts,
   computeGameplayFingerprint,
+  detectBoardShapeSignal,
   extractGameEvidence,
   isBoilerplateReviewPrompt,
   isPassScoringAnomaly,
@@ -3221,5 +3222,485 @@ describe('M9 Intelligence Pipeline', () => {
     };
     expect(await service.getPromptContext(localGame, 'anything', { includePrivateNotes: true })).toBeNull();
     await service.close();
+  });
+
+  it('detects geometric shape_efficiency signals independent of move outcome', () => {
+    const blank = (): (-1 | 0 | 1)[][] =>
+      Array.from({ length: 9 }, () => Array.from({ length: 9 }, () => 0 as const));
+
+    // Empty triangle: B at D5(3,4), E5(4,4), D4(3,5); E4(4,5) empty
+    const tri = blank();
+    tri[4]![3] = 1;
+    tri[4]![4] = 1;
+    tri[5]![3] = 1;
+    expect(
+      detectBoardShapeSignal({
+        boardSize: 9,
+        signMapAfter: tri,
+        gtpCoord: 'D4',
+        color: 'B',
+        capturedCount: 0,
+        inMidgame: false,
+      }),
+    ).toBe(true);
+    // Capture filling a 2x2 block is not flagged as an empty triangle
+    expect(
+      detectBoardShapeSignal({
+        boardSize: 9,
+        signMapAfter: tri,
+        gtpCoord: 'D4',
+        color: 'B',
+        capturedCount: 1,
+        inMidgame: false,
+      }),
+    ).toBe(false);
+
+    // Tiger's mouth around interior E5(4,4): B at D5(3,4), F5(5,4), E6(4,3)
+    const tiger = blank();
+    tiger[4]![3] = 1;
+    tiger[4]![5] = 1;
+    tiger[3]![4] = 1;
+    expect(
+      detectBoardShapeSignal({
+        boardSize: 9,
+        signMapAfter: tiger,
+        gtpCoord: 'F5',
+        color: 'B',
+        capturedCount: 0,
+        inMidgame: false,
+      }),
+    ).toBe(true);
+
+    // Bamboo joint: horizontal 3x2 [B, 0, B] on rows 4 & 5 (cols D,E,F)
+    const bamboo = blank();
+    bamboo[4]![3] = 1;
+    bamboo[4]![5] = 1;
+    bamboo[5]![3] = 1;
+    bamboo[5]![5] = 1;
+    expect(
+      detectBoardShapeSignal({
+        boardSize: 9,
+        signMapAfter: bamboo,
+        gtpCoord: 'F4',
+        color: 'B',
+        capturedCount: 0,
+        inMidgame: false,
+      }),
+    ).toBe(true);
+
+    // Contact hane (midgame): B at E5(4,4) touches W at D5(3,4) with diagonal friendly D4(3,5)
+    const hane = blank();
+    hane[4]![4] = 1;
+    hane[4]![3] = -1;
+    hane[5]![3] = 1;
+    expect(
+      detectBoardShapeSignal({
+        boardSize: 9,
+        signMapAfter: hane,
+        gtpCoord: 'E5',
+        color: 'B',
+        capturedCount: 0,
+        inMidgame: true,
+      }),
+    ).toBe(true);
+    expect(
+      detectBoardShapeSignal({
+        boardSize: 9,
+        signMapAfter: hane,
+        gtpCoord: 'E5',
+        color: 'B',
+        capturedCount: 0,
+        inMidgame: false,
+      }),
+    ).toBe(false);
+
+    // Isolated stone must NOT trigger shape_efficiency
+    const solo = blank();
+    solo[4]![4] = 1;
+    expect(
+      detectBoardShapeSignal({
+        boardSize: 9,
+        signMapAfter: solo,
+        gtpCoord: 'E5',
+        color: 'B',
+        capturedCount: 0,
+        inMidgame: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      detectBoardShapeSignal({
+        boardSize: 9,
+        signMapAfter: solo,
+        gtpCoord: 'Z99',
+        color: 'B',
+        capturedCount: 0,
+        inMidgame: true,
+      }),
+    ).toBe(false);
+
+    // Outcome independence: good vs blunder with identical shape produce identical shape_efficiency tag
+    const makeTurn = (moveQuality: 'good' | 'blunder', scoreLoss: number): TurnRecord => ({
+      turnId: 't_shape',
+      turnNumber: 1,
+      requestId: 'r1',
+      attemptId: 'a1',
+      preTurnGameRevision: 0,
+      gameRevision: 1,
+      phase: 'complete',
+      playerColor: 'B',
+      playerMoveNumber: 12,
+      playerMoveGtp: 'D4',
+      playerMoveSgf: 'df',
+      playerCapturedCount: 0,
+      playerMessage: null,
+      playerAssessment: {
+        schemaVersion: 1,
+        assessorTier: 'katago_dual',
+        engineMode: 'katago_human_sl',
+        humanSLProfile: 'rank_18k',
+        rules: createRulesConfig({ boardSize: 9, rulesetPreset: 'chinese' }),
+        komi: 7.5,
+        perspective: 'B',
+        visits: 40,
+        playedMoveVisits: 20,
+        winrateBefore: 0.5,
+        winrateAfter: 0.5,
+        scoreLeadBefore: 0,
+        scoreLeadAfter: 0,
+        scoreLoss,
+        rootScoreSwing: -scoreLoss,
+        humanPolicy: 0.2,
+        moveQuality,
+        unknownReason: null,
+        topPlayerAlternatives: [],
+        tacticalFacts: {
+          capturedStones: 0,
+          placedGroupLiberties: 3,
+          adjacentAtariCount: 0,
+          isSelfAtari: false,
+          isKoCapture: false,
+          summary: 'Standard move',
+        },
+      },
+      aiColor: 'W',
+      aiMoveNumber: 13,
+      aiMoveGtp: 'G7',
+      aiMoveSgf: 'gc',
+      aiCapturedCount: 0,
+      aiAssessment: null,
+      candidateShortlist: [],
+      selectedCandidateId: null,
+      aiMessage: 'ok',
+      aiMood: 'calm',
+      aiCoaching: null,
+      providerId: 'offline_demo',
+      model: null,
+      createdAt: '2026-12-26T00:00:00.000Z',
+    });
+
+    expect(
+      classifyMoveConcepts({
+        boardSize: 9,
+        moveNumber: 12,
+        turn: makeTurn('good', 0.1),
+        signMapAfter: tri,
+      }),
+    ).toContain('shape_efficiency');
+    expect(
+      classifyMoveConcepts({
+        boardSize: 9,
+        moveNumber: 12,
+        turn: makeTurn('blunder', 8.0),
+        signMapAfter: tri,
+      }),
+    ).toContain('shape_efficiency');
+  });
+
+  it('tracks cross-difficulty provenance, clean grammar, and clean whyChanged strings', () => {
+    const first = reduceConceptComprehension(null, {
+      gameId: 'game_11111111-1111-1111-1111-111111111111',
+      observation: {
+        conceptId: 'sacrifice_trade',
+        observations: 1,
+        soundCount: 1,
+        slipCount: 0,
+        unassistedObservations: 1,
+        unassistedSoundCount: 1,
+        assistedObservations: 0,
+        assistedSoundCount: 0,
+        exampleMoveNumbers: [15],
+      },
+      evidenceSnippets: [],
+      humanSLProfile: 'rank_20k',
+      observedAt: '2026-12-20T00:00:00.000Z',
+    }).next;
+
+    expect(first.distinctDifficulties).toEqual(['rank_20k']);
+    expect(first.unassistedDifficulties).toEqual(['rank_20k']);
+    expect(first.firstObservedAt).toBe('2026-12-20T00:00:00.000Z');
+    expect(first.lastObservedAt).toBe('2026-12-20T00:00:00.000Z');
+    expect(first.qualitativeSummary).toContain('(1 sample)');
+    expect(first.qualitativeSummary).not.toContain('1 samples');
+    expect(first.whyChanged).not.toMatch(/game_[0-9a-f-]{8,}/i);
+    expect(first.whyChanged).not.toContain('sacrifice_trade');
+
+    const second = reduceConceptComprehension(first, {
+      gameId: 'game_22222222-2222-2222-2222-222222222222',
+      observation: {
+        conceptId: 'sacrifice_trade',
+        observations: 2,
+        soundCount: 2,
+        slipCount: 0,
+        unassistedObservations: 2,
+        unassistedSoundCount: 2,
+        assistedObservations: 0,
+        assistedSoundCount: 0,
+        exampleMoveNumbers: [19, 21],
+      },
+      evidenceSnippets: [],
+      humanSLProfile: 'rank_18k',
+      observedAt: '2026-12-25T00:00:00.000Z',
+    }).next;
+
+    expect(second.distinctDifficulties).toEqual(['rank_18k', 'rank_20k']);
+    expect(second.unassistedDifficulties).toEqual(['rank_18k', 'rank_20k']);
+    expect(second.firstObservedAt).toBe('2026-12-20T00:00:00.000Z');
+    expect(second.lastObservedAt).toBe('2026-12-25T00:00:00.000Z');
+    expect(second.qualitativeSummary).toContain('2 strength tiers');
+    expect(second.qualitativeSummary).toContain('3 samples');
+    expect(second.stage).toBe('discovery');
+    expect(second.whyChanged).not.toMatch(/game_[0-9a-f-]{8,}/i);
+
+    const explanationOnly = reduceConceptComprehension(null, {
+      gameId: 'game_33333333-3333-3333-3333-333333333333',
+      observation: {
+        conceptId: 'connection_cut',
+        observations: 2,
+        soundCount: 2,
+        slipCount: 0,
+        unassistedObservations: 2,
+        unassistedSoundCount: 2,
+        assistedObservations: 0,
+        assistedSoundCount: 0,
+        exampleMoveNumbers: [9, 11],
+      },
+      evidenceSnippets: [],
+      humanSLProfile: 'rank_20k',
+      observedAt: '2026-12-25T00:00:00.000Z',
+    }).next;
+    expect(explanationOnly.stage).toBe('explanation');
+    expect(explanationOnly.qualitativeSummary).toContain(
+      'add an optional reflection to verify your reasoning.',
+    );
+
+    // Out-of-order older game must NOT evict newer recentEvidence, and per-turn difficulty overrides settings rank.
+    const newer = reduceConceptComprehension(null, {
+      gameId: 'game_44444444-4444-4444-4444-444444444444',
+      observation: {
+        conceptId: 'liberties_atari',
+        observations: 2,
+        soundCount: 2,
+        slipCount: 0,
+        unassistedObservations: 2,
+        unassistedSoundCount: 2,
+        assistedObservations: 0,
+        assistedSoundCount: 0,
+        exampleMoveNumbers: [10, 12],
+      },
+      evidenceSnippets: Array.from({ length: 8 }, (_, idx) => ({
+        gameId: 'game_44444444-4444-4444-4444-444444444444',
+        moveNumber: 10 + idx,
+        coord: 'D4',
+        assisted: false,
+        evaluated: true,
+        sound: true,
+        kind: 'play' as const,
+        note: `new-${idx}`,
+      })),
+      distinctDifficulties: ['rank_15k', 'rank_18k'],
+      unassistedDifficulties: ['rank_15k'],
+      observedAt: '2026-12-26T00:00:00.000Z',
+    }).next;
+    expect(newer.distinctDifficulties).toEqual(['rank_15k', 'rank_18k']);
+    expect(newer.unassistedDifficulties).toEqual(['rank_15k']);
+
+    const afterOlder = reduceConceptComprehension(newer, {
+      gameId: 'game_55555555-5555-5555-5555-555555555555',
+      observation: {
+        conceptId: 'liberties_atari',
+        observations: 1,
+        soundCount: 0,
+        slipCount: 1,
+        unassistedObservations: 1,
+        unassistedSoundCount: 0,
+        assistedObservations: 0,
+        assistedSoundCount: 0,
+        exampleMoveNumbers: [5],
+      },
+      evidenceSnippets: [
+        {
+          gameId: 'game_55555555-5555-5555-5555-555555555555',
+          moveNumber: 5,
+          coord: 'E5',
+          assisted: false,
+          evaluated: true,
+          sound: false,
+          kind: 'play',
+          note: 'old-late-review',
+        },
+      ],
+      distinctDifficulties: ['rank_20k'],
+      unassistedDifficulties: ['rank_20k'],
+      observedAt: '2026-12-01T00:00:00.000Z',
+    }).next;
+    expect(afterOlder.recentEvidence.map((e) => e.note)).not.toContain('old-late-review');
+    expect(afterOlder.recentEvidence[7]?.note).toBe('new-7');
+    expect(afterOlder.firstObservedAt).toBe('2026-12-01T00:00:00.000Z');
+    expect(afterOlder.lastObservedAt).toBe('2026-12-26T00:00:00.000Z');
+    expect(afterOlder.distinctDifficulties).toEqual(['rank_15k', 'rank_18k', 'rank_20k']);
+    expect(afterOlder.unassistedDifficulties).toEqual(['rank_15k', 'rank_20k']);
+  });
+
+  it('sorts recognition options, skips pass anomalies, tailors prompts, and stratifies >8 games', async () => {
+    const { repo, service } = await createMemoryFixture();
+
+    // Create 10 finished games across 3 strength tiers so >8 stratification is exercised.
+    const profiles = ['rank_20k', 'rank_18k', 'rank_15k'] as const;
+    let earliestGameId = '';
+    for (let i = 0; i < 10; i += 1) {
+      const profile = profiles[i % profiles.length]!;
+      const g = await seedFinishedSyntheticGame(repo, {
+        gameId: `strat-game-${i}`,
+        updatedAt: `2026-12-${String(i + 1).padStart(2, '0')}T00:00:00.000Z`,
+        settings: { theme: 'classic', humanSLProfile: profile },
+        turnSpecs: [
+          {
+            blackGtp: i === 0 ? 'G7' : 'D4',
+            whiteGtp: 'F6',
+            playerAssessment: {
+              moveQuality: i === 0 ? 'blunder' : 'good',
+              scoreLoss: i === 0 ? 12 : 0.3,
+              topPlayerAlternatives: [
+                { gtpCoord: 'E5', winrate: 0.6, scoreLead: 3.0, visits: 40, pv: ['E5'] },
+                { gtpCoord: 'C5', winrate: 0.58, scoreLead: 2.5, visits: 30, pv: ['C5'] },
+                { gtpCoord: 'G3', winrate: 0.5, scoreLead: 0.5, visits: 20, pv: ['G3'] },
+              ],
+            },
+          },
+        ],
+      });
+      if (i === 0) earliestGameId = g.gameId;
+    }
+
+    // Earliest game (rank_20k, outside newest-8 slice) has the highest-swing move and must be reachable.
+    const stratifiedEx = await service.generateExercise({
+      conceptId: 'opening_direction',
+      kind: 'recognition',
+    });
+    expect(stratifiedEx).not.toBeNull();
+    expect(stratifiedEx!.sourceGameId).toBe(earliestGameId);
+    const opts = stratifiedEx!.candidateOptions ?? [];
+    expect(opts.length).toBeGreaterThanOrEqual(2);
+    expect(opts).toEqual([...opts].sort((a, b) => a.localeCompare(b)));
+    expect(stratifiedEx!.explanationPrompt).toContain('open corner or wide side');
+
+    // Pass scoring anomaly turn must never be selected for an exercise.
+    const passGame = await seedFinishedSyntheticGame(repo, {
+      gameId: 'pass-anom-ex-game',
+      updatedAt: '2026-12-20T00:00:00.000Z',
+      settings: { theme: 'classic', humanSLProfile: 'rank_20k' },
+      turnSpecs: [
+        {
+          blackGtp: 'D4',
+          whiteGtp: 'F6',
+          playerAssessment: { moveQuality: 'good', scoreLoss: 0.1 },
+        },
+      ],
+    });
+    const lastTurn = passGame.turns[passGame.turns.length - 1]!;
+    const mutatedPassGame: StoredGame = {
+      ...passGame,
+      turns: [
+        ...passGame.turns.slice(0, -1),
+        {
+          ...lastTurn,
+          playerMoveGtp: 'pass',
+          playerAssessment: {
+            ...lastTurn.playerAssessment!,
+            scoreLoss: 9.6,
+            rootScoreSwing: -0.15,
+            moveQuality: 'blunder',
+            topPlayerAlternatives: [
+              { gtpCoord: 'E5', winrate: 0.6, scoreLead: 10.0, visits: 40, pv: ['E5'] },
+            ],
+          },
+        },
+      ],
+    };
+    const passEx = generateComprehensionExercise([mutatedPassGame], {
+      gameId: passGame.gameId,
+      conceptId: 'endgame_counting',
+      kind: 'explanation',
+    });
+    // Must fall back to novel corpus instead of using the anomalous pass turn.
+    if (passEx) {
+      expect(passEx.sourceGameId.startsWith('novel:')).toBe(true);
+    }
+
+    await service.close();
+  });
+
+  it('gates optional exercise LLM feedback behind private history sharing consent', async () => {
+    const prevFlag = process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM;
+    let llmCalls = 0;
+    const fakeOrchestrator = {
+      async executeStructuredJson() {
+        llmCalls += 1;
+        return {
+          ok: true as const,
+          providerId: 'codex' as const,
+          model: 'test-model',
+          data: { feedback: 'Clear reasoning about the cutting seam and liberties.' },
+        };
+      },
+    } as unknown as AiOrchestrator;
+
+    const ex = generateComprehensionExercise([], {
+      conceptId: 'initiative_sente',
+      kind: 'contextual_mastery',
+      theme: 'classic',
+    });
+    expect(ex).not.toBeNull();
+
+    try {
+      delete process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM;
+      await evaluateComprehensionResponse({
+        exercise: ex!,
+        selectedCoord: 'E6',
+        explanationText: 'Tenuki to E6 instead of H3 keeps initiative on the wide board.',
+        orchestrator: fakeOrchestrator,
+        aiConfig: { providerId: 'codex', model: null, thinkingLevel: null },
+        theme: 'classic',
+      });
+      expect(llmCalls).toBe(0);
+
+      process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM = 'true';
+      await evaluateComprehensionResponse({
+        exercise: ex!,
+        selectedCoord: 'E6',
+        explanationText: 'Tenuki to E6 instead of H3 keeps initiative on the wide board.',
+        orchestrator: fakeOrchestrator,
+        aiConfig: { providerId: 'codex', model: null, thinkingLevel: null },
+        theme: 'classic',
+      });
+      expect(llmCalls).toBe(1);
+    } finally {
+      if (prevFlag === undefined) {
+        delete process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM;
+      } else {
+        process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM = prevFlag;
+      }
+    }
   });
 });

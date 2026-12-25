@@ -265,6 +265,7 @@ export interface ConceptEvidenceSnippet {
   readonly coord: string;
   readonly assisted: boolean | null;
   readonly sound: boolean;
+  readonly evaluated?: boolean;
   readonly kind: 'play' | 'explanation' | 'exercise';
   readonly note: string;
 }
@@ -298,6 +299,10 @@ export interface ConceptComprehensionPayload {
   readonly explanationEvidenceCount: number;
   readonly transferEvidenceCount: number;
   readonly contextualEvidenceCount?: number;
+  readonly distinctDifficulties?: readonly HumanSLProfile[];
+  readonly unassistedDifficulties?: readonly HumanSLProfile[];
+  readonly firstObservedAt?: string | null;
+  readonly lastObservedAt?: string | null;
   readonly qualitativeSummary?: string;
   readonly awardedExercises?: readonly AwardedExerciseEvidenceRecord[];
   readonly recentEvidence: readonly ConceptEvidenceSnippet[];

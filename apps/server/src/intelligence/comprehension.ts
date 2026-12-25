@@ -22,6 +22,7 @@ import {
   type ExerciseMoveQualityBand,
   type GameConceptObservation,
   type GoConceptId,
+  type HumanSLProfile,
   type PlayedMove,
   type RulesConfig,
   type StoredGame,
@@ -29,7 +30,11 @@ import {
   type ThemeMode,
 } from '@dao-of-go/shared';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
-import { classifyMoveConcepts } from './deterministic-extractor.js';
+import {
+  classifyMoveConcepts,
+  isPassScoringAnomaly,
+  isPrivateHistorySharingAllowed,
+} from './deterministic-extractor.js';
 import { verifyBoardClaims } from './mentor-validator.js';
 import { selectNovelPositionsForConcept } from './novel-positions.js';
 
@@ -188,15 +193,21 @@ export function buildQualitativeConceptSummary(
     return 'Not yet observed in reviewed games — try Practice to explore this concept.';
   }
 
+  const gamesCount = payload.distinctGameIds.length;
+  const gamesText = `${gamesCount} ${gamesCount === 1 ? 'game' : 'games'}`;
+  const diffCount = payload.distinctDifficulties?.length ?? 0;
+  const scopeText = diffCount >= 2 ? `${gamesText} (${diffCount} strength tiers)` : gamesText;
+
   if (payload.unassistedSamples === 0 && payload.assistedSamples > 0) {
-    return `Seen with mentor guidance across ${payload.assistedSamples} assisted moves (${payload.distinctGameIds.length} ${payload.distinctGameIds.length === 1 ? 'game' : 'games'}); unassisted games or optional reflections build discovery evidence.`;
+    const assistedScope = diffCount >= 2 ? `${gamesText} · ${diffCount} strength tiers` : gamesText;
+    return `Seen with mentor guidance across ${payload.assistedSamples} assisted ${payload.assistedSamples === 1 ? 'move' : 'moves'} (${assistedScope}); unassisted games or optional reflections build discovery evidence.`;
   }
 
-  const stageName = payload.stage.replace('_', ' ');
+  const stageName = payload.stage.replace(/_/g, ' ');
   const rateText =
     payload.unassistedSoundRate !== null
-      ? `${Math.round(payload.unassistedSoundRate * 100)}% sound unassisted (${payload.unassistedSamples} samples)`
-      : `${totalExerciseEvidence} reflection checks recorded`;
+      ? `${Math.round(payload.unassistedSoundRate * 100)}% sound unassisted (${payload.unassistedSamples} ${payload.unassistedSamples === 1 ? 'sample' : 'samples'})`
+      : `${totalExerciseEvidence} reflection ${totalExerciseEvidence === 1 ? 'check' : 'checks'} recorded`;
   const reflectionParts: string[] = [];
   if (payload.explanationEvidenceCount > 0) reflectionParts.push(`${payload.explanationEvidenceCount} explanation`);
   if (payload.transferEvidenceCount > 0) reflectionParts.push(`${payload.transferEvidenceCount} transfer`);
@@ -204,9 +215,13 @@ export function buildQualitativeConceptSummary(
   const reflectionText =
     reflectionParts.length > 0
       ? ` with ${reflectionParts.join(', ')} evidence.`
-      : '; try an explanation or transfer reflection next.';
+      : payload.stage === 'explanation' && payload.explanationEvidenceCount === 0
+        ? '; add an optional reflection to verify your reasoning.'
+        : payload.stage === 'recognition' && payload.unassistedSamples > 0
+          ? '; keep playing unassisted or try an optional reflection to explore why it works.'
+          : '; try an explanation or transfer reflection next.';
 
-  return `Stage "${stageName}" across ${payload.distinctGameIds.length} ${payload.distinctGameIds.length === 1 ? 'game' : 'games'}: ${rateText}${reflectionText}`;
+  return `Stage "${stageName}" across ${scopeText}: ${rateText}${reflectionText}`;
 }
 
 export function reduceConceptComprehension(
@@ -215,6 +230,10 @@ export function reduceConceptComprehension(
     readonly gameId: string;
     readonly observation: GameConceptObservation;
     readonly evidenceSnippets: readonly ConceptEvidenceSnippet[];
+    readonly humanSLProfile?: HumanSLProfile;
+    readonly distinctDifficulties?: readonly HumanSLProfile[];
+    readonly unassistedDifficulties?: readonly HumanSLProfile[];
+    readonly observedAt?: string;
     readonly explanationEvidenceDelta?: number;
     readonly transferEvidenceDelta?: number;
     readonly contextualEvidenceDelta?: number;
@@ -226,6 +245,7 @@ export function reduceConceptComprehension(
   readonly whyChanged: string;
 } {
   const obs = incoming.observation;
+  const conceptName = getConceptDisplayName(obs.conceptId, 'classic');
   const prevAwarded = prev?.awardedExercises ?? [];
   if (
     incoming.awardedExerciseRecord &&
@@ -235,7 +255,7 @@ export function reduceConceptComprehension(
       return {
         next: prev,
         changed: false,
-        whyChanged: `Exercise ${incoming.awardedExerciseRecord.exerciseId} already recorded for ${obs.conceptId}`,
+        whyChanged: `Exercise already recorded for ${conceptName}`,
       };
     }
   }
@@ -261,7 +281,7 @@ export function reduceConceptComprehension(
       return {
         next: prev,
         changed: false,
-        whyChanged: `No new evidence for ${obs.conceptId} in game ${incoming.gameId}`,
+        whyChanged: `No new evidence for ${conceptName} in latest reviewed game`,
       };
     }
   }
@@ -272,6 +292,48 @@ export function reduceConceptComprehension(
     !isNovelSource && !prevGames.includes(incoming.gameId)
       ? [...prevGames, incoming.gameId]
       : prevGames;
+
+  const prevDiffs = prev?.distinctDifficulties ?? [];
+  const incomingDiffs =
+    isNovelSource
+      ? []
+      : incoming.distinctDifficulties
+        ? incoming.distinctDifficulties
+        : incoming.humanSLProfile &&
+            (obs.observations > 0 || expDelta > 0 || transDelta > 0 || ctxDelta > 0)
+          ? [incoming.humanSLProfile]
+          : [];
+  const distinctDifficulties =
+    incomingDiffs.length > 0
+      ? Array.from(new Set([...prevDiffs, ...incomingDiffs])).sort()
+      : prevDiffs;
+  const prevUnassDiffs = prev?.unassistedDifficulties ?? [];
+  const incomingUnassDiffs =
+    isNovelSource
+      ? []
+      : incoming.unassistedDifficulties
+        ? incoming.unassistedDifficulties
+        : incoming.humanSLProfile && unassistedEvalDelta > 0
+          ? [incoming.humanSLProfile]
+          : [];
+  const unassistedDifficulties =
+    incomingUnassDiffs.length > 0
+      ? Array.from(new Set([...prevUnassDiffs, ...incomingUnassDiffs])).sort()
+      : prevUnassDiffs;
+  const firstObservedAt = incoming.observedAt
+    ? prev?.firstObservedAt
+      ? incoming.observedAt < prev.firstObservedAt
+        ? incoming.observedAt
+        : prev.firstObservedAt
+      : incoming.observedAt
+    : (prev?.firstObservedAt ?? null);
+  const lastObservedAt = incoming.observedAt
+    ? prev?.lastObservedAt
+      ? incoming.observedAt > prev.lastObservedAt
+        ? incoming.observedAt
+        : prev.lastObservedAt
+      : incoming.observedAt
+    : (prev?.lastObservedAt ?? null);
 
   const assistedSamples = (prev?.assistedSamples ?? 0) + assistedEvalDelta;
   const unassistedSamples = (prev?.unassistedSamples ?? 0) + unassistedEvalDelta;
@@ -323,22 +385,28 @@ export function reduceConceptComprehension(
     ).toFixed(2),
   );
 
-  const recentEvidence = [
-    ...(prev?.recentEvidence ?? []),
-    ...incoming.evidenceSnippets,
-  ].slice(-8);
+  const isOutOfOrderOlder = Boolean(
+    incoming.observedAt && prev?.lastObservedAt && incoming.observedAt < prev.lastObservedAt,
+  );
+  const recentEvidence = (
+    isOutOfOrderOlder
+      ? [...incoming.evidenceSnippets, ...(prev?.recentEvidence ?? [])]
+      : [...(prev?.recentEvidence ?? []), ...incoming.evidenceSnippets]
+  ).slice(-8);
 
   const awardedExercises = incoming.awardedExerciseRecord
     ? [...prevAwarded, incoming.awardedExerciseRecord].slice(-200)
     : prevAwarded;
 
   const previousStage = prev?.stage ?? null;
-  const sourceLabel = isNovelSource ? `novel study ${incoming.gameId}` : `game ${incoming.gameId}`;
+  const sourceLabel = isNovelSource ? 'a novel study board' : 'latest reviewed game';
+  const stageText = stage.replace(/_/g, ' ');
+  const prevStageText = previousStage ? previousStage.replace(/_/g, ' ') : null;
   const stageDelta =
-    previousStage === null
-      ? `Initial observation (${stage}) from ${sourceLabel}`
-      : previousStage !== stage
-        ? `Stage advanced ${previousStage} -> ${stage} (${unassistedSamples} unassisted, ${assistedSamples} assisted samples across ${distinctGameIds.length} games)`
+    prevStageText === null
+      ? `Initial observation (${stageText}) from ${sourceLabel}`
+      : prevStageText !== stageText
+        ? `Stage advanced ${prevStageText} -> ${stageText} (${unassistedSamples} unassisted, ${assistedSamples} assisted samples across ${distinctGameIds.length} ${distinctGameIds.length === 1 ? 'game' : 'games'})`
         : `Updated samples (${unassistedSamples} unassisted, ${assistedSamples} assisted) from ${sourceLabel}`;
 
   const basePayload: Omit<ConceptComprehensionPayload, 'qualitativeSummary'> = {
@@ -356,6 +424,10 @@ export function reduceConceptComprehension(
     explanationEvidenceCount,
     transferEvidenceCount,
     contextualEvidenceCount,
+    ...(distinctDifficulties.length > 0 ? { distinctDifficulties } : {}),
+    ...(unassistedDifficulties.length > 0 ? { unassistedDifficulties } : {}),
+    ...(firstObservedAt !== null ? { firstObservedAt } : {}),
+    ...(lastObservedAt !== null ? { lastObservedAt } : {}),
     ...(awardedExercises.length > 0 ? { awardedExercises } : {}),
     recentEvidence,
     whyChanged: stageDelta,
@@ -486,6 +558,29 @@ const CONCEPT_KEYWORDS: Record<GoConceptId, readonly string[]> = {
   ],
 };
 
+const CONCEPT_EXPLANATION_PROMPTS: Record<GoConceptId, string> = {
+  liberties_atari:
+    'Count the liberties of the groups in contact, check any immediate atari or capture threat, and compare your move against an alternative.',
+  life_death_eyes:
+    'Explain how your move protects or denies two genuine eyes, noting which vital intersection decides life or death.',
+  connection_cut:
+    'Explain which stones stay linked or get separated, and what happens to cutting seams if the opponent pushes back.',
+  shape_efficiency:
+    'Compare the shape efficiency and liberties of your choice against heavier or cramped alternatives like an empty triangle.',
+  opening_direction:
+    'Explain why moving toward this open corner or wide side beats playing near an already-settled area.',
+  territory_influence:
+    'Explain the balance between immediate edge territory and outward central influence, comparing two candidate continuations.',
+  initiative_sente:
+    'Explain whether answering locally is urgent or whether leaving to claim sente elsewhere matters more right now.',
+  sacrifice_trade:
+    'Explain what you are willing to give up locally and what larger compensation, squeeze, or outside strength you gain in return.',
+  ko_tactics:
+    'Check whether immediate recapture is legal under the ko rule and identify the strongest ko threat or resolution.',
+  endgame_counting:
+    'Estimate the point swing of sealing this boundary compared with other remaining borders and decide which move is largest.',
+};
+
 function getConceptDisplayName(conceptId: GoConceptId, theme: ThemeMode): string {
   const rubric = GO_CONCEPT_RUBRIC.find((r) => r.id === conceptId);
   return theme === 'classic' ? (rubric?.classicLabel ?? conceptId) : (rubric?.label ?? conceptId);
@@ -528,7 +623,7 @@ function buildNovelCorpusExercise(
     moves: entry.moves,
     prompt: `${prefixLabel} — ${entry.prompt}`,
     ...(kind === 'recognition' && entry.candidateOptions
-      ? { candidateOptions: entry.candidateOptions }
+      ? { candidateOptions: [...entry.candidateOptions].sort((a, b) => a.localeCompare(b)) }
       : {}),
     expectedSoundCoords: entry.expectedSoundCoords,
     playableCoords: entry.playableCoords,
@@ -607,10 +702,42 @@ export function generateComprehensionExercise(
   const realCandidates: RealCandidateTurn[] = [];
   for (let gameIdx = 0; gameIdx < orderedGames.length; gameIdx += 1) {
     const game = orderedGames[gameIdx]!;
+    const signMapsByMoveNumber = new Map<number, readonly (readonly (-1 | 0 | 1)[])[]>();
+    try {
+      const replay = GoGameSession.create(game.rules);
+      for (const move of game.moves) {
+        const res = replay.playVertex(move.color, move.vertex);
+        if (!res.ok) break;
+        if (replay.getPhase() === 'scoring' && move.moveNumber < game.moves.length) {
+          replay.disputeScoring();
+        }
+        signMapsByMoveNumber.set(
+          move.moveNumber,
+          replay.getSignMap().map((row) => [...row]),
+        );
+      }
+    } catch {
+      signMapsByMoveNumber.clear();
+    }
+    const openingPhaseEnd =
+      game.moves.length > 0 ? Math.max(6, Math.round(game.moves.length * 0.3)) : 16;
+    const endgamePhaseStart =
+      game.moves.length > 0 ? Math.max(openingPhaseEnd + 1, Math.round(game.moves.length * 0.72)) : 40;
+    const lastTurnNum = game.turns[game.turns.length - 1]?.turnNumber;
+
     for (const turn of game.turns) {
       const pa = turn.playerAssessment;
       if (!pa || pa.topPlayerAlternatives.length === 0) continue;
-      if ((pa.scoreLoss ?? 0) < 0.8 && turn.playerMoveGtp.toLowerCase() === 'pass') continue;
+      const isPass = turn.playerMoveGtp.toLowerCase() === 'pass';
+      if ((pa.scoreLoss ?? 0) < 0.8 && isPass) continue;
+      if (
+        isPassScoringAnomaly(turn, {
+          endgamePhaseStart,
+          isLastTurn: turn.turnNumber === lastTurnNum,
+        })
+      ) {
+        continue;
+      }
       const prevMove =
         turn.playerMoveNumber >= 2 ? game.moves[turn.playerMoveNumber - 2] : undefined;
       const concepts = classifyMoveConcepts({
@@ -618,6 +745,7 @@ export function generateComprehensionExercise(
         moveNumber: turn.playerMoveNumber,
         turn,
         prevOpponentGtp: prevMove && prevMove.color !== turn.playerColor ? prevMove.gtpCoord : null,
+        signMapAfter: signMapsByMoveNumber.get(turn.playerMoveNumber) ?? null,
       });
       const conceptId = options?.conceptId
         ? concepts.includes(options.conceptId)
@@ -720,7 +848,9 @@ export function generateComprehensionExercise(
 
     const candidateOptions =
       kind === 'recognition'
-        ? Array.from(new Set([...finalExpected, ...finalPlayable, gameMoveDisplay])).slice(0, 4)
+        ? Array.from(new Set([...finalExpected, ...finalPlayable, gameMoveDisplay]))
+            .slice(0, 4)
+            .sort((a, b) => a.localeCompare(b))
         : undefined;
 
     const lossNote =
@@ -755,8 +885,7 @@ export function generateComprehensionExercise(
       ...(candidateOptions ? { candidateOptions } : {}),
       expectedSoundCoords: finalExpected,
       playableCoords: finalPlayable,
-      explanationPrompt:
-        'Explain liberties, cutting seams, or whole-board priority in your own words; comparing candidate moves or noting uncertainty is welcome.',
+      explanationPrompt: CONCEPT_EXPLANATION_PROMPTS[conceptId],
       ...(kind === 'transfer'
         ? {
             novelVariationNote:
@@ -882,7 +1011,12 @@ export async function evaluateComprehensionResponse(input: {
   );
 
   let feedback = '';
-  if (input.orchestrator && input.aiConfig && input.aiConfig.providerId !== 'offline_demo') {
+  if (
+    input.orchestrator &&
+    input.aiConfig &&
+    input.aiConfig.providerId !== 'offline_demo' &&
+    isPrivateHistorySharingAllowed(input.aiConfig.providerId)
+  ) {
     const llmRes = await input.orchestrator.executeStructuredJson<{ readonly feedback: string }>({
       aiConfig: input.aiConfig,
       theme: input.theme ?? 'xianxia',

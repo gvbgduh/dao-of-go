@@ -111,6 +111,10 @@ function formatRank(profile: string): string {
   return profile.startsWith('rank_') ? profile.slice(5) : profile;
 }
 
+function pluralize(count: number, singular: string, plural = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
 function formatStage(stage: ComprehensionStage): string {
   switch (stage) {
     case 'recognition':
@@ -1620,7 +1624,7 @@ function ProgressTabPanel({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="--accent-emerald">Auto-updates after each game</Badge>
-            {tendency && <Badge tone="--accent-azure">{tendency.gamesAnalyzed} game(s) analyzed</Badge>}
+            {tendency && <Badge tone="--accent-azure">{pluralize(tendency.gamesAnalyzed, 'game')} analyzed</Badge>}
           </div>
         </div>
 
@@ -1708,7 +1712,7 @@ function ProgressTabPanel({
                     <div key={b.humanSLProfile} className={ELEVATED_CARD}>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-semibold">{formatRank(b.humanSLProfile)}</span>
-                        <Badge tone="--accent-azure">{b.gamesCount} game(s)</Badge>
+                        <Badge tone="--accent-azure">{pluralize(b.gamesCount, 'game')}</Badge>
                       </div>
                       <p className="mt-1 text-xs text-[var(--text-secondary)]">
                         Unassisted: {b.unassistedTurns} ({formatLoss(b.avgScoreLossUnassisted)}) · Assisted:{' '}
@@ -1802,14 +1806,22 @@ function ProgressTabPanel({
                   </Badge>
                   <Badge tone={coverageTone}>Coverage: {coverage}</Badge>
                   {data && <Badge tone="--text-secondary">Confidence: {Math.round(data.confidence * 100)}%</Badge>}
+                  {(data?.unassistedDifficulties?.length ?? 0) >= 2 && (
+                    <Badge tone="--accent-emerald">Cross-rank unassisted</Badge>
+                  )}
                 </div>
 
                 <p className="mt-2 text-xs text-[var(--text-primary)]">{qualitativeSummary}</p>
 
                 <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
-                  Unassisted: {data?.unassistedSamples ?? 0} samples ({formatPercent(data?.unassistedSoundRate)}) ·
-                  Assisted: {data?.assistedSamples ?? 0} samples ({formatPercent(data?.assistedSoundRate)})
+                  Unassisted: {data?.unassistedSamples ?? 0} {data?.unassistedSamples === 1 ? 'sample' : 'samples'} ({formatPercent(data?.unassistedSoundRate)}) ·
+                  Assisted: {data?.assistedSamples ?? 0} {data?.assistedSamples === 1 ? 'sample' : 'samples'} ({formatPercent(data?.assistedSoundRate)})
                 </p>
+                {data?.distinctDifficulties && data.distinctDifficulties.length > 0 && (
+                  <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                    Ranks: {data.distinctDifficulties.map((p) => formatRank(p)).join(', ')}
+                  </p>
+                )}
                 {data && (
                   <p className="mt-1 text-[11px] text-[var(--text-muted)]">
                     Explanations: {data.explanationEvidenceCount} · Transfers: {data.transferEvidenceCount}
@@ -1818,6 +1830,89 @@ function ProgressTabPanel({
                       : ''}{' '}
                     · {humanizeText(data.whyChanged, themeMode)}
                   </p>
+                )}
+                {data && data.recentEvidence.length > 0 && (
+                  <details className="mt-2 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-surface)] px-2.5 py-1.5">
+                    <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                      <span>Evidence &amp; game moves ({data.recentEvidence.length})</span>
+                      <span className="text-[var(--text-muted)]">▾</span>
+                    </summary>
+                    <div className="mt-1.5 grid gap-2 pb-1">
+                      {[...data.recentEvidence].reverse().map((ev, evIdx) => {
+                        const isNovelEv = ev.gameId.startsWith('novel:');
+                        return (
+                          <div
+                            key={`${ev.gameId}-${ev.moveNumber}-${ev.coord}-${evIdx}`}
+                            className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-2.5 py-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                                <span>
+                                  {isNovelEv
+                                    ? 'Novel Study'
+                                    : `Move #${ev.moveNumber} · ${ev.coord}`}
+                                </span>
+                                <Badge
+                                  tone={
+                                    ev.kind !== 'play'
+                                      ? '--accent-cyan'
+                                      : ev.assisted === false
+                                        ? '--accent-emerald'
+                                        : ev.assisted === true
+                                          ? '--accent-cyan'
+                                          : '--text-muted'
+                                  }
+                                >
+                                  {ev.kind !== 'play'
+                                    ? 'Reflection'
+                                    : ev.assisted === false
+                                      ? 'Unassisted'
+                                      : ev.assisted === true
+                                        ? 'Assisted'
+                                        : 'Unknown'}
+                                </Badge>
+                                <Badge
+                                  tone={
+                                    ev.kind !== 'play'
+                                      ? ev.sound
+                                        ? '--accent-emerald'
+                                        : '--accent-cyan'
+                                      : ev.evaluated === false
+                                        ? '--text-muted'
+                                        : ev.sound
+                                          ? '--accent-emerald'
+                                          : '--accent-amber'
+                                  }
+                                >
+                                  {ev.kind !== 'play'
+                                    ? ev.sound
+                                      ? 'Sound'
+                                      : 'Revisit'
+                                    : ev.evaluated === false
+                                      ? 'Unevaluated'
+                                      : ev.sound
+                                        ? 'Sound'
+                                        : 'Slip'}
+                                </Badge>
+                              </div>
+                              <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                                {humanizeText(ev.note, themeMode)}
+                              </p>
+                            </div>
+                            {!isNovelEv && (
+                              <button
+                                type="button"
+                                className={`${SECONDARY_BUTTON} min-h-[44px] px-2.5 text-xs`}
+                                onClick={() => onOpenGame(ev.gameId, true, ev.moveNumber)}
+                              >
+                                Replay Move →
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </details>
                 )}
               </article>
             );
@@ -1928,7 +2023,7 @@ function ProgressTabPanel({
           <div className="mt-4 grid gap-3">
             <div className={ELEVATED_CARD}>
               <div className="flex flex-wrap items-center gap-2">
-                <Badge tone="--accent-azure">{progressReview.gamesCovered} game(s) covered</Badge>
+                <Badge tone="--accent-azure">{pluralize(progressReview.gamesCovered, 'game')} covered</Badge>
                 <Badge tone="--accent-emerald">{progressReview.unassistedTurns} unassisted</Badge>
                 <Badge tone="--accent-cyan">{progressReview.assistedTurns} assisted</Badge>
                 <Badge tone="--text-muted">
@@ -2208,6 +2303,17 @@ function ProgressTabPanel({
                             ? 'Saving…'
                             : 'Save Takeaway to My Journal'}
                       </button>
+                      {!exercise.sourceGameId.startsWith('novel:') && (
+                        <button
+                          type="button"
+                          className={`${SECONDARY_BUTTON} min-h-[44px] text-xs`}
+                          onClick={() =>
+                            onOpenGame(exercise.sourceGameId, true, exercise.sourceMoveNumber)
+                          }
+                        >
+                          Replay in Match →
+                        </button>
+                      )}
                       {takeawayError && (
                         <span className="text-xs text-[var(--accent-rose)]">{takeawayError}</span>
                       )}

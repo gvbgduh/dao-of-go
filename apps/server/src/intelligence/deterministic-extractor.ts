@@ -49,6 +49,8 @@ export interface ExtractedTurnEvidence {
   readonly assisted: boolean | null;
   readonly explicitAccepted: boolean;
   readonly independentSound: boolean;
+  readonly isEvaluated?: boolean;
+  readonly humanSLProfile?: HumanSLProfile;
   readonly topAlternatives: readonly AlternativeMove[];
   readonly boardSnapshotJson: string;
 }
@@ -126,8 +128,8 @@ function extractInBoundsCoords(text: string, boardSize: BoardSize): readonly str
   return found;
 }
 
-export const EXTRACTOR_CLASSIFIER_VERSION = 'm9-extractor-v3';
-const LEGACY_CLASSIFIER_VERSIONS: readonly string[] = ['m9-extractor-v1', 'm9-extractor-v2'];
+export const EXTRACTOR_CLASSIFIER_VERSION = 'm9-extractor-v4';
+const LEGACY_CLASSIFIER_VERSIONS: readonly string[] = ['m9-extractor-v1', 'm9-extractor-v2', 'm9-extractor-v3'];
 
 function escapeRegExpLiteral(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -419,13 +421,136 @@ function parseEdgeDistance(gtpCoord: string, boardSize: BoardSize): number | nul
   return Math.min(xDist, yDist);
 }
 
+export function detectBoardShapeSignal(input: {
+  readonly boardSize: BoardSize;
+  readonly signMapAfter: readonly (readonly (-1 | 0 | 1)[])[];
+  readonly gtpCoord: string;
+  readonly color: StoneColor;
+  readonly capturedCount: number;
+  readonly inMidgame: boolean;
+}): boolean {
+  const { boardSize, signMapAfter, gtpCoord, color, capturedCount, inMidgame } = input;
+  if (signMapAfter.length !== boardSize) return false;
+  const parsedXY = parseGtpCoordsXY(gtpCoord, boardSize);
+  if (!parsedXY) return false;
+  const x = parsedXY[0];
+  const y = boardSize - 1 - parsedXY[1];
+  const c: -1 | 1 = color === 'B' ? 1 : -1;
+  const opp: -1 | 1 = c === 1 ? -1 : 1;
+  const at = (cx: number, cy: number): -1 | 0 | 1 | null => {
+    if (cx < 0 || cx >= boardSize || cy < 0 || cy >= boardSize) return null;
+    const val = signMapAfter[cy]?.[cx];
+    return val === -1 || val === 0 || val === 1 ? val : null;
+  };
+  if (at(x, y) !== c) return false;
+
+  // Empty triangle: any in-bounds 2x2 block containing (x, y) with 3 friendly + 1 empty (non-capture).
+  if (capturedCount === 0) {
+    for (let bx = x - 1; bx <= x; bx += 1) {
+      for (let by = y - 1; by <= y; by += 1) {
+        if (bx < 0 || by < 0 || bx + 1 >= boardSize || by + 1 >= boardSize) continue;
+        let friendly = 0;
+        let empty = 0;
+        for (let dx = 0; dx <= 1; dx += 1) {
+          for (let dy = 0; dy <= 1; dy += 1) {
+            const v = at(bx + dx, by + dy);
+            if (v === c) friendly += 1;
+            else if (v === 0) empty += 1;
+          }
+        }
+        if (friendly === 3 && empty === 1) return true;
+      }
+    }
+  }
+
+  const dirs: ReadonlyArray<readonly [number, number]> = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+
+  // Tiger's mouth: strictly interior empty orthogonal neighbor surrounded by 3 friendly + 1 non-friendly.
+  for (const [dx, dy] of dirs) {
+    const ex = x + dx;
+    const ey = y + dy;
+    if (ex <= 0 || ex >= boardSize - 1 || ey <= 0 || ey >= boardSize - 1) continue;
+    if (at(ex, ey) !== 0) continue;
+    let friendly = 0;
+    let nonFriendly = 0;
+    for (const [ndx, ndy] of dirs) {
+      const v = at(ex + ndx, ey + ndy);
+      if (v === c) friendly += 1;
+      else if (v === 0 || v === opp) nonFriendly += 1;
+    }
+    if (friendly === 3 && nonFriendly === 1) {
+      const diagA = at(x - dy, y - dx);
+      const diagB = at(x + dy, y + dx);
+      if (diagA !== c || diagB !== c) return true;
+    }
+  }
+
+  // Bamboo joint: horizontal 3x2 ([c, 0, c] x 2 rows) or vertical 2x3 ([c, c] / [0, 0] / [c, c]).
+  for (let bx = x - 2; bx <= x; bx += 1) {
+    for (let by = y - 1; by <= y; by += 1) {
+      if (bx < 0 || by < 0 || bx + 2 >= boardSize || by + 1 >= boardSize) continue;
+      if (
+        at(bx, by) === c &&
+        at(bx + 1, by) === 0 &&
+        at(bx + 2, by) === c &&
+        at(bx, by + 1) === c &&
+        at(bx + 1, by + 1) === 0 &&
+        at(bx + 2, by + 1) === c
+      ) {
+        return true;
+      }
+    }
+  }
+  for (let bx = x - 1; bx <= x; bx += 1) {
+    for (let by = y - 2; by <= y; by += 1) {
+      if (bx < 0 || by < 0 || bx + 1 >= boardSize || by + 2 >= boardSize) continue;
+      if (
+        at(bx, by) === c &&
+        at(bx + 1, by) === c &&
+        at(bx, by + 1) === 0 &&
+        at(bx + 1, by + 1) === 0 &&
+        at(bx, by + 2) === c &&
+        at(bx + 1, by + 2) === c
+      ) {
+        return true;
+      }
+    }
+  }
+
+  // Contact hane (midgame): 0 orthogonal friendly, >= 1 orthogonal opponent, >= 1 diagonal friendly adjacent to that opponent.
+  if (inMidgame) {
+    let orthoFriendly = 0;
+    const orthoOpponents: Array<readonly [number, number, number, number]> = [];
+    for (const [dx, dy] of dirs) {
+      const v = at(x + dx, y + dy);
+      if (v === c) orthoFriendly += 1;
+      else if (v === opp) orthoOpponents.push([x + dx, y + dy, dx, dy]);
+    }
+    if (orthoFriendly === 0 && orthoOpponents.length > 0) {
+      for (const [ox, oy, dx, dy] of orthoOpponents) {
+        if (at(ox + dy, oy + dx) === c || at(ox - dy, oy - dx) === c) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
 export function classifyMoveConcepts(input: {
   readonly boardSize: BoardSize;
   readonly moveNumber: number;
   readonly turn: TurnRecord;
   readonly prevOpponentGtp?: string | null;
+  readonly signMapAfter?: readonly (readonly (-1 | 0 | 1)[])[] | null;
 }): readonly GoConceptId[] {
-  const { boardSize, moveNumber, turn, prevOpponentGtp } = input;
+  const { boardSize, moveNumber, turn, prevOpponentGtp, signMapAfter } = input;
   const pa = turn.playerAssessment;
   const summary = (pa?.tacticalFacts.summary ?? '').toLowerCase();
   const isPass = turn.playerMoveGtp.trim().toLowerCase() === 'pass';
@@ -525,17 +650,27 @@ export function classifyMoveConcepts(input: {
     concepts.add('initiative_sente');
   }
 
-  if (
+  const hasShapeKeyword =
+    summary.includes('shape') ||
+    summary.includes('triangle') ||
+    summary.includes('tiger') ||
+    summary.includes('bamboo') ||
+    summary.includes('hane') ||
+    summary.includes('stretch') ||
+    summary.includes('base') ||
+    summary.includes('heavy');
+  const hasGeometricShape =
     !isPass &&
-    (summary.includes('shape') ||
-      summary.includes('triangle') ||
-      summary.includes('tiger') ||
-      summary.includes('bamboo') ||
-      summary.includes('hane') ||
-      summary.includes('stretch') ||
-      summary.includes('base') ||
-      summary.includes('heavy'))
-  ) {
+    signMapAfter != null &&
+    detectBoardShapeSignal({
+      boardSize,
+      signMapAfter,
+      gtpCoord: turn.playerMoveGtp,
+      color: turn.playerColor,
+      capturedCount: turn.playerCapturedCount,
+      inMidgame: moveNumber > openingCutoff && moveNumber < endgameStart,
+    });
+  if (!isPass && (hasShapeKeyword || hasGeometricShape)) {
     concepts.add('shape_efficiency');
   }
 
@@ -631,6 +766,7 @@ export function extractGameEvidence(
 
   // Replay moves incrementally so turning points and journal candidates carry exact board snapshots.
   const snapshotsByMoveNumber = new Map<number, string>();
+  const signMapsByMoveNumber = new Map<number, readonly (readonly (-1 | 0 | 1)[])[]>();
   const replaySession = GoGameSession.create(game.rules);
   snapshotsByMoveNumber.set(0, buildCompactBoardSnapshot(replaySession, null));
   for (const move of game.moves) {
@@ -644,6 +780,7 @@ export function extractGameEvidence(
       replaySession.disputeScoring();
     }
     snapshotsByMoveNumber.set(move.moveNumber, buildCompactBoardSnapshot(replaySession, move.gtpCoord));
+    signMapsByMoveNumber.set(move.moveNumber, replaySession.getSignMap().map((row) => [...row]));
   }
 
   let evaluatedTurns = 0;
@@ -777,6 +914,7 @@ export function extractGameEvidence(
       moveNumber: turn.playerMoveNumber,
       turn,
       prevOpponentGtp: prevMove && prevMove.color !== turn.playerColor ? prevMove.gtpCoord : null,
+      signMapAfter: signMapsByMoveNumber.get(turn.playerMoveNumber) ?? null,
     });
     const isSlip =
       isEvaluated &&
@@ -835,6 +973,8 @@ export function extractGameEvidence(
       assisted,
       explicitAccepted,
       independentSound,
+      isEvaluated,
+      humanSLProfile: pa?.humanSLProfile ?? game.settings.humanSLProfile,
       topAlternatives: pa?.topPlayerAlternatives.slice(0, 3) ?? [],
       boardSnapshotJson:
         snapshotsByMoveNumber.get(turn.playerMoveNumber) ??

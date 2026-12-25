@@ -20,6 +20,8 @@ import type {
   GameReviewStatus,
   GameReviewStatusResponse,
   GenerateExerciseRequest,
+  GoConceptId,
+  HumanSLProfile,
   IntelligenceOverviewResponse,
   JournalCandidateArtifactPayload,
   JournalCandidateItem,
@@ -63,11 +65,73 @@ import {
   computeGameplayFingerprint,
   EXTRACTOR_CLASSIFIER_VERSION,
   extractGameEvidence,
+  type ExtractedTurnEvidence,
   isMoveSound,
   isPrivateHistorySharingAllowed,
   matchesExerciseGameplayFingerprint,
   projectClassicPersonaNames,
 } from './deterministic-extractor.js';
+
+function getGameplayObservedAt(game: StoredGame): string {
+  let latest = game.createdAt;
+  for (const turn of game.turns) {
+    if (turn.createdAt && turn.createdAt > latest) {
+      latest = turn.createdAt;
+    }
+  }
+  return latest;
+}
+
+function getConceptTurnDifficulties(
+  game: StoredGame,
+  turnEvidences: readonly ExtractedTurnEvidence[],
+  conceptId: GoConceptId,
+): {
+  readonly distinctDifficulties: readonly HumanSLProfile[];
+  readonly unassistedDifficulties: readonly HumanSLProfile[];
+} {
+  const distinct = new Set<HumanSLProfile>();
+  const unassisted = new Set<HumanSLProfile>();
+  for (const t of turnEvidences) {
+    if (!t.concepts.includes(conceptId)) continue;
+    const rank = t.humanSLProfile ?? game.settings.humanSLProfile;
+    distinct.add(rank);
+    if (t.assisted === false && t.isEvaluated !== false) {
+      unassisted.add(rank);
+    }
+  }
+  return {
+    distinctDifficulties: Array.from(distinct).sort(),
+    unassistedDifficulties: Array.from(unassisted).sort(),
+  };
+}
+
+function buildConceptSnippets(
+  gameId: string,
+  turnEvidences: readonly ExtractedTurnEvidence[],
+  conceptId: GoConceptId,
+): ConceptEvidenceSnippet[] {
+  return turnEvidences
+    .filter((t) => t.concepts.includes(conceptId))
+    .slice(0, 3)
+    .map((t) => {
+      const evaluated = t.isEvaluated ?? (t.moveQuality !== null || t.scoreLoss !== null);
+      return {
+        gameId,
+        moveNumber: t.moveNumber,
+        coord: t.coord,
+        assisted: t.assisted,
+        evaluated,
+        sound:
+          evaluated &&
+          (t.moveQuality === 'brilliant' ||
+            t.moveQuality === 'good' ||
+            ((t.scoreLoss ?? 99) <= 0.8 && t.moveQuality !== 'mistake' && t.moveQuality !== 'blunder')),
+        kind: 'play' as const,
+        note: t.tacticalSummary,
+      };
+    });
+}
 import {
   applyPersonaMemoryMutation,
   buildPersonaMemoryScopeKey,
@@ -468,12 +532,18 @@ export class IntelligenceService {
     const loadedActiveGames = await Promise.all(
       activeFinished.map((s) => this.repo.loadGame(s.gameId).catch(() => null)),
     );
-    const validGames = loadedActiveGames.filter(
-      (g): g is StoredGame =>
-        g !== null &&
-        g.phase === 'finished' &&
-        activeSummaryById.get(g.gameId)?.gameRevision === g.gameRevision,
-    );
+    const validGames = loadedActiveGames
+      .filter(
+        (g): g is StoredGame =>
+          g !== null &&
+          g.phase === 'finished' &&
+          activeSummaryById.get(g.gameId)?.gameRevision === g.gameRevision,
+      )
+      .sort(
+        (a, b) =>
+          getGameplayObservedAt(a).localeCompare(getGameplayObservedAt(b)) ||
+          a.gameId.localeCompare(b.gameId),
+      );
     const validGameById = new Map(validGames.map((g) => [g.gameId, g]));
 
     for (const initialHead of conceptHeads) {
@@ -517,25 +587,15 @@ export class IntelligenceService {
         const extracted = extractGameEvidence(g, this.catalog);
         const obs = extracted.conceptObservations.find((o) => o.conceptId === conceptId);
         if (!obs) continue;
-        const snippets: ConceptEvidenceSnippet[] = extracted.turnEvidences
-          .filter((t) => t.concepts.includes(obs.conceptId))
-          .slice(0, 3)
-          .map((t) => ({
-            gameId: g.gameId,
-            moveNumber: t.moveNumber,
-            coord: t.coord,
-            assisted: t.assisted,
-            sound:
-              t.moveQuality === 'brilliant' ||
-              t.moveQuality === 'good' ||
-              ((t.scoreLoss ?? 99) <= 0.8 && t.moveQuality !== 'mistake' && t.moveQuality !== 'blunder'),
-            kind: 'play',
-            note: t.tacticalSummary,
-          }));
+        const snippets = buildConceptSnippets(g.gameId, extracted.turnEvidences, obs.conceptId);
+        const turnDiffs = getConceptTurnDifficulties(g, extracted.turnEvidences, obs.conceptId);
         accum = reduceConceptComprehension(accum, {
           gameId: g.gameId,
           observation: obs,
           evidenceSnippets: snippets,
+          distinctDifficulties: turnDiffs.distinctDifficulties,
+          unassistedDifficulties: turnDiffs.unassistedDifficulties,
+          observedAt: getGameplayObservedAt(g),
         }).next;
         newDeps.push({ sourceGameId: g.gameId, sourceGameRev: g.gameRevision });
       }
@@ -575,10 +635,10 @@ export class IntelligenceService {
               modelMeta: INTELLIGENCE_PROMPT_VERSION,
               theme: 'classic',
               spoilerEligible: false,
-              summary: `Reconciled ${conceptId} after ${reason} of ${invalidatedGameId}: stage=${accum.stage}`,
+              summary: `Reconciled ${formatConceptLabel(conceptId)} after match ${reason}: stage=${accum.stage}`,
               payload: JSON.stringify({
                 ...accum,
-                whyChanged: `Reconciled after ${reason} of game ${invalidatedGameId}`,
+                whyChanged: `Reconciled ${formatConceptLabel(conceptId)} after match ${reason}`,
               }),
               dependencies: newDeps,
               expectedHeadVersion: head.version,
@@ -1256,7 +1316,11 @@ export class IntelligenceService {
               g.phase === 'finished' &&
               activeSummaryById.get(g.gameId)?.gameRevision === g.gameRevision,
           );
-          recomputeGamesCache = [...validOthers, game];
+          recomputeGamesCache = [...validOthers, game].sort(
+            (a, b) =>
+              getGameplayObservedAt(a).localeCompare(getGameplayObservedAt(b)) ||
+              a.gameId.localeCompare(b.gameId),
+          );
           return recomputeGamesCache;
         };
 
@@ -1288,25 +1352,15 @@ export class IntelligenceService {
               const ex = g.gameId === game.gameId ? extracted : extractGameEvidence(g, this.catalog);
               const obs = ex.conceptObservations.find((o) => o.conceptId === conceptId);
               if (!obs) continue;
-              const snippets: ConceptEvidenceSnippet[] = ex.turnEvidences
-                .filter((t) => t.concepts.includes(obs.conceptId))
-                .slice(0, 3)
-                .map((t) => ({
-                  gameId: g.gameId,
-                  moveNumber: t.moveNumber,
-                  coord: t.coord,
-                  assisted: t.assisted,
-                  sound:
-                    t.moveQuality === 'brilliant' ||
-                    t.moveQuality === 'good' ||
-                    ((t.scoreLoss ?? 99) <= 0.8 && t.moveQuality !== 'mistake' && t.moveQuality !== 'blunder'),
-                  kind: 'play',
-                  note: t.tacticalSummary,
-                }));
+              const snippets = buildConceptSnippets(g.gameId, ex.turnEvidences, obs.conceptId);
+              const turnDiffs = getConceptTurnDifficulties(g, ex.turnEvidences, obs.conceptId);
               accum = reduceConceptComprehension(accum, {
                 gameId: g.gameId,
                 observation: obs,
                 evidenceSnippets: snippets,
+                distinctDifficulties: turnDiffs.distinctDifficulties,
+                unassistedDifficulties: turnDiffs.unassistedDifficulties,
+                observedAt: getGameplayObservedAt(g),
               }).next;
               newDeps.push(
                 g.gameId === game.gameId
@@ -1438,26 +1492,15 @@ export class IntelligenceService {
           const obs = obsById.get(conceptId);
           if (!obs) continue;
 
-          const snippets: ConceptEvidenceSnippet[] = extracted.turnEvidences
-            .filter((t) => t.concepts.includes(obs.conceptId))
-            .slice(0, 3)
-            .map((t) => ({
-              gameId: game.gameId,
-              moveNumber: t.moveNumber,
-              coord: t.coord,
-              assisted: t.assisted,
-              sound:
-                t.moveQuality === 'brilliant' ||
-                t.moveQuality === 'good' ||
-                ((t.scoreLoss ?? 99) <= 0.8 && t.moveQuality !== 'mistake' && t.moveQuality !== 'blunder'),
-              kind: 'play',
-              note: t.tacticalSummary,
-            }));
-
+          const snippets = buildConceptSnippets(game.gameId, extracted.turnEvidences, obs.conceptId);
+          const turnDiffs = getConceptTurnDifficulties(game, extracted.turnEvidences, obs.conceptId);
           const reduced = reduceConceptComprehension(prevPayload, {
             gameId: game.gameId,
             observation: obs,
             evidenceSnippets: snippets,
+            distinctDifficulties: turnDiffs.distinctDifficulties,
+            unassistedDifficulties: turnDiffs.unassistedDifficulties,
+            observedAt: getGameplayObservedAt(game),
           });
 
           if (!reduced.changed && prevHead) {
@@ -2335,9 +2378,81 @@ export class IntelligenceService {
 
   async generateExercise(req: GenerateExerciseRequest): Promise<ComprehensionExercise | null> {
     const games = await this.repo.listGames();
-    const targetSummaries = req.gameId
-      ? games.filter((g) => g.gameId === req.gameId)
-      : games.filter((g) => g.phase === 'finished').slice(0, 8);
+    const finished = games.filter((g) => g.phase === 'finished');
+    const finishedById = new Map(finished.map((g) => [g.gameId, g]));
+    const stratifyPool = (pool: readonly GameListSummary[], limit = 24): GameListSummary[] => {
+      const byProfile = new Map<string, GameListSummary[]>();
+      for (const g of [...pool].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
+        const bucket = byProfile.get(g.humanSLProfile) ?? [];
+        bucket.push(g);
+        byProfile.set(g.humanSLProfile, bucket);
+      }
+      // Interleave newest and oldest inside each strength bucket for time + difficulty spread.
+      const interleavedByProfile = new Map<string, GameListSummary[]>();
+      for (const [profile, list] of byProfile.entries()) {
+        const spread: GameListSummary[] = [];
+        let lo = 0;
+        let hi = list.length - 1;
+        while (lo <= hi) {
+          spread.push(list[lo]!);
+          lo += 1;
+          if (lo <= hi) {
+            spread.push(list[hi]!);
+            hi -= 1;
+          }
+        }
+        interleavedByProfile.set(profile, spread);
+      }
+      const orderedProfiles = Array.from(interleavedByProfile.keys()).sort();
+      const picked: GameListSummary[] = [];
+      for (let round = 0; picked.length < limit; round += 1) {
+        let addedAny = false;
+        for (const profile of orderedProfiles) {
+          const list = interleavedByProfile.get(profile)!;
+          if (round < list.length) {
+            picked.push(list[round]!);
+            addedAny = true;
+            if (picked.length >= limit) break;
+          }
+        }
+        if (!addedAny) break;
+      }
+      return picked;
+    };
+
+    let targetSummaries: readonly GameListSummary[];
+    if (req.gameId) {
+      targetSummaries = games.filter((g) => g.gameId === req.gameId);
+    } else {
+      const matchingConceptIds = new Set<string>();
+      if (req.conceptId && finished.length > 0) {
+        const reviewHeads = await this.repo.listArtifactHeads({ category: 'game_review' });
+        for (const head of reviewHeads) {
+          const art = await this.repo.getArtifact(head.artifactId);
+          const payload = art ? safeJsonParse<GameReviewArtifactPayload>(art.payload) : null;
+          if (!payload) continue;
+          const summary = finishedById.get(payload.gameId);
+          if (!summary || summary.gameRevision !== payload.gameRevision) continue;
+          if (
+            payload.conceptObservations.some(
+              (o) =>
+                o.conceptId === req.conceptId &&
+                o.observations > 0 &&
+                (o.evaluatedObservations === undefined || o.evaluatedObservations > 0),
+            )
+          ) {
+            matchingConceptIds.add(payload.gameId);
+          }
+        }
+      }
+      if (matchingConceptIds.size > 0) {
+        const prioritized = stratifyPool(finished.filter((g) => matchingConceptIds.has(g.gameId)));
+        const others = stratifyPool(finished.filter((g) => !matchingConceptIds.has(g.gameId)));
+        targetSummaries = [...prioritized, ...others].slice(0, 24);
+      } else {
+        targetSummaries = stratifyPool(finished);
+      }
+    }
     const loaded: StoredGame[] = [];
     for (const summary of targetSummaries) {
       const g = await this.repo.loadGame(summary.gameId).catch(() => null);
@@ -2346,13 +2461,40 @@ export class IntelligenceService {
     const excludeKeys = Array.from(
       new Set([...this.recentExerciseKeys, ...(req.excludeKeys ?? [])]),
     );
-    const generated = generateComprehensionExercise(loaded, {
+    let generated = generateComprehensionExercise(loaded, {
       conceptId: req.conceptId,
       gameId: req.gameId,
       kind: req.kind,
       excludeKeys,
       theme: req.theme,
     });
+    if (
+      !req.gameId &&
+      req.kind !== 'contextual_mastery' &&
+      targetSummaries.length < finished.length &&
+      (!generated || generated.origin === 'synthetic_corpus')
+    ) {
+      const loadedIds = new Set(targetSummaries.map((s) => s.gameId));
+      const remaining = stratifyPool(
+        finished.filter((s) => !loadedIds.has(s.gameId)),
+        finished.length,
+      );
+      const overflowLoaded: StoredGame[] = [];
+      for (const summary of remaining) {
+        const g = await this.repo.loadGame(summary.gameId).catch(() => null);
+        if (g) overflowLoaded.push(g);
+      }
+      const overflowEx = generateComprehensionExercise(overflowLoaded, {
+        conceptId: req.conceptId,
+        kind: req.kind,
+        excludeKeys,
+        theme: req.theme,
+      });
+      if (overflowEx && overflowEx.origin !== 'synthetic_corpus') {
+        generated = overflowEx;
+        loaded.push(...overflowLoaded);
+      }
+    }
     if (generated) {
       const posKey = buildExercisePositionKey(generated.sourceGameId, generated.sourceMoveNumber);
       this.recentExerciseKeys.push(posKey);
