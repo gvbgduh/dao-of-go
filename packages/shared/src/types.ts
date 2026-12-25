@@ -676,6 +676,8 @@ export interface JournalEntryRecord {
   readonly boardSnapshot: string | null;
   readonly relevantDialogue: string | null;
   readonly playerNote: string;
+  /** True only when Classic view replaced Xianxia persona names for display; avoid overwriting original text. */
+  readonly playerNoteProjected?: boolean;
   readonly mentorReflection: string | null;
   readonly confirmedByPlayer: boolean;
   readonly theme: ThemeMode;

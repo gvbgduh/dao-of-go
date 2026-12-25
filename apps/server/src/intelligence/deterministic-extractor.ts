@@ -129,6 +129,51 @@ function extractInBoundsCoords(text: string, boardSize: BoardSize): readonly str
 export const EXTRACTOR_CLASSIFIER_VERSION = 'm9-extractor-v3';
 const LEGACY_CLASSIFIER_VERSIONS: readonly string[] = ['m9-extractor-v1', 'm9-extractor-v2'];
 
+function escapeRegExpLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Replaces curated Xianxia persona names/titles with their Classic counterparts
+ * case-insensitively (preferring `preferredPersonaId` when two personas share a
+ * display name such as mentor vs. opponent variants).
+ */
+export function projectClassicPersonaNames(
+  text: string,
+  catalog: CuratedRosterCatalog,
+  preferredPersonaId?: string | null,
+): string {
+  if (!text) return text;
+  const allPersonas = [...catalog.mentors, ...catalog.opponents];
+  const preferred = preferredPersonaId
+    ? allPersonas.find((p) => p.id === preferredPersonaId)
+    : undefined;
+  const ordered = preferred
+    ? [preferred, ...allPersonas.filter((p) => p.id !== preferred.id)]
+    : allPersonas;
+  const replacements = new Map<string, string>();
+  for (const persona of ordered) {
+    const target = persona.classicCounterpartName;
+    if (persona.name && persona.name !== target) {
+      const k = persona.name.toLowerCase();
+      if (!replacements.has(k)) replacements.set(k, target);
+    }
+    if (persona.title && persona.title !== target && persona.title !== persona.name) {
+      const k = persona.title.toLowerCase();
+      if (!replacements.has(k)) replacements.set(k, target);
+    }
+  }
+  const sorted = Array.from(replacements.entries()).sort((a, b) => b[0].length - a[0].length);
+  let out = text;
+  for (const [fromLower, to] of sorted) {
+    const re = new RegExp(escapeRegExpLiteral(fromLower), 'gi');
+    if (re.test(out)) {
+      out = out.replace(re, to);
+    }
+  }
+  return out;
+}
+
 /**
  * Returns true only when private player reflections/history may safely be sent
  * to the configured provider. `ollama_local` is treated as private ONLY when

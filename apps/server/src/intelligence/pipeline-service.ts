@@ -66,6 +66,7 @@ import {
   isMoveSound,
   isPrivateHistorySharingAllowed,
   matchesExerciseGameplayFingerprint,
+  projectClassicPersonaNames,
 } from './deterministic-extractor.js';
 import {
   applyPersonaMemoryMutation,
@@ -1744,24 +1745,65 @@ export class IntelligenceService {
 
   private projectJournalCandidate(
     cand: JournalCandidateItem,
-    sourceTheme: ThemeMode,
+    _sourceTheme: ThemeMode,
     effectiveTheme: ThemeMode,
     allowSpoilers: boolean,
+    preferredPersonaId?: string | null,
   ): JournalCandidateItem {
+    const candidateDialogue =
+      effectiveTheme === 'classic'
+        ? projectClassicPersonaNames(cand.relevantDialogue, this.catalog, preferredPersonaId)
+        : cand.relevantDialogue;
+    const candidateReflection =
+      effectiveTheme === 'classic'
+        ? projectClassicPersonaNames(cand.suggestedReflection, this.catalog, preferredPersonaId)
+        : cand.suggestedReflection;
     const dialogueOk =
-      !cand.relevantDialogue ||
-      ((effectiveTheme === sourceTheme || effectiveTheme === 'xianxia') &&
-        this.projectTextAllowed(cand.relevantDialogue, effectiveTheme, allowSpoilers));
-    const reflectionOk =
-      (effectiveTheme === sourceTheme || effectiveTheme === 'xianxia') &&
-      this.projectTextAllowed(cand.suggestedReflection, effectiveTheme, allowSpoilers);
+      !candidateDialogue ||
+      this.projectTextAllowed(candidateDialogue, effectiveTheme, allowSpoilers);
+    const reflectionOk = this.projectTextAllowed(candidateReflection, effectiveTheme, allowSpoilers);
     return {
       ...cand,
-      relevantDialogue: dialogueOk ? cand.relevantDialogue : '',
+      relevantDialogue: dialogueOk ? candidateDialogue : '',
       suggestedReflection: reflectionOk
-        ? cand.suggestedReflection
+        ? candidateReflection
         : `Review move ${cand.moveNumber} (${cand.coord}) for tactical soundness and whole-board balance.`,
     };
+  }
+
+  private projectClassicSummary(
+    rawReview: GameReviewArtifactPayload,
+    projectedDigest: GameCoachingDigest | undefined,
+    preferredPersonaId?: string | null,
+  ): string {
+    const proj = (t: string) =>
+      projectClassicPersonaNames(t, this.catalog, preferredPersonaId ?? rawReview.personaId);
+    const resultPart = rawReview.finalResultLabel ? ` (${rawReview.finalResultLabel})` : '';
+    const unass = rawReview.recommendationMetrics.unassistedTurns;
+    const ass = rawReview.recommendationMetrics.assistedTurns;
+    const modePart =
+      unass > 0 && ass === 0
+        ? `all ${unass} turns unassisted`
+        : `${unass} unassisted and ${ass} assisted turns`;
+    const undoPart = rawReview.undoStats?.undoCount
+      ? `, with ${rawReview.undoStats.undoCount} takeback${rawReview.undoStats.undoCount === 1 ? '' : 's'}`
+      : '';
+    const sentences = [`${rawReview.boardSize}×${rawReview.boardSize} match${resultPart}: ${modePart}${undoPart}.`];
+    const bright = projectedDigest?.breakthroughSummary
+      ?? (rawReview.strongMoments[0]
+        ? `Move ${rawReview.strongMoments[0].moveNumber} (${rawReview.strongMoments[0].coord}): ${rawReview.strongMoments[0].tacticalSummary}`
+        : null);
+    if (bright && this.projectTextAllowed(proj(bright), 'classic', false)) {
+      sentences.push(`Highlight: ${proj(bright)}.`);
+    }
+    const keyDec = projectedDigest?.keyDecisionSummary
+      ?? (rawReview.turningPoints[0]
+        ? `Move ${rawReview.turningPoints[0].moveNumber} (${rawReview.turningPoints[0].coord}${rawReview.turningPoints[0].scoreLoss !== null ? `, -${rawReview.turningPoints[0].scoreLoss.toFixed(1)} pts` : ''})`
+        : null);
+    if (keyDec && this.projectTextAllowed(proj(keyDec), 'classic', false)) {
+      sentences.push(`Key decision to revisit: ${proj(keyDec)}.`);
+    }
+    return sentences.join(' ');
   }
 
   private projectTextAllowed(text: string, theme: ThemeMode, allowSpoilers: boolean): boolean {
@@ -1803,56 +1845,67 @@ export class IntelligenceService {
 
     let review: GameReviewArtifactPayload | null = rawReview;
     if (rawReview) {
+      const reviewSpoilerBlocked = !allowSpoilers && reviewArt?.spoilerEligible === true;
+      const proj = (text: string): string =>
+        effectiveTheme === 'classic'
+          ? projectClassicPersonaNames(text, this.catalog, rawReview.personaId)
+          : text;
       const needSummaryMask =
+        reviewSpoilerBlocked ||
         !this.projectTextAllowed(rawReview.mentorSummary, effectiveTheme, allowSpoilers) ||
         (effectiveTheme === 'classic' && rawReview.theme === 'xianxia');
       const projectedPostGameDiscussion: PostGameDiscussionSummary | undefined = rawReview.postGameDiscussion
         ? {
             ...rawReview.postGameDiscussion,
-            playerReflections: rawReview.postGameDiscussion.playerReflections
-              .filter(
-                (r) =>
-                  (effectiveTheme !== 'classic' || rawReview.theme !== 'xianxia') &&
-                  this.projectTextAllowed(r.playerMessage, effectiveTheme, allowSpoilers),
-              )
-              .map((r) => ({
-                ...r,
-                aiReplyExcerpt:
-                  r.aiReplyExcerpt &&
-                  this.projectTextAllowed(r.aiReplyExcerpt, effectiveTheme, allowSpoilers)
-                    ? r.aiReplyExcerpt
-                    : null,
-              })),
+            playerReflections: reviewSpoilerBlocked
+              ? []
+              : rawReview.postGameDiscussion.playerReflections
+                  .map((r) => ({
+                    ...r,
+                    playerMessage: proj(r.playerMessage),
+                    aiReplyExcerpt: r.aiReplyExcerpt ? proj(r.aiReplyExcerpt) : null,
+                  }))
+                  .filter((r) => this.projectTextAllowed(r.playerMessage, effectiveTheme, allowSpoilers))
+                  .map((r) => ({
+                    ...r,
+                    aiReplyExcerpt:
+                      r.aiReplyExcerpt &&
+                      this.projectTextAllowed(r.aiReplyExcerpt, effectiveTheme, allowSpoilers)
+                        ? r.aiReplyExcerpt
+                        : null,
+                  })),
           }
         : undefined;
       const projectedCoachingDigest: GameCoachingDigest | undefined = rawReview.coachingDigest
         ? {
             ...rawReview.coachingDigest,
             headline:
-              (effectiveTheme !== 'classic' || rawReview.theme !== 'xianxia') &&
-              this.projectTextAllowed(rawReview.coachingDigest.headline, effectiveTheme, allowSpoilers)
-                ? rawReview.coachingDigest.headline
+              !reviewSpoilerBlocked &&
+              this.projectTextAllowed(proj(rawReview.coachingDigest.headline), effectiveTheme, allowSpoilers)
+                ? proj(rawReview.coachingDigest.headline)
                 : `${rawReview.boardSize}×${rawReview.boardSize}${rawReview.finalResultLabel ? ` (${rawReview.finalResultLabel})` : ''}`,
             breakthroughSummary:
+              !reviewSpoilerBlocked &&
               rawReview.coachingDigest.breakthroughSummary &&
-              (effectiveTheme !== 'classic' || rawReview.theme !== 'xianxia') &&
-              this.projectTextAllowed(rawReview.coachingDigest.breakthroughSummary, effectiveTheme, allowSpoilers)
-                ? rawReview.coachingDigest.breakthroughSummary
+              this.projectTextAllowed(proj(rawReview.coachingDigest.breakthroughSummary), effectiveTheme, allowSpoilers)
+                ? proj(rawReview.coachingDigest.breakthroughSummary)
                 : null,
             keyDecisionSummary:
+              !reviewSpoilerBlocked &&
               rawReview.coachingDigest.keyDecisionSummary &&
-              (effectiveTheme !== 'classic' || rawReview.theme !== 'xianxia') &&
-              this.projectTextAllowed(rawReview.coachingDigest.keyDecisionSummary, effectiveTheme, allowSpoilers)
-                ? rawReview.coachingDigest.keyDecisionSummary
+              this.projectTextAllowed(proj(rawReview.coachingDigest.keyDecisionSummary), effectiveTheme, allowSpoilers)
+                ? proj(rawReview.coachingDigest.keyDecisionSummary)
                 : null,
-            playerVoiceHighlights: rawReview.coachingDigest.playerVoiceHighlights.filter(
-              (line) =>
-                (effectiveTheme !== 'classic' || rawReview.theme !== 'xianxia') &&
-                this.projectTextAllowed(line, effectiveTheme, allowSpoilers),
-            ),
-            nextGameCue: this.projectTextAllowed(rawReview.coachingDigest.nextGameCue, effectiveTheme, allowSpoilers)
-              ? rawReview.coachingDigest.nextGameCue
-              : 'Pause briefly before answering locally and scan the whole board.',
+            playerVoiceHighlights: reviewSpoilerBlocked
+              ? []
+              : rawReview.coachingDigest.playerVoiceHighlights
+                  .map((line) => proj(line))
+                  .filter((line) => this.projectTextAllowed(line, effectiveTheme, allowSpoilers)),
+            nextGameCue:
+              !reviewSpoilerBlocked &&
+              this.projectTextAllowed(proj(rawReview.coachingDigest.nextGameCue), effectiveTheme, allowSpoilers)
+                ? proj(rawReview.coachingDigest.nextGameCue)
+                : 'Pause briefly before answering locally and scan the whole board.',
           }
         : undefined;
       if (needSummaryMask || rawReview.postGameDiscussion || rawReview.coachingDigest) {
@@ -1861,7 +1914,10 @@ export class IntelligenceService {
           ...(needSummaryMask
             ? {
                 theme: effectiveTheme,
-                mentorSummary: `Match summary (${rawReview.boardSize}x${rawReview.boardSize}): ${rawReview.recommendationMetrics.unassistedTurns} unassisted turns, ${rawReview.recommendationMetrics.assistedTurns} assisted turns.`,
+                mentorSummary:
+                  effectiveTheme === 'classic'
+                    ? this.projectClassicSummary(rawReview, projectedCoachingDigest, rawReview.personaId)
+                    : `Match summary (${rawReview.boardSize}×${rawReview.boardSize}): ${rawReview.recommendationMetrics.unassistedTurns} unassisted turns, ${rawReview.recommendationMetrics.assistedTurns} assisted turns.`,
               }
             : {}),
           ...(projectedPostGameDiscussion ? { postGameDiscussion: projectedPostGameDiscussion } : {}),
@@ -1871,9 +1927,15 @@ export class IntelligenceService {
     }
 
     const candidates: JournalCandidateItem[] = (rawCandPayload?.candidates ?? [])
-      .filter((cand) => cand.dismissed !== true)
+      .filter((cand) => cand.dismissed !== true && (allowSpoilers || !candArt?.spoilerEligible))
       .map((cand) =>
-        this.projectJournalCandidate(cand, rawReview?.theme ?? game.settings.theme, effectiveTheme, allowSpoilers),
+        this.projectJournalCandidate(
+          cand,
+          rawReview?.theme ?? game.settings.theme,
+          effectiveTheme,
+          allowSpoilers,
+          rawReview?.personaId ?? game.settings.personaId,
+        ),
       );
 
     const completeForRev =
@@ -2520,10 +2582,9 @@ export class IntelligenceService {
     const theme = filter?.theme;
     const effectiveTheme: ThemeMode = theme ?? 'xianxia';
     const allowSpoilers = theme !== 'classic' && filter?.spoilersEnabled === true;
-    const [entries, candHeads] = await Promise.all([
+    const [rawEntries, candHeads] = await Promise.all([
       this.repo.listJournalEntries({
         gameId: filter?.gameId,
-        ...(theme !== undefined ? { theme } : {}),
         ...(allowSpoilers ? {} : { spoilerEligible: false }),
         limit: 100,
       }),
@@ -2532,6 +2593,31 @@ export class IntelligenceService {
         ...(filter?.gameId ? { scopeKeyPrefix: `game:${filter.gameId}` } : {}),
       }),
     ]);
+
+    const entries: JournalEntryRecord[] = rawEntries
+      .map((entry) => {
+        if (effectiveTheme !== 'classic') return entry;
+        const projNote = projectClassicPersonaNames(entry.playerNote, this.catalog);
+        const projSnap = entry.boardSnapshot ? projectClassicPersonaNames(entry.boardSnapshot, this.catalog) : null;
+        const projRefl = entry.mentorReflection ? projectClassicPersonaNames(entry.mentorReflection, this.catalog) : null;
+        const projDiag = entry.relevantDialogue ? projectClassicPersonaNames(entry.relevantDialogue, this.catalog) : null;
+        return {
+          ...entry,
+          playerNote: projNote,
+          ...(projNote !== entry.playerNote ? { playerNoteProjected: true } : {}),
+          boardSnapshot:
+            projSnap && this.projectTextAllowed(projSnap, 'classic', false) ? projSnap : null,
+          mentorReflection:
+            projRefl && this.projectTextAllowed(projRefl, 'classic', false) ? projRefl : null,
+          relevantDialogue:
+            projDiag && this.projectTextAllowed(projDiag, 'classic', false) ? projDiag : null,
+        };
+      })
+      .filter((entry) =>
+        effectiveTheme === 'classic'
+          ? this.projectTextAllowed(entry.playerNote, 'classic', false)
+          : allowSpoilers || !entry.spoilerEligible,
+      );
 
     const orderedHeads = [...candHeads].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const candArtifacts = await Promise.all(orderedHeads.map((h) => this.repo.getArtifact(h.artifactId)));

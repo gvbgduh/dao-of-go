@@ -41,6 +41,7 @@ import {
   isPassScoringAnomaly,
   isPrivateHistorySharingAllowed,
   matchesExerciseGameplayFingerprint,
+  projectClassicPersonaNames,
 } from '../src/intelligence/deterministic-extractor.js';
 import { NOVEL_POSITIONS } from '../src/intelligence/novel-positions.js';
 import { IntelligenceService } from '../src/intelligence/pipeline-service.js';
@@ -3040,13 +3041,100 @@ describe('M9 Intelligence Pipeline', () => {
     await service.enqueuePostGameReview(newer.gameId, newer.gameRevision, 'game_finalized');
     await service.processAllPendingJobs();
 
-    // Passing older first must still pick newer by updatedAt, and Classic must mask Xianxia digest prose.
+    // Passing older first must still pick newer by updatedAt, and Classic must show clean Go digest facts while masking Xianxia-jargon prose.
     const rev = await buildLongitudinalProgressReview({
       repo,
       catalog: await getCatalog(),
       request: { gameIds: [older.gameId, newer.gameId], theme: 'classic', spoilersEnabled: false },
     });
-    expect(rev.summary).not.toMatch(/qi foundation|cultivation|Move 1 \(D4\)/i);
+    expect(rev.summary).not.toMatch(/qi foundation|cultivation/i);
+    expect(rev.summary).toContain('Move 1 (D4)');
+
+    // Classic getGameReviewStatus keeps clean deterministic Go summary + highlight/key decision without Xianxia terms.
+    const classicNewer = await service.getGameReviewStatus(newer.gameId, {
+      theme: 'classic',
+      spoilersEnabled: false,
+    });
+    expect(classicNewer.review?.mentorSummary).toContain('Highlight:');
+    expect(classicNewer.review?.mentorSummary).not.toMatch(/qi foundation|cultivation|Seventh-Peak/i);
+
+    // Classic listJournal keeps clean Go notes created in Xianxia and projects curated persona names cleanly.
+    const cleanNote = await service.createJournalEntry({
+      gameId: newer.gameId,
+      moveNo: 1,
+      conceptTags: ['initiative_sente'],
+      boardSnapshot: '9×9 vs Seventh-Peak Dry Master (20k) · Move #1 (D4)',
+      playerNote: 'Pause before answering locally and check urgency elsewhere.',
+      confirmedByPlayer: true,
+      theme: 'xianxia',
+      spoilerEligible: false,
+    });
+    const classicList = await service.listJournal({ theme: 'classic', spoilersEnabled: false });
+    const projectedEntry = classicList.entries.find((e) => e.entryId === cleanNote.entryId);
+    expect(projectedEntry).toBeDefined();
+    expect(projectedEntry?.boardSnapshot).not.toContain('Seventh-Peak');
+    expect(projectedEntry?.boardSnapshot).toContain('Coach Sato');
+    expect(projectedEntry?.playerNoteProjected).toBeUndefined();
+
+    // Case-insensitive persona projection prefers the matching persona ID and marks projected player notes read-only.
+    const cat = await getCatalog();
+    const projCase = projectClassicPersonaNames(
+      'Played against old monster of the nine serenities today.',
+      cat,
+    );
+    expect(projCase.toLowerCase()).not.toContain('nine serenities');
+    const noteWithPersona = await service.createJournalEntry({
+      gameId: newer.gameId,
+      moveNo: 1,
+      conceptTags: ['initiative_sente'],
+      playerNote: 'Beat Seventh-Peak Dry Master without hints.',
+      confirmedByPlayer: true,
+      theme: 'xianxia',
+      spoilerEligible: false,
+    });
+    const projectedPersonaNote = (await service.listJournal({ theme: 'classic', spoilersEnabled: false })).entries.find(
+      (e) => e.entryId === noteWithPersona.entryId,
+    );
+    expect(projectedPersonaNote?.playerNote).toContain('Coach Sato');
+    expect(projectedPersonaNote?.playerNoteProjected).toBe(true);
+
+    // Spoiler-eligible review artifact suppresses playerReflections and voice highlights when spoilers are OFF.
+    const revHead = (await repo.getArtifactHead('game_review', `game:${newer.gameId}`))!;
+    const revArt = (await repo.getArtifact(revHead.artifactId))!;
+    const revPayload = JSON.parse(revArt.payload) as Record<string, unknown>;
+    revPayload.postGameDiscussion = {
+      exchangeCount: 1,
+      playerReflections: [
+        {
+          askTurnId: 'spoiler_ask_1',
+          createdAt: '2026-12-25T00:00:00.000Z',
+          playerMessage: 'A plain-wording plot note with no denylist keyword.',
+          aiReplyExcerpt: null,
+          mentionedCoords: [],
+        },
+      ],
+    };
+    await repo.publishArtifact({
+      category: 'game_review',
+      scopeKey: `game:${newer.gameId}`,
+      gameId: newer.gameId,
+      gameRev: newer.gameRevision,
+      confidence: revArt.confidence,
+      coverage: revArt.coverage,
+      modelMeta: revArt.modelMeta,
+      theme: 'xianxia',
+      spoilerEligible: true,
+      summary: revArt.summary,
+      payload: JSON.stringify(revPayload),
+      dependencies: [{ sourceGameId: newer.gameId, sourceGameRev: newer.gameRevision }],
+      expectedHeadVersion: revHead.version,
+    });
+    const blockedSpoilerView = await service.getGameReviewStatus(newer.gameId, {
+      theme: 'xianxia',
+      spoilersEnabled: false,
+    });
+    expect(blockedSpoilerView.review?.postGameDiscussion?.playerReflections).toEqual([]);
+    expect(blockedSpoilerView.review?.coachingDigest?.playerVoiceHighlights).toEqual([]);
     await service.close();
   });
 });

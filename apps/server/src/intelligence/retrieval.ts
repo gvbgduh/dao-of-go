@@ -30,6 +30,7 @@ import {
   computeGameplayFingerprint,
   isMoveSound,
   isPrivateHistorySharingAllowed,
+  projectClassicPersonaNames,
 } from './deterministic-extractor.js';
 import {
   buildPersonaMemoryScopeKey,
@@ -669,40 +670,47 @@ export async function buildLongitudinalProgressReview(input: {
       }
     }
     const sourceThemeBlocked = theme === 'classic' && payload.theme === 'xianxia';
+    const reviewSpoilerBlocked = !allowSpoilers && art.spoilerEligible === true;
+    const proj = (text: string): string =>
+      theme === 'classic'
+        ? projectClassicPersonaNames(text, input.catalog, payload.personaId)
+        : text;
     const maskDigest = (d: GameReviewArtifactPayload['coachingDigest']) => {
       if (!d) return undefined;
       return {
         ...d,
         headline:
-          !sourceThemeBlocked && sanitizeHistoryText(d.headline, input.catalog, theme, allowSpoilers)
-            ? d.headline
+          !reviewSpoilerBlocked && sanitizeHistoryText(proj(d.headline), input.catalog, theme, allowSpoilers)
+            ? proj(d.headline)
             : `${payload.boardSize}×${payload.boardSize}${payload.finalResultLabel ? ` (${payload.finalResultLabel})` : ''}`,
         breakthroughSummary:
-          !sourceThemeBlocked &&
+          !reviewSpoilerBlocked &&
           d.breakthroughSummary &&
-          sanitizeHistoryText(d.breakthroughSummary, input.catalog, theme, allowSpoilers)
-            ? d.breakthroughSummary
+          sanitizeHistoryText(proj(d.breakthroughSummary), input.catalog, theme, allowSpoilers)
+            ? proj(d.breakthroughSummary)
             : null,
         keyDecisionSummary:
-          !sourceThemeBlocked &&
+          !reviewSpoilerBlocked &&
           d.keyDecisionSummary &&
-          sanitizeHistoryText(d.keyDecisionSummary, input.catalog, theme, allowSpoilers)
-            ? d.keyDecisionSummary
+          sanitizeHistoryText(proj(d.keyDecisionSummary), input.catalog, theme, allowSpoilers)
+            ? proj(d.keyDecisionSummary)
             : null,
-        playerVoiceHighlights: sourceThemeBlocked
+        playerVoiceHighlights: reviewSpoilerBlocked
           ? []
-          : d.playerVoiceHighlights.filter((v) =>
-              sanitizeHistoryText(v, input.catalog, theme, allowSpoilers),
-            ),
-        nextGameCue: sanitizeHistoryText(d.nextGameCue, input.catalog, theme, allowSpoilers)
-          ? d.nextGameCue
-          : 'Pause briefly before answering locally and scan the whole board.',
+          : d.playerVoiceHighlights
+              .map((v) => proj(v))
+              .filter((v) => sanitizeHistoryText(v, input.catalog, theme, allowSpoilers)),
+        nextGameCue:
+          !reviewSpoilerBlocked && sanitizeHistoryText(proj(d.nextGameCue), input.catalog, theme, allowSpoilers)
+            ? proj(d.nextGameCue)
+            : 'Pause briefly before answering locally and scan the whole board.',
       };
     };
     const projectedDigest = maskDigest(payload.coachingDigest);
     if (
+      reviewSpoilerBlocked ||
       sourceThemeBlocked ||
-      !sanitizeHistoryText(payload.mentorSummary, input.catalog, theme, allowSpoilers)
+      !sanitizeHistoryText(proj(payload.mentorSummary), input.catalog, theme, allowSpoilers)
     ) {
       selectedReviews.push({
         ...payload,

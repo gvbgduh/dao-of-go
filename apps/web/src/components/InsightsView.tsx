@@ -271,6 +271,55 @@ function humanizeText(text: string, themeMode: ThemeMode): string {
   return out;
 }
 
+function ExpandableJournalNote({
+  text,
+  expanded,
+  onToggle,
+}: {
+  readonly text: string;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}) {
+  const ref = useRef<HTMLParagraphElement | null>(null);
+  const [overflows, setOverflows] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || expanded) return;
+    const measure = () => {
+      setOverflows(el.scrollHeight > el.clientHeight + 2);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [text, expanded]);
+
+  return (
+    <>
+      <p
+        ref={ref}
+        className={`mt-2 whitespace-pre-line text-sm leading-relaxed text-[var(--text-primary)] ${
+          expanded ? '' : 'line-clamp-5'
+        }`}
+      >
+        {text}
+      </p>
+      {(overflows || expanded) && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className={`${SECONDARY_BUTTON} mt-2 px-3 text-xs`}
+          onClick={onToggle}
+        >
+          {expanded ? 'Show less' : 'Show full note'}
+        </button>
+      )}
+    </>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Tab 0: Your Path / At a Glance (Additive Learner-Centered Landing)
 // ---------------------------------------------------------------------------
@@ -286,6 +335,7 @@ function ChronicleHomePanel({
   journalEntries,
   journalCandidates,
   onNavigateTab,
+  onOpenAddJournalNote,
   onOpenGameReview,
   onOpenGame,
 }: {
@@ -299,10 +349,12 @@ function ChronicleHomePanel({
   readonly journalEntries: readonly JournalEntryRecord[];
   readonly journalCandidates: readonly JournalCandidateItem[];
   readonly onNavigateTab: (tab: InsightsTab) => void;
+  readonly onOpenAddJournalNote: () => void;
   readonly onOpenGameReview: (gameId: string) => void;
   readonly onOpenGame: (gameId: string, review: boolean, moveNumber?: number) => void;
 }) {
   const isXianxia = themeMode === 'xianxia';
+  const [expandedEntryIds, setExpandedEntryIds] = useState<ReadonlySet<string>>(() => new Set());
   const finishedGames = useMemo(() => games.filter((g) => g.phase === 'finished'), [games]);
   const confirmedEntries = useMemo(
     () => journalEntries.filter((e) => !e.spoilerEligible && e.confirmedByPlayer),
@@ -340,20 +392,6 @@ function ChronicleHomePanel({
               {confirmedEntries.length} saved journal {confirmedEntries.length === 1 ? 'note' : 'notes'}
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={SECONDARY_BUTTON} onClick={() => onNavigateTab('reviews')}>
-              Game Reviews
-            </button>
-            <button type="button" className={SECONDARY_BUTTON} onClick={() => onNavigateTab('progress')}>
-              Rubric &amp; Practice
-            </button>
-            <button type="button" className={SECONDARY_BUTTON} onClick={() => onNavigateTab('memories')}>
-              {isXianxia ? 'Fellow Daoists' : 'Study Partners'}
-            </button>
-            <button type="button" className={SECONDARY_BUTTON} onClick={() => onNavigateTab('journal')}>
-              My Journal
-            </button>
-          </div>
         </div>
       </section>
 
@@ -367,21 +405,33 @@ function ChronicleHomePanel({
 
             {confirmedEntries.length > 0 ? (
               <div className="grid gap-2.5">
-                {confirmedEntries.slice(0, 3).map((entry) => (
-                  <article key={entry.entryId} className={ELEVATED_CARD}>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {entry.moveNo !== null && <Badge tone="--accent-cyan">Move #{entry.moveNo}</Badge>}
-                      {entry.conceptTags.slice(0, 2).map((cid) => (
-                        <Badge key={cid} tone="--accent-azure">
-                          {conceptLabel(cid, themeMode)}
-                        </Badge>
-                      ))}
-                    </div>
-                    <p className="mt-2 line-clamp-5 whitespace-pre-line text-sm leading-relaxed text-[var(--text-primary)]">
-                      {entry.playerNote}
-                    </p>
-                  </article>
-                ))}
+                {confirmedEntries.slice(0, 3).map((entry) => {
+                  const isExpanded = expandedEntryIds.has(entry.entryId);
+                  return (
+                    <article key={entry.entryId} className={ELEVATED_CARD}>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {entry.moveNo !== null && <Badge tone="--accent-cyan">Move #{entry.moveNo}</Badge>}
+                        {entry.conceptTags.slice(0, 2).map((cid) => (
+                          <Badge key={cid} tone="--accent-azure">
+                            {conceptLabel(cid, themeMode)}
+                          </Badge>
+                        ))}
+                      </div>
+                      <ExpandableJournalNote
+                        text={entry.playerNote}
+                        expanded={isExpanded}
+                        onToggle={() =>
+                          setExpandedEntryIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(entry.entryId)) next.delete(entry.entryId);
+                            else next.add(entry.entryId);
+                            return next;
+                          })
+                        }
+                      />
+                    </article>
+                  );
+                })}
               </div>
             ) : (
               <div className={ELEVATED_CARD}>
@@ -402,11 +452,17 @@ function ChronicleHomePanel({
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={PRIMARY_BUTTON} onClick={() => onNavigateTab('journal')}>
-              {confirmedEntries.length > 0 ? 'Read in My Journal →' : '+ Add Note'}
-            </button>
-            {confirmedEntries.length > 0 && (
-              <button type="button" className={SECONDARY_BUTTON} onClick={() => onNavigateTab('journal')}>
+            {confirmedEntries.length > 0 ? (
+              <>
+                <button type="button" className={PRIMARY_BUTTON} onClick={() => onNavigateTab('journal')}>
+                  Read in My Journal →
+                </button>
+                <button type="button" className={SECONDARY_BUTTON} onClick={onOpenAddJournalNote}>
+                  + Add Note
+                </button>
+              </>
+            ) : (
+              <button type="button" className={PRIMARY_BUTTON} onClick={onOpenAddJournalNote}>
                 + Add Note
               </button>
             )}
@@ -543,10 +599,7 @@ function ChronicleHomePanel({
 
           <div className="flex flex-wrap gap-2">
             <button type="button" className={PRIMARY_BUTTON} onClick={() => onNavigateTab('progress')}>
-              Deep Dive: Rubric &amp; Practice →
-            </button>
-            <button type="button" className={SECONDARY_BUTTON} onClick={() => onNavigateTab('progress')}>
-              Open Progress Review →
+              Open Rubric, Practice &amp; Progress →
             </button>
           </div>
         </section>
@@ -2448,6 +2501,8 @@ function JournalTabPanel({
   games,
   roster,
   themeMode,
+  autoOpenComposerTick,
+  onAutoOpenComposerConsumed,
   onOpenGame,
   onEntriesChange,
   onPromoteCandidate,
@@ -2458,6 +2513,8 @@ function JournalTabPanel({
   readonly games: readonly GameListSummary[];
   readonly roster: PublicRosterSummary | null;
   readonly themeMode: ThemeMode;
+  readonly autoOpenComposerTick?: number;
+  readonly onAutoOpenComposerConsumed?: () => void;
   readonly onOpenGame: (gameId: string, review: boolean, moveNumber?: number) => void;
   readonly onEntriesChange: (updater: (prev: readonly JournalEntryRecord[]) => readonly JournalEntryRecord[]) => void;
   readonly onPromoteCandidate: (cand: JournalCandidateItem, noteOverride?: string) => Promise<void>;
@@ -2465,6 +2522,13 @@ function JournalTabPanel({
 }) {
   const [filter, setFilter] = useState<'all' | 'confirmed' | 'suggestions'>('all');
   const [showAddForm, setShowAddForm] = useState(false);
+
+  useEffect(() => {
+    if (autoOpenComposerTick && autoOpenComposerTick > 0) {
+      setShowAddForm(true);
+      onAutoOpenComposerConsumed?.();
+    }
+  }, [autoOpenComposerTick, onAutoOpenComposerConsumed]);
   const [newGameId, setNewGameId] = useState('');
   const [newMoveNo, setNewMoveNo] = useState('');
   const [newConceptTags, setNewConceptTags] = useState<readonly GoConceptId[]>([]);
@@ -2940,17 +3004,23 @@ function JournalTabPanel({
                         Confirm / Promote
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className={SECONDARY_BUTTON}
-                      disabled={isBusy}
-                      onClick={() => {
-                        setEditingEntryId(entry.entryId);
-                        setEditNote(entry.playerNote);
-                      }}
-                    >
-                      Edit
-                    </button>
+                    {entry.playerNoteProjected ? (
+                      <span className="inline-flex min-h-[44px] items-center text-xs text-[var(--text-muted)]">
+                        Switch to Xianxia Prose to edit original wording
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className={SECONDARY_BUTTON}
+                        disabled={isBusy}
+                        onClick={() => {
+                          setEditingEntryId(entry.entryId);
+                          setEditNote(entry.playerNote);
+                        }}
+                      >
+                        Edit
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={DANGER_BUTTON}
@@ -3001,6 +3071,7 @@ export function InsightsView(props: InsightsViewProps) {
   const [activeTab, setActiveTab] = useState<InsightsTab>(initialTab ?? (initialGameId ? 'reviews' : 'home'));
   const [latestReviewResponse, setLatestReviewResponse] = useState<GameReviewStatusResponse | null>(null);
   const [loadingLatestReview, setLoadingLatestReview] = useState(false);
+  const [autoOpenComposerTick, setAutoOpenComposerTick] = useState(0);
   const [overview, setOverview] = useState<IntelligenceOverviewResponse | null>(null);
   const [games, setGames] = useState<readonly GameListSummary[]>([]);
   const [roster, setRoster] = useState<PublicRosterSummary | null>(null);
@@ -3279,6 +3350,10 @@ export function InsightsView(props: InsightsViewProps) {
                   journalEntries={journalEntries}
                   journalCandidates={journalCandidates}
                   onNavigateTab={(tab) => navigateToTab(tab, true)}
+                  onOpenAddJournalNote={() => {
+                    setAutoOpenComposerTick((n) => n + 1);
+                    navigateToTab('journal', true);
+                  }}
                   onOpenGameReview={(gameId) => {
                     setFocusedGameId(gameId);
                     navigateToTab('reviews', true);
@@ -3332,6 +3407,8 @@ export function InsightsView(props: InsightsViewProps) {
                   games={games}
                   roster={roster}
                   themeMode={themeMode}
+                  autoOpenComposerTick={autoOpenComposerTick}
+                  onAutoOpenComposerConsumed={() => setAutoOpenComposerTick(0)}
                   onOpenGame={onOpenGame}
                   onEntriesChange={setJournalEntries}
                   onPromoteCandidate={handlePromoteJournalCandidate}

@@ -730,11 +730,36 @@ describe('Intelligence, Persona Memory, Exercise & Journal HTTP API', () => {
     expect(listMatch.status).toBe(200);
     expect(listMatch.body.entries.some((e) => e.entryId === entryId)).toBe(true);
 
+    // Clean plain-English Go note created in xianxia mode stays visible in classic mode (zero Xianxia leakage)
     const listClassic = await jsonRequest<JournalListResponse>(
       `${baseUrl}/api/journal?gameId=${encodeURIComponent(finishedGameId)}&theme=classic&spoilers=false`,
     );
     expect(listClassic.status).toBe(200);
-    expect(listClassic.body.entries).toEqual([]);
+    expect(listClassic.body.entries.some((e) => e.entryId === entryId)).toBe(true);
+
+    // Xianxia-jargon note created in xianxia mode stays strictly hidden in classic mode
+    const xianxiaJargonRes = await jsonRequest<{ entry: JournalEntryRecord }>(`${baseUrl}/api/journal`, {
+      method: 'POST',
+      body: JSON.stringify({
+        gameId: finishedGameId,
+        moveNo: candidate.moveNumber,
+        playerNote: 'My qi foundation cultivation trembled before the dao realm!',
+        confirmedByPlayer: true,
+        theme: 'xianxia',
+        spoilerEligible: false,
+      }),
+    });
+    expect(xianxiaJargonRes.status).toBe(201);
+    const listClassicAfterJargon = await jsonRequest<JournalListResponse>(
+      `${baseUrl}/api/journal?gameId=${encodeURIComponent(finishedGameId)}&theme=classic&spoilers=false`,
+    );
+    expect(listClassicAfterJargon.status).toBe(200);
+    expect(
+      listClassicAfterJargon.body.entries.some((e) => e.entryId === xianxiaJargonRes.body.entry.entryId),
+    ).toBe(false);
+    await jsonRequest(`${baseUrl}/api/journal/${encodeURIComponent(xianxiaJargonRes.body.entry.entryId)}`, {
+      method: 'DELETE',
+    });
 
     // Spoiler-eligible entry is hidden when spoilers=false and returned when spoilers=true
     const spoilerEntryRes = await jsonRequest<{ entry: JournalEntryRecord }>(`${baseUrl}/api/journal`, {
