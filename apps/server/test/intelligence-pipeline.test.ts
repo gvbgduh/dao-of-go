@@ -45,6 +45,11 @@ import {
   projectClassicPersonaNames,
 } from '../src/intelligence/deterministic-extractor.js';
 import { NOVEL_POSITIONS } from '../src/intelligence/novel-positions.js';
+import {
+  applyPersonaMemoryMutation,
+  reducePersonaMemories,
+  selectMemoriesForPrompt,
+} from '../src/intelligence/persona-memory.js';
 import { IntelligenceService } from '../src/intelligence/pipeline-service.js';
 import {
   buildLongitudinalProgressReview,
@@ -3702,5 +3707,292 @@ describe('M9 Intelligence Pipeline', () => {
         process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM = prevFlag;
       }
     }
+  });
+
+  it('prunes superseded auto-generated persona memories while preserving edits, suppressions, and tombstones', () => {
+    const scope = { personaId: 'mentor-seventh-peak-master', theme: 'xianxia' as const, spoilerEligible: false };
+    const initial = reducePersonaMemories(
+      null,
+      {
+        gameId: 'game_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        personaDisplayName: 'Seventh-Peak Dry Master',
+        moments: [
+          {
+            memoryId: 'mem_g1_old_ms',
+            sourceGameId: 'game_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+            moveNumber: 1,
+            kind: 'milestone',
+            factVsFiction: 'grounded_event',
+            summary: 'Old opening milestone.',
+            createdAt: '2026-12-20T00:00:00.000Z',
+          },
+          {
+            memoryId: 'mem_g1_edited',
+            sourceGameId: 'game_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+            moveNumber: 5,
+            kind: 'turning_point',
+            factVsFiction: 'grounded_event',
+            summary: 'Player-edited note.',
+            editedByPlayer: true,
+            createdAt: '2026-12-20T00:01:00.000Z',
+          },
+          {
+            memoryId: 'mem_g1_supp',
+            sourceGameId: 'game_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+            moveNumber: 9,
+            kind: 'question',
+            factVsFiction: 'grounded_event',
+            summary: 'Suppressed question.',
+            suppressed: true,
+            createdAt: '2026-12-20T00:02:00.000Z',
+          },
+        ],
+      },
+      scope,
+    );
+    expect(initial.changed).toBe(true);
+    expect(initial.whyChanged).not.toMatch(/game_[0-9a-f-]{8,}/i);
+    expect(initial.whyChanged).not.toContain('mentor-seventh-peak-master');
+
+    const withLastSurfaced = {
+      ...initial.next,
+      suppressedMemoryIds: ['mem_g1_supp'],
+      deletedMemoryIds: ['mem_g1_deleted'],
+      lastSurfacedMemoryIds: ['mem_g1_old_ms', 'mem_g1_edited'],
+    };
+
+    const reextracted = reducePersonaMemories(
+      withLastSurfaced,
+      {
+        gameId: 'game_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        personaDisplayName: 'Seventh-Peak Dry Master',
+        moments: [
+          {
+            memoryId: 'mem_g1_new_ms',
+            sourceGameId: 'game_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+            moveNumber: 19,
+            kind: 'milestone',
+            factVsFiction: 'grounded_event',
+            summary: 'New sharper milestone at move 19.',
+            createdAt: '2026-12-20T00:03:00.000Z',
+          },
+          {
+            memoryId: 'mem_g1_deleted',
+            sourceGameId: 'game_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+            moveNumber: 21,
+            kind: 'milestone',
+            factVsFiction: 'grounded_event',
+            summary: 'Deleted item must stay deleted.',
+            createdAt: '2026-12-20T00:04:00.000Z',
+          },
+        ],
+      },
+      scope,
+    );
+    const ids = reextracted.next.memories.map((m) => m.memoryId);
+    expect(ids).toContain('mem_g1_new_ms');
+    expect(ids).toContain('mem_g1_edited');
+    expect(ids).toContain('mem_g1_supp');
+    expect(ids).not.toContain('mem_g1_old_ms');
+    expect(ids).not.toContain('mem_g1_deleted');
+    expect(reextracted.next.lastSurfacedMemoryIds).toEqual(['mem_g1_edited']);
+    expect(reextracted.whyChanged).not.toMatch(/game_[0-9a-f-]{8,}/i);
+  });
+
+  it('selects persona memories by topic relevance, rotation freshness, and diversity', () => {
+    const picked = selectMemoriesForPrompt(
+      {
+        personaId: 'mentor-seventh-peak-master',
+        theme: 'classic',
+        spoilerEligible: false,
+        disabled: false,
+        relationshipSummary: 'Test',
+        lastSurfacedMemoryIds: ['m_old_surfaced'],
+        memories: [
+          {
+            memoryId: 'm_old_surfaced',
+            sourceGameId: 'g1',
+            moveNumber: 5,
+            kind: 'turning_point',
+            factVsFiction: 'grounded_event',
+            summary: 'Discussed ladder reading in corner.',
+            createdAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            memoryId: 'm_ko_topic',
+            sourceGameId: 'g2',
+            moveNumber: 15,
+            kind: 'question',
+            factVsFiction: 'grounded_event',
+            summary: 'Player asked about ko threats on the top side.',
+            createdAt: '2026-12-02T00:00:00.000Z',
+          },
+          {
+            memoryId: 'm_ms_same_g2',
+            sourceGameId: 'g2',
+            moveNumber: 20,
+            kind: 'milestone',
+            factVsFiction: 'grounded_event',
+            summary: 'Clean move in g2.',
+            createdAt: '2026-12-03T00:00:00.000Z',
+          },
+          {
+            memoryId: 'm_callback_g3',
+            sourceGameId: 'g3',
+            moveNumber: 30,
+            kind: 'banter_callback',
+            factVsFiction: 'grounded_event',
+            summary: 'Shared laugh after saving the central stones.',
+            createdAt: '2026-12-04T00:00:00.000Z',
+          },
+        ],
+      },
+      2,
+      'How should I find a ko threat?',
+    );
+    expect(picked.memoryIds[0]).toBe('m_ko_topic');
+    expect(picked.memoryIds[1]).toBe('m_callback_g3');
+    expect(picked.memoryIds).not.toContain('m_old_surfaced');
+
+    // Word boundary check: "cut" must NOT match "cute", and two Han characters must not override rotation.
+    const cjkAndBoundary = selectMemoriesForPrompt(
+      {
+        personaId: 'mentor-seventh-peak-master',
+        theme: 'xianxia',
+        spoilerEligible: false,
+        disabled: false,
+        relationshipSummary: 'Test',
+        lastSurfacedMemoryIds: ['m_cjk_old'],
+        memories: [
+          {
+            memoryId: 'm_cjk_old',
+            sourceGameId: 'g1',
+            moveNumber: 1,
+            kind: 'turning_point',
+            factVsFiction: 'grounded_event',
+            summary: '討論死亡與生活以及cute石形。',
+            createdAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            memoryId: 'm_fresh',
+            sourceGameId: 'g2',
+            moveNumber: 2,
+            kind: 'milestone',
+            factVsFiction: 'grounded_event',
+            summary: 'Quiet clean move on the side.',
+            createdAt: '2026-12-02T00:00:00.000Z',
+          },
+        ],
+      },
+      1,
+      '死活 cut',
+    );
+    expect(cjkAndBoundary.memoryIds).toEqual(['m_fresh']);
+
+    // 24-item cap must NEVER evict player-edited or suppressed items.
+    const capScope = { personaId: 'mentor-seventh-peak-master', theme: 'classic' as const, spoilerEligible: false };
+    const many = Array.from({ length: 26 }, (_, idx) => ({
+      memoryId: `mem_auto_${idx}`,
+      sourceGameId: `g_${idx}`,
+      moveNumber: 1,
+      kind: 'milestone' as const,
+      factVsFiction: 'grounded_event' as const,
+      summary: `Auto memory ${idx}`,
+      createdAt: `2026-12-${String(Math.min(28, idx + 1)).padStart(2, '0')}T00:${String(idx).padStart(2, '0')}:00.000Z`,
+    }));
+    const capped = reducePersonaMemories(
+      {
+        personaId: capScope.personaId,
+        theme: 'classic',
+        spoilerEligible: false,
+        disabled: false,
+        relationshipSummary: 'Test',
+        lastSurfacedMemoryIds: [],
+        memories: [
+          {
+            memoryId: 'mem_old_edit',
+            sourceGameId: 'g_old',
+            moveNumber: 1,
+            kind: 'turning_point',
+            factVsFiction: 'grounded_event',
+            summary: 'Keep my edit forever.',
+            editedByPlayer: true,
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            memoryId: 'mem_old_supp',
+            sourceGameId: 'g_old2',
+            moveNumber: 2,
+            kind: 'question',
+            factVsFiction: 'grounded_event',
+            summary: 'Keep restorable suppression.',
+            suppressed: true,
+            createdAt: '2026-01-02T00:00:00.000Z',
+          },
+        ],
+        suppressedMemoryIds: ['mem_old_supp'],
+      },
+      { gameId: 'g_batch', personaDisplayName: 'Coach Sato', moments: many },
+      capScope,
+    );
+    const cappedIds = capped.next.memories.map((m) => m.memoryId);
+    expect(cappedIds).toContain('mem_old_edit');
+    expect(cappedIds).toContain('mem_old_supp');
+    expect(capped.next.memories).toHaveLength(24);
+  });
+
+  it('uses display names and prunes stale lastSurfacedMemoryIds on memory mutation and invalidation', async () => {
+    const scope = { personaId: 'mentor-seventh-peak-master', theme: 'classic' as const, spoilerEligible: false };
+    const mutated = applyPersonaMemoryMutation(
+      {
+        personaId: scope.personaId,
+        theme: scope.theme,
+        spoilerEligible: false,
+        disabled: false,
+        relationshipSummary: '1 active memory item',
+        lastSurfacedMemoryIds: ['m1', 'm2'],
+        memories: [
+          {
+            memoryId: 'm1',
+            sourceGameId: 'g1',
+            moveNumber: 1,
+            kind: 'milestone',
+            factVsFiction: 'grounded_event',
+            summary: 'First stone.',
+            createdAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            memoryId: 'm2',
+            sourceGameId: 'g1',
+            moveNumber: 5,
+            kind: 'turning_point',
+            factVsFiction: 'grounded_event',
+            summary: 'Turning point.',
+            createdAt: '2026-12-02T00:00:00.000Z',
+          },
+        ],
+      },
+      scope,
+      { suppressMemoryId: 'm1' },
+      'Coach Sato',
+    );
+    expect(mutated.relationshipSummary).toContain('Coach Sato');
+    expect(mutated.relationshipSummary).not.toContain('mentor-seventh-peak-master');
+    expect(mutated.lastSurfacedMemoryIds).toEqual(['m2']);
+
+    const { repo, service } = await createMemoryFixture();
+    const g1 = await seedFinishedSyntheticGame(repo, {
+      gameId: 'inv-mem-g1',
+      settings: { personaId: 'mentor-seventh-peak-master', theme: 'classic' },
+    });
+    await service.enqueuePostGameReview(g1.gameId, g1.gameRevision, 'game_finalized');
+    await service.processAllPendingJobs();
+    await repo.deleteGame(g1.gameId);
+    await service.handleGameInvalidation(g1.gameId, 'deleted');
+    const afterDel = await service.getPersonaMemories('mentor-seventh-peak-master', 'classic', false);
+    expect(afterDel.payload?.memories).toEqual([]);
+    expect(afterDel.payload?.lastSurfacedMemoryIds).toEqual([]);
+    expect(afterDel.payload?.relationshipSummary).not.toContain('mentor-seventh-peak-master');
+    await service.close();
   });
 });

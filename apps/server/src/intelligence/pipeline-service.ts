@@ -689,32 +689,63 @@ export class IntelligenceService {
 
     // Reconcile persona_memory heads that depended on the invalidated game by stripping its memories.
     const memHeads = await this.repo.listArtifactHeads({ category: 'persona_memory' });
-    for (const head of memHeads) {
-      const deps = await this.repo.getArtifactDependencies(head.artifactId);
-      if (!deps.some((d) => d.sourceGameId === invalidatedGameId)) continue;
-      const art = await this.repo.getArtifact(head.artifactId);
-      const prevMem = art ? safeJsonParse<PersonaMemoryArtifactPayload>(art.payload) : null;
-      if (!prevMem) continue;
-      const filteredMemories = prevMem.memories.filter(
-        (m) => m.sourceGameId !== invalidatedGameId,
-      );
-      await this.repo.publishArtifact({
-        category: 'persona_memory',
-        scopeKey: head.scopeKey,
-        theme: prevMem.theme,
-        spoilerEligible: prevMem.spoilerEligible,
-        modelMeta: INTELLIGENCE_PROMPT_VERSION,
-        summary: `Reconciled memories for ${prevMem.personaId} after ${reason} of ${invalidatedGameId}`,
-        payload: JSON.stringify({
-          ...prevMem,
-          memories: filteredMemories,
-          relationshipSummary:
-            filteredMemories.length === 0
-              ? `No active memories recorded for ${prevMem.personaId} yet.`
-              : `${filteredMemories.filter((m) => !m.suppressed).length} grounded memory items retained.`,
-        }),
-        dependencies: deps.filter((d) => d.sourceGameId !== invalidatedGameId),
-      });
+    for (const initialHead of memHeads) {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const head =
+          attempt === 0
+            ? initialHead
+            : await this.repo.getArtifactHead('persona_memory', initialHead.scopeKey);
+        if (!head) break;
+        const deps = await this.repo.getArtifactDependencies(head.artifactId);
+        if (!deps.some((d) => d.sourceGameId === invalidatedGameId)) break;
+        const art = await this.repo.getArtifact(head.artifactId);
+        const prevMem = art ? safeJsonParse<PersonaMemoryArtifactPayload>(art.payload) : null;
+        if (!prevMem) break;
+        const proceduralPersona = await this.lookupProceduralPersona(prevMem.personaId);
+        const displayName = this.resolvePersonaDisplayName(
+          prevMem.personaId,
+          prevMem.theme,
+          proceduralPersona,
+        );
+        const filteredMemories = prevMem.memories.filter(
+          (m) => m.sourceGameId !== invalidatedGameId,
+        );
+        const activeIds = new Set(
+          filteredMemories.filter((m) => !m.suppressed).map((m) => m.memoryId),
+        );
+        const lastSurfacedMemoryIds = prevMem.lastSurfacedMemoryIds.filter((id) =>
+          activeIds.has(id),
+        );
+        const relationshipSummary =
+          filteredMemories.length === 0 || activeIds.size === 0
+            ? `No active memories recorded with ${displayName} yet.`
+            : `${activeIds.size} grounded memory item${activeIds.size === 1 ? '' : 's'} with ${displayName} retained.`;
+        try {
+          await this.repo.publishArtifact({
+            category: 'persona_memory',
+            scopeKey: head.scopeKey,
+            theme: prevMem.theme,
+            spoilerEligible: prevMem.spoilerEligible,
+            modelMeta: INTELLIGENCE_PROMPT_VERSION,
+            summary: `Reconciled memories for ${displayName} after match ${reason}`,
+            payload: JSON.stringify({
+              ...prevMem,
+              memories: filteredMemories,
+              lastSurfacedMemoryIds,
+              relationshipSummary,
+            }),
+            dependencies: deps.filter((d) => d.sourceGameId !== invalidatedGameId),
+            expectedHeadVersion: head.version,
+          });
+          break;
+        } catch (err) {
+          if (err instanceof ArtifactConcurrencyError && attempt < 4) {
+            continue;
+          }
+          // Do not abort remaining heads or context_pack refreshes on transient contention.
+          break;
+        }
+      }
     }
 
     // Refresh any context_pack heads that referenced the invalidated game OR whose dependencies need update.
@@ -2276,6 +2307,40 @@ export class IntelligenceService {
     };
   }
 
+  private async lookupProceduralPersona(
+    personaId: string,
+  ): Promise<{ readonly name: string; readonly classicCounterpartName: string } | null> {
+    if (getPersonaById(this.catalog, personaId)) return null;
+    const match = (await this.repo.listGames()).find((g) => g.personaId === personaId);
+    if (!match) return null;
+    const full = await this.repo.loadGame(match.gameId).catch(() => null);
+    return full?.settings.proceduralPersona ?? null;
+  }
+
+  private resolvePersonaDisplayName(
+    personaId: string,
+    theme: ThemeMode,
+    proceduralPersona?: { readonly name: string; readonly classicCounterpartName: string } | null,
+  ): string {
+    const curatedPersona = getPersonaById(this.catalog, personaId);
+    if (theme === 'classic') {
+      if (proceduralPersona?.classicCounterpartName) return proceduralPersona.classicCounterpartName;
+      if (curatedPersona?.classicCounterpartName) return curatedPersona.classicCounterpartName;
+    } else {
+      if (proceduralPersona?.name) return proceduralPersona.name;
+      if (curatedPersona?.name) return curatedPersona.name;
+    }
+    if (/^proc(?:edural)?[-_]/i.test(personaId)) {
+      return 'Procedural Opponent';
+    }
+    return personaId
+      .replace(/^(mentor|opponent)[-_]+/i, '')
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ') || 'Study Partner';
+  }
+
   async updatePersonaMemory(
     personaId: string,
     req: UpdatePersonaMemoryRequest,
@@ -2284,6 +2349,8 @@ export class IntelligenceService {
     const effectiveSpoilers = theme === 'xianxia' && req.spoilersEnabled === true;
     const scope = { personaId, theme, spoilerEligible: effectiveSpoilers };
     const scopeKey = buildPersonaMemoryScopeKey(scope);
+    const proceduralPersona = await this.lookupProceduralPersona(personaId);
+    const displayName = this.resolvePersonaDisplayName(personaId, theme, proceduralPersona);
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const head = await this.repo.getArtifactHead('persona_memory', scopeKey);
@@ -2291,7 +2358,7 @@ export class IntelligenceService {
       const current = art ? safeJsonParse<PersonaMemoryArtifactPayload>(art.payload) : null;
       const prevDeps = art ? await this.repo.getArtifactDependencies(art.artifactId) : [];
 
-      const updated = applyPersonaMemoryMutation(current, scope, req);
+      const updated = applyPersonaMemoryMutation(current, scope, req, displayName);
       const mappedDeps = prevDeps.map((d) => ({
         sourceGameId: d.sourceGameId,
         sourceGameRev: d.sourceGameRev,

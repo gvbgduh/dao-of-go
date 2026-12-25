@@ -2333,6 +2333,33 @@ function ProgressTabPanel({
 // Tab 3: Persona Memories
 // ---------------------------------------------------------------------------
 
+function formatMemoryKind(kind: PersonaMemoryItem['kind']): string {
+  switch (kind) {
+    case 'turning_point':
+      return 'Turning Point';
+    case 'banter_callback':
+      return 'Banter Callback';
+    case 'question':
+      return 'Question';
+    case 'milestone':
+      return 'Milestone';
+  }
+}
+
+function formatFallbackPersonaLabel(personaId: string): string {
+  if (/^proc(?:edural)?[-_]/i.test(personaId)) {
+    return 'Procedural Opponent';
+  }
+  return (
+    personaId
+      .replace(/^(mentor|opponent)[-_]+/i, '')
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ') || 'Study Partner'
+  );
+}
+
 function MemoriesTabPanel({
   roster,
   themeMode,
@@ -2349,8 +2376,69 @@ function MemoriesTabPanel({
     return [...roster.mentors, ...roster.opponents];
   }, [roster]);
 
+  const playedStatsByPersona = useMemo(() => {
+    const map = new Map<
+      string,
+      { count: number; themeCount: number; latestAt: string }
+    >();
+    for (const g of games) {
+      if (g.phase !== 'finished' || g.opponentMode === 'human_local') continue;
+      const prev = map.get(g.personaId);
+      const latestAt = !prev || g.updatedAt > prev.latestAt ? g.updatedAt : prev.latestAt;
+      map.set(g.personaId, {
+        count: (prev?.count ?? 0) + 1,
+        themeCount: (prev?.themeCount ?? 0) + (g.theme === themeMode ? 1 : 0),
+        latestAt,
+      });
+    }
+    return map;
+  }, [games, themeMode]);
+
+  const extraPersonas = useMemo(() => {
+    const known = new Set(allPersonas.map((p) => p.id));
+    const extras: Array<{ readonly id: string; readonly name: string; readonly title: string }> = [];
+    for (const personaId of playedStatsByPersona.keys()) {
+      if (known.has(personaId)) continue;
+      known.add(personaId);
+      extras.push({
+        id: personaId,
+        name: formatFallbackPersonaLabel(personaId),
+        title: 'Procedural Opponent',
+      });
+    }
+    return extras;
+  }, [allPersonas, playedStatsByPersona]);
+
+  const allSelectableIds = useMemo(
+    () => new Set([...allPersonas.map((p) => p.id), ...extraPersonas.map((p) => p.id)]),
+    [allPersonas, extraPersonas],
+  );
+
+  const playedPersonaOptions = useMemo(() => {
+    const byId = new Map<string, { readonly id: string; readonly name: string; readonly title: string }>();
+    for (const p of allPersonas) byId.set(p.id, p);
+    for (const p of extraPersonas) byId.set(p.id, p);
+    return Array.from(playedStatsByPersona.entries())
+      .map(([id, stats]) => ({
+        persona: byId.get(id) ?? { id, name: formatFallbackPersonaLabel(id), title: 'Partner' },
+        stats,
+      }))
+      .sort(
+        (a, b) =>
+          b.stats.themeCount - a.stats.themeCount ||
+          b.stats.latestAt.localeCompare(a.stats.latestAt),
+      );
+  }, [allPersonas, extraPersonas, playedStatsByPersona]);
+
+  const playedIdSet = useMemo(
+    () => new Set(playedPersonaOptions.map((item) => item.persona.id)),
+    [playedPersonaOptions],
+  );
+
+  const selectionSeqRef = useRef(0);
   const [selectedPersonaId, setSelectedPersonaId] = useState<string>('');
   const [memoriesResp, setMemoriesResp] = useState<PersonaMemoriesResponse | null>(null);
+  const [memoryFilter, setMemoryFilter] = useState<'all' | 'active' | 'suppressed'>('all');
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -2358,30 +2446,36 @@ function MemoriesTabPanel({
   const [editText, setEditText] = useState('');
 
   useEffect(() => {
-    if (allPersonas.length === 0) return;
-    setSelectedPersonaId((prev) =>
-      prev && allPersonas.some((p) => p.id === prev) ? prev : allPersonas[0]?.id ?? '',
-    );
-  }, [allPersonas]);
+    if (allSelectableIds.size === 0) return;
+    setSelectedPersonaId((prev) => {
+      if (prev && allSelectableIds.has(prev)) return prev;
+      return playedPersonaOptions[0]?.persona.id ?? allPersonas[0]?.id ?? extraPersonas[0]?.id ?? '';
+    });
+  }, [allSelectableIds, playedPersonaOptions, allPersonas, extraPersonas]);
 
   useEffect(() => {
     if (!selectedPersonaId) return;
+    const reqSeq = ++selectionSeqRef.current;
     const controller = new AbortController();
+    setMemoriesResp(null);
     setLoading(true);
+    setBusy(false);
     setError(null);
     setEditingId(null);
+    setMemoryFilter('all');
     fetchPersonaMemories(
       { personaId: selectedPersonaId, theme: themeMode, spoilersEnabled: false },
       { signal: controller.signal },
     )
       .then((res) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && reqSeq === selectionSeqRef.current) {
           setMemoriesResp(res);
           setLoading(false);
         }
       })
       .catch((err) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && reqSeq === selectionSeqRef.current) {
+          setMemoriesResp(null);
           setError(errorMessage(err, 'Unable to load persona memories.'));
           setLoading(false);
         }
@@ -2391,20 +2485,27 @@ function MemoriesTabPanel({
 
   async function mutateMemory(req: Parameters<typeof updatePersonaMemory>[1]) {
     if (!selectedPersonaId || busy) return;
+    const reqSeq = selectionSeqRef.current;
+    const targetPersonaId = selectedPersonaId;
+    const targetTheme = themeMode;
     setBusy(true);
     setError(null);
     try {
-      const updated = await updatePersonaMemory(selectedPersonaId, {
-        theme: themeMode,
+      const updated = await updatePersonaMemory(targetPersonaId, {
+        theme: targetTheme,
         spoilersEnabled: false,
         ...req,
       });
+      if (reqSeq !== selectionSeqRef.current) return;
       setMemoriesResp(updated);
       setEditingId(null);
     } catch (err) {
+      if (reqSeq !== selectionSeqRef.current) return;
       setError(errorMessage(err, 'Failed to update persona memories.'));
     } finally {
-      setBusy(false);
+      if (reqSeq === selectionSeqRef.current) {
+        setBusy(false);
+      }
     }
   }
 
@@ -2415,8 +2516,30 @@ function MemoriesTabPanel({
 
   const payload = memoriesResp?.payload ?? null;
   const isDisabled = payload?.disabled ?? false;
+  const suppressedMemoriesCount = useMemo(
+    () => (payload?.memories ?? []).filter((m) => m.suppressed).length,
+    [payload],
+  );
+  useEffect(() => {
+    if (memoryFilter === 'suppressed' && suppressedMemoriesCount === 0) {
+      setMemoryFilter('all');
+    }
+  }, [memoryFilter, suppressedMemoriesCount]);
+  const filteredMemories = useMemo(() => {
+    const items = payload?.memories ?? [];
+    if (memoryFilter === 'active') return items.filter((m) => !m.suppressed);
+    if (memoryFilter === 'suppressed') return items.filter((m) => m.suppressed);
+    return items;
+  }, [payload, memoryFilter]);
+  const selectedPersonaName =
+    allPersonas.find((p) => p.id === selectedPersonaId)?.name ??
+    extraPersonas.find((p) => p.id === selectedPersonaId)?.name ??
+    formatFallbackPersonaLabel(selectedPersonaId);
+  const remainingMentors = (roster?.mentors ?? []).filter((p) => !playedIdSet.has(p.id));
+  const remainingOpponents = (roster?.opponents ?? []).filter((p) => !playedIdSet.has(p.id));
+  const remainingExtras = extraPersonas.filter((p) => !playedIdSet.has(p.id));
 
-  if (allPersonas.length === 0) {
+  if (allPersonas.length === 0 && extraPersonas.length === 0) {
     return (
       <section className={SURFACE_PANEL}>
         <p className="text-sm text-[var(--text-secondary)]">No roster personas loaded yet.</p>
@@ -2435,18 +2558,36 @@ function MemoriesTabPanel({
               value={selectedPersonaId}
               onChange={(e) => setSelectedPersonaId(e.target.value)}
             >
-              {roster && roster.mentors.length > 0 && (
+              {playedPersonaOptions.length > 0 && (
+                <optgroup label="Played Together">
+                  {playedPersonaOptions.map(({ persona, stats }) => (
+                    <option key={persona.id} value={persona.id}>
+                      {persona.name} — {stats.count} {stats.count === 1 ? 'game' : 'games'}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {remainingMentors.length > 0 && (
                 <optgroup label="Mentors">
-                  {roster.mentors.map((p) => (
+                  {remainingMentors.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name} — {p.title}
                     </option>
                   ))}
                 </optgroup>
               )}
-              {roster && roster.opponents.length > 0 && (
+              {remainingOpponents.length > 0 && (
                 <optgroup label="Opponents">
-                  {roster.opponents.map((p) => (
+                  {remainingOpponents.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} — {p.title}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {remainingExtras.length > 0 && (
+                <optgroup label="Other / Procedural Opponents">
+                  {remainingExtras.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name} — {p.title}
                     </option>
@@ -2475,7 +2616,7 @@ function MemoriesTabPanel({
               <div className={ELEVATED_CARD}>
                 <Badge tone="--accent-amber">Memories Disabled</Badge>
                 <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
-                  Memories are currently disabled for {resolvePersonaName(roster, selectedPersonaId)} and will not be surfaced in new matches.
+                  Memories are currently disabled for {selectedPersonaName} and will not be surfaced in new matches.
                 </p>
               </div>
             )}
@@ -2492,26 +2633,49 @@ function MemoriesTabPanel({
 
         {!loading && (!payload || payload.memories.length === 0) && (
           <p className="mt-4 text-sm text-[var(--text-secondary)]">
-            No saved memories with {resolvePersonaName(roster, selectedPersonaId)} yet. Finish a game together with post-game review ready to build shared memories.
+            No {themeMode === 'classic' ? 'Classic' : 'Xianxia'} (spoiler-safe) memories saved with {selectedPersonaName} yet. Memories are kept strictly separate between Xianxia, Classic, and Spoiler Mode (OFF by default). Finish a match in this mode with post-game review ready to build shared memories.
           </p>
         )}
       </section>
 
       {!loading && payload && payload.memories.length > 0 && (
         <section className={SURFACE_PANEL}>
-          <h3 className="text-base font-semibold">Saved Memories ({payload.memories.length})</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-semibold">Saved Memories ({payload.memories.length})</h3>
+            {suppressedMemoriesCount > 0 && (
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter saved memories">
+                {(
+                  [
+                    ['all', `All (${payload.memories.length})`],
+                    ['active', `Active (${payload.memories.length - suppressedMemoriesCount})`],
+                    ['suppressed', `Suppressed (${suppressedMemoriesCount})`],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={memoryFilter === value}
+                    className={`${memoryFilter === value ? PRIMARY_BUTTON : SECONDARY_BUTTON} min-h-[44px] px-3 text-xs`}
+                    onClick={() => setMemoryFilter(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="mt-3 grid gap-3">
-            {payload.memories.map((m) => {
+            {filteredMemories.map((m) => {
               const isEditing = editingId === m.memoryId;
               const gameExists = games.some((g) => g.gameId === m.sourceGameId);
               return (
                 <article key={m.memoryId} className={ELEVATED_CARD}>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge tone={m.factVsFiction === 'grounded_event' ? '--accent-emerald' : '--accent-cyan'}>
                         {m.factVsFiction === 'grounded_event' ? 'Grounded Event' : 'Playful Callback'}
                       </Badge>
-                      <Badge tone="--text-secondary">{m.kind.replace(/_/g, ' ')}</Badge>
+                      <Badge tone="--text-secondary">{formatMemoryKind(m.kind)}</Badge>
                       {m.suppressed && <Badge tone="--accent-amber">Suppressed</Badge>}
                       {m.editedByPlayer && <Badge tone="--accent-azure">Edited</Badge>}
                     </div>
@@ -2522,6 +2686,7 @@ function MemoriesTabPanel({
                     <div className="mt-3 grid gap-2">
                       <textarea
                         className={TEXTAREA_INPUT}
+                        aria-label="Edit memory summary"
                         value={editText}
                         onChange={(e) => setEditText(e.target.value)}
                       />
@@ -2547,7 +2712,7 @@ function MemoriesTabPanel({
                       )}
                       {m.personaQuote && (
                         <p className="mt-1 text-xs italic text-[var(--text-muted)]">
-                          {resolvePersonaName(roster, selectedPersonaId)}: “{m.personaQuote}”
+                          {selectedPersonaName}: “{m.personaQuote}”
                         </p>
                       )}
                     </>

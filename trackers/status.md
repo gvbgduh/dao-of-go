@@ -4,9 +4,27 @@
 
 > **Update Policy:** Update this tracker regularly at intermediate logical checkpoints and at the end of every work session per [AGENTS.md](../AGENTS.md). Keep durable specs in [docs/](../docs/design-overview.md) and living trackers here in `trackers/`. Never write bare task/decision IDs without a short parenthetical disclosure.
 
-**Current Phase:** `M9 (Post-Game Review & Historical Intelligence Pipeline)` **Complete + `#1`/`#3` Closed + `2026-12-26` Issue `#2` `m9-extractor-v4` Upgrade — Ready for `#2` Closeout**  
-**Active Focus:** Enabled `DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM=true` in gitignored `.env.local`, closed GitHub Issue `#3` (`M9-3 (Longitudinal feedback & shared retrieval)`), and shipped the Issue `#2` (`M9-2 (Comprehension tracking & transfer mastery)`) `m9-extractor-v4` audit & upgrade pass (outcome-independent geometric `shape_efficiency`, per-turn cross-difficulty/timestamp/`evaluated` provenance, post-game-`Ask`-invariant `getGameplayObservedAt`, out-of-order `recentEvidence` retention, pass-anomaly skip, sorted `candidateOptions`, concept-tailored prompts, stratified >8-game exercise sampling w/ overflow pass, consent-gated LLM exercise feedback, collapsed `Evidence & game moves` + `Ranks` / `Cross-rank unassisted` UI). Verified `173/173` tests, `Sol 6.2` 5 findings resolved, `benchmark:intelligence` `parity.passed: true` (`70.5%` token reduction), live zero-LLM v4 catch-up (`8/8` games, `0` failed jobs), dual-theme 3-viewport Playwright E2E green, and HTTP `200` on `:5179` & `:8445`. Next: owner review/close of Issue `#2`, then `#4` → `#5`.  
+**Current Phase:** `M9 (Post-Game Review & Historical Intelligence Pipeline)` **Complete + `#1`/`#3`/`#2` Closed + `2026-12-26` Issue `#4` Memory Upgrades — Ready for `#4` Closeout**  
+**Active Focus:** Closed GitHub Issue `#2` (`M9-2 (Comprehension tracking & transfer mastery)`) and shipped the Issue `#4` (`M9-4 (Fellow Daoist relationships & memories)`) audit & upgrade pass (same-game pruning, non-evicting cap for edits/suppressions, topic/word-boundary/CJK-bigram + rotation + diversity scoring, live finished-game filtering, CAS-retried invalidation w/ procedural display-name resolution, `Played Together` / procedural / `All / Active / Suppressed` UI w/ race guards & labeled edit field). Verified `176/176` tests, all `7` **Sol 6.2** findings resolved, `benchmark:intelligence` `parity.passed: true` (`70.4%` token reduction), zero-LLM live pruning (`32 → 24`, `8` duplicates removed), `db:check` OK, dual-theme 3-viewport Playwright E2E green, and HTTP `200` on `:5179` & `:8445`. Next: owner review/close of Issue `#4`, then `#5`.  
 **Last Updated:** 2026-12-26
+
+---
+
+## 2026-12-26 (Checkpoint #4) — Issue `#2` Closed & Issue `#4` Fellow Daoist Memory Upgrades (`M9-4 (Fellow Daoist relationships & memories)`)
+
+- **Issue `#2` Closeout:** Closed GitHub Issue `#2` (`M9-2 (Comprehension tracking & transfer mastery)`) with a privacy-safe closeout summary covering `m9-extractor-v4`, `NOVEL_POSITIONS`, geometric `shape_efficiency`, cross-difficulty/timestamp/`evaluated` provenance, stratified sampling, consent gating, and responsive mobile/iPad text columns (`1ede7f5`).
+- **Backend Memory Integrity & Ranking (`apps/server/src/intelligence/persona-memory.ts`, `retrieval.ts`, `pipeline-service.ts`):**
+  - `reducePersonaMemories` prunes superseded unedited auto-generated items on same-game re-extraction, preserves `editedByPlayer`/suppressed items without eviction under the 24-item cap, filters `lastSurfacedMemoryIds`, and removes raw `game_` UUIDs / kebab `personaId`s from `whyChanged`.
+  - `selectMemoriesForPrompt` ranks active memories by rotation freshness (`freshBonus = 5`), whole-word + CJK-bigram topic relevance (`ko`/`qi` included, capped at `4.5` below freshness), curation/kind priority, recency tie-break, and `sourceGameId`/`kind` diversity; `retrieval.ts` passes `input.queryText` and filters live memory items against existing finished games (reusing a single `listGames()` call).
+  - `applyPersonaMemoryMutation` and `reconcileDerivedHeadsAfterInvalidation` use `resolvePersonaDisplayName` (with `lookupProceduralPersona` fallback) and 5-retry non-aborting CAS updates.
+- **Chronicles `Fellow Daoists` UI (`apps/web/src/components/InsightsView.tsx`):**
+  - Added `Played Together` (most recent first w/ game counts), `Mentors`, `Opponents`, and procedural optgroups with zero duplicate `<option>` entries; defaults to a played persona.
+  - Added `All / Active / Suppressed` filter bar (`>= 44px`, auto-resets when empty), title-case `formatMemoryKind` badges, stacked narrow headers, `aria-label` on the edit textarea, stale-fetch / late-`PATCH` race guards (`selectionSeqRef` + clearing payload on switch/error), and clear Xianxia/Classic/Spoiler isolation empty-state copy.
+- **Sol 6.2 Review, Live Cleanup & Verification:**
+  - Independent read-only **Sol 6.2** (`codex exec -m gpt-6.2-sol -s read-only`) diff review caught `3` Medium + `4` Low findings; all `7` resolved.
+  - `npm run build`, `npm --workspace=@dao-of-go/web run typecheck`, `npm --workspace=@dao-of-go/web run build` (`vite v8.4.1`, `1,587.00 kB` JS / `44.91 kB` CSS), `npm test` (`22/22` files, `176/176` tests), `npm run verify:roster`, `npm run doctor`, `cmp -s AGENTS.md CLAUDE.md`, `npm run benchmark:intelligence` (`parity.passed: true`, `tendencyDeepEqual: true`, `conceptsAllDeepEqual: true`, `70.4%` token reduction), and `npm run db:check` (`ok: true`, `foreignKeyErrors: 0`).
+  - Zero-LLM live SQLite pruning reduced `4` `persona_memory` heads from `32 → 24` (`8` legacy duplicates removed, max `1` milestone per game).
+  - Dual-theme 3-viewport Playwright Chromium E2E passed across all `6` combinations (`xianxia` & `classic` × `430×932` / `820×1180` / `1440×900`: `0` errors, `0` overflow, `0` controls `< 44px`, unique options, `Played Together` optgroup, `0` raw mentor/game IDs or snake_case kinds).
 
 ---
 

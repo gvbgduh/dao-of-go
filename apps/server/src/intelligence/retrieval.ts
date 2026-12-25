@@ -435,7 +435,7 @@ export async function retrieveHistoricalContext(input: {
   let surfacedMemoryIds: readonly string[] = [];
 
   // Read live confirmed journal entries & persona memories so edits/deletes take effect immediately.
-  const [packHead, liveMemHead, rawLiveJournal] = await Promise.all([
+  const [packHead, liveMemHead, rawLiveJournal, allGames] = await Promise.all([
     isDuelPartnerOnly
       ? Promise.resolve(null)
       : input.repo.getArtifactHead('context_pack', packScope),
@@ -447,7 +447,13 @@ export async function retrieveHistoricalContext(input: {
           limit: 16,
         })
       : Promise.resolve([]),
+    input.repo.listGames(),
   ]);
+  const liveFinishedById = new Map(
+    allGames
+      .filter((g) => g.phase === 'finished' && g.opponentMode !== 'human_local')
+      .map((g) => [g.gameId, g]),
+  );
 
   const liveJournal = rawLiveJournal
     .map((entry) => {
@@ -467,10 +473,16 @@ export async function retrieveHistoricalContext(input: {
   const packPayload = packHead
     ? parseArtifactPayload<ContextPackArtifactPayload>(await input.repo.getArtifact(packHead.artifactId))
     : null;
-  const liveMemPayload = liveMemHead
+  const rawLiveMemPayload = liveMemHead
     ? parseArtifactPayload<PersonaMemoryArtifactPayload>(await input.repo.getArtifact(liveMemHead.artifactId))
     : null;
-  const selectedMemories = selectMemoriesForPrompt(liveMemPayload, 3);
+  const liveMemPayload = rawLiveMemPayload
+    ? {
+        ...rawLiveMemPayload,
+        memories: rawLiveMemPayload.memories.filter((m) => liveFinishedById.has(m.sourceGameId)),
+      }
+    : null;
+  const selectedMemories = selectMemoriesForPrompt(liveMemPayload, 3, input.queryText ?? undefined);
   const safeMemPairs: Array<{ readonly id: string; readonly bullet: string }> = [];
   for (let i = 0; i < selectedMemories.bullets.length; i += 1) {
     const bullet = selectedMemories.bullets[i]!;
@@ -559,12 +571,7 @@ export async function retrieveHistoricalContext(input: {
       limit: isDuelPartnerOnly ? 80 : 30,
     });
     if (ftsCandidates.length > 0) {
-      const games = await input.repo.listGames();
-      const finishedById = new Map(
-        games
-          .filter((g) => g.phase === 'finished' && g.opponentMode !== 'human_local')
-          .map((g) => [g.gameId, g]),
-      );
+      const finishedById = liveFinishedById;
       const activeHits: Array<{ readonly art: ArtifactRecord; readonly summary: string }> = [];
       for (const a of ftsCandidates) {
         if (activeHits.length >= 4) break;
