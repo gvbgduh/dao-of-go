@@ -1766,8 +1766,8 @@ function ProgressTabPanel({
                 `Observed across ${data.distinctGameIds.length} ${data.distinctGameIds.length === 1 ? 'game' : 'games'} (${data.unassistedSamples} unassisted, ${data.assistedSamples} assisted samples).`;
             return (
               <article key={rubric.id} className={ELEVATED_CARD}>
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
+                <div className="flex flex-col gap-2 xl:flex-row xl:items-start xl:justify-between">
+                  <div className="min-w-0 xl:flex-1">
                     <h3 className="text-sm font-semibold">
                       {themeMode === 'xianxia' ? rubric.label : rubric.classicLabel}
                     </h3>
@@ -1843,9 +1843,9 @@ function ProgressTabPanel({
                         return (
                           <div
                             key={`${ev.gameId}-${ev.moveNumber}-${ev.coord}-${evIdx}`}
-                            className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-2.5 py-2"
+                            className="flex flex-col gap-2 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-2.5 py-2 xl:flex-row xl:items-start xl:justify-between"
                           >
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0 xl:flex-1">
                               <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
                                 <span>
                                   {isNovelEv
@@ -1902,7 +1902,7 @@ function ProgressTabPanel({
                             {!isNovelEv && (
                               <button
                                 type="button"
-                                className={`${SECONDARY_BUTTON} min-h-[44px] px-2.5 text-xs`}
+                                className={`${SECONDARY_BUTTON} min-h-[44px] shrink-0 self-start px-2.5 text-xs`}
                                 onClick={() => onOpenGame(ev.gameId, true, ev.moveNumber)}
                               >
                                 Replay Move →
@@ -1926,23 +1926,23 @@ function ProgressTabPanel({
           <div>
             <h2 className="text-lg font-semibold">Optional Longitudinal Progress Review</h2>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              On-demand written summary across selected games. Tendency &amp; Comprehension above already update automatically after every finished match.
+              Filter a specific subset of games or toggle AI narrative for an on-demand multi-game coaching synthesis. Tendency &amp; Comprehension above already update automatically across all finished games.
             </p>
           </div>
           <Badge tone="--accent-cyan">On demand</Badge>
         </div>
 
         {finishedGames.length > 0 && (
-          <div className="mt-3 grid max-h-64 gap-2 overflow-y-auto">
+          <div className="mt-3 grid max-h-80 gap-2 overflow-y-auto">
             {finishedGames.map((g) => {
               const st = statusMap.get(g.gameId) ?? g.reviewStatus ?? 'idle';
               const meta = reviewStatusMeta(st);
               return (
                 <div
                   key={g.gameId}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-3 py-2"
+                  className="flex flex-col gap-2 rounded-xl border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <label className="flex min-h-[44px] min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-1 text-xs focus-within:ring-2 focus-within:ring-[var(--accent-azure)]">
+                  <label className="flex min-h-[44px] w-full cursor-pointer items-center gap-2.5 rounded-lg px-1 text-xs focus-within:ring-2 focus-within:ring-[var(--accent-azure)] sm:w-auto sm:min-w-0 sm:flex-1">
                     <input
                       type="checkbox"
                       className="sr-only"
@@ -1964,7 +1964,7 @@ function ProgressTabPanel({
                       <span className="block text-[11px] text-[var(--text-muted)]">{formatDate(g.updatedAt)}</span>
                     </span>
                   </label>
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 pl-7 sm:shrink-0 sm:pl-0">
                     <Badge tone={meta.tone}>{meta.label}</Badge>
                     <button
                       type="button"
