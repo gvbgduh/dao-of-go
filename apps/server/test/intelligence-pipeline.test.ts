@@ -33,9 +33,15 @@ import {
   transformMoves,
   transformRules,
 } from '../src/intelligence/comprehension.js';
-import { extractGameEvidence } from '../src/intelligence/deterministic-extractor.js';
+import {
+  classifyMoveConcepts,
+  computeGameplayFingerprint,
+  extractGameEvidence,
+  isBoilerplateReviewPrompt,
+} from '../src/intelligence/deterministic-extractor.js';
 import { NOVEL_POSITIONS } from '../src/intelligence/novel-positions.js';
 import { IntelligenceService } from '../src/intelligence/pipeline-service.js';
+import { buildTendencyArtifact } from '../src/intelligence/retrieval.js';
 import { SqliteGameRepository } from '../src/repository/sqlite-repository.js';
 
 const ALL_ARTIFACT_CATEGORIES: readonly ArtifactCategory[] = [
@@ -252,7 +258,7 @@ async function seedFinishedSyntheticGame(
 
   specs.forEach((spec, idx) => {
     const turnNumber = idx + 1;
-    const rev = turnNumber + 1;
+    const rev = 1;
     const bRes = session.playGtp('B', spec.blackGtp);
     if (!bRes.ok) {
       throw new Error(`Illegal synthetic black move ${spec.blackGtp} in ${options.gameId}: ${bRes.message}`);
@@ -271,7 +277,7 @@ async function seedFinishedSyntheticGame(
       turnNumber,
       requestId: `req-${options.gameId}-${turnNumber}`,
       attemptId: `att-${options.gameId}-${turnNumber}`,
-      preTurnGameRevision: rev - 1,
+      preTurnGameRevision: 0,
       gameRevision: rev,
       phase: 'complete',
       playerColor: 'B',
@@ -351,10 +357,11 @@ async function seedFinishedSyntheticGame(
   const finalRevision = turns.length + 2;
   const finishedAt = options.updatedAt ?? new Date(baseMs + 30_000).toISOString();
 
+  const savedRevision = created.gameRevision + 1;
   return repo.saveGame(
     {
       ...created,
-      gameRevision: finalRevision,
+      gameRevision: savedRevision,
       phase: 'finished',
       terminalReason: 'scored',
       moves: allMoves,
@@ -364,7 +371,7 @@ async function seedFinishedSyntheticGame(
       finalScore,
       revisionCheckpoints: [
         { gameRevision: 1, moveCount: 0, phase: 'playing' },
-        { gameRevision: finalRevision, moveCount: allMoves.length, phase: 'finished' },
+        { gameRevision: savedRevision, moveCount: allMoves.length, phase: 'finished' },
       ],
       updatedAt: finishedAt,
     },
@@ -375,6 +382,7 @@ async function seedFinishedSyntheticGame(
 async function createMemoryFixture(options?: {
   readonly orchestrator?: AiOrchestrator;
   readonly autoStartWorker?: boolean;
+  readonly postGameAskDebounceMs?: number;
 }) {
   const catalog = await getCatalog();
   const repo = new SqliteGameRepository(':memory:');
@@ -384,6 +392,9 @@ async function createMemoryFixture(options?: {
     catalog,
     orchestrator: options?.orchestrator,
     autoStartWorker: options?.autoStartWorker ?? false,
+    ...(options?.postGameAskDebounceMs !== undefined
+      ? { postGameAskDebounceMs: options.postGameAskDebounceMs }
+      : {}),
   });
   cleanups.push(async () => {
     await service.close();
@@ -1850,5 +1861,725 @@ describe('M9 Intelligence Pipeline', () => {
       nonDefaultAiPickCount: 1,
     });
     expect(extracted.deterministicSummary).toContain('Undo/steering: 1 takeback(s) (1 undone turn(s)), 1 non-default AI pick(s).');
+  });
+
+  it('keeps concept classification outcome-independent and free of routine-liberty inflation', () => {
+    const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'chinese' });
+    const makeTurn = (overrides: Partial<TurnRecord>, assessmentOverrides?: Partial<TurnAssessment>): TurnRecord => ({
+      turnId: 't1',
+      turnNumber: 1,
+      requestId: 'r1',
+      attemptId: 'a1',
+      preTurnGameRevision: 1,
+      gameRevision: 2,
+      phase: 'complete',
+      playerColor: 'B',
+      playerMoveNumber: 15,
+      playerMoveGtp: 'E5',
+      playerMoveSgf: 'ee',
+      playerCapturedCount: 0,
+      playerMessage: null,
+      playerAssessment: makeAssessment(rules, assessmentOverrides),
+      aiColor: 'W',
+      aiMoveNumber: 16,
+      aiMoveGtp: 'D5',
+      aiMoveSgf: 'dd',
+      aiCapturedCount: 0,
+      aiAssessment: null,
+      candidateShortlist: [],
+      selectedCandidateId: null,
+      aiMessage: null,
+      aiMood: 'calm',
+      aiCoaching: null,
+      createdAt: '2026-12-25T00:00:00.000Z',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+      ...overrides,
+    });
+
+    // Routine 4-liberty midgame move must NOT trigger liberties_atari.
+    const routine = classifyMoveConcepts({
+      boardSize: 9,
+      moveNumber: 15,
+      turn: makeTurn(
+        { playerMoveGtp: 'E5', playerMoveNumber: 15 },
+        {
+          moveQuality: 'good',
+          scoreLoss: 0.1,
+          rootScoreSwing: 0,
+          tacticalFacts: {
+            capturedStones: 0,
+            placedGroupLiberties: 4,
+            isSelfAtari: false,
+            adjacentAtariCount: 0,
+            isKoCapture: false,
+            summary: '4 liberties',
+          },
+        },
+      ),
+      prevOpponentGtp: 'D5',
+    });
+    expect(routine).not.toContain('liberties_atari');
+    expect(routine).not.toContain('shape_efficiency');
+    expect(routine).not.toContain('initiative_sente');
+
+    // Poor move with large swing and no shape/tenuki signal must NOT be biased into shape_efficiency/initiative_sente.
+    const plainBlunder = classifyMoveConcepts({
+      boardSize: 9,
+      moveNumber: 15,
+      turn: makeTurn(
+        { playerMoveGtp: 'E5', playerMoveNumber: 15 },
+        {
+          moveQuality: 'blunder',
+          scoreLoss: 6.0,
+          rootScoreSwing: -6.0,
+          topPlayerAlternatives: [{ gtpCoord: 'E6', winrate: 0.7, scoreLead: 4.0, visits: 40, pv: ['E6'] }],
+          tacticalFacts: {
+            capturedStones: 0,
+            placedGroupLiberties: 4,
+            isSelfAtari: false,
+            adjacentAtariCount: 0,
+            isKoCapture: false,
+            summary: '4 liberties',
+          },
+        },
+      ),
+      prevOpponentGtp: 'D5',
+    });
+    expect(plainBlunder).not.toContain('shape_efficiency');
+    expect(plainBlunder).not.toContain('initiative_sente');
+    expect(plainBlunder).not.toContain('territory_influence');
+    expect(plainBlunder).not.toContain('liberties_atari');
+
+    // Geometric tenuki (sound move far from previous opponent move) triggers initiative_sente.
+    const soundTenuki = classifyMoveConcepts({
+      boardSize: 9,
+      moveNumber: 15,
+      turn: makeTurn(
+        { playerMoveGtp: 'H8', playerMoveNumber: 15 },
+        {
+          moveQuality: 'good',
+          scoreLoss: 0.0,
+          rootScoreSwing: 0.1,
+          tacticalFacts: {
+            capturedStones: 0,
+            placedGroupLiberties: 3,
+            isSelfAtari: false,
+            adjacentAtariCount: 0,
+            isKoCapture: false,
+            summary: '3 liberties',
+          },
+        },
+      ),
+      prevOpponentGtp: 'B2',
+    });
+    expect(soundTenuki).toContain('initiative_sente');
+
+    // Local response when top alternative was far away also triggers initiative_sente.
+    const missedTenuki = classifyMoveConcepts({
+      boardSize: 9,
+      moveNumber: 15,
+      turn: makeTurn(
+        { playerMoveGtp: 'B3', playerMoveNumber: 15 },
+        {
+          moveQuality: 'inaccuracy',
+          scoreLoss: 1.8,
+          rootScoreSwing: -1.8,
+          topPlayerAlternatives: [{ gtpCoord: 'H8', winrate: 0.7, scoreLead: 3.0, visits: 40, pv: ['H8'] }],
+          tacticalFacts: {
+            capturedStones: 0,
+            placedGroupLiberties: 3,
+            isSelfAtari: false,
+            adjacentAtariCount: 0,
+            isKoCapture: false,
+            summary: '3 liberties',
+          },
+        },
+      ),
+      prevOpponentGtp: 'B2',
+    });
+    expect(missedTenuki).toContain('initiative_sente');
+  });
+
+  it('reports accurate unassistedGamesCount, human-readable labels, and min sample floors in tendencies', () => {
+    const baseReview = (
+      gameId: string,
+      unassistedTurns: number,
+      assistedTurns: number,
+      observations: ConceptObservationList,
+    ) => ({
+      gameId,
+      gameRevision: 10,
+      boardSize: 9 as const,
+      rulesetPreset: 'chinese' as const,
+      personaId: 'mentor-seventh-peak-master',
+      humanSLProfile: 'rank_18k' as const,
+      theme: 'classic' as const,
+      terminalReason: 'scored',
+      finalResultLabel: 'B+5.5',
+      recommendationMetrics: {
+        totalTurns: unassistedTurns + assistedTurns,
+        evaluatedTurns: unassistedTurns + assistedTurns,
+        assistedTurns,
+        unassistedTurns,
+        unknownTurns: 0,
+        explicitAcceptedTurns: 0,
+        independentSoundTurns: Math.floor(unassistedTurns / 2),
+        avgScoreLossAssisted: assistedTurns > 0 ? 0.5 : null,
+        avgScoreLossUnassisted: unassistedTurns > 0 ? 1.5 : null,
+      },
+      turningPoints: [],
+      strongMoments: [],
+      conceptObservations: observations,
+      mentorSummary: 'Summary',
+      llmSynthesized: false,
+      modelMeta: null,
+      promptVersion: 'm9-pipeline-v1',
+    });
+    type ConceptObservationList = Parameters<typeof buildTendencyArtifact>[0][number]['conceptObservations'];
+
+    const res = buildTendencyArtifact(
+      [
+        baseReview('g1', 10, 0, [
+          {
+            conceptId: 'shape_efficiency',
+            observations: 1,
+            soundCount: 0,
+            slipCount: 1,
+            unassistedObservations: 1,
+            unassistedSoundCount: 0,
+            assistedObservations: 0,
+            assistedSoundCount: 0,
+            exampleMoveNumbers: [12],
+          },
+          {
+            conceptId: 'initiative_sente',
+            observations: 4,
+            soundCount: 1,
+            slipCount: 3,
+            unassistedObservations: 4,
+            unassistedSoundCount: 1,
+            assistedObservations: 0,
+            assistedSoundCount: 0,
+            exampleMoveNumbers: [14, 16, 18, 20],
+          },
+        ]),
+        baseReview('g2', 0, 12, []),
+      ],
+      null,
+    ).payload;
+
+    expect(res.unassistedGamesCount).toBe(1);
+    expect(res.independentDecisionTrend).toContain('1 of 2 reviewed games');
+    expect(res.recurringMistakeConcepts).toEqual(['initiative_sente']);
+    expect(res.recurringMistakeConcepts).not.toContain('shape_efficiency');
+    expect(res.narrativeSummary).toContain('Initiative (Sente) & Tenuki');
+    expect(res.narrativeSummary).not.toContain('initiative_sente');
+  });
+
+  it('streamlines post-game Ask chats into analysis without stale status, extra boilerplate LLM calls, or concept double-counting', async () => {
+    const capturedPrompts: string[] = [];
+    const prevShareEnv = process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM;
+    let llmCalls = 0;
+    const fakeOrchestrator = {
+      executeStructuredJson: async (args: { readonly prompt: string }) => {
+        llmCalls += 1;
+        capturedPrompts.push(args.prompt);
+        return {
+          ok: true as const,
+          providerId: 'codex' as const,
+          model: 'synthetic-model',
+          latencyMs: 5,
+          fallbackUsed: false,
+          fallbackReason: null,
+          data: {
+            mentorSummary: args.prompt.includes('Post-game player reflections')
+              ? 'Balanced classic game; your note about simplifying once ahead shows practical judgment.'
+              : 'Initial classic game review summary.',
+            candidateReflections: [
+              {
+                candidateId: 'cand_postgame-chat-game_postgame',
+                reflection: 'Remember to compare urgency before abandoning a group.',
+              },
+            ],
+          },
+        };
+      },
+    } as unknown as AiOrchestrator;
+
+    const { repo, service } = await createMemoryFixture({
+      orchestrator: fakeOrchestrator,
+      autoStartWorker: false,
+      postGameAskDebounceMs: 0,
+    });
+    const baseGame = await seedFinishedSyntheticGame(repo, {
+      gameId: 'postgame-chat-game',
+      settings: {
+        theme: 'classic',
+        aiConfig: { providerId: 'codex', model: 'synthetic-model', thinkingLevel: null },
+      },
+    });
+    // Ensure consent starts OFF to verify reflections are not sent externally without consent.
+    delete process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM;
+    try {
+
+    // Initial post-scoring review
+    await service.enqueuePostGameReview(baseGame.gameId, baseGame.gameRevision, 'game_finalized');
+    await service.processAllPendingJobs();
+    expect(llmCalls).toBe(1);
+
+    const initialOverview = await service.getOverview();
+    const initialConcepts = new Map(
+      initialOverview.concepts.map((c) => [c.conceptId, c.unassistedSamples]),
+    );
+    const initialReview = await service.getGameReviewStatus(baseGame.gameId);
+    expect(initialReview.status).toBe('ready');
+    expect(initialReview.reflectionSyncStatus).toBe('synced');
+    expect(initialReview.review?.gameplayFingerprint).toBe(computeGameplayFingerprint(baseGame));
+
+    // Issue an exercise anchored to this game before post-game chats
+    const ex = await service.generateExercise({
+      gameId: baseGame.gameId,
+      conceptId: 'connection_cut',
+      kind: 'explanation',
+      theme: 'classic',
+    });
+    expect(ex).not.toBeNull();
+
+    // Exchange 1: boilerplate structured review Ask (must NOT trigger redundant LLM call)
+    expect(isBoilerplateReviewPrompt('Please give me a structured review of this game: summarize the overall flow.')).toBe(true);
+    const afterAsk1 = await repo.appendAskBanter({
+      gameId: baseGame.gameId,
+      expectedGameRevision: baseGame.gameRevision,
+      requestId: 'ask-boilerplate-1',
+      playerSpeakerName: 'Player',
+      playerQuestion: 'Please give me a structured review of this game: summarize the overall flow.',
+      aiSpeakerName: 'Coach Sato',
+      aiMessage: 'Here is a structured review of the match.',
+      aiMood: 'calm',
+      aiCoaching: null,
+      containsReminiscenceLore: false,
+      playerContainsReminiscenceLore: false,
+      theme: 'classic',
+      personaId: baseGame.settings.personaId,
+      providerId: 'offline_demo',
+      model: null,
+    });
+    expect(computeGameplayFingerprint(afterAsk1)).toBe(computeGameplayFingerprint(baseGame));
+
+    await service.schedulePostGameDiscussionRefresh(afterAsk1.gameId, afterAsk1.gameRevision, {
+      hasSubstantiveReflection: false,
+    });
+    const statusDuringAsk1 = await service.getGameReviewStatus(baseGame.gameId);
+    expect(statusDuringAsk1.status).toBe('ready');
+    expect(statusDuringAsk1.reflectionSyncStatus).toBe('updating');
+    const listStatusesDuringAsk1 = await service.getReviewStatusesForGames(await repo.listGames());
+    expect(listStatusesDuringAsk1.get(baseGame.gameId)).toBe('ready');
+
+    await service.processAllPendingJobs();
+    expect(llmCalls).toBe(1); // skipped redundant LLM call on boilerplate Ask!
+
+    // Exchanges 2 & 3: substantive player reflections (coalesce pending job for rev+1 when rev+2 arrives)
+    const afterAsk2 = await repo.appendAskBanter({
+      gameId: baseGame.gameId,
+      expectedGameRevision: afterAsk1.gameRevision,
+      requestId: 'ask-refl-2',
+      playerSpeakerName: 'Player',
+      playerQuestion: 'I sacrificed near C3 because I wanted to simplify and protect the corner.',
+      aiSpeakerName: 'Coach Sato',
+      aiMessage: 'Simplifying makes sense once you verify the remaining margin.',
+      aiMood: 'calm',
+      aiCoaching: null,
+      containsReminiscenceLore: false,
+      playerContainsReminiscenceLore: false,
+      theme: 'classic',
+      personaId: baseGame.settings.personaId,
+      providerId: 'offline_demo',
+      model: null,
+    });
+    await service.schedulePostGameDiscussionRefresh(afterAsk2.gameId, afterAsk2.gameRevision, {
+      hasSubstantiveReflection: true,
+    });
+    const afterAsk3 = await repo.appendAskBanter({
+      gameId: baseGame.gameId,
+      expectedGameRevision: afterAsk2.gameRevision,
+      requestId: 'ask-refl-3',
+      playerSpeakerName: 'Player',
+      playerQuestion: 'Honestly I was guessing the score, and next game I will check urgency first.',
+      aiSpeakerName: 'Coach Sato',
+      aiMessage: 'Checking urgency before answering locally is a great habit.',
+      aiMood: 'calm',
+      aiCoaching: null,
+      containsReminiscenceLore: false,
+      playerContainsReminiscenceLore: false,
+      theme: 'classic',
+      personaId: baseGame.settings.personaId,
+      providerId: 'offline_demo',
+      model: null,
+    });
+    await service.schedulePostGameDiscussionRefresh(afterAsk3.gameId, afterAsk3.gameRevision, {
+      hasSubstantiveReflection: true,
+    });
+
+    // Superseded pending job for ask2 should be cancelled
+    const jobs = await repo.listJobs({ gameId: baseGame.gameId, kind: 'post_game_review' });
+    expect(jobs.find((j) => j.gameRev === afterAsk2.gameRevision)?.status).toBe('cancelled');
+
+    // Progress Review must still include this game while reflection sync is pending
+    const progDuringSync = await service.generateProgressReview({
+      gameIds: [baseGame.gameId],
+      theme: 'classic',
+      spoilersEnabled: false,
+    });
+    expect(progDuringSync.gamesCovered).toBe(1);
+
+    // Active exercise must NOT be invalidated by post-game Ask chats
+    const evalRes = await service.evaluateIssuedExercise({
+      exerciseId: ex!.exerciseId,
+      selectedCoord: ex!.candidateOptions?.[0] ?? null,
+      explanationText:
+        'Check the cutting seam, connect weak stones, and verify adjacent liberties and atari before answering locally.',
+    });
+    expect(evalRes.exerciseId).toBe(ex!.exerciseId);
+    expect(evalRes.awardedEvidenceType).toBe('explanation');
+
+    // Process coalesced reflection job with external sharing DISABLED first -> must NOT send reflection text.
+    await service.processAllPendingJobs();
+    expect(llmCalls).toBe(1);
+    expect(capturedPrompts.some((p) => p.includes('Post-game player reflections'))).toBe(false);
+
+    // Enable external sharing, add one more reflection (ask4), and confirm LLM weaves it cleanly.
+    process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM = 'true';
+    const afterAsk3WithConsent = await repo.appendAskBanter({
+      gameId: baseGame.gameId,
+      expectedGameRevision: afterAsk3.gameRevision,
+      requestId: 'ask-refl-3b',
+      playerSpeakerName: 'Player',
+      playerQuestion: 'I want to practice noticing bigger moves before answering locally.',
+      aiSpeakerName: 'Coach Sato',
+      aiMessage: 'Good focus for next match.',
+      aiMood: 'calm',
+      aiCoaching: null,
+      containsReminiscenceLore: false,
+      playerContainsReminiscenceLore: false,
+      theme: 'classic',
+      personaId: baseGame.settings.personaId,
+      providerId: 'offline_demo',
+      model: null,
+    });
+    await service.schedulePostGameDiscussionRefresh(
+      afterAsk3WithConsent.gameId,
+      afterAsk3WithConsent.gameRevision,
+      { hasSubstantiveReflection: true },
+    );
+    await service.processAllPendingJobs();
+    expect(llmCalls).toBe(2);
+    expect(capturedPrompts.some((p) => p.includes('Post-game player reflections'))).toBe(true);
+
+    const updatedStatus = await service.getGameReviewStatus(baseGame.gameId);
+    expect(updatedStatus.status).toBe('ready');
+    expect(updatedStatus.reflectionSyncStatus).toBe('synced');
+    expect(updatedStatus.review?.postGameDiscussion?.exchangeCount).toBe(4);
+    expect(updatedStatus.review?.postGameDiscussion?.playerReflections).toHaveLength(3);
+    expect(updatedStatus.review?.mentorSummary).toContain('simplifying once ahead');
+    expect(
+      updatedStatus.candidates.some((c) => c.candidateId === `cand_${baseGame.gameId}_postgame`),
+    ).toBe(true);
+
+    // Awarded exercise evidence MUST survive post-game chat refresh AND unrelated game deletion rebuild!
+    const otherGame = await seedFinishedSyntheticGame(repo, { gameId: 'unrelated-temp-game' });
+    await service.enqueuePostGameReview(otherGame.gameId, otherGame.gameRevision, 'game_finalized');
+    await service.processAllPendingJobs();
+    const beforeDeleteAward = await service.getOverview();
+    const exConceptId = ex!.conceptId;
+    const beforeExplCount =
+      beforeDeleteAward.concepts.find((c) => c.conceptId === exConceptId)?.explanationEvidenceCount ?? 0;
+    expect(beforeExplCount).toBeGreaterThanOrEqual(1);
+    await repo.deleteGame(otherGame.gameId);
+    await service.handleGameInvalidation(otherGame.gameId, 'deleted');
+    const afterDeleteAward = await service.getOverview();
+    expect(
+      afterDeleteAward.concepts.find((c) => c.conceptId === exConceptId)?.explanationEvidenceCount,
+    ).toBe(beforeExplCount);
+
+    // Concept counts MUST NOT double-count after post-game chat refresh
+    const afterOverview = afterDeleteAward;
+    for (const [conceptId, countBefore] of initialConcepts.entries()) {
+      const afterC = afterOverview.concepts.find((c) => c.conceptId === conceptId);
+      expect(afterC?.unassistedSamples).toBeGreaterThanOrEqual(countBefore);
+    }
+
+    // Persona memories capture the post-game reflection
+    const memResp = await service.getPersonaMemories(
+      baseGame.settings.personaId,
+      'classic',
+      false,
+    );
+    expect(
+      memResp.payload?.memories.some((m) => m.memoryId === `mem_${baseGame.gameId}_postgame_reflection`),
+    ).toBe(true);
+
+    // Promote post-game candidate, then add one more reflection -> promotedEntryId must be preserved
+    const postCand = updatedStatus.candidates.find(
+      (c) => c.candidateId === `cand_${baseGame.gameId}_postgame`,
+    )!;
+    const saved = await service.createJournalEntry({
+      gameId: baseGame.gameId,
+      moveNo: postCand.moveNumber,
+      candidateId: postCand.candidateId,
+      conceptTags: postCand.conceptTags,
+      playerNote: 'Check urgency before answering locally.',
+      confirmedByPlayer: true,
+      theme: 'classic',
+      spoilerEligible: false,
+    });
+    const afterAsk4 = await repo.appendAskBanter({
+      gameId: baseGame.gameId,
+      expectedGameRevision: afterAsk3WithConsent.gameRevision,
+      requestId: 'ask-refl-4',
+      playerSpeakerName: 'Player',
+      playerQuestion: 'Also want to remember to count territory roughly near the endgame.',
+      aiSpeakerName: 'Coach Sato',
+      aiMessage: 'Broad ahead/close/behind checks are plenty to start.',
+      aiMood: 'calm',
+      aiCoaching: null,
+      containsReminiscenceLore: false,
+      playerContainsReminiscenceLore: false,
+      theme: 'classic',
+      personaId: baseGame.settings.personaId,
+      providerId: 'offline_demo',
+      model: null,
+    });
+    await service.schedulePostGameDiscussionRefresh(afterAsk4.gameId, afterAsk4.gameRevision, {
+      hasSubstantiveReflection: true,
+    });
+    await service.processAllPendingJobs();
+    const listAfterAsk4 = await service.listJournal({ gameId: baseGame.gameId, theme: 'classic' });
+    expect(
+      (listAfterAsk4.candidates ?? []).some((c) => c.candidateId === postCand.candidateId),
+    ).toBe(false);
+    expect(listAfterAsk4.entries.some((e) => e.entryId === saved.entryId)).toBe(true);
+
+    // Classic/Spoiler projection scrubs Xianxia/lore text inside postGameDiscussion reflections
+    const spoilerAsk = await repo.appendAskBanter({
+      gameId: baseGame.gameId,
+      expectedGameRevision: afterAsk4.gameRevision,
+      requestId: 'ask-lore-5',
+      playerSpeakerName: 'Player',
+      playerQuestion: 'Seventh-Peak Dry Master reminded me of Dao of Qi cultivation.',
+      aiSpeakerName: 'Coach Sato',
+      aiMessage: 'Focus on board urgency and liberties.',
+      aiMood: 'calm',
+      aiCoaching: null,
+      containsReminiscenceLore: true,
+      playerContainsReminiscenceLore: true,
+      theme: 'xianxia',
+      personaId: baseGame.settings.personaId,
+      providerId: 'offline_demo',
+      model: null,
+    });
+    await service.schedulePostGameDiscussionRefresh(spoilerAsk.gameId, spoilerAsk.gameRevision, {
+      hasSubstantiveReflection: true,
+    });
+    await service.processAllPendingJobs();
+    const classicView = await service.getGameReviewStatus(baseGame.gameId, {
+      theme: 'classic',
+      spoilersEnabled: false,
+    });
+    for (const r of classicView.review?.postGameDiscussion?.playerReflections ?? []) {
+      expect(textContainsXianxiaTerms(r.playerMessage)).toBe(false);
+    }
+
+    // Genuine leased-worker interleaving: lease rev N, enqueue rev N+1 while running, complete N, then N+1 runs cleanly.
+    const revBeforeRunning = spoilerAsk.gameRevision;
+    const askN = await repo.appendAskBanter({
+      gameId: baseGame.gameId,
+      expectedGameRevision: revBeforeRunning,
+      requestId: 'ask-leased-n',
+      playerSpeakerName: 'Player',
+      playerQuestion: 'First follow-up while worker is about to run.',
+      aiSpeakerName: 'Coach Sato',
+      aiMessage: 'Noted first follow-up.',
+      aiMood: 'calm',
+      aiCoaching: null,
+      containsReminiscenceLore: false,
+      playerContainsReminiscenceLore: false,
+      theme: 'classic',
+      personaId: baseGame.settings.personaId,
+      providerId: 'offline_demo',
+      model: null,
+    });
+    await service.schedulePostGameDiscussionRefresh(askN.gameId, askN.gameRevision, {
+      hasSubstantiveReflection: true,
+    });
+    const leasedN = await repo.leaseNextJob({ kinds: ['post_game_review'] });
+    expect(leasedN?.gameRev).toBe(askN.gameRevision);
+
+    const askN1 = await repo.appendAskBanter({
+      gameId: baseGame.gameId,
+      expectedGameRevision: askN.gameRevision,
+      requestId: 'ask-leased-n1',
+      playerSpeakerName: 'Player',
+      playerQuestion: 'Second follow-up arriving while prior job is leased.',
+      aiSpeakerName: 'Coach Sato',
+      aiMessage: 'Noted second follow-up.',
+      aiMood: 'calm',
+      aiCoaching: null,
+      containsReminiscenceLore: false,
+      playerContainsReminiscenceLore: false,
+      theme: 'classic',
+      personaId: baseGame.settings.personaId,
+      providerId: 'offline_demo',
+      model: null,
+    });
+    await service.schedulePostGameDiscussionRefresh(askN1.gameId, askN1.gameRevision, {
+      hasSubstantiveReflection: true,
+    });
+    // Late out-of-order schedule for older rev N must NOT hide or supersede rev N+1.
+    await service.schedulePostGameDiscussionRefresh(askN.gameId, askN.gameRevision - 1, {
+      hasSubstantiveReflection: true,
+    });
+    const latestJobCheck = await repo.getLatestJobForGame(baseGame.gameId, 'post_game_review');
+    expect(latestJobCheck?.gameRev).toBe(askN1.gameRevision);
+
+    await repo.completeJob(leasedN!.jobId, { leaseToken: leasedN!.leaseToken });
+    await service.processAllPendingJobs();
+    const afterRunningStatus = await service.getGameReviewStatus(baseGame.gameId);
+    expect(afterRunningStatus.status).toBe('ready');
+    expect(afterRunningStatus.review?.postGameDiscussion?.latestAskRevision).toBe(
+      askN1.gameRevision,
+    );
+
+    // Changing gameplay (e.g. modifying a turn's move quality / tacticalFacts / telemetry)
+    // changes gameplayFingerprint and cleanly recomputes concepts without double-counting.
+    const currentStored = await repo.loadGame(baseGame.gameId);
+    const tacticalEdited: StoredGame = {
+      ...currentStored,
+      turns: currentStored.turns.map((t, i) =>
+        i === 0 && t.playerAssessment
+          ? {
+              ...t,
+              playerAssessment: {
+                ...t.playerAssessment,
+                tacticalFacts: {
+                  ...t.playerAssessment.tacticalFacts,
+                  summary: 'Updated tiger shape summary.',
+                },
+              },
+            }
+          : t,
+      ),
+    };
+    expect(computeGameplayFingerprint(tacticalEdited)).not.toBe(
+      computeGameplayFingerprint(currentStored),
+    );
+    const telemetryEdited: StoredGame = {
+      ...currentStored,
+      turns: currentStored.turns.map((t, i) =>
+        i === 0 && t.recommendationTelemetry
+          ? {
+              ...t,
+              recommendationTelemetry: {
+                ...t.recommendationTelemetry,
+                matchedShownCoord: true,
+                moveSource: 'recommendation_chip',
+              },
+            }
+          : t,
+      ),
+    };
+    expect(computeGameplayFingerprint(telemetryEdited)).not.toBe(
+      computeGameplayFingerprint(currentStored),
+    );
+
+    const countBeforeChange = (await service.getOverview()).concepts.find(
+      (c) => c.conceptId === 'opening_direction',
+    )?.unassistedSamples ?? 0;
+    const modifiedGame = await repo.saveGame(
+      {
+        ...currentStored,
+        gameRevision: currentStored.gameRevision + 1,
+        turns: currentStored.turns.map((t, i) =>
+          i === 0 && t.playerAssessment
+            ? {
+                ...t,
+                playerAssessment: {
+                  ...t.playerAssessment,
+                  moveQuality: 'good',
+                  scoreLoss: 0.4,
+                },
+              }
+            : t,
+        ),
+      },
+      currentStored.gameRevision,
+    );
+    expect(computeGameplayFingerprint(modifiedGame)).not.toBe(
+      computeGameplayFingerprint(currentStored),
+    );
+    const staleStatus = await service.getGameReviewStatus(modifiedGame.gameId);
+    expect(staleStatus.status).toBe('stale');
+    const staleListStatus = await service.getReviewStatusesForGames(await repo.listGames());
+    expect(staleListStatus.get(modifiedGame.gameId)).toBe('stale');
+    await service.enqueuePostGameReview(modifiedGame.gameId, modifiedGame.gameRevision, 'catch_up');
+    await service.processAllPendingJobs();
+    const countAfterChange = (await service.getOverview()).concepts.find(
+      (c) => c.conceptId === 'opening_direction',
+    )?.unassistedSamples ?? 0;
+    expect(countAfterChange).toBe(countBeforeChange);
+    } finally {
+      if (prevShareEnv === undefined) {
+        delete process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM;
+      } else {
+        process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM = prevShareEnv;
+      }
+    }
+  });
+
+  it('excludes scoring-phase Ask questions from postGameDiscussion while including post-finalize reflections', async () => {
+    const { repo, service } = await createMemoryFixture();
+    const baseGame = await seedFinishedSyntheticGame(repo, { gameId: 'scoring-vs-postgame-ask' });
+    const withScoringAndPost: StoredGame = {
+      ...baseGame,
+      revisionCheckpoints: [
+        { gameRevision: 1, moveCount: 0, phase: 'playing' },
+        { gameRevision: 2, moveCount: baseGame.moves.length, phase: 'scoring' },
+        { gameRevision: 4, moveCount: baseGame.moves.length, phase: 'finished' },
+      ],
+      banterHistory: [
+        ...baseGame.banterHistory,
+        {
+          entryId: 'b_scoring_ask',
+          turnNumber: baseGame.turns.length,
+          turnId: 'ask_during_scoring',
+          gameRevision: 3,
+          speakerRole: 'player',
+          speakerName: 'Player',
+          message: 'Are these two stones dead during scoring?',
+          theme: 'classic',
+          personaId: baseGame.settings.personaId,
+          containsReminiscenceLore: false,
+          createdAt: '2026-12-25T00:01:00.000Z',
+        },
+        {
+          entryId: 'b_post_ask',
+          turnNumber: baseGame.turns.length,
+          turnId: 'ask_after_finish',
+          gameRevision: 5,
+          speakerRole: 'player',
+          speakerName: 'Player',
+          message: 'Next time I will check whole-board urgency earlier.',
+          theme: 'classic',
+          personaId: baseGame.settings.personaId,
+          containsReminiscenceLore: false,
+          createdAt: '2026-12-25T00:02:00.000Z',
+        },
+      ],
+    };
+    const extracted = extractGameEvidence(withScoringAndPost, await getCatalog());
+    expect(extracted.postGameDiscussion?.exchangeCount).toBe(1);
+    expect(extracted.postGameDiscussion?.playerReflections.map((r) => r.askTurnId)).toEqual([
+      'ask_after_finish',
+    ]);
+    await service.close();
   });
 });

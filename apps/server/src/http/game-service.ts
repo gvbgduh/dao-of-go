@@ -73,6 +73,7 @@ import {
 import { collectRecentlyUndoneAiCoords, shouldCommentTurn } from '../ai/prompt-builder.js';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
 import type { BackupService } from '../backup/backup-service.js';
+import { isBoilerplateReviewPrompt } from '../intelligence/deterministic-extractor.js';
 import type { IntelligenceService } from '../intelligence/index.js';
 
 function shouldSharePrivateHistoryWithProvider(providerId: AiProviderConfig['providerId']): boolean {
@@ -1983,6 +1984,13 @@ export class GameService {
     ]);
 
     const finalLatest = await this.repo.loadGame(gameId);
+    if (finalLatest.phase === 'finished') {
+      void this.intelligenceService
+        ?.schedulePostGameDiscussionRefresh(finalLatest.gameId, finalLatest.gameRevision, {
+          hasSubstantiveReflection: !isBoilerplateReviewPrompt(question),
+        })
+        .catch(() => {});
+    }
     const storedAnswer = finalLatest.banterHistory.find((entry) => entry.turnId === askTurnId && entry.speakerRole === 'ai');
     return {
       snapshot: this.buildSnapshot(finalLatest),

@@ -1,9 +1,11 @@
+import crypto from 'node:crypto';
 import { GoGameSession } from '@dao-of-go/go-core';
 import {
   DEFAULT_SPOILER_SETTINGS,
   GO_CONCEPT_RUBRIC,
   getPersonaById,
   type AlternativeMove,
+  type BanterEntry,
   type BoardSize,
   type CuratedRosterCatalog,
   type GameConceptObservation,
@@ -15,6 +17,8 @@ import {
   type JournalCandidateItem,
   type MoveQuality,
   type PersonaMemoryItem,
+  type PostGameDiscussionSummary,
+  type PostGameReflectionExchange,
   type RulesetPreset,
   type StoneColor,
   type StoredGame,
@@ -33,6 +37,7 @@ export interface ExtractedTurnEvidence {
   readonly moveNumber: number;
   readonly color: StoneColor;
   readonly coord: string;
+  readonly capturedCount: number;
   readonly isPass: boolean;
   readonly moveQuality: MoveQuality | null;
   readonly scoreLoss: number | null;
@@ -49,6 +54,7 @@ export interface ExtractedTurnEvidence {
 export interface ExtractedGameEvidence {
   readonly gameId: string;
   readonly gameRevision: number;
+  readonly gameplayFingerprint: string;
   readonly boardSize: BoardSize;
   readonly rulesetPreset: RulesetPreset;
   readonly personaId: string;
@@ -67,9 +73,196 @@ export interface ExtractedGameEvidence {
     readonly undoneTurnCount: number;
     readonly nonDefaultAiPickCount: number;
   };
+  readonly postGameDiscussion?: PostGameDiscussionSummary;
   readonly journalCandidates: readonly JournalCandidateItem[];
   readonly personaMoments: readonly PersonaMemoryItem[];
   readonly deterministicSummary: string;
+}
+
+const GTP_COORD_EXTRACT_RE = /\b([A-HJ-T](?:1[0-9]|[1-9]))\b/gi;
+
+const BOILERPLATE_REVIEW_PATTERNS: readonly RegExp[] = [
+  /^please give me a structured review of this game\b/i,
+  /^(?:senior sister|master|coach|teacher|elder)?[,:\s]*(?:please\s+)?(?:give me a |can you give (?:me )?a )?(?:brief |short |structured )?(?:review|recap|summary)(?: of)?(?: this| the)? game(?:\s+without\s+move\s+details)?[.!?]*$/i,
+  /^please explain the tactical reason behind the assessment for turn \d+/i,
+];
+
+export function isBoilerplateReviewPrompt(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  return BOILERPLATE_REVIEW_PATTERNS.some((re) => re.test(trimmed));
+}
+
+function parseGtpCoordsXY(gtpCoord: string | null | undefined, boardSize: BoardSize): readonly [number, number] | null {
+  if (!gtpCoord) return null;
+  const upper = gtpCoord.trim().toUpperCase();
+  if (!upper || upper === 'PASS') return null;
+  const cols = 'ABCDEFGHJKLMNOPQRST';
+  const colIdx = cols.indexOf(upper[0] ?? '');
+  const rowNum = Number(upper.slice(1));
+  if (colIdx < 0 || colIdx >= boardSize || !Number.isInteger(rowNum) || rowNum < 1 || rowNum > boardSize) {
+    return null;
+  }
+  return [colIdx, rowNum - 1];
+}
+
+function manhattanDistance(a: readonly [number, number], b: readonly [number, number]): number {
+  return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
+}
+
+function extractInBoundsCoords(text: string, boardSize: BoardSize): readonly string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  for (const match of text.matchAll(GTP_COORD_EXTRACT_RE)) {
+    const raw = match[1]?.toUpperCase();
+    if (!raw || seen.has(raw)) continue;
+    if (!parseGtpCoordsXY(raw, boardSize)) continue;
+    seen.add(raw);
+    found.push(raw);
+  }
+  return found;
+}
+
+export const EXTRACTOR_CLASSIFIER_VERSION = 'm9-extractor-v2';
+
+/**
+ * Computes a stable hash of canonical gameplay & extractor inputs (rules, moves,
+ * scoring, full assessments/tactical facts/top alternatives, recommendation
+ * telemetry, undo summary, and classifier version), explicitly excluding
+ * post-game banter and revision bookkeeping so post-game Ask chats do not
+ * invalidate the core game analysis.
+ */
+export function computeGameplayFingerprint(game: StoredGame): string {
+  const undoCount = game.undoneBranches?.length ?? 0;
+  const undoneTurns = (game.undoneBranches ?? []).reduce(
+    (sum, b) => sum + b.undoneTurns.length,
+    0,
+  );
+  const canonical = {
+    classifierVersion: EXTRACTOR_CLASSIFIER_VERSION,
+    rules: {
+      boardSize: game.rules.boardSize,
+      rulesetPreset: game.rules.rulesetPreset ?? 'chinese',
+      komi: game.rules.komi,
+      handicap: game.rules.handicap,
+      initialPlayer: game.rules.initialPlayer,
+      initialStones: game.rules.initialStones,
+    },
+    phase: game.phase,
+    terminalReason: game.terminalReason ?? null,
+    finalScore: game.finalScore,
+    deadStoneVertices: game.deadStoneVertices,
+    settings: {
+      personaId: game.settings.personaId,
+      humanSLProfile: game.settings.humanSLProfile,
+      theme: game.settings.theme,
+      spoilersEnabled: (game.settings.spoilerSettings ?? DEFAULT_SPOILER_SETTINGS).spoilersEnabled === true,
+    },
+    moves: game.moves.map((m) => [m.moveNumber, m.color, m.gtpCoord, m.capturedCount]),
+    turns: game.turns.map((t) => [
+      t.turnId,
+      t.turnNumber,
+      t.playerMoveNumber,
+      t.playerMoveGtp,
+      t.playerCapturedCount,
+      t.playerAssessment
+        ? {
+            moveQuality: t.playerAssessment.moveQuality,
+            scoreLoss: t.playerAssessment.scoreLoss,
+            winrateAfter: t.playerAssessment.winrateAfter,
+            rootScoreSwing: t.playerAssessment.rootScoreSwing,
+            unknownReason: t.playerAssessment.unknownReason,
+            tacticalFacts: t.playerAssessment.tacticalFacts,
+            topAlts: t.playerAssessment.topPlayerAlternatives
+              .slice(0, 3)
+              .map((a) => [a.gtpCoord, a.scoreLead, a.winrate]),
+          }
+        : null,
+      t.recommendationTelemetry
+        ? {
+            available: t.recommendationTelemetry.available,
+            shownAtCommit: t.recommendationTelemetry.shownAtCommit,
+            revealedDuringTurn: t.recommendationTelemetry.revealedDuringTurn,
+            countShown: t.recommendationTelemetry.countShown,
+            matchedShownCoord: t.recommendationTelemetry.matchedShownCoord ?? null,
+            moveSource: t.recommendationTelemetry.moveSource,
+            source: t.recommendationTelemetry.source,
+          }
+        : null,
+      t.candidateSelectionTelemetry?.pickedNonDefault ?? null,
+    ]),
+    undoSummary: { count: undoCount, undoneTurns },
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex').slice(0, 24);
+}
+
+export function extractPostGameDiscussion(input: {
+  readonly game: StoredGame;
+  readonly eligibleBanter: readonly BanterEntry[];
+}): PostGameDiscussionSummary | undefined {
+  const { game, eligibleBanter } = input;
+  const lastTurnRev = Math.max(0, ...game.turns.map((t) => t.gameRevision));
+  const lastTurnNum = Math.max(0, ...game.turns.map((t) => t.turnNumber));
+
+  // Prefer the latest transition into `finished` from revisionCheckpoints so Asks
+  // made during play or scoring are never misclassified as post-game reflections.
+  let finalizedAtRev: number | null = null;
+  for (let i = game.revisionCheckpoints.length - 1; i >= 0; i--) {
+    const cp = game.revisionCheckpoints[i]!;
+    const prev = i > 0 ? game.revisionCheckpoints[i - 1] : undefined;
+    if (cp.phase === 'finished' && (!prev || prev.phase !== 'finished')) {
+      finalizedAtRev = cp.gameRevision;
+      break;
+    }
+  }
+
+  const seenTurnIds = new Set<string>();
+  const postAsks = eligibleBanter
+    .filter((b) => {
+      if (b.speakerRole !== 'player' || !b.turnId.startsWith('ask_')) return false;
+      if (finalizedAtRev !== null) {
+        return b.gameRevision > finalizedAtRev;
+      }
+      return b.gameRevision > lastTurnRev && b.turnNumber >= lastTurnNum;
+    })
+    .sort((a, b) => a.gameRevision - b.gameRevision || a.createdAt.localeCompare(b.createdAt))
+    .filter((b) => {
+      if (seenTurnIds.has(b.turnId)) return false;
+      seenTurnIds.add(b.turnId);
+      return true;
+    });
+
+  if (postAsks.length === 0) return undefined;
+
+  let hasStructuredReviewAsk = false;
+  const playerReflections: PostGameReflectionExchange[] = [];
+  for (const ask of postAsks) {
+    if (isBoilerplateReviewPrompt(ask.message)) {
+      hasStructuredReviewAsk = true;
+      continue;
+    }
+    const trimmed = ask.message.trim();
+    if (trimmed.length < 12) continue;
+    const reply = eligibleBanter.find(
+      (b) => b.turnId === ask.turnId && b.speakerRole === 'ai',
+    );
+    const mentionedCoords = extractInBoundsCoords(trimmed, game.rules.boardSize);
+    playerReflections.push({
+      askTurnId: ask.turnId,
+      gameRevision: ask.gameRevision,
+      playerMessage: trimmed,
+      aiReplyExcerpt: reply ? reply.message.trim().slice(0, 280) : null,
+      ...(mentionedCoords.length > 0 ? { mentionedCoords } : {}),
+      createdAt: ask.createdAt,
+    });
+  }
+
+  return {
+    exchangeCount: postAsks.length,
+    latestAskRevision: postAsks[postAsks.length - 1]!.gameRevision,
+    hasStructuredReviewAsk,
+    playerReflections: playerReflections.slice(-8),
+  };
 }
 
 const SOUND_QUALITIES = new Set<MoveQuality>(['brilliant', 'good']);
@@ -102,8 +295,9 @@ export function classifyMoveConcepts(input: {
   readonly boardSize: BoardSize;
   readonly moveNumber: number;
   readonly turn: TurnRecord;
+  readonly prevOpponentGtp?: string | null;
 }): readonly GoConceptId[] {
-  const { boardSize, moveNumber, turn } = input;
+  const { boardSize, moveNumber, turn, prevOpponentGtp } = input;
   const pa = turn.playerAssessment;
   const summary = (pa?.tacticalFacts.summary ?? '').toLowerCase();
   const isPass = turn.playerMoveGtp.trim().toLowerCase() === 'pass';
@@ -118,8 +312,7 @@ export function classifyMoveConcepts(input: {
       (pa?.tacticalFacts.adjacentAtariCount ?? 0) > 0 ||
       (pa !== null && pa.tacticalFacts.placedGroupLiberties <= 2) ||
       turn.playerCapturedCount > 0 ||
-      summary.includes('atari') ||
-      summary.includes('libert'))
+      summary.includes('atari'))
   ) {
     concepts.add('liberties_atari');
   }
@@ -167,23 +360,58 @@ export function classifyMoveConcepts(input: {
   if (
     !isPass &&
     ((edgeDist !== null && edgeDist >= 2 && edgeDist <= 3 && moveNumber <= openingCutoff + 8) ||
-      Math.abs(pa?.rootScoreSwing ?? 0) >= 2.0)
+      summary.includes('territory') ||
+      summary.includes('influence') ||
+      summary.includes('moyo') ||
+      summary.includes('thickness') ||
+      summary.includes('framework'))
   ) {
     concepts.add('territory_influence');
   }
 
-  if (pa?.moveQuality === 'brilliant' || Math.abs(pa?.rootScoreSwing ?? 0) >= 1.5) {
+  const hasExplicitInitiativeText =
+    summary.includes('sente') ||
+    summary.includes('tenuki') ||
+    summary.includes('initiative') ||
+    summary.includes('urgent') ||
+    summary.includes('elsewhere');
+  let hasGeometricTenuki = false;
+  if (!isPass && moveNumber > openingCutoff && moveNumber < endgameStart) {
+    const prevXY = parseGtpCoordsXY(prevOpponentGtp, boardSize);
+    const playedXY = parseGtpCoordsXY(turn.playerMoveGtp, boardSize);
+    if (prevXY && playedXY) {
+      const tenukiDist = boardSize === 9 ? 4 : boardSize === 13 ? 5 : 6;
+      const playedDist = manhattanDistance(playedXY, prevXY);
+      const topAltXY = parseGtpCoordsXY(pa?.topPlayerAlternatives[0]?.gtpCoord, boardSize);
+      const topAltDist = topAltXY ? manhattanDistance(topAltXY, prevXY) : -1;
+      if (playedDist >= tenukiDist || (playedDist <= 2 && topAltDist >= tenukiDist)) {
+        hasGeometricTenuki = true;
+      }
+    }
+  }
+  if (
+    hasExplicitInitiativeText ||
+    hasGeometricTenuki ||
+    (pa?.moveQuality === 'brilliant' && (pa.tacticalFacts.adjacentAtariCount ?? 0) > 0)
+  ) {
     concepts.add('initiative_sente');
   }
 
   if (
-    concepts.size === 0 ||
-    (!isPass && (pa?.scoreLoss ?? 0) >= 1.2 && !concepts.has('opening_direction'))
+    !isPass &&
+    (summary.includes('shape') ||
+      summary.includes('triangle') ||
+      summary.includes('tiger') ||
+      summary.includes('bamboo') ||
+      summary.includes('hane') ||
+      summary.includes('stretch') ||
+      summary.includes('base') ||
+      summary.includes('heavy'))
   ) {
     concepts.add('shape_efficiency');
   }
 
-  return Array.from(concepts).slice(0, 3);
+  return Array.from(concepts);
 }
 
 function buildCompactBoardSnapshot(session: GoGameSession, lastCoord: string | null): string {
@@ -360,10 +588,13 @@ export function extractGameEvidence(
       }
     }
 
+    const prevMove =
+      turn.playerMoveNumber >= 2 ? game.moves[turn.playerMoveNumber - 2] : undefined;
     const concepts = classifyMoveConcepts({
       boardSize: game.rules.boardSize,
       moveNumber: turn.playerMoveNumber,
       turn,
+      prevOpponentGtp: prevMove && prevMove.color !== turn.playerColor ? prevMove.gtpCoord : null,
     });
     const isSlip =
       isEvaluated &&
@@ -411,6 +642,7 @@ export function extractGameEvidence(
       moveNumber: turn.playerMoveNumber,
       color: turn.playerColor,
       coord: turn.playerMoveGtp,
+      capturedCount: turn.playerCapturedCount,
       isPass: turn.playerMoveGtp.trim().toLowerCase() === 'pass',
       moveQuality: pa?.moveQuality ?? null,
       scoreLoss: pa?.scoreLoss ?? null,
@@ -449,9 +681,13 @@ export function extractGameEvidence(
   const strongMoments: GameStrongMoment[] = [...turnEvidences]
     .filter((t) => !t.isPass && (t.moveQuality === 'brilliant' || (t.moveQuality === 'good' && (t.scoreLoss ?? 99) <= 0.4)))
     .sort((a, b) => {
-      const aRank = a.moveQuality === 'brilliant' ? 0 : 1;
-      const bRank = b.moveQuality === 'brilliant' ? 0 : 1;
-      return aRank - bRank || (a.scoreLoss ?? 99) - (b.scoreLoss ?? 99) || a.moveNumber - b.moveNumber;
+      const aBrilliant = a.moveQuality === 'brilliant' ? 0 : 1;
+      const bBrilliant = b.moveQuality === 'brilliant' ? 0 : 1;
+      if (aBrilliant !== bBrilliant) return aBrilliant - bBrilliant;
+      const aTactical = a.capturedCount > 0 ? 0 : a.moveNumber >= 5 ? 1 : 2;
+      const bTactical = b.capturedCount > 0 ? 0 : b.moveNumber >= 5 ? 1 : 2;
+      if (aTactical !== bTactical) return aTactical - bTactical;
+      return (a.scoreLoss ?? 99) - (b.scoreLoss ?? 99) || a.moveNumber - b.moveNumber;
     })
     .slice(0, 3)
     .map((t) => ({
@@ -490,6 +726,9 @@ export function extractGameEvidence(
       ),
   );
 
+  const postGameDiscussion = extractPostGameDiscussion({ game, eligibleBanter });
+  const gameplayFingerprint = computeGameplayFingerprint(game);
+
   const safeSpeakerLabel = (entry: { readonly speakerRole: string; readonly speakerName: string }) => {
     if (entry.speakerRole === 'ai') return personaDisplayName;
     return theme === 'classic' ? 'Player' : entry.speakerName;
@@ -512,12 +751,16 @@ export function extractGameEvidence(
       readonly topAlternatives: readonly AlternativeMove[];
     },
     options: {
+      readonly candidateIdOverride?: string;
       readonly suggestedReflection: string;
       readonly dialogueOverride?: string;
+      readonly engineEvidenceOverride?: string;
       readonly extraEvidenceTag?: string;
     },
   ) => {
-    usedMoves.add(turn.moveNumber);
+    if (!options.candidateIdOverride) {
+      usedMoves.add(turn.moveNumber);
+    }
     const banterLine = eligibleBanter.find(
       (b) => b.turnNumber === turn.turnNumber && b.speakerRole === 'ai',
     );
@@ -527,24 +770,81 @@ export function extractGameEvidence(
     const extraPart = options.extraEvidenceTag ? `, ${options.extraEvidenceTag}` : '';
     const altPart = bestAlt && bestAlt !== turn.coord ? `, topAlt=${bestAlt}` : '';
     journalCandidates.push({
-      candidateId: `cand_${game.gameId}_m${turn.moveNumber}`,
+      candidateId: options.candidateIdOverride ?? `cand_${game.gameId}_m${turn.moveNumber}`,
       gameId: game.gameId,
       moveNumber: turn.moveNumber,
       coord: turn.coord,
-      conceptTags: turn.concepts,
+      conceptTags: turn.concepts.slice(0, 3),
       boardSnapshot: snapshotsByMoveNumber.get(turn.moveNumber) ?? '{}',
       relevantDialogue:
         options.dialogueOverride ??
         (banterLine ? `${safeSpeakerLabel(banterLine)}: ${banterLine.message}` : ''),
       suggestedReflection: options.suggestedReflection,
-      engineEvidence: `quality=${turn.moveQuality ?? 'steady'}, scoreLoss=${turn.scoreLoss !== null ? turn.scoreLoss.toFixed(1) : 'n/a'}${assistPart}${altPart}${extraPart}`,
+      engineEvidence:
+        options.engineEvidenceOverride ??
+        `quality=${turn.moveQuality ?? 'steady'}, scoreLoss=${turn.scoreLoss !== null ? turn.scoreLoss.toFixed(1) : 'n/a'}${assistPart}${altPart}${extraPart}`,
       promotedEntryId: null,
     });
   };
 
+  // Pass 0: Post-game player reflection candidate (reserves 1 slot when substantive post-game thoughts exist).
+  const hasPostGameReflection = Boolean(
+    postGameDiscussion && postGameDiscussion.playerReflections.length > 0,
+  );
+  if (postGameDiscussion && postGameDiscussion.playerReflections.length > 0) {
+    const reflections = postGameDiscussion.playerReflections;
+    const latestReflection = reflections[reflections.length - 1]!;
+    const allMentioned = reflections.flatMap((r) => r.mentionedCoords ?? []);
+    const matchedTurn = allMentioned.length > 0
+      ? turnEvidences.find((t) => allMentioned.includes(t.coord.toUpperCase()))
+      : undefined;
+    const fallbackTurn =
+      matchedTurn ??
+      turningPoints[0] ??
+      strongMoments[0] ??
+      turnEvidences.findLast((t) => !t.isPass) ??
+      turnEvidences[turnEvidences.length - 1];
+    const anchorMoveNumber = fallbackTurn?.moveNumber ?? 1;
+    const anchorCoord = fallbackTurn?.coord ?? 'pass';
+    const anchorConcepts: readonly GoConceptId[] =
+      fallbackTurn && fallbackTurn.concepts.length > 0
+        ? fallbackTurn.concepts
+        : Array.from(conceptStats.keys()).slice(0, 3);
+    const recentTwo = reflections.slice(-2);
+    const dialogueParts = recentTwo.map((r) => `Player: "${r.playerMessage.slice(0, 220)}"`);
+    if (latestReflection.aiReplyExcerpt) {
+      dialogueParts.push(`${personaDisplayName}: ${latestReflection.aiReplyExcerpt.slice(0, 180)}`);
+    }
+    const assistPart =
+      unassistedTurns > 0 && assistedTurns === 0
+        ? ', unassisted'
+        : assistedTurns > 0 && unassistedTurns === 0
+          ? ', assisted'
+          : '';
+    appendCandidate(
+      {
+        turnNumber: fallbackTurn?.turnNumber ?? 0,
+        moveNumber: anchorMoveNumber,
+        coord: anchorCoord,
+        concepts: anchorConcepts,
+        moveQuality: fallbackTurn?.moveQuality ?? null,
+        scoreLoss: fallbackTurn?.scoreLoss ?? null,
+        assisted: fallbackTurn?.assisted ?? null,
+        topAlternatives: [],
+      },
+      {
+        candidateIdOverride: `cand_${game.gameId}_postgame`,
+        dialogueOverride: dialogueParts.join(' | '),
+        suggestedReflection: `Post-game reflection${resultNote}: "${latestReflection.playerMessage.slice(0, 180)}" — Edit into your own takeaway to remember next game.`,
+        engineEvidenceOverride: `post_game_reflection, exchanges=${reflections.length}${assistPart}`,
+      },
+    );
+  }
+
   // Pass 1: Key turning points (plus minor inaccuracies on losses if < 2 turning points).
-  const turningPointPool: GameTurningPoint[] = [...turningPoints.slice(0, 2)];
-  if (turningPointPool.length < 2 && outcome === 'loss') {
+  const turningPointCap = hasPostGameReflection ? 1 : 2;
+  const turningPointPool: GameTurningPoint[] = [...turningPoints.slice(0, turningPointCap)];
+  if (turningPointPool.length < turningPointCap && outcome === 'loss') {
     const minorSlips = [...turnEvidences]
       .filter(
         (t) =>
@@ -625,7 +925,12 @@ export function extractGameEvidence(
 
   // Pass 3: Highlight an interactive player Q&A moment when available.
   const qaPlayers = eligibleBanter.filter(
-    (b) => b.speakerRole === 'player' && b.message.trim().length >= 8 && b.turnNumber > 0,
+    (b) =>
+      b.speakerRole === 'player' &&
+      b.message.trim().length >= 8 &&
+      b.turnNumber > 0 &&
+      !isBoilerplateReviewPrompt(b.message) &&
+      !(postGameDiscussion?.playerReflections.some((r) => r.askTurnId === b.turnId) ?? false),
   );
   if (journalCandidates.length < 4) {
     for (const qaAsk of qaPlayers) {
@@ -716,22 +1021,49 @@ export function extractGameEvidence(
     });
   }
 
-  const playerAsk = eligibleBanter.find((b) => b.speakerRole === 'player' && b.message.trim().length >= 8);
-  if (playerAsk) {
-    const reply = eligibleBanter.find(
-      (b) => b.turnId === playerAsk.turnId && b.speakerRole === 'ai',
-    );
+  const latestPostReflection =
+    postGameDiscussion?.playerReflections[postGameDiscussion.playerReflections.length - 1];
+  if (latestPostReflection) {
     personaMoments.push({
-      memoryId: `mem_${game.gameId}_q_${playerAsk.turnNumber}`,
+      memoryId: `mem_${game.gameId}_postgame_reflection`,
       sourceGameId: game.gameId,
-      moveNumber: playerAsk.turnNumber > 0 ? playerAsk.turnNumber : null,
-      kind: 'question',
+      moveNumber: turningPoints[0]?.moveNumber ?? null,
+      kind: 'banter_callback',
       factVsFiction: 'grounded_event',
-      summary: `Player asked ${personaDisplayName}: "${playerAsk.message.slice(0, 120)}"`,
-      playerQuote: playerAsk.message.slice(0, 180),
-      ...(reply ? { personaQuote: reply.message.slice(0, 200) } : {}),
+      summary: `After the ${game.rules.boardSize}x${game.rules.boardSize} match with ${personaDisplayName}${finalLabel ? ` (${finalLabel})` : ''}, player reflected: "${latestPostReflection.playerMessage.slice(0, 140)}"`,
+      playerQuote: latestPostReflection.playerMessage.slice(0, 200),
+      ...(latestPostReflection.aiReplyExcerpt
+        ? { personaQuote: latestPostReflection.aiReplyExcerpt.slice(0, 200) }
+        : {}),
       createdAt,
     });
+  } else {
+    const inGameQuestions = eligibleBanter.filter(
+      (b) =>
+        b.speakerRole === 'player' &&
+        b.message.trim().length >= 8 &&
+        !isBoilerplateReviewPrompt(b.message),
+    );
+    const playerAsk =
+      inGameQuestions.find((b) => b.message.includes('?')) ??
+      inGameQuestions.find((b) => b.message.trim().length >= 20) ??
+      inGameQuestions[0];
+    if (playerAsk) {
+      const reply = eligibleBanter.find(
+        (b) => b.turnId === playerAsk.turnId && b.speakerRole === 'ai',
+      );
+      personaMoments.push({
+        memoryId: `mem_${game.gameId}_q_${playerAsk.turnNumber}`,
+        sourceGameId: game.gameId,
+        moveNumber: playerAsk.turnNumber > 0 ? playerAsk.turnNumber : null,
+        kind: 'question',
+        factVsFiction: 'grounded_event',
+        summary: `Player asked ${personaDisplayName}: "${playerAsk.message.slice(0, 120)}"`,
+        playerQuote: playerAsk.message.slice(0, 180),
+        ...(reply ? { personaQuote: reply.message.slice(0, 200) } : {}),
+        createdAt,
+      });
+    }
   }
 
   if (strongMoments[0] && personaMoments.length < 3) {
@@ -814,6 +1146,7 @@ export function extractGameEvidence(
   return {
     gameId: game.gameId,
     gameRevision: game.gameRevision,
+    gameplayFingerprint,
     boardSize: game.rules.boardSize,
     rulesetPreset: game.rules.rulesetPreset ?? 'chinese',
     personaId: game.settings.personaId,
@@ -828,6 +1161,7 @@ export function extractGameEvidence(
     strongMoments,
     conceptObservations,
     ...(undoStats ? { undoStats } : {}),
+    ...(postGameDiscussion ? { postGameDiscussion } : {}),
     journalCandidates,
     personaMoments,
     deterministicSummary: summaryParts.join(' '),

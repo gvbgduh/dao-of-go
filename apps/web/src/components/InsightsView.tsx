@@ -264,6 +264,8 @@ function ReviewsTabPanel({
   const [savedTurningPointIds, setSavedTurningPointIds] = useState<ReadonlySet<string>>(() => new Set());
   const [promotedCandidateIds, setPromotedCandidateIds] = useState<ReadonlySet<string>>(() => new Set());
   const [actionStatus, setActionStatus] = useState<string | null>(null);
+  const [reflectionAnnouncement, setReflectionAnnouncement] = useState('');
+  const prevReflectionSyncRef = useRef<string | undefined>(undefined);
   const reviewDetailRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -343,6 +345,7 @@ function ReviewsTabPanel({
   const hasActiveBackgroundWork =
     effectiveStatus === 'pending' ||
     effectiveStatus === 'running' ||
+    reviewResponse?.reflectionSyncStatus === 'updating' ||
     (overview?.pendingJobsCount ?? 0) > 0;
 
   useEffect(() => {
@@ -380,15 +383,30 @@ function ReviewsTabPanel({
     }
   }
 
+  const currentReflectionSync = reviewResponse?.reflectionSyncStatus;
+  useEffect(() => {
+    const prev = prevReflectionSyncRef.current;
+    prevReflectionSyncRef.current = currentReflectionSync;
+    if (currentReflectionSync === 'updating') {
+      setReflectionAnnouncement('Syncing post-game chat…');
+    } else if (prev === 'updating' && currentReflectionSync === 'synced') {
+      setReflectionAnnouncement('Post-game reflections synced.');
+    } else if (currentReflectionSync === 'failed') {
+      setReflectionAnnouncement('Could not sync post-game chat.');
+    } else if (!currentReflectionSync) {
+      setReflectionAnnouncement('');
+    }
+  }, [currentReflectionSync]);
+
   async function handleRetry() {
     if (!selectedGameId || retrying) return;
     setRetrying(true);
     setReviewError(null);
     setActionStatus(null);
     try {
-      const updated = await retryGameReview(selectedGameId);
-      setReviewResponse(updated);
+      await retryGameReview(selectedGameId);
       onRefreshOverview();
+      setReviewTick((t) => t + 1);
       setActionStatus('Post-game review queued / updated.');
     } catch (err) {
       setReviewError(errorMessage(err, 'Failed to retry review.'));
@@ -567,6 +585,13 @@ function ReviewsTabPanel({
                   <Badge tone={reviewStatusMeta(effectiveStatus).tone}>
                     {reviewStatusMeta(effectiveStatus).label}
                   </Badge>
+                  <span role="status" aria-live="polite" className={reviewResponse?.reflectionSyncStatus === 'updating' ? 'inline-flex' : 'sr-only'}>
+                    {reviewResponse?.reflectionSyncStatus === 'updating' ? (
+                      <Badge tone="--accent-cyan">Syncing post-game chat…</Badge>
+                    ) : (
+                      reflectionAnnouncement
+                    )}
+                  </span>
                   {review?.llmSynthesized && <Badge tone="--accent-cyan">AI Narrative</Badge>}
                 </div>
                 <p className="mt-1 text-sm text-[var(--text-secondary)]">
@@ -585,6 +610,18 @@ function ReviewsTabPanel({
                         : 'Retry Review'}
                   </button>
                 )}
+                {!canRetry &&
+                  (reviewResponse?.reflectionSyncStatus === 'pending_refresh' ||
+                    reviewResponse?.reflectionSyncStatus === 'failed') && (
+                    <button
+                      type="button"
+                      className={SECONDARY_BUTTON}
+                      disabled={retrying}
+                      onClick={handleRetry}
+                    >
+                      {retrying ? 'Updating…' : 'Update with Post-Game Chat'}
+                    </button>
+                  )}
                 {(effectiveStatus === 'pending' || effectiveStatus === 'running') && (
                   <button
                     type="button"
@@ -650,6 +687,32 @@ function ReviewsTabPanel({
                     {review.mentorSummary}
                   </p>
                 </div>
+
+                {review.postGameDiscussion &&
+                  review.postGameDiscussion.playerReflections.length > 0 && (
+                    <div className={ELEVATED_CARD}>
+                      <h3 className="text-sm font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                        Post-Game Reflections
+                      </h3>
+                      <div className="mt-2 grid gap-2.5">
+                        {review.postGameDiscussion.playerReflections.map((refl) => (
+                          <div
+                            key={refl.askTurnId}
+                            className="rounded-lg border border-[var(--border-glass)] bg-[var(--bg-surface)] px-3 py-2.5"
+                          >
+                            <p className="text-sm leading-relaxed text-[var(--text-primary)]">
+                              “{refl.playerMessage}”
+                            </p>
+                            {refl.aiReplyExcerpt && (
+                              <p className="mt-1.5 border-l-2 border-[var(--border-strong)] pl-2.5 text-xs italic text-[var(--text-secondary)]">
+                                {refl.aiReplyExcerpt}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <div className={ELEVATED_CARD}>

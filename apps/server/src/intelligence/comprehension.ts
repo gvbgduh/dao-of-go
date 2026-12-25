@@ -611,10 +611,13 @@ export function generateComprehensionExercise(
       const pa = turn.playerAssessment;
       if (!pa || pa.topPlayerAlternatives.length === 0) continue;
       if ((pa.scoreLoss ?? 0) < 0.8 && turn.playerMoveGtp.toLowerCase() === 'pass') continue;
+      const prevMove =
+        turn.playerMoveNumber >= 2 ? game.moves[turn.playerMoveNumber - 2] : undefined;
       const concepts = classifyMoveConcepts({
         boardSize: game.rules.boardSize,
         moveNumber: turn.playerMoveNumber,
         turn,
+        prevOpponentGtp: prevMove && prevMove.color !== turn.playerColor ? prevMove.gtpCoord : null,
       });
       const conceptId = options?.conceptId
         ? concepts.includes(options.conceptId)

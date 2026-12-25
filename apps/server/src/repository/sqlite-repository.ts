@@ -2249,7 +2249,9 @@ export class SqliteGameRepository extends GameRepositoryBase {
     return queueDatabaseWork(async () => {
       const database = await this.openDatabase();
       const row = database
-        .prepare('SELECT * FROM jobs WHERE game_id = ? AND kind = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
+        .prepare(
+          'SELECT * FROM jobs WHERE game_id = ? AND kind = ? ORDER BY COALESCE(game_rev, -1) DESC, created_at DESC, rowid DESC LIMIT 1',
+        )
         .get(gameId, kind) as Record<string, unknown> | undefined;
       return row ? mapJobRow(row) : null;
     });
@@ -2268,7 +2270,7 @@ export class SqliteGameRepository extends GameRepositoryBase {
         .prepare(`
           SELECT * FROM (
             SELECT *,
-              ROW_NUMBER() OVER (PARTITION BY game_id ORDER BY created_at DESC, rowid DESC) AS rn
+              ROW_NUMBER() OVER (PARTITION BY game_id ORDER BY COALESCE(game_rev, -1) DESC, created_at DESC, rowid DESC) AS rn
             FROM jobs
             WHERE kind = ? AND game_id IN (${placeholders})
           ) WHERE rn = 1
@@ -2392,6 +2394,127 @@ export class SqliteGameRepository extends GameRepositoryBase {
               AND status IN ('pending', 'running', 'failed')
           `)
           .run(reason, nowIso, gameId);
+        if (Number(info.changes) > 0) {
+          this.bumpChangeGenerationWithDb(database);
+        }
+        database.exec('COMMIT');
+        return Number(info.changes);
+      } catch (err) {
+        if (database.isTransaction) database.exec('ROLLBACK');
+        throw err;
+      }
+    });
+  }
+
+  async supersedeAndEnqueuePostGameReview(input: {
+    readonly gameId: string;
+    readonly gameRev: number;
+    readonly idempotencyKey: string;
+    readonly runAfter?: string;
+    readonly maxAttempts?: number;
+    readonly payload: string;
+  }): Promise<EnqueueJobResult> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const now = new Date().toISOString();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const existing = database
+          .prepare('SELECT * FROM jobs WHERE idempotency_key = ?')
+          .get(input.idempotencyKey) as Record<string, unknown> | undefined;
+        if (existing) {
+          database.exec('COMMIT');
+          return { job: mapJobRow(existing), created: false };
+        }
+
+        // If a higher revision job already exists (out-of-order delayed scheduler),
+        // do NOT insert a row that could compete with or supersede it.
+        const newer = database
+          .prepare(
+            "SELECT * FROM jobs WHERE game_id = ? AND kind = 'post_game_review' AND game_rev > ? ORDER BY game_rev DESC LIMIT 1",
+          )
+          .get(input.gameId, input.gameRev) as Record<string, unknown> | undefined;
+        if (newer) {
+          database.exec('COMMIT');
+          return { job: mapJobRow(newer), created: false };
+        }
+
+        const cancelledInfo = database
+          .prepare(`
+            UPDATE jobs
+            SET status = 'cancelled',
+                lease_until = NULL,
+                lease_token = NULL,
+                error = 'Superseded by newer post-game exchange',
+                updated_at = ?
+            WHERE game_id = ?
+              AND kind = 'post_game_review'
+              AND status = 'pending'
+              AND game_rev IS NOT NULL
+              AND game_rev < ?
+          `)
+          .run(now, input.gameId, input.gameRev);
+
+        const jobId = `job_${crypto.randomUUID()}`;
+        database
+          .prepare(`
+            INSERT INTO jobs (
+              job_id, idempotency_key, kind, game_id, game_rev, status, attempts,
+              max_attempts, run_after, lease_until, lease_token, error, payload, created_at, updated_at
+            ) VALUES (?, ?, 'post_game_review', ?, ?, 'pending', 0, ?, ?, NULL, NULL, NULL, ?, ?, ?)
+          `)
+          .run(
+            jobId,
+            input.idempotencyKey,
+            input.gameId,
+            input.gameRev,
+            input.maxAttempts ?? 3,
+            input.runAfter ?? now,
+            input.payload,
+            now,
+            now,
+          );
+        if (Number(cancelledInfo.changes) >= 0) {
+          this.bumpChangeGenerationWithDb(database);
+        }
+        const inserted = database
+          .prepare('SELECT * FROM jobs WHERE job_id = ?')
+          .get(jobId) as Record<string, unknown>;
+        database.exec('COMMIT');
+        return { job: mapJobRow(inserted), created: true };
+      } catch (err) {
+        if (database.isTransaction) database.exec('ROLLBACK');
+        throw err;
+      }
+    });
+  }
+
+  async cancelPendingJobsBelowRev(
+    gameId: string,
+    kind: string,
+    maxRevExclusive: number,
+    reason: string,
+  ): Promise<number> {
+    return queueDatabaseWork(async () => {
+      const database = await this.openDatabase();
+      const nowIso = new Date().toISOString();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const info = database
+          .prepare(`
+            UPDATE jobs
+            SET status = 'cancelled',
+                lease_until = NULL,
+                lease_token = NULL,
+                error = ?,
+                updated_at = ?
+            WHERE game_id = ?
+              AND kind = ?
+              AND status = 'pending'
+              AND game_rev IS NOT NULL
+              AND game_rev < ?
+          `)
+          .run(reason, nowIso, gameId, kind, maxRevExclusive);
         if (Number(info.changes) > 0) {
           this.bumpChangeGenerationWithDb(database);
         }

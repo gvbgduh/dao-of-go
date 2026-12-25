@@ -26,7 +26,7 @@ import {
 import type { AiOrchestrator } from '../ai/orchestrator.js';
 import { estimateTokens } from '../ai/prompt-builder.js';
 import type { SqliteGameRepository } from '../repository/sqlite-repository.js';
-import { isMoveSound } from './deterministic-extractor.js';
+import { computeGameplayFingerprint, isMoveSound } from './deterministic-extractor.js';
 import {
   buildPersonaMemoryScopeKey,
   selectMemoriesForPrompt,
@@ -97,7 +97,7 @@ export function buildTendencyArtifact(
     }
   >();
 
-  const conceptTotals = new Map<GoConceptId, { slips: number; sound: number; obs: number }>();
+  const conceptTotals = new Map<GoConceptId, { slips: number; sound: number; obs: number; games: number }>();
 
   for (const rev of dedupedReviews) {
     const rm = rev.recommendationMetrics;
@@ -151,10 +151,11 @@ export function buildTendencyArtifact(
     byRank.set(rev.humanSLProfile, bucket);
 
     for (const obs of rev.conceptObservations) {
-      const curr = conceptTotals.get(obs.conceptId) ?? { slips: 0, sound: 0, obs: 0 };
+      const curr = conceptTotals.get(obs.conceptId) ?? { slips: 0, sound: 0, obs: 0, games: 0 };
       curr.slips += obs.slipCount;
       curr.sound += obs.soundCount;
       curr.obs += obs.observations;
+      curr.games += 1;
       conceptTotals.set(obs.conceptId, curr);
     }
   }
@@ -178,27 +179,40 @@ export function buildTendencyArtifact(
     }),
   );
 
+  const minFocusSlips = dedupedReviews.length >= 2 ? 2 : 1;
+  const minFocusObs = dedupedReviews.length >= 2 ? 3 : 1;
   const recurringMistakeConcepts = Array.from(conceptTotals.entries())
-    .filter(([, c]) => c.slips > 0)
+    .filter(([, c]) => c.slips >= minFocusSlips && c.obs >= minFocusObs)
     .sort((a, b) => b[1].slips / Math.max(1, b[1].obs) - a[1].slips / Math.max(1, a[1].obs))
     .slice(0, 3)
     .map(([id]) => id);
 
   const emergingStrengthConcepts = Array.from(conceptTotals.entries())
-    .filter(([, c]) => c.sound > 0 && c.slips <= c.sound)
+    .filter(([, c]) =>
+      dedupedReviews.length >= 2
+        ? c.sound >= 2 && c.obs >= 3 && c.sound > c.slips
+        : c.sound > 0 && c.slips <= c.sound,
+    )
     .sort((a, b) => b[1].sound / Math.max(1, b[1].obs) - a[1].sound / Math.max(1, a[1].obs))
     .slice(0, 3)
     .map(([id]) => id);
+
+  const formatConceptLabel = (id: GoConceptId): string =>
+    GO_CONCEPT_RUBRIC.find((r) => r.id === id)?.classicLabel ?? id.replace(/_/g, ' ');
 
   const avgScoreLossAssisted =
     assistedLossCount > 0 ? Number((assistedLossSum / assistedLossCount).toFixed(2)) : null;
   const avgScoreLossUnassisted =
     unassistedLossCount > 0 ? Number((unassistedLossSum / unassistedLossCount).toFixed(2)) : null;
 
+  const unassistedGamesCount = dedupedReviews.filter(
+    (r) => r.recommendationMetrics.unassistedTurns > 0,
+  ).length;
+
   const independentDecisionTrend =
     unassistedTurns === 0
       ? 'No unassisted (recommendations OFF) turns recorded yet in reviewed games.'
-      : `Across ${unassistedTurns} unassisted turns (${dedupedReviews.length} games), average unassisted loss is ${avgScoreLossUnassisted ?? 'n/a'} pts.`;
+      : `Across ${unassistedTurns} unassisted turns (${unassistedGamesCount} of ${dedupedReviews.length} reviewed ${dedupedReviews.length === 1 ? 'game' : 'games'}), average unassisted loss is ${avgScoreLossUnassisted ?? 'n/a'} pts.`;
 
   const uncertaintyNote =
     dedupedReviews.length < 3 || totalEvaluatedTurns < 20
@@ -209,7 +223,7 @@ export function buildTendencyArtifact(
     `Reviewed ${dedupedReviews.length} completed game(s).`,
     independentDecisionTrend,
     recurringMistakeConcepts.length > 0
-      ? `Focus areas: ${recurringMistakeConcepts.join(', ')}.`
+      ? `Focus areas: ${recurringMistakeConcepts.map(formatConceptLabel).join(', ')}.`
       : 'No concentrated mistake cluster detected yet.',
   ].join(' ');
 
@@ -220,6 +234,7 @@ export function buildTendencyArtifact(
   return {
     payload: {
       gamesAnalyzed: dedupedReviews.length,
+      unassistedGamesCount,
       gameIds,
       totalEvaluatedTurns,
       assistedTurns,
@@ -496,26 +511,46 @@ export async function retrieveHistoricalContext(input: {
       const finishedById = new Map(
         games.filter((g) => g.phase === 'finished').map((g) => [g.gameId, g]),
       );
-      const activeHits = ftsCandidates
-        .filter((a) => {
-          if (
-            (a.category === 'persona_memory' || a.category === 'context_pack') &&
-            !a.scopeKey.startsWith(`${input.personaId}:`)
-          ) {
-            return false;
+      const activeHits: ArtifactRecord[] = [];
+      for (const a of ftsCandidates) {
+        if (activeHits.length >= 4) break;
+        if (
+          (a.category === 'persona_memory' || a.category === 'context_pack') &&
+          !a.scopeKey.startsWith(`${input.personaId}:`)
+        ) {
+          continue;
+        }
+        if (
+          (a.category === 'game_review' ||
+            a.category === 'journal_candidate' ||
+            a.category === 'perception_delta') &&
+          a.gameId !== null
+        ) {
+          const game = finishedById.get(a.gameId);
+          if (!game) continue;
+          if (a.gameRev !== game.gameRevision) {
+            const reviewHead = await input.repo.getArtifactHead('game_review', `game:${a.gameId}`);
+            const reviewArt = reviewHead ? await input.repo.getArtifact(reviewHead.artifactId) : null;
+            const reviewPayload = parseArtifactPayload<GameReviewArtifactPayload>(reviewArt);
+            if (!reviewPayload?.gameplayFingerprint) continue;
+            const fullGame = await input.repo.loadGame(a.gameId).catch(() => null);
+            if (
+              !fullGame ||
+              fullGame.phase !== 'finished' ||
+              computeGameplayFingerprint(fullGame) !== reviewPayload.gameplayFingerprint
+            ) {
+              continue;
+            }
           }
-          if (
-            (a.category === 'game_review' ||
-              a.category === 'journal_candidate' ||
-              a.category === 'perception_delta') &&
-            a.gameId !== null
-          ) {
-            const game = finishedById.get(a.gameId);
-            return game !== undefined && game.gameRevision === a.gameRev;
+          if (!includePrivateNotes && a.category === 'game_review') {
+            const reviewPayload = parseArtifactPayload<GameReviewArtifactPayload>(a);
+            if ((reviewPayload?.postGameDiscussion?.playerReflections.length ?? 0) > 0) {
+              continue;
+            }
           }
-          return true;
-        })
-        .slice(0, 4);
+        }
+        activeHits.push(a);
+      }
 
       if (activeHits.length > 0) {
         tierUsed = 'fts_expanded';
@@ -611,9 +646,23 @@ export async function buildLongitudinalProgressReview(input: {
     const head = await input.repo.getArtifactHead('game_review', `game:${gid}`);
     const art = head ? await input.repo.getArtifact(head.artifactId) : null;
     const payload = parseArtifactPayload<GameReviewArtifactPayload>(art);
-    if (!payload || !art || art.gameRev !== summaryRow.gameRevision) {
+    if (!payload || !art) {
       missingReviewIds.push(gid);
       continue;
+    }
+    if (art.gameRev !== summaryRow.gameRevision) {
+      const fullGame = payload.gameplayFingerprint
+        ? await input.repo.loadGame(gid).catch(() => null)
+        : null;
+      const matchesGameplay = Boolean(
+        fullGame &&
+          fullGame.phase === 'finished' &&
+          payload.gameplayFingerprint === computeGameplayFingerprint(fullGame),
+      );
+      if (!matchesGameplay) {
+        missingReviewIds.push(gid);
+        continue;
+      }
     }
     if (theme === 'classic' && (payload.theme === 'xianxia' || !sanitizeHistoryText(payload.mentorSummary, input.catalog, theme, allowSpoilers))) {
       selectedReviews.push({

@@ -178,9 +178,28 @@ export interface GameConceptObservation {
   readonly exampleMoveNumbers: readonly number[];
 }
 
+export interface PostGameReflectionExchange {
+  readonly askTurnId: string;
+  readonly gameRevision: number;
+  readonly playerMessage: string;
+  readonly aiReplyExcerpt?: string | null;
+  readonly mentionedCoords?: readonly string[];
+  readonly createdAt: string;
+}
+
+export interface PostGameDiscussionSummary {
+  readonly exchangeCount: number;
+  readonly latestAskRevision: number;
+  readonly hasStructuredReviewAsk: boolean;
+  readonly playerReflections: readonly PostGameReflectionExchange[];
+}
+
+export type ReflectionSyncStatus = 'synced' | 'updating' | 'pending_refresh' | 'failed';
+
 export interface GameReviewArtifactPayload {
   readonly gameId: string;
   readonly gameRevision: number;
+  readonly gameplayFingerprint?: string;
   readonly boardSize: BoardSize;
   readonly rulesetPreset: RulesetPreset;
   readonly personaId: string;
@@ -197,6 +216,7 @@ export interface GameReviewArtifactPayload {
     readonly undoneTurnCount: number;
     readonly nonDefaultAiPickCount: number;
   };
+  readonly postGameDiscussion?: PostGameDiscussionSummary;
   readonly mentorSummary: string;
   readonly llmSynthesized: boolean;
   readonly modelMeta: string | null;
@@ -217,6 +237,7 @@ export interface AwardedExerciseEvidenceRecord {
   readonly exerciseId: string;
   readonly sourceGameId: string;
   readonly sourceGameRev: number;
+  readonly sourceGameplayFingerprint?: string | null;
   readonly awardedType:
     | 'recognition'
     | 'explanation'
@@ -260,6 +281,7 @@ export interface DifficultyTendencyBucket {
 
 export interface TendencyArtifactPayload {
   readonly gamesAnalyzed: number;
+  readonly unassistedGamesCount?: number;
   readonly gameIds: readonly string[];
   readonly totalEvaluatedTurns: number;
   readonly assistedTurns: number;
@@ -510,6 +532,7 @@ export interface ComprehensionExerciseEvaluation {
 export interface GameReviewStatusResponse {
   readonly gameId: string;
   readonly status: GameReviewStatus;
+  readonly reflectionSyncStatus?: ReflectionSyncStatus;
   readonly job: BackgroundJobRecord | null;
   readonly review: GameReviewArtifactPayload | null;
   readonly candidates: readonly JournalCandidateItem[];
