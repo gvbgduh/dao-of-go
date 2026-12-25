@@ -64,7 +64,7 @@ For generated dialogue and coaching, sign into a supported local CLI such as `co
 
 The Go rules engine keeps track of the board. KataGo assesses positions and selects moves. Your language model gives the characters their voices.
 
-You can change those choices independently.
+You can change those choices independently. For supported models in `codex` and `agy`, the grouped **Reasoning Level** picker lets you choose how much thought goes into a reply.
 
 ---
 
@@ -138,6 +138,8 @@ Playable matches support all three board sizes and five rulesets — Chinese, Ja
 
 KataGo + Human-SL offers difficulty settings from **20 kyu to 9 dan**.
 
+KataGo evaluates every move you play, including moves outside its recommendations and even a pass. Opponents choose from engine-verified candidates for more natural play and take recent undos into account.
+
 ### Learn at your own pace
 
 - **Liberties** shows where groups can breathe and helps you spot stones in danger.
@@ -150,17 +152,55 @@ Want to work things out yourself? Turn off **Recommend**.
 
 During ordinary unassisted play, coaching prompts instruct the mentor to focus on concepts, threats and shape while omitting suggested coordinates and engine continuations. You can still ask questions and request a game review.
 
-The app records recommendation exposure for each turn, including whether hints were displayed and whether a played move matched a shown suggestion. This preserves the distinction between assisted and independent play for future learning analysis.
+The app records recommendation exposure for each turn, including whether hints were displayed and whether a played move matched a shown suggestion. The Chronicle uses this record to distinguish assisted play from moves you found on your own.
 
 ### Make yourself comfortable
 
-The crystal-glass board works across desktop, tablet and phone. Move the 3D camera, switch to Top-Down, or use **2D Clarity** when you want a simpler view.
+The crystal-glass board and stones stay crisp on desktop, tablet and phone. Move the 3D camera, switch to Top-Down, or use **2D Clarity** when you want a simpler view.
 
 Preview a stone before placing it. On smaller screens, use the directional controls to adjust the selected intersection before confirming.
+
+The chat box grows as you type a longer question and shrinks back when you click or tap away.
 
 Choose **Xianxia** for cultivation humor or **Classic** for a quieter game. Select full commentary or **Short & Witty** remarks.
 
 **Spoiler Mode is off by default.** Novel-inspired characters draw on surface personality, humor and timeless archetypes. Optional reminiscence is available through a single setting.
+
+---
+
+## Chronicle & Comprehension Journal
+
+With [SQLite enabled](#local-storage), open **Sanctuary Hall → Chronicle & Journal** or choose **Insights** beside a game in the **Saved Games Ledger**. In Classic, look for **Study Insights & Journal**.
+
+**Your Path** (**At a Glance** in Classic) opens with a quick snapshot and three cards. **What You've Discovered** brings back ideas you've picked up. **Your Latest Game** celebrates the highlights and lets you revisit your own post-game words. **One Idea for Your Next Game** gives you something to try when you feel like playing again.
+
+### Revisit a game
+
+**Game Reviews** queues a review in the background after scoring and catches up at startup. It prepares a compact coaching digest and, when available, a mentor summary. Follow a move link to replay the exact position on the board.
+
+Still wondering whether that sacrifice was inspired? Use **Ask** after the game. **Post-Game Reflections** folds the conversation into the review automatically, without counting the same concept twice.
+
+### See what sticks
+
+**Comprehension & Progress** uses a **10-Concept Go Rubric** to track tendencies across games. It separates unassisted play (board recommendations off) from assisted play, checks whether ideas carry over against opponents of different ranks and spots shapes in the stones whether the move scored well or poorly.
+
+Request a **Longitudinal Progress Review** to see what's changing over time, or try **Reflection Exercises** to see if you recognize an idea in a different corner. Exercises draw on positions from your games, rotations and reflections of the board, and a collection of 12 fresh positions. Both are optional and run only when you ask.
+
+No streaks, compulsory lessons or rank targets. No XP or deadlines, either. If you enjoy playing 9×9, there's no reason to move on until you want to.
+
+### Decide what to remember
+
+**Fellow Daoists** (**Study Partners** in Classic) keeps shared memories and relationship milestones for each character. Each prose style (Xianxia or Classic) and each Spoiler Mode setting (off or on) has its own history, so banter, quotes and spoilers stay in their original setting.
+
+Look under **Played Together** to find familiar faces. A label tells you when you met in the other style. Filter memories by **All**, **Active** or **Suppressed**, edit, suppress or delete individual memories, or turn memory off for a character.
+
+**My Journal** is yours to keep or ignore. Your entries come first, above collapsible drafts suggested by the AI after completed games. Search your notes, filter by concept, edit notes and tags in place or follow a link back to the move. When Classic shows an adapted version of a note, that version is read-only to protect your original wording.
+
+### Who remembers what?
+
+- **Guided Cultivation (Tutor)** can draw on your tendencies, concept comprehension, earlier exchanges with your mentor and confirmed journal entries.
+- **Daoist Duel** draws only on shared memories and games with your current opponent.
+- **Pass & Play (2P)** keeps the match self-contained. Your friend doesn't need a briefing on your habits.
 
 ---
 
@@ -172,7 +212,7 @@ Dao of Go stores games, moves, dialogue, engine assessments and recommendation e
 
 The default installation uses atomic JSON files under `data/games/`.
 
-For relational storage, enable SQLite in `.env.local`:
+Set `DAO_OF_GO_STORAGE=sqlite` in `.env.local` to enable the full local Chronicle, background reviews, FTS5 full-text retrieval, character memories and your journal.
 
 ```dotenv
 DAO_OF_GO_STORAGE=sqlite
@@ -192,6 +232,14 @@ npm start
 The migration imports your existing games into SQLite and performs integrity checks. You can run `npm run db:check` again whenever you want to check the database.
 
 SGF export is available for individual games.
+
+### What your AI provider can see
+
+Your chosen provider can receive the current game and conversation to generate replies. **Sharing private history, post-game reflections and journal notes with external providers is off by default.** This includes `codex`, `agy`, the OpenAI and Anthropic APIs and Ollama outside the loopback interface. Local Ollama on loopback can use this context on your machine.
+
+To opt in to external sharing, add `DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM=true` to `.env.local`.
+
+If you switch providers mid-game, earlier replies from local Ollama may still contain private details in the conversation sent to the new provider.
 
 ### Optional private backup
 
@@ -218,43 +266,11 @@ npm run backup:verify
 
 The backup service creates a consistent SQLite snapshot, checks database integrity and records a SHA-256 checksum. Verification clones the backup and validates the recovered snapshot against its manifest in temporary storage without replacing your active database.
 
-With `DAO_OF_GO_BACKUP_AUTO=true`, the application schedules backups after game finalization and checks for pending changes at startup and when creating a game.
+With `DAO_OF_GO_BACKUP_AUTO=true`, the application schedules backups after game finalization and journal updates. It checks for pending changes at startup and when creating a game.
 
 **Privacy matters.** Backup snapshots are unencrypted and can contain your complete game history and conversations. Git LFS is recommended. Ordinary Git storage may be used when LFS is unavailable.
 
 Always verify that your destination repository is private. Never use this public source repository as a backup destination.
-
-Configured AI providers may receive game context and conversation text to generate responses. Choose your provider according to your privacy preferences.
-
----
-
-## What Dao of Go is becoming
-
-The idea is to make learning Go feel like spending time with a good teacher.
-
-KataGo understands the position. Your mentor explains it, answers questions and brings a little personality to the board. Over time, the goal is for that mentor to remember what you've learned together.
-
-| Capability | Status |
-| --- | --- |
-| Deterministic Go rules, KataGo and Human-SL opponents | Available |
-| Interactive lessons, mentors, rivals and in-game conversation | Available |
-| Local two-player Pass & Play | Available |
-| Graded recommendations, liberty aids and on-demand review | Available |
-| Recommendation exposure tracking and unassisted coaching | Available |
-| Local JSON storage and relational SQLite schema v2 | Available |
-| SQLite migration, integrity checks and SGF export | Available |
-| Optional private GitHub backup and snapshot verification | Available |
-| [#1 — Validate mentor explanations and explore alternatives](https://github.com/gvbgduh/dao-of-go/issues/1) | Available ([5-model validation](docs/mentor-validation.md)) |
-| [#2 — Track strategic comprehension and independent learning](https://github.com/gvbgduh/dao-of-go/issues/2) | Planned |
-| [#3 — Automatic post-scoring review and longitudinal retrieval](https://github.com/gvbgduh/dao-of-go/issues/3) | Planned — SQLite schema ready |
-| [#4 — Fellow Daoist relationships and shared memories](https://github.com/gvbgduh/dao-of-go/issues/4) | Planned |
-| [#5 — Personal comprehension journal](https://github.com/gvbgduh/dao-of-go/issues/5) | Planned — SQLite schema ready |
-
-The database already provides storage for versioned analysis, background jobs, retrieval and journal entries. Automatic post-game processing, cross-game mentor memory and the player-facing journal are still planned.
-
-Read the [historical intelligence design](docs/historical-intelligence-design.md) for the proposed architecture and how these features fit together.
-
-No streaks, compulsory lessons or rank targets. If you enjoy playing 9×9, there's no reason to move on until you want to.
 
 ---
 
@@ -273,8 +289,20 @@ No streaks, compulsory lessons or rank targets. If you enjoy playing 9×9, there
 | [Fellow Daoists](docs/fellow-daoists-roster.md) | Character roster and spoiler-safety design |
 | [Roster package](fellow-daoists/README.md) | Runtime character definitions |
 | [Glass board prototype](spikes/m1-3-3d-glass/README.md) | Rendering and interaction experiments |
-| [Issues tracker](trackers/issues.md) | Open research and feature issues |
+| [Issues tracker](trackers/issues.md) | Research and feature issue history |
 | [Status](trackers/status.md) · [Tasks](trackers/tasks.md) · [Handoff](trackers/prompt.md) | Development progress and next steps |
+
+### Chronicle implementation and verification
+
+All five features shipped and passed verification. As of December 26, 2026, all five issues were closed and the repository had no open issues.
+
+| Feature | Implementation |
+| --- | --- |
+| [#1 Mentor explanations and alternative moves](https://github.com/gvbgduh/dao-of-go/issues/1) | Engine-grounded coaching · [5-model validation](docs/mentor-validation.md) |
+| [#2 Comprehension and progress](https://github.com/gvbgduh/dao-of-go/issues/2) | Independent learning and transfer across ranks |
+| [#3 Game reviews and retrieval](https://github.com/gvbgduh/dao-of-go/issues/3) | Background reviews and context tailored to each mode |
+| [#4 Fellow Daoists](https://github.com/gvbgduh/dao-of-go/issues/4) | Shared memories and relationship milestones |
+| [#5 Comprehension journal](https://github.com/gvbgduh/dao-of-go/issues/5) | Player notes, suggested drafts and board replay |
 
 ## Contributing
 
@@ -289,6 +317,8 @@ For a development installation without the optional engine download:
 npm test
 npm run doctor
 ```
+
+`npm run validate:mentor` runs offline by default. Pass `--provider` to evaluate a live provider. `npm run benchmark:intelligence` benchmarks historical retrieval.
 
 Run the development server and web client in separate terminals:
 
