@@ -37,7 +37,11 @@ function selection() {
   const lesson = query.get('lesson') ?? undefined;
   const tabParam = query.get('tab');
   const insightsTab: InsightsTab | undefined =
-    tabParam === 'reviews' || tabParam === 'progress' || tabParam === 'memories' || tabParam === 'journal'
+    tabParam === 'home' ||
+    tabParam === 'reviews' ||
+    tabParam === 'progress' ||
+    tabParam === 'memories' ||
+    tabParam === 'journal'
       ? tabParam
       : undefined;
   const insightsGameId = query.get('focusGame') ?? undefined;

@@ -26,7 +26,11 @@ import {
 import type { AiOrchestrator } from '../ai/orchestrator.js';
 import { estimateTokens } from '../ai/prompt-builder.js';
 import type { SqliteGameRepository } from '../repository/sqlite-repository.js';
-import { computeGameplayFingerprint, isMoveSound } from './deterministic-extractor.js';
+import {
+  computeGameplayFingerprint,
+  isMoveSound,
+  isPrivateHistorySharingAllowed,
+} from './deterministic-extractor.js';
 import {
   buildPersonaMemoryScopeKey,
   selectMemoriesForPrompt,
@@ -664,18 +668,58 @@ export async function buildLongitudinalProgressReview(input: {
         continue;
       }
     }
-    if (theme === 'classic' && (payload.theme === 'xianxia' || !sanitizeHistoryText(payload.mentorSummary, input.catalog, theme, allowSpoilers))) {
+    const sourceThemeBlocked = theme === 'classic' && payload.theme === 'xianxia';
+    const maskDigest = (d: GameReviewArtifactPayload['coachingDigest']) => {
+      if (!d) return undefined;
+      return {
+        ...d,
+        headline:
+          !sourceThemeBlocked && sanitizeHistoryText(d.headline, input.catalog, theme, allowSpoilers)
+            ? d.headline
+            : `${payload.boardSize}×${payload.boardSize}${payload.finalResultLabel ? ` (${payload.finalResultLabel})` : ''}`,
+        breakthroughSummary:
+          !sourceThemeBlocked &&
+          d.breakthroughSummary &&
+          sanitizeHistoryText(d.breakthroughSummary, input.catalog, theme, allowSpoilers)
+            ? d.breakthroughSummary
+            : null,
+        keyDecisionSummary:
+          !sourceThemeBlocked &&
+          d.keyDecisionSummary &&
+          sanitizeHistoryText(d.keyDecisionSummary, input.catalog, theme, allowSpoilers)
+            ? d.keyDecisionSummary
+            : null,
+        playerVoiceHighlights: sourceThemeBlocked
+          ? []
+          : d.playerVoiceHighlights.filter((v) =>
+              sanitizeHistoryText(v, input.catalog, theme, allowSpoilers),
+            ),
+        nextGameCue: sanitizeHistoryText(d.nextGameCue, input.catalog, theme, allowSpoilers)
+          ? d.nextGameCue
+          : 'Pause briefly before answering locally and scan the whole board.',
+      };
+    };
+    const projectedDigest = maskDigest(payload.coachingDigest);
+    if (
+      sourceThemeBlocked ||
+      !sanitizeHistoryText(payload.mentorSummary, input.catalog, theme, allowSpoilers)
+    ) {
       selectedReviews.push({
         ...payload,
         mentorSummary: `Match on ${payload.boardSize}x${payload.boardSize}: ${payload.recommendationMetrics.unassistedTurns} unassisted, ${payload.recommendationMetrics.assistedTurns} assisted turns.`,
+        ...(projectedDigest ? { coachingDigest: projectedDigest } : {}),
       });
     } else if (!allowSpoilers && !sanitizeHistoryText(payload.mentorSummary, input.catalog, theme, allowSpoilers)) {
       selectedReviews.push({
         ...payload,
         mentorSummary: `Match on ${payload.boardSize}x${payload.boardSize}: ${payload.recommendationMetrics.unassistedTurns} unassisted, ${payload.recommendationMetrics.assistedTurns} assisted turns.`,
+        ...(projectedDigest ? { coachingDigest: projectedDigest } : {}),
       });
     } else {
-      selectedReviews.push(payload);
+      selectedReviews.push({
+        ...payload,
+        ...(projectedDigest ? { coachingDigest: projectedDigest } : {}),
+      });
     }
   }
 
@@ -747,11 +791,49 @@ export async function buildLongitudinalProgressReview(input: {
     .sort((a, b) => (b.scoreLoss ?? 0) - (a.scoreLoss ?? 0))
     .slice(0, 4);
 
+  const orderedReviews = [...selectedReviews].sort((a, b) => {
+    const tA = new Date(gameSummaryById.get(a.gameId)?.updatedAt ?? 0).getTime();
+    const tB = new Date(gameSummaryById.get(b.gameId)?.updatedAt ?? 0).getTime();
+    return tB - tA;
+  });
+  const latestReview = orderedReviews[0] ?? null;
+  const latestDigest = latestReview?.coachingDigest ?? null;
   let summary = tendency.narrativeSummary;
+  if (latestDigest?.breakthroughSummary) {
+    summary += ` Latest highlight: ${latestDigest.breakthroughSummary}.`;
+  }
+  if (latestDigest?.nextGameCue) {
+    summary += ` Next-game cue: ${latestDigest.nextGameCue}`;
+  }
   if (missingReviewIds.length > 0) {
     summary += ` (${missingReviewIds.length} selected game(s) skipped because they are unfinished, deleted, or stale.)`;
   }
   let llmSynthesized = false;
+
+  const sharePrivateWithProvider = isPrivateHistorySharingAllowed(input.aiConfig?.providerId);
+
+  const digestBullets = orderedReviews.slice(0, 12).map((r, idx) => {
+    const d = r.coachingDigest;
+    const rank = r.humanSLProfile.replace(/^rank_/, '');
+    const base = `G${idx + 1}: ${r.boardSize}×${r.boardSize} ${rank} ${r.finalResultLabel ?? r.terminalReason} | unass=${r.recommendationMetrics.unassistedTurns} ass=${r.recommendationMetrics.assistedTurns}${r.undoStats?.undoCount ? ` undos=${r.undoStats.undoCount}` : ''}`;
+    if (!d) return base;
+    const parts = [base];
+    if (d.peakLead) parts.push(`peak=${d.peakLead.scoreLead >= 0 ? '+' : ''}${d.peakLead.scoreLead}@M${d.peakLead.moveNumber}`);
+    const fmtP = (p: { readonly soundRate: number | null; readonly turns: number }) =>
+      p.turns > 0 && p.soundRate !== null ? `${Math.round(p.soundRate * 100)}%` : '—';
+    parts.push(`arc=${fmtP(d.phaseArc.opening)}/${fmtP(d.phaseArc.middle)}/${fmtP(d.phaseArc.endgame)}`);
+    if (d.urgencyClusterCount > 0) parts.push(`urgent_misses=${d.urgencyClusterCount}`);
+    if (d.passAnomalyCount > 0) parts.push(`pass_guard=${d.passAnomalyCount}`);
+    if (d.breakthroughSummary) parts.push(`bright="${d.breakthroughSummary.slice(0, 80)}"`);
+    if (d.keyDecisionSummary) parts.push(`key="${d.keyDecisionSummary.slice(0, 80)}"`);
+    if (sharePrivateWithProvider && d.playerVoiceHighlights.length > 0) {
+      const safeVoice = d.playerVoiceHighlights
+        .filter((v) => sanitizeHistoryText(v, input.catalog, theme, allowSpoilers))
+        .slice(0, 2);
+      if (safeVoice.length > 0) parts.push(`voice="${safeVoice.join(' | ').slice(0, 140)}"`);
+    }
+    return parts.join(' | ');
+  });
 
   if (
     input.request.useLlm === true &&
@@ -760,11 +842,16 @@ export async function buildLongitudinalProgressReview(input: {
     input.aiConfig.providerId !== 'offline_demo' &&
     selectedReviews.length > 0
   ) {
+    const focusLabels = tendency.recurringMistakeConcepts.map(
+      (cid) => GO_CONCEPT_RUBRIC.find((r) => r.id === cid)?.classicLabel ?? cid.replace(/_/g, ' '),
+    );
     const prompt = [
       `Synthesize an encouraging, evidence-grounded longitudinal Go progress review (${theme} tone; zero win-rate pressure; do NOT treat assisted wins as independent mastery).`,
-      `Games: ${tendency.gamesAnalyzed} | Unassisted turns: ${tendency.unassistedTurns} (avg loss ${tendency.avgScoreLossUnassisted ?? 'n/a'}) | Assisted turns: ${tendency.assistedTurns} (avg loss ${tendency.avgScoreLossAssisted ?? 'n/a'})`,
+      `Cover: (1) breakthroughs & intuition growth, (2) recurring decision patterns, (3) one practical next-step progression cue (board size, rank, unassisted rhythm, or one focus habit).`,
+      `Games: ${tendency.gamesAnalyzed} | Unassisted turns: ${tendency.unassistedTurns} across ${tendency.unassistedGamesCount ?? 0} game(s) (avg loss ${tendency.avgScoreLossUnassisted ?? 'n/a'}) | Assisted turns: ${tendency.assistedTurns} (avg loss ${tendency.avgScoreLossAssisted ?? 'n/a'})`,
       `By difficulty: ${JSON.stringify(tendency.byDifficulty)}`,
-      `Recurring focus areas: ${tendency.recurringMistakeConcepts.join(', ') || 'none'}`,
+      `Recurring focus areas: ${focusLabels.join(', ') || 'none yet'}`,
+      `Compact game digests:\n${digestBullets.join('\n')}`,
       `Representative moments: ${representativeMoments.map((m) => `Move ${m.moveNumber} ${m.coord} (-${m.scoreLoss?.toFixed(1) ?? '?'} pts)`).join('; ')}`,
       'Return strict JSON {"summary":"...","uncertaintyNote":"..."}.',
     ].join('\n');
@@ -782,7 +869,7 @@ export async function buildLongitudinalProgressReview(input: {
         additionalProperties: false,
         required: ['summary', 'uncertaintyNote'],
         properties: {
-          summary: { type: 'string', minLength: 1, maxLength: 1200 },
+          summary: { type: 'string', minLength: 1, maxLength: 2400 },
           uncertaintyNote: { type: 'string', minLength: 1, maxLength: 400 },
         },
       },
@@ -814,7 +901,7 @@ export async function buildLongitudinalProgressReview(input: {
     llmSynthesized,
     retrievalStats: {
       tierUsed: 'structured_heads',
-      estimatedTokens: estimateTokens(summary),
+      estimatedTokens: estimateTokens(digestBullets.join('\n') || summary),
       latencyMs: Date.now() - started,
     },
   };

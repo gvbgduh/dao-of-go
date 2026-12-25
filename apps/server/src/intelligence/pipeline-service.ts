@@ -5,6 +5,7 @@ import type {
   ArtifactRecord,
   AwardedExerciseEvidenceRecord,
   BackgroundJobRecord,
+  CatchUpReviewsRequest,
   ComprehensionExercise,
   ComprehensionExerciseEvaluation,
   ConceptComprehensionPayload,
@@ -13,6 +14,7 @@ import type {
   CreateJournalEntryRequest,
   CuratedRosterCatalog,
   EvaluateExerciseRequest,
+  GameCoachingDigest,
   GameListSummary,
   GameReviewArtifactPayload,
   GameReviewStatus,
@@ -37,7 +39,7 @@ import type {
   UpdateJournalEntryRequest,
   UpdatePersonaMemoryRequest,
 } from '@dao-of-go/shared';
-import { getPersonaById } from '@dao-of-go/shared';
+import { getPersonaById, GO_CONCEPT_RUBRIC } from '@dao-of-go/shared';
 import {
   containsSpoilerOrLoreTerms,
   textContainsXianxiaTerms,
@@ -59,8 +61,11 @@ import {
 } from './comprehension.js';
 import {
   computeGameplayFingerprint,
+  EXTRACTOR_CLASSIFIER_VERSION,
   extractGameEvidence,
   isMoveSound,
+  isPrivateHistorySharingAllowed,
+  matchesExerciseGameplayFingerprint,
 } from './deterministic-extractor.js';
 import {
   applyPersonaMemoryMutation,
@@ -76,6 +81,10 @@ import {
 } from './retrieval.js';
 
 export const INTELLIGENCE_PROMPT_VERSION = 'm9-pipeline-v1';
+
+function formatConceptLabel(conceptId: string): string {
+  return GO_CONCEPT_RUBRIC.find((r) => r.id === conceptId)?.classicLabel ?? conceptId.replace(/_/g, ' ');
+}
 
 const GTP_COORD_TOKEN_RE = /\b([A-HJ-T](?:1[0-9]|[1-9]))\b/g;
 
@@ -181,10 +190,29 @@ export class IntelligenceService {
     gameId: string,
     gameRevision: number,
     trigger = 'game_finalized',
-    options?: { readonly runAfter?: string; readonly payloadExtra?: Record<string, unknown> },
+    options?: {
+      readonly runAfter?: string;
+      readonly idempotencyKeySuffix?: string;
+      readonly payloadExtra?: Record<string, unknown>;
+    },
   ): Promise<BackgroundJobRecord> {
+    const { job } = await this.enqueuePostGameReviewWithResult(gameId, gameRevision, trigger, options);
+    return job;
+  }
+
+  private async enqueuePostGameReviewWithResult(
+    gameId: string,
+    gameRevision: number,
+    trigger = 'game_finalized',
+    options?: {
+      readonly runAfter?: string;
+      readonly idempotencyKeySuffix?: string;
+      readonly payloadExtra?: Record<string, unknown>;
+    },
+  ): Promise<{ readonly job: BackgroundJobRecord; readonly created: boolean }> {
+    const keySuffix = options?.idempotencyKeySuffix ? `:${options.idempotencyKeySuffix}` : '';
     const res = await this.repo.enqueueJob({
-      idempotencyKey: `post_game_review:${gameId}:${gameRevision}`,
+      idempotencyKey: `post_game_review:${gameId}:${gameRevision}${keySuffix}`,
       kind: 'post_game_review',
       gameId,
       gameRev: gameRevision,
@@ -192,10 +220,10 @@ export class IntelligenceService {
       ...(options?.runAfter ? { runAfter: options.runAfter } : {}),
       payload: JSON.stringify({ trigger, ...(options?.payloadExtra ?? {}) }),
     });
-    if (this.autoStartWorker && !this.closing) {
+    if (res.created && this.autoStartWorker && !this.closing) {
       this.scheduleDrain();
     }
-    return res.job;
+    return res;
   }
 
   async schedulePostGameDiscussionRefresh(
@@ -271,9 +299,11 @@ export class IntelligenceService {
     );
   }
 
-  async catchUpStaleReviews(options?: { readonly maxGames?: number }): Promise<number> {
+  async catchUpStaleReviews(options?: CatchUpReviewsRequest): Promise<number> {
     if (this.closing) return 0;
     const maxGames = options?.maxGames ?? 2;
+    const refreshOutdatedExtractors = options?.refreshOutdatedExtractors === true;
+    const preserveLlmSummaries = options?.preserveLlmSummaries === true;
     const games = await this.repo.listGames();
     let enqueued = 0;
 
@@ -281,18 +311,45 @@ export class IntelligenceService {
       if (enqueued >= maxGames) break;
       if (summary.phase !== 'finished') continue;
 
-      if (await this.isReviewCompleteForGame(summary.gameId, summary.gameRevision)) continue;
+      const isComplete = await this.isReviewCompleteForGame(summary.gameId, summary.gameRevision);
+      let needsExtractorRefresh = false;
+      if (isComplete && refreshOutdatedExtractors) {
+        const revHead = await this.repo.getArtifactHead('game_review', `game:${summary.gameId}`);
+        const revArt = revHead ? await this.repo.getArtifact(revHead.artifactId) : null;
+        const revPayload = revArt ? safeJsonParse<GameReviewArtifactPayload>(revArt.payload) : null;
+        if (!revPayload?.coachingDigest) {
+          needsExtractorRefresh = true;
+        } else {
+          const fullGame = await this.repo.loadGame(summary.gameId).catch(() => null);
+          if (fullGame && fullGame.phase === 'finished') {
+            needsExtractorRefresh =
+              revPayload.gameplayFingerprint !== computeGameplayFingerprint(fullGame);
+          }
+        }
+      }
+
+      if (isComplete && !needsExtractorRefresh) continue;
 
       const latestJob = await this.repo.getLatestJobForGame(summary.gameId, 'post_game_review');
       if (
         latestJob &&
         latestJob.gameRev === summary.gameRevision &&
-        (latestJob.status === 'pending' || latestJob.status === 'running' || latestJob.status === 'failed')
+        (latestJob.status === 'pending' ||
+          latestJob.status === 'running' ||
+          (!needsExtractorRefresh && latestJob.status === 'failed') ||
+          (needsExtractorRefresh &&
+            (latestJob.status === 'failed' || latestJob.status === 'cancelled') &&
+            latestJob.idempotencyKey.endsWith(`:${EXTRACTOR_CLASSIFIER_VERSION}`)))
       ) {
         continue;
       }
 
-      if (latestJob && latestJob.gameRev === summary.gameRevision && latestJob.status === 'cancelled') {
+      if (
+        !needsExtractorRefresh &&
+        latestJob &&
+        latestJob.gameRev === summary.gameRevision &&
+        latestJob.status === 'cancelled'
+      ) {
         await this.repo.requeueJob(latestJob.jobId, {
           expectedStatuses: ['cancelled'],
           expectedGameRev: summary.gameRevision,
@@ -304,8 +361,25 @@ export class IntelligenceService {
         continue;
       }
 
-      await this.enqueuePostGameReview(summary.gameId, summary.gameRevision, 'catch_up');
-      enqueued += 1;
+      const enqueueRes = await this.enqueuePostGameReviewWithResult(
+        summary.gameId,
+        summary.gameRevision,
+        needsExtractorRefresh ? 'extractor_refresh' : 'catch_up',
+        needsExtractorRefresh
+          ? {
+              idempotencyKeySuffix: EXTRACTOR_CLASSIFIER_VERSION,
+              payloadExtra: {
+                refreshOutdatedExtractors: true,
+                preserveLlmSummaries,
+              },
+            }
+          : preserveLlmSummaries
+            ? { payloadExtra: { preserveLlmSummaries: true } }
+            : undefined,
+      );
+      if (enqueueRes.created) {
+        enqueued += 1;
+      }
     }
 
     // Wake worker even if pre-existing persisted pending/expired jobs need draining.
@@ -399,9 +473,7 @@ export class IntelligenceService {
         g.phase === 'finished' &&
         activeSummaryById.get(g.gameId)?.gameRevision === g.gameRevision,
     );
-    const activeFingerprintById = new Map(
-      validGames.map((g) => [g.gameId, computeGameplayFingerprint(g)]),
-    );
+    const validGameById = new Map(validGames.map((g) => [g.gameId, g]));
 
     for (const initialHead of conceptHeads) {
       for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -415,14 +487,22 @@ export class IntelligenceService {
         const prevPayload = prevArt
           ? safeJsonParse<ConceptComprehensionPayload>(prevArt.payload)
           : null;
-        const survivingExercises = (prevPayload?.awardedExercises ?? []).filter(
-          (ex) =>
-            ex.sourceGameId !== invalidatedGameId &&
-            (ex.sourceGameId.startsWith('novel:') ||
-              (ex.sourceGameplayFingerprint
-                ? activeFingerprintById.get(ex.sourceGameId) === ex.sourceGameplayFingerprint
-                : activeSummaryById.get(ex.sourceGameId)?.gameRevision === ex.sourceGameRev)),
-        );
+        const survivingExercises = (prevPayload?.awardedExercises ?? [])
+          .filter((ex) => {
+            if (ex.sourceGameId === invalidatedGameId) return false;
+            if (ex.sourceGameId.startsWith('novel:')) return true;
+            const sg = validGameById.get(ex.sourceGameId);
+            if (!sg) return false;
+            return ex.sourceGameplayFingerprint
+              ? matchesExerciseGameplayFingerprint(sg, ex.sourceGameplayFingerprint)
+              : sg.gameRevision === ex.sourceGameRev;
+          })
+          .map((ex) => {
+            const sg = validGameById.get(ex.sourceGameId);
+            return sg && ex.sourceGameplayFingerprint
+              ? { ...ex, sourceGameplayFingerprint: computeGameplayFingerprint(sg) }
+              : ex;
+          });
         const dependedOnInvalidated =
           deps.some((d) => d.sourceGameId === invalidatedGameId) ||
           (prevPayload?.awardedExercises ?? []).some((e) => e.sourceGameId === invalidatedGameId);
@@ -704,6 +784,10 @@ export class IntelligenceService {
         : null;
     renewTimer?.unref();
 
+    const jobMeta = safeJsonParse<{
+      readonly refreshOutdatedExtractors?: boolean;
+      readonly preserveLlmSummaries?: boolean;
+    }>(job.payload);
     try {
       const committed = await this.runPostGameReviewJob(
         job.jobId,
@@ -711,6 +795,10 @@ export class IntelligenceService {
         job.gameId,
         job.gameRev,
         options?.nowIso,
+        {
+          refreshOutdatedExtractors: jobMeta?.refreshOutdatedExtractors === true,
+          preserveLlmSummaries: jobMeta?.preserveLlmSummaries === true,
+        },
       );
       if (!committed) {
         await this.repo.completeJob(job.jobId, {
@@ -747,8 +835,14 @@ export class IntelligenceService {
     gameId: string | null,
     expectedRev: number | null,
     nowIso?: string,
+    jobOptions?: {
+      readonly refreshOutdatedExtractors?: boolean;
+      readonly preserveLlmSummaries?: boolean;
+    },
   ): Promise<boolean> {
     if (!gameId) throw new Error('post_game_review job missing gameId');
+    const refreshOutdatedExtractors = jobOptions?.refreshOutdatedExtractors === true;
+    const preserveLlmSummaries = jobOptions?.preserveLlmSummaries === true;
 
     let game: StoredGame;
     try {
@@ -762,10 +856,6 @@ export class IntelligenceService {
       throw new FencedCommitStaleError(
         `Job for game "${gameId}" targeted rev ${expectedRev}, current is ${game.gameRevision}`,
       );
-    }
-
-    if (await this.isReviewCompleteForGame(game.gameId, game.gameRevision)) {
-      return false;
     }
 
     const extracted = extractGameEvidence(game, this.catalog);
@@ -788,6 +878,15 @@ export class IntelligenceService {
       ? safeJsonParse<JournalCandidateArtifactPayload>(preCandArt.payload)
       : null;
 
+    const isCompleteForRev = await this.isReviewCompleteForGame(game.gameId, game.gameRevision);
+    const isExtractorCurrent = Boolean(
+      prevReviewPayload?.coachingDigest &&
+        prevReviewPayload.gameplayFingerprint === extracted.gameplayFingerprint,
+    );
+    if (isCompleteForRev && (!refreshOutdatedExtractors || isExtractorCurrent)) {
+      return false;
+    }
+
     const sameGameplay = Boolean(
       prevReviewPayload?.gameplayFingerprint &&
         prevReviewPayload.gameplayFingerprint === extracted.gameplayFingerprint,
@@ -801,7 +900,20 @@ export class IntelligenceService {
     const hasNewReflections =
       nextReflKey !== prevReflKey &&
       (extracted.postGameDiscussion?.playerReflections.length ?? 0) > 0;
-    const skipLlmCall = Boolean(sameGameplay && !hasNewReflections && prevReviewPayload);
+    const canPreservePriorProse = Boolean(
+      preserveLlmSummaries &&
+        prevReviewPayload &&
+        preReviewArt &&
+        prevReviewPayload.theme === game.settings.theme &&
+        preReviewArt.spoilerEligible === allowSpoilers &&
+        prevReviewPayload.finalResultLabel === extracted.finalResultLabel &&
+        prevReviewPayload.recommendationMetrics.totalTurns ===
+          extracted.recommendationMetrics.totalTurns &&
+        nextReflKey === prevReflKey,
+    );
+    const skipLlmCall = Boolean(
+      prevReviewPayload && (canPreservePriorProse || (sameGameplay && !hasNewReflections)),
+    );
 
     let mentorSummary = skipLlmCall && prevReviewPayload
       ? prevReviewPayload.mentorSummary
@@ -824,10 +936,9 @@ export class IntelligenceService {
       });
     }
 
-    const sharePrivateWithProvider =
-      game.settings.aiConfig.providerId === 'offline_demo' ||
-      game.settings.aiConfig.providerId === 'ollama_local' ||
-      process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM === 'true';
+    const sharePrivateWithProvider = isPrivateHistorySharingAllowed(
+      game.settings.aiConfig.providerId,
+    );
 
     if (!skipLlmCall && this.orchestrator && game.settings.aiConfig.providerId !== 'offline_demo') {
       if (sameGameplay && hasNewReflections && !sharePrivateWithProvider) {
@@ -960,6 +1071,7 @@ export class IntelligenceService {
       conceptObservations: extracted.conceptObservations,
       ...(extracted.undoStats ? { undoStats: extracted.undoStats } : {}),
       ...(extracted.postGameDiscussion ? { postGameDiscussion: extracted.postGameDiscussion } : {}),
+      coachingDigest: extracted.coachingDigest,
       mentorSummary,
       llmSynthesized,
       modelMeta,
@@ -1053,15 +1165,24 @@ export class IntelligenceService {
         const prevCandById = new Map(
           (latestPrevCandPayload?.candidates ?? []).map((c) => [c.candidateId, c]),
         );
-        const mergedJournalCandidates = journalCandidates.map((cand) => {
-          const prior = prevCandById.get(cand.candidateId);
-          if (!prior) return cand;
-          return {
-            ...cand,
-            promotedEntryId: prior.promotedEntryId ?? cand.promotedEntryId ?? null,
-            ...(prior.dismissed === true ? { dismissed: true } : {}),
-          };
-        });
+        const emittedIds = new Set(journalCandidates.map((c) => c.candidateId));
+        const displacedPreserved = (latestPrevCandPayload?.candidates ?? []).filter(
+          (prior) =>
+            !emittedIds.has(prior.candidateId) &&
+            (Boolean(prior.promotedEntryId) || prior.dismissed === true),
+        );
+        const mergedJournalCandidates = [
+          ...journalCandidates.map((cand) => {
+            const prior = prevCandById.get(cand.candidateId);
+            if (!prior) return cand;
+            return {
+              ...cand,
+              promotedEntryId: prior.promotedEntryId ?? cand.promotedEntryId ?? null,
+              ...(prior.dismissed === true ? { dismissed: true } : {}),
+            };
+          }),
+          ...displacedPreserved,
+        ];
 
         const candPayload: JournalCandidateArtifactPayload = {
           gameId: game.gameId,
@@ -1192,16 +1313,22 @@ export class IntelligenceService {
                   : { sourceGameId: g.gameId, sourceGameRev: g.gameRevision },
               );
             }
-            const activeFingerprintById = new Map(
-              validGames.map((g) => [g.gameId, computeGameplayFingerprint(g)]),
-            );
-            const survivingExercises = (prevPayload?.awardedExercises ?? []).filter(
-              (ex) =>
-                ex.sourceGameId.startsWith('novel:') ||
-                (ex.sourceGameplayFingerprint
-                  ? activeFingerprintById.get(ex.sourceGameId) === ex.sourceGameplayFingerprint
-                  : activeGameRevById.get(ex.sourceGameId) === ex.sourceGameRev),
-            );
+            const validGameById = new Map(validGames.map((g) => [g.gameId, g]));
+            const survivingExercises = (prevPayload?.awardedExercises ?? [])
+              .filter((ex) => {
+                if (ex.sourceGameId.startsWith('novel:')) return true;
+                const sg = validGameById.get(ex.sourceGameId);
+                if (!sg) return false;
+                return ex.sourceGameplayFingerprint
+                  ? matchesExerciseGameplayFingerprint(sg, ex.sourceGameplayFingerprint)
+                  : sg.gameRevision === ex.sourceGameRev;
+              })
+              .map((ex) => {
+                const sg = validGameById.get(ex.sourceGameId);
+                return sg && ex.sourceGameplayFingerprint
+                  ? { ...ex, sourceGameplayFingerprint: computeGameplayFingerprint(sg) }
+                  : ex;
+              });
             for (const ex of survivingExercises) {
               accum = reduceConceptComprehension(accum, {
                 gameId: ex.sourceGameId,
@@ -1245,7 +1372,7 @@ export class IntelligenceService {
                 summary: `${conceptId}: stage=${accum.stage} (${accum.unassistedSamples} unassisted, ${accum.assistedSamples} assisted)`,
                 payload: JSON.stringify({
                   ...accum,
-                  whyChanged: `Recomputed ${conceptId} after gameplay/classifier change in game ${game.gameId}`,
+                  whyChanged: `Recomputed ${formatConceptLabel(conceptId)} after match/review update`,
                 }),
                 dependencies: newDeps,
                 expectedHeadVersion: prevHead?.version ?? null,
@@ -1256,7 +1383,7 @@ export class IntelligenceService {
                 action: prevHead ? 'updated' : 'created',
                 previousVersion: prevHead?.version ?? null,
                 newVersion: (prevHead?.version ?? 0) + 1,
-                whyChanged: `Recomputed ${conceptId} without double-counting after gameplay/classifier update`,
+                whyChanged: `Recomputed ${formatConceptLabel(conceptId)} cleanly after match/review update`,
               });
             } else if (prevHead) {
               const resetPayload: ConceptComprehensionPayload = {
@@ -1277,7 +1404,7 @@ export class IntelligenceService {
                 qualitativeSummary:
                   'Not yet observed in reviewed games — try Practice to explore this concept.',
                 recentEvidence: [],
-                whyChanged: `Recomputed ${conceptId} after gameplay/classifier update in game ${game.gameId}`,
+                whyChanged: `Recomputed ${formatConceptLabel(conceptId)} after match/review update`,
               };
               conceptPayloadMap.set(scopeKey, resetPayload);
               batch.push({
@@ -1290,7 +1417,7 @@ export class IntelligenceService {
                 modelMeta: INTELLIGENCE_PROMPT_VERSION,
                 theme: 'classic',
                 spoilerEligible: false,
-                summary: `Reset ${conceptId} after gameplay/classifier update in game ${game.gameId}`,
+                summary: `Reset ${formatConceptLabel(conceptId)} after match/review update`,
                 payload: JSON.stringify(resetPayload),
                 dependencies: [],
                 expectedHeadVersion: prevHead.version,
@@ -1301,7 +1428,7 @@ export class IntelligenceService {
                 action: 'updated',
                 previousVersion: prevHead.version,
                 newVersion: prevHead.version + 1,
-                whyChanged: `Cleared stale ${conceptId} observation after classifier/gameplay update`,
+                whyChanged: `Cleared stale ${formatConceptLabel(conceptId)} observation after match/review update`,
               });
             }
             continue;
@@ -1698,7 +1825,37 @@ export class IntelligenceService {
               })),
           }
         : undefined;
-      if (needSummaryMask || rawReview.postGameDiscussion) {
+      const projectedCoachingDigest: GameCoachingDigest | undefined = rawReview.coachingDigest
+        ? {
+            ...rawReview.coachingDigest,
+            headline:
+              (effectiveTheme !== 'classic' || rawReview.theme !== 'xianxia') &&
+              this.projectTextAllowed(rawReview.coachingDigest.headline, effectiveTheme, allowSpoilers)
+                ? rawReview.coachingDigest.headline
+                : `${rawReview.boardSize}×${rawReview.boardSize}${rawReview.finalResultLabel ? ` (${rawReview.finalResultLabel})` : ''}`,
+            breakthroughSummary:
+              rawReview.coachingDigest.breakthroughSummary &&
+              (effectiveTheme !== 'classic' || rawReview.theme !== 'xianxia') &&
+              this.projectTextAllowed(rawReview.coachingDigest.breakthroughSummary, effectiveTheme, allowSpoilers)
+                ? rawReview.coachingDigest.breakthroughSummary
+                : null,
+            keyDecisionSummary:
+              rawReview.coachingDigest.keyDecisionSummary &&
+              (effectiveTheme !== 'classic' || rawReview.theme !== 'xianxia') &&
+              this.projectTextAllowed(rawReview.coachingDigest.keyDecisionSummary, effectiveTheme, allowSpoilers)
+                ? rawReview.coachingDigest.keyDecisionSummary
+                : null,
+            playerVoiceHighlights: rawReview.coachingDigest.playerVoiceHighlights.filter(
+              (line) =>
+                (effectiveTheme !== 'classic' || rawReview.theme !== 'xianxia') &&
+                this.projectTextAllowed(line, effectiveTheme, allowSpoilers),
+            ),
+            nextGameCue: this.projectTextAllowed(rawReview.coachingDigest.nextGameCue, effectiveTheme, allowSpoilers)
+              ? rawReview.coachingDigest.nextGameCue
+              : 'Pause briefly before answering locally and scan the whole board.',
+          }
+        : undefined;
+      if (needSummaryMask || rawReview.postGameDiscussion || rawReview.coachingDigest) {
         review = {
           ...rawReview,
           ...(needSummaryMask
@@ -1708,6 +1865,7 @@ export class IntelligenceService {
               }
             : {}),
           ...(projectedPostGameDiscussion ? { postGameDiscussion: projectedPostGameDiscussion } : {}),
+          ...(projectedCoachingDigest ? { coachingDigest: projectedCoachingDigest } : {}),
         };
       }
     }

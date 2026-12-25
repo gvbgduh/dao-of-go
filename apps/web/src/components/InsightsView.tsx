@@ -42,7 +42,7 @@ import { ClarityBoard2D } from './board/ClarityBoard2D';
 import type { BoardHighlightPoint } from './board/boardTypes';
 import type { AppearanceTheme } from './entryTypes';
 
-export type InsightsTab = 'reviews' | 'progress' | 'memories' | 'journal';
+export type InsightsTab = 'home' | 'reviews' | 'progress' | 'memories' | 'journal';
 
 export interface InsightsViewProps {
   readonly appearance: AppearanceTheme;
@@ -210,6 +210,349 @@ function formatBoardSnapshotSummary(snapshot: string | null | undefined): string
 
 function errorMessage(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
+}
+
+function formatRetrievalTier(tier: ProgressReviewResponse['retrievalStats']['tierUsed']): string {
+  switch (tier) {
+    case 'context_pack':
+      return 'Context Pack';
+    case 'structured_heads':
+      return 'Precomputed Digests';
+    case 'fts_expanded':
+      return 'Indexed Search';
+    case 'raw_fallback':
+      return 'Full Scan';
+  }
+}
+
+function formatArtifactCategory(category: string): string {
+  switch (category) {
+    case 'game_review':
+      return 'Game Review';
+    case 'journal_candidate':
+      return 'Journal Drafts';
+    case 'persona_memory':
+      return 'Mentor Memory';
+    case 'context_pack':
+      return 'Context Digest';
+    case 'concept':
+      return 'Concept';
+    case 'tendency':
+      return 'Tendency';
+    case 'perception_delta':
+      return 'Update Log';
+    default:
+      return category.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+}
+
+function formatScopeKey(scopeKey: string, themeMode: ThemeMode): string {
+  if (scopeKey === 'global') return 'Overall';
+  if (scopeKey.startsWith('concept:')) return conceptLabel(scopeKey.slice('concept:'.length), themeMode);
+  if (scopeKey.startsWith('game:')) return 'This Game';
+  if (scopeKey.startsWith('persona:')) return themeMode === 'xianxia' ? 'Mentor' : 'Partner';
+  return scopeKey.replace(/_/g, ' ');
+}
+
+function humanizeText(text: string, themeMode: ThemeMode): string {
+  let out = text;
+  for (const entry of GO_CONCEPT_RUBRIC) {
+    if (out.includes(entry.id)) {
+      const replacement = themeMode === 'xianxia' ? entry.label : entry.classicLabel;
+      out = out.split(entry.id).join(replacement);
+    }
+  }
+  out = out
+    .replace(/\bgame_[0-9a-f-]{8,}\b/gi, 'this match')
+    .replace(/\bpost_game_reflection\b/gi, 'Post-game reflection')
+    .replace(/\bqa_highlight\b/gi, 'Q&A highlight')
+    .replace(/fallback=loss_review/gi, 'Loss review highlight')
+    .replace(/fallback=clean_game/gi, 'Clean game highlight');
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Tab 0: Your Path / At a Glance (Additive Learner-Centered Landing)
+// ---------------------------------------------------------------------------
+
+function ChronicleHomePanel({
+  overview,
+  games,
+  roster,
+  themeMode,
+  latestGame,
+  latestReviewResponse,
+  loadingLatestReview,
+  journalEntries,
+  journalCandidates,
+  onNavigateTab,
+  onOpenGameReview,
+  onOpenGame,
+}: {
+  readonly overview: IntelligenceOverviewResponse;
+  readonly games: readonly GameListSummary[];
+  readonly roster: PublicRosterSummary | null;
+  readonly themeMode: ThemeMode;
+  readonly latestGame: GameListSummary | null;
+  readonly latestReviewResponse: GameReviewStatusResponse | null;
+  readonly loadingLatestReview: boolean;
+  readonly journalEntries: readonly JournalEntryRecord[];
+  readonly journalCandidates: readonly JournalCandidateItem[];
+  readonly onNavigateTab: (tab: InsightsTab) => void;
+  readonly onOpenGameReview: (gameId: string) => void;
+  readonly onOpenGame: (gameId: string, review: boolean, moveNumber?: number) => void;
+}) {
+  const isXianxia = themeMode === 'xianxia';
+  const finishedGames = useMemo(() => games.filter((g) => g.phase === 'finished'), [games]);
+  const confirmedEntries = useMemo(
+    () => journalEntries.filter((e) => !e.spoilerEligible && e.confirmedByPlayer),
+    [journalEntries],
+  );
+  const activeDraftCount = useMemo(
+    () => journalCandidates.filter((c) => !c.promotedEntryId && !c.dismissed).length,
+    [journalCandidates],
+  );
+  const unassistedGamesCount = overview.tendency?.unassistedGamesCount ?? 0;
+
+  const latestReview = latestReviewResponse?.review ?? null;
+  const celebrate = latestReview?.strongMoments[0] ?? null;
+  const revisit = latestReview?.turningPoints[0] ?? null;
+  const latestReflection =
+    latestReview?.postGameDiscussion?.playerReflections[
+      latestReview.postGameDiscussion.playerReflections.length - 1
+    ] ?? null;
+  const nextCue =
+    latestReview?.coachingDigest?.nextGameCue ??
+    'Before answering locally, pause and check if another area on the board is more urgent.';
+  const focusIdeas = (overview.tendency?.recurringMistakeConcepts ?? []).slice(0, 2);
+
+  return (
+    <div className="grid min-w-0 gap-4">
+      <section className={SURFACE_PANEL}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold">
+              {isXianxia ? 'Your Path So Far' : 'Your Study Snapshot'}
+            </h2>
+            <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
+              {finishedGames.length} finished {finishedGames.length === 1 ? 'game' : 'games'} ·{' '}
+              {unassistedGamesCount} with unassisted play ·{' '}
+              {confirmedEntries.length} saved journal {confirmedEntries.length === 1 ? 'note' : 'notes'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={SECONDARY_BUTTON} onClick={() => onNavigateTab('reviews')}>
+              Game Reviews
+            </button>
+            <button type="button" className={SECONDARY_BUTTON} onClick={() => onNavigateTab('progress')}>
+              Rubric &amp; Practice
+            </button>
+            <button type="button" className={SECONDARY_BUTTON} onClick={() => onNavigateTab('memories')}>
+              {isXianxia ? 'Fellow Daoists' : 'Study Partners'}
+            </button>
+            <button type="button" className={SECONDARY_BUTTON} onClick={() => onNavigateTab('journal')}>
+              My Journal
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <section className={`${SURFACE_PANEL} flex flex-col justify-between gap-4`}>
+          <div className="grid gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold">What You&apos;ve Discovered</h2>
+              <Badge tone="--accent-emerald">{confirmedEntries.length} saved</Badge>
+            </div>
+
+            {confirmedEntries.length > 0 ? (
+              <div className="grid gap-2.5">
+                {confirmedEntries.slice(0, 3).map((entry) => (
+                  <article key={entry.entryId} className={ELEVATED_CARD}>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {entry.moveNo !== null && <Badge tone="--accent-cyan">Move #{entry.moveNo}</Badge>}
+                      {entry.conceptTags.slice(0, 2).map((cid) => (
+                        <Badge key={cid} tone="--accent-azure">
+                          {conceptLabel(cid, themeMode)}
+                        </Badge>
+                      ))}
+                    </div>
+                    <p className="mt-2 line-clamp-5 whitespace-pre-line text-sm leading-relaxed text-[var(--text-primary)]">
+                      {entry.playerNote}
+                    </p>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className={ELEVATED_CARD}>
+                <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
+                  Capture the insights that actually click for you—no textbook checklist needed.
+                  {activeDraftCount > 0
+                    ? ` You have ${activeDraftCount} suggested ${activeDraftCount === 1 ? 'draft' : 'drafts'} ready to review.`
+                    : ''}
+                </p>
+              </div>
+            )}
+
+            {latestReflection && (
+              <blockquote className="rounded-xl border-l-2 border-[var(--accent-cyan)] bg-[var(--bg-elevated)] px-3 py-2 text-xs italic text-[var(--text-secondary)]">
+                Latest reflection: &ldquo;{latestReflection.playerMessage}&rdquo;
+              </blockquote>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={PRIMARY_BUTTON} onClick={() => onNavigateTab('journal')}>
+              {confirmedEntries.length > 0 ? 'Read in My Journal →' : '+ Add Note'}
+            </button>
+            {confirmedEntries.length > 0 && (
+              <button type="button" className={SECONDARY_BUTTON} onClick={() => onNavigateTab('journal')}>
+                + Add Note
+              </button>
+            )}
+          </div>
+        </section>
+
+        <section className={`${SURFACE_PANEL} flex flex-col justify-between gap-4`}>
+          <div className="grid gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold">Your Latest Game</h2>
+              {latestGame?.resultLabel && <Badge tone="--accent-azure">{latestGame.resultLabel}</Badge>}
+            </div>
+
+            {!latestGame ? (
+              <div className={ELEVATED_CARD}>
+                <p className="text-sm text-[var(--text-secondary)]">
+                  Finish a game to see a highlight to celebrate, one decision worth revisiting, and your post-game words here.
+                </p>
+              </div>
+            ) : loadingLatestReview && !latestReview ? (
+              <div className={ELEVATED_CARD}>
+                <p className="text-sm text-[var(--text-secondary)]">Loading your latest game summary…</p>
+              </div>
+            ) : (
+              <>
+                <div className={ELEVATED_CARD}>
+                  <p className="text-sm font-semibold text-[var(--text-primary)]">
+                    {latestGame.boardSize}×{latestGame.boardSize} vs {resolvePersonaName(roster, latestGame.personaId)} ({formatRank(latestGame.humanSLProfile)})
+                  </p>
+                  {latestReview && (
+                    <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                      {latestReview.recommendationMetrics.unassistedTurns} unassisted ·{' '}
+                      {latestReview.recommendationMetrics.assistedTurns} assisted
+                      {latestReview.undoStats?.undoCount
+                        ? ` · ${latestReview.undoStats.undoCount} takeback${latestReview.undoStats.undoCount === 1 ? '' : 's'}`
+                        : ''}
+                    </p>
+                  )}
+                </div>
+
+                {celebrate && (
+                  <div className={ELEVATED_CARD}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge tone="--accent-emerald">Moment to Celebrate</Badge>
+                      <button
+                        type="button"
+                        className={`${SECONDARY_BUTTON} px-3 text-xs`}
+                        onClick={() => onOpenGame(latestGame.gameId, true, celebrate.moveNumber)}
+                      >
+                        Replay Move #{celebrate.moveNumber} →
+                      </button>
+                    </div>
+                    <p className="mt-2 text-sm text-[var(--text-primary)]">
+                      Move #{celebrate.moveNumber} ({celebrate.coord}): {celebrate.tacticalSummary}
+                    </p>
+                  </div>
+                )}
+
+                {revisit && (
+                  <div className={ELEVATED_CARD}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge tone="--accent-amber">Decision to Revisit</Badge>
+                      <button
+                        type="button"
+                        className={`${SECONDARY_BUTTON} px-3 text-xs`}
+                        onClick={() => onOpenGame(latestGame.gameId, true, revisit.moveNumber)}
+                      >
+                        Replay Move #{revisit.moveNumber} →
+                      </button>
+                    </div>
+                    <p className="mt-2 text-sm text-[var(--text-primary)]">
+                      Move #{revisit.moveNumber} ({revisit.coord}
+                      {revisit.scoreLoss !== null ? `, -${revisit.scoreLoss.toFixed(1)} pts` : ''})
+                      {revisit.topAlternatives[0]?.gtpCoord && revisit.topAlternatives[0].gtpCoord !== revisit.coord
+                        ? ` · compare with ${revisit.topAlternatives[0].gtpCoord}`
+                        : ''}
+                    </p>
+                  </div>
+                )}
+
+                {latestReflection && (
+                  <div className={ELEVATED_CARD}>
+                    <Badge tone="--accent-cyan">Your Post-Game Words</Badge>
+                    <p className="mt-1.5 text-xs italic text-[var(--text-secondary)]">
+                      &ldquo;{latestReflection.playerMessage}&rdquo;
+                    </p>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {latestGame && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={PRIMARY_BUTTON}
+                onClick={() => onOpenGameReview(latestGame.gameId)}
+              >
+                Open Full Game Review →
+              </button>
+            </div>
+          )}
+        </section>
+
+        <section className={`${SURFACE_PANEL} flex flex-col justify-between gap-4`}>
+          <div className="grid gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold">One Idea for Your Next Game</h2>
+              <Badge tone="--accent-cyan">Light focus</Badge>
+            </div>
+
+            <div className={ELEVATED_CARD}>
+              <p className="text-sm font-medium leading-relaxed text-[var(--text-primary)]">{nextCue}</p>
+            </div>
+
+            {focusIdeas.length > 0 && (
+              <div className={ELEVATED_CARD}>
+                <p className="text-xs font-semibold text-[var(--text-secondary)]">Patterns showing up gently</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {focusIdeas.map((cid) => (
+                    <Badge key={cid} tone="--accent-azure">
+                      {conceptLabel(cid, themeMode)}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+              Intuition leads first: play, notice what feels surprising, then peek at the deeper rubric or progress review whenever you want.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={PRIMARY_BUTTON} onClick={() => onNavigateTab('progress')}>
+              Deep Dive: Rubric &amp; Practice →
+            </button>
+            <button type="button" className={SECONDARY_BUTTON} onClick={() => onNavigateTab('progress')}>
+              Open Progress Review →
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -918,8 +1261,8 @@ function ReviewsTabPanel({
                         {alreadyPromoted ? 'Promoted to Journal' : 'Promote to Journal'}
                       </button>
                     </div>
-                    <p className="mt-2 text-sm text-[var(--text-primary)]">{c.suggestedReflection}</p>
-                    <p className="mt-1 text-xs text-[var(--text-secondary)]">{c.engineEvidence}</p>
+                    <p className="mt-2 text-sm text-[var(--text-primary)]">{humanizeText(c.suggestedReflection, themeMode)}</p>
+                    <p className="mt-1 text-xs text-[var(--text-secondary)]">{humanizeText(c.engineEvidence, themeMode)}</p>
                     {c.relevantDialogue && (
                       <blockquote className="mt-2 border-l-2 border-[var(--border-strong)] pl-3 text-xs italic text-[var(--text-muted)]">
                         {c.relevantDialogue}
@@ -934,23 +1277,30 @@ function ReviewsTabPanel({
 
         {reviewResponse?.perceptionDelta && reviewResponse.perceptionDelta.changes.length > 0 && (
           <section className={SURFACE_PANEL}>
-            <h3 className="text-base font-semibold">How Understanding Updated (Perception Delta)</h3>
-            <div className="mt-3 grid gap-2">
-              {reviewResponse.perceptionDelta.changes.map((ch, idx) => (
-                <div key={`${ch.category}-${ch.scopeKey}-${idx}`} className={`${ELEVATED_CARD} flex flex-wrap items-center justify-between gap-2`}>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-                      <Badge tone="--accent-cyan">{ch.category}</Badge>
-                      <span>{ch.scopeKey}</span>
-                      <span className="text-[var(--text-muted)]">
-                        {ch.action} (v{ch.previousVersion ?? 0} → v{ch.newVersion})
-                      </span>
+            <details className="group">
+              <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                <span>Technical update log (Perception Delta)</span>
+                <Badge tone="--text-muted">{reviewResponse.perceptionDelta.changes.length} updates</Badge>
+              </summary>
+              <div className="mt-3 grid gap-2">
+                {reviewResponse.perceptionDelta.changes.map((ch, idx) => (
+                  <div key={`${ch.category}-${ch.scopeKey}-${idx}`} className={`${ELEVATED_CARD} flex flex-wrap items-center justify-between gap-2`}>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                        <Badge tone="--accent-cyan">{formatArtifactCategory(ch.category)}</Badge>
+                        <span>{formatScopeKey(ch.scopeKey, themeMode)}</span>
+                        <span className="text-[var(--text-muted)]">
+                          {ch.action} (v{ch.previousVersion ?? 0} → v{ch.newVersion})
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                        {humanizeText(ch.whyChanged, themeMode)}
+                      </p>
                     </div>
-                    <p className="mt-1 text-xs text-[var(--text-secondary)]">{ch.whyChanged}</p>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </details>
           </section>
         )}
       </div>
@@ -1413,7 +1763,7 @@ function ProgressTabPanel({
                     {(data.contextualEvidenceCount ?? 0) > 0
                       ? ` · Contextual: ${data.contextualEvidenceCount}`
                       : ''}{' '}
-                    · {data.whyChanged}
+                    · {humanizeText(data.whyChanged, themeMode)}
                   </p>
                 )}
               </article>
@@ -1444,13 +1794,23 @@ function ProgressTabPanel({
                   key={g.gameId}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-3 py-2"
                 >
-                  <label className="flex min-h-[44px] min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-xs">
+                  <label className="flex min-h-[44px] min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-1 text-xs focus-within:ring-2 focus-within:ring-[var(--accent-azure)]">
                     <input
                       type="checkbox"
-                      className="h-4 w-4 shrink-0 accent-[var(--accent-azure)]"
+                      className="sr-only"
                       checked={selectedGameIds.includes(g.gameId)}
                       onChange={() => toggleGameSelection(g.gameId)}
                     />
+                    <span
+                      aria-hidden="true"
+                      className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border text-xs font-bold transition ${
+                        selectedGameIds.includes(g.gameId)
+                          ? 'border-[var(--accent-azure)] bg-[var(--accent-azure)] text-[var(--accent-azure-ink)]'
+                          : 'border-[var(--border-strong)] bg-[var(--bg-surface-strong)] text-transparent'
+                      }`}
+                    >
+                      ✓
+                    </span>
                     <span className="min-w-0">
                       <span className="block font-medium text-[var(--text-primary)]">{gameLabel(g, roster)}</span>
                       <span className="block text-[11px] text-[var(--text-muted)]">{formatDate(g.updatedAt)}</span>
@@ -1480,13 +1840,23 @@ function ProgressTabPanel({
         )}
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 text-sm text-[var(--text-secondary)]">
+          <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg px-1 text-sm text-[var(--text-secondary)] focus-within:ring-2 focus-within:ring-[var(--accent-azure)]">
             <input
               type="checkbox"
-              className="h-4 w-4 shrink-0 accent-[var(--accent-azure)]"
+              className="sr-only"
               checked={useAiNarrative}
               onChange={(e) => setUseAiNarrative(e.target.checked)}
             />
+            <span
+              aria-hidden="true"
+              className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border text-xs font-bold transition ${
+                useAiNarrative
+                  ? 'border-[var(--accent-azure)] bg-[var(--accent-azure)] text-[var(--accent-azure-ink)]'
+                  : 'border-[var(--border-strong)] bg-[var(--bg-surface-strong)] text-transparent'
+              }`}
+            >
+              ✓
+            </span>
             <span>Use AI narrative (uses enabled provider)</span>
           </label>
           <button
@@ -1509,12 +1879,12 @@ function ProgressTabPanel({
                 <Badge tone="--accent-emerald">{progressReview.unassistedTurns} unassisted</Badge>
                 <Badge tone="--accent-cyan">{progressReview.assistedTurns} assisted</Badge>
                 <Badge tone="--text-muted">
-                  Tier: {progressReview.retrievalStats.tierUsed} · ~{progressReview.retrievalStats.estimatedTokens} tok ·{' '}
+                  Source: {formatRetrievalTier(progressReview.retrievalStats.tierUsed)} · ~{progressReview.retrievalStats.estimatedTokens} tok ·{' '}
                   {progressReview.retrievalStats.latencyMs} ms
                 </Badge>
                 {progressReview.llmSynthesized && <Badge tone="--accent-cyan">AI Narrative</Badge>}
               </div>
-              <p className="mt-2.5 text-sm leading-relaxed">{progressReview.summary}</p>
+              <p className="mt-2.5 whitespace-pre-line text-sm leading-relaxed">{progressReview.summary}</p>
               <p className="mt-1.5 text-xs text-[var(--text-muted)]">{progressReview.uncertaintyNote}</p>
             </div>
 
@@ -2421,12 +2791,12 @@ function JournalTabPanel({
                       </div>
                     </div>
                   ) : (
-                    <p className="mt-2 text-sm leading-relaxed text-[var(--text-primary)]">{c.suggestedReflection}</p>
+                    <p className="mt-2 text-sm leading-relaxed text-[var(--text-primary)]">{humanizeText(c.suggestedReflection, themeMode)}</p>
                   )}
 
                   {c.engineEvidence && (
                     <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
-                      <strong>Engine evidence:</strong> {c.engineEvidence}
+                      <strong>Engine evidence:</strong> {humanizeText(c.engineEvidence, themeMode)}
                     </p>
                   )}
                   {c.relevantDialogue && (
@@ -2544,12 +2914,12 @@ function JournalTabPanel({
                     </div>
                   </div>
                 ) : (
-                  <p className="mt-2 text-sm leading-relaxed text-[var(--text-primary)]">{entry.playerNote}</p>
+                  <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-[var(--text-primary)]">{entry.playerNote}</p>
                 )}
 
                 {entry.mentorReflection && (
-                  <p className="mt-2 text-xs text-[var(--text-secondary)]">
-                    <strong>Engine / Mentor Note:</strong> {entry.mentorReflection}
+                  <p className="mt-2 whitespace-pre-line text-xs text-[var(--text-secondary)]">
+                    <strong>Engine / Mentor Note:</strong> {humanizeText(entry.mentorReflection, themeMode)}
                   </p>
                 )}
                 {entry.relevantDialogue && (
@@ -2628,7 +2998,9 @@ export function InsightsView(props: InsightsViewProps) {
 
   // D8 (Spoiler Mode toggle) strictly OFF by default; zero spoiler text displayed here.
   const [spoilersEnabled] = useState(false);
-  const [activeTab, setActiveTab] = useState<InsightsTab>(initialTab ?? 'reviews');
+  const [activeTab, setActiveTab] = useState<InsightsTab>(initialTab ?? (initialGameId ? 'reviews' : 'home'));
+  const [latestReviewResponse, setLatestReviewResponse] = useState<GameReviewStatusResponse | null>(null);
+  const [loadingLatestReview, setLoadingLatestReview] = useState(false);
   const [overview, setOverview] = useState<IntelligenceOverviewResponse | null>(null);
   const [games, setGames] = useState<readonly GameListSummary[]>([]);
   const [roster, setRoster] = useState<PublicRosterSummary | null>(null);
@@ -2678,6 +3050,40 @@ export function InsightsView(props: InsightsViewProps) {
     return () => controller.abort();
   }, [themeMode, spoilersEnabled, refreshTick]);
 
+  const latestFinishedGame = useMemo(() => {
+    const finished = games.filter((g) => g.phase === 'finished');
+    if (finished.length === 0) return null;
+    return [...finished].sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+    )[0]!;
+  }, [games]);
+
+  useEffect(() => {
+    if (!overview?.storageSupported || !latestFinishedGame) {
+      setLatestReviewResponse(null);
+      return;
+    }
+    const controller = new AbortController();
+    setLatestReviewResponse(null);
+    setLoadingLatestReview(true);
+    fetchGameReviewStatus(
+      latestFinishedGame.gameId,
+      { theme: themeMode, spoilersEnabled },
+      { signal: controller.signal },
+    )
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setLatestReviewResponse(res);
+        setLoadingLatestReview(false);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setLatestReviewResponse(null);
+        setLoadingLatestReview(false);
+      });
+    return () => controller.abort();
+  }, [overview?.storageSupported, latestFinishedGame, themeMode, spoilersEnabled, refreshTick]);
+
   const handlePromoteJournalCandidate = useCallback(
     async (cand: JournalCandidateItem, noteOverride?: string) => {
       const sourceGame = games.find((g) => g.gameId === cand.gameId) ?? null;
@@ -2715,7 +3121,17 @@ export function InsightsView(props: InsightsViewProps) {
     ? 'Post-match reflection, cultivation concepts, fellow Daoist memories, and your personal chronicle.'
     : 'Post-game analysis, concept comprehension, study partner memories, and personal notes.';
 
+  const navigateToTab = useCallback((tab: InsightsTab, focusTabButton = false) => {
+    setActiveTab(tab);
+    if (focusTabButton) {
+      requestAnimationFrame(() => {
+        document.getElementById(`insights-tab-${tab}`)?.focus();
+      });
+    }
+  }, []);
+
   const tabs: readonly { readonly id: InsightsTab; readonly label: string }[] = [
+    { id: 'home', label: isXianxia ? 'Your Path' : 'At a Glance' },
     { id: 'reviews', label: 'Game Reviews' },
     { id: 'progress', label: 'Comprehension & Progress' },
     { id: 'memories', label: isXianxia ? 'Fellow Daoists' : 'Study Partners' },
@@ -2813,7 +3229,7 @@ export function InsightsView(props: InsightsViewProps) {
                 aria-label={pageTitle}
                 className="flex flex-wrap gap-2 rounded-2xl border border-[var(--border-glass)] bg-[var(--bg-surface)] p-2"
               >
-                {tabs.map((tab) => {
+                {tabs.map((tab, tabIdx) => {
                   const selected = activeTab === tab.id;
                   return (
                     <button
@@ -2821,10 +3237,22 @@ export function InsightsView(props: InsightsViewProps) {
                       id={`insights-tab-${tab.id}`}
                       type="button"
                       role="tab"
+                      tabIndex={selected ? 0 : -1}
                       aria-selected={selected}
                       aria-controls={`insights-panel-${tab.id}`}
                       className={selected ? PRIMARY_BUTTON : SECONDARY_BUTTON}
-                      onClick={() => setActiveTab(tab.id)}
+                      onClick={() => navigateToTab(tab.id)}
+                      onKeyDown={(e) => {
+                        let nextIdx: number | null = null;
+                        if (e.key === 'ArrowRight') nextIdx = (tabIdx + 1) % tabs.length;
+                        else if (e.key === 'ArrowLeft') nextIdx = (tabIdx - 1 + tabs.length) % tabs.length;
+                        else if (e.key === 'Home') nextIdx = 0;
+                        else if (e.key === 'End') nextIdx = tabs.length - 1;
+                        if (nextIdx !== null) {
+                          e.preventDefault();
+                          navigateToTab(tabs[nextIdx]!.id, true);
+                        }
+                      }}
                     >
                       {tab.label}
                     </button>
@@ -2839,6 +3267,25 @@ export function InsightsView(props: InsightsViewProps) {
               aria-labelledby={`insights-tab-${activeTab}`}
               className="min-w-0"
             >
+              {activeTab === 'home' && (
+                <ChronicleHomePanel
+                  overview={overview}
+                  games={games}
+                  roster={roster}
+                  themeMode={themeMode}
+                  latestGame={latestFinishedGame}
+                  latestReviewResponse={latestReviewResponse}
+                  loadingLatestReview={loadingLatestReview}
+                  journalEntries={journalEntries}
+                  journalCandidates={journalCandidates}
+                  onNavigateTab={(tab) => navigateToTab(tab, true)}
+                  onOpenGameReview={(gameId) => {
+                    setFocusedGameId(gameId);
+                    navigateToTab('reviews', true);
+                  }}
+                  onOpenGame={onOpenGame}
+                />
+              )}
               {activeTab === 'reviews' && (
                 <ReviewsTabPanel
                   games={games}

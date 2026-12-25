@@ -8,7 +8,9 @@ import {
   type BanterEntry,
   type BoardSize,
   type CuratedRosterCatalog,
+  type GameCoachingDigest,
   type GameConceptObservation,
+  type GamePhaseSummary,
   type GameRecommendationMetrics,
   type GameStrongMoment,
   type GameTurningPoint,
@@ -74,6 +76,7 @@ export interface ExtractedGameEvidence {
     readonly nonDefaultAiPickCount: number;
   };
   readonly postGameDiscussion?: PostGameDiscussionSummary;
+  readonly coachingDigest: GameCoachingDigest;
   readonly journalCandidates: readonly JournalCandidateItem[];
   readonly personaMoments: readonly PersonaMemoryItem[];
   readonly deterministicSummary: string;
@@ -123,7 +126,67 @@ function extractInBoundsCoords(text: string, boardSize: BoardSize): readonly str
   return found;
 }
 
-export const EXTRACTOR_CLASSIFIER_VERSION = 'm9-extractor-v2';
+export const EXTRACTOR_CLASSIFIER_VERSION = 'm9-extractor-v3';
+const LEGACY_CLASSIFIER_VERSIONS: readonly string[] = ['m9-extractor-v1', 'm9-extractor-v2'];
+
+/**
+ * Returns true only when private player reflections/history may safely be sent
+ * to the configured provider. `ollama_local` is treated as private ONLY when
+ * `OLLAMA_BASE_URL` resolves to a loopback host.
+ */
+export function isPrivateHistorySharingAllowed(providerId: string | undefined): boolean {
+  if (!providerId) return false;
+  if (providerId === 'offline_demo') return true;
+  if (process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM === 'true') return true;
+  if (providerId === 'ollama_local') {
+    const rawUrl = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase();
+      return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Detects KataGo terminal/endgame pass scoring anomalies where the root score
+ * lead barely changed (< 0.8 pts) yet move-level scoreLoss reports a large
+ * blunder (>= 2.0 pts). Midgame passes are never treated as scoring anomalies.
+ */
+export function isPassScoringAnomaly(
+  turn: Pick<TurnRecord, 'playerMoveGtp' | 'playerMoveNumber' | 'turnNumber' | 'playerAssessment'>,
+  options?: { readonly endgamePhaseStart?: number; readonly isLastTurn?: boolean },
+): boolean {
+  const isPass = turn.playerMoveGtp.trim().toLowerCase() === 'pass';
+  const pa = turn.playerAssessment;
+  if (!isPass || !pa) return false;
+  const inEndgame =
+    options === undefined
+      ? true
+      : options.isLastTurn === true ||
+        (options.endgamePhaseStart !== undefined &&
+          turn.playerMoveNumber >= options.endgamePhaseStart);
+  if (!inEndgame) return false;
+  return (
+    pa.rootScoreSwing !== null &&
+    Math.abs(pa.rootScoreSwing) < 0.8 &&
+    (pa.scoreLoss ?? 0) >= 2.0
+  );
+}
+
+function summarizePhase(
+  turns: ReadonlyArray<{ readonly isEvaluated: boolean; readonly sound: boolean }>,
+): GamePhaseSummary {
+  const evaluated = turns.filter((t) => t.isEvaluated);
+  const soundCount = evaluated.filter((t) => t.sound).length;
+  return {
+    turns: evaluated.length,
+    soundCount,
+    soundRate: evaluated.length > 0 ? Number((soundCount / evaluated.length).toFixed(2)) : null,
+  };
+}
 
 /**
  * Computes a stable hash of canonical gameplay & extractor inputs (rules, moves,
@@ -132,14 +195,17 @@ export const EXTRACTOR_CLASSIFIER_VERSION = 'm9-extractor-v2';
  * post-game banter and revision bookkeeping so post-game Ask chats do not
  * invalidate the core game analysis.
  */
-export function computeGameplayFingerprint(game: StoredGame): string {
+export function computeGameplayFingerprint(
+  game: StoredGame,
+  classifierVersion: string = EXTRACTOR_CLASSIFIER_VERSION,
+): string {
   const undoCount = game.undoneBranches?.length ?? 0;
   const undoneTurns = (game.undoneBranches ?? []).reduce(
     (sum, b) => sum + b.undoneTurns.length,
     0,
   );
   const canonical = {
-    classifierVersion: EXTRACTOR_CLASSIFIER_VERSION,
+    classifierVersion,
     rules: {
       boardSize: game.rules.boardSize,
       rulesetPreset: game.rules.rulesetPreset ?? 'chinese',
@@ -194,6 +260,23 @@ export function computeGameplayFingerprint(game: StoredGame): string {
     undoSummary: { count: undoCount, undoneTurns },
   };
   return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex').slice(0, 24);
+}
+
+/**
+ * Matches an exercise's saved gameplay fingerprint against the current extractor
+ * version or known legacy classifier versions of the exact unchanged board,
+ * moves, assessments, telemetry, and undo summary.
+ */
+export function matchesExerciseGameplayFingerprint(
+  game: StoredGame,
+  storedFingerprint: string,
+): boolean {
+  if (computeGameplayFingerprint(game, EXTRACTOR_CLASSIFIER_VERSION) === storedFingerprint) {
+    return true;
+  }
+  return LEGACY_CLASSIFIER_VERSIONS.some(
+    (ver) => computeGameplayFingerprint(game, ver) === storedFingerprint,
+  );
 }
 
 export function extractPostGameDiscussion(input: {
@@ -528,6 +611,18 @@ export function extractGameEvidence(
   let assistedLossCount = 0;
   let unassistedLossSum = 0;
   let unassistedLossCount = 0;
+  let passAnomalyCount = 0;
+  let urgencyClusterCount = 0;
+  let peakLead: { readonly moveNumber: number; readonly scoreLead: number } | null = null;
+  const totalMovesForPhase = game.moves.length;
+  const openingPhaseEnd =
+    totalMovesForPhase > 0 ? Math.max(6, Math.round(totalMovesForPhase * 0.3)) : 16;
+  const endgamePhaseStart =
+    totalMovesForPhase > 0 ? Math.max(openingPhaseEnd + 1, Math.round(totalMovesForPhase * 0.72)) : 40;
+  const phaseBuckets: Record<
+    'opening' | 'middle' | 'endgame',
+    Array<{ readonly isEvaluated: boolean; readonly sound: boolean }>
+  > = { opening: [], middle: [], endgame: [] };
 
   const conceptStats = new Map<
     GoConceptId,
@@ -559,10 +654,26 @@ export function extractGameEvidence(
         ? null
         : rt.shownAtCommit || rt.revealedDuringTurn;
 
+    const isPass = turn.playerMoveGtp.trim().toLowerCase() === 'pass';
+    const isLastTurn = turn.turnNumber === game.turns[game.turns.length - 1]?.turnNumber;
+    const passAnomaly =
+      isEvaluated &&
+      isPassScoringAnomaly(turn, {
+        endgamePhaseStart,
+        isLastTurn,
+      });
+    if (passAnomaly) passAnomalyCount += 1;
+
+    const effectiveScoreLoss: number | null =
+      pa && passAnomaly && pa.rootScoreSwing !== null
+        ? Math.max(0, Number((-pa.rootScoreSwing).toFixed(3)))
+        : (pa?.scoreLoss ?? null);
+    const effectiveMoveQuality: MoveQuality | null = passAnomaly ? 'good' : (pa?.moveQuality ?? null);
+
     const explicitAccepted =
       assisted === true &&
       (rt?.moveSource === 'recommendation_chip' || rt?.matchedShownCoord === true);
-    const sound = isEvaluated && isMoveSound(turn);
+    const sound = isEvaluated && (passAnomaly || isMoveSound(turn));
     const independentSound = assisted === false && sound;
 
     if (assisted === true) {
@@ -577,16 +688,42 @@ export function extractGameEvidence(
 
     if (isEvaluated && pa) {
       evaluatedTurns += 1;
-      if (pa.scoreLoss !== null) {
+      if (effectiveScoreLoss !== null) {
         if (assisted === true) {
-          assistedLossSum += pa.scoreLoss;
+          assistedLossSum += effectiveScoreLoss;
           assistedLossCount += 1;
         } else if (assisted === false) {
-          unassistedLossSum += pa.scoreLoss;
+          unassistedLossSum += effectiveScoreLoss;
           unassistedLossCount += 1;
         }
       }
+      if (
+        !isPass &&
+        pa.scoreLeadAfter !== null &&
+        (peakLead === null || pa.scoreLeadAfter > peakLead.scoreLead)
+      ) {
+        peakLead = {
+          moveNumber: turn.playerMoveNumber,
+          scoreLead: Number(pa.scoreLeadAfter.toFixed(1)),
+        };
+      }
+      if (!isPass && (effectiveScoreLoss ?? 0) >= 2.5) {
+        const playedXY = parseGtpCoordsXY(turn.playerMoveGtp, game.rules.boardSize);
+        const topAltXY = parseGtpCoordsXY(pa.topPlayerAlternatives[0]?.gtpCoord, game.rules.boardSize);
+        const urgencyDist = game.rules.boardSize === 9 ? 3 : game.rules.boardSize === 13 ? 4 : 5;
+        if (playedXY && topAltXY && manhattanDistance(playedXY, topAltXY) >= urgencyDist) {
+          urgencyClusterCount += 1;
+        }
+      }
     }
+
+    const phaseBucket =
+      turn.playerMoveNumber <= openingPhaseEnd
+        ? phaseBuckets.opening
+        : turn.playerMoveNumber >= endgamePhaseStart
+          ? phaseBuckets.endgame
+          : phaseBuckets.middle;
+    phaseBucket.push({ isEvaluated, sound });
 
     const prevMove =
       turn.playerMoveNumber >= 2 ? game.moves[turn.playerMoveNumber - 2] : undefined;
@@ -598,10 +735,11 @@ export function extractGameEvidence(
     });
     const isSlip =
       isEvaluated &&
-      (pa?.moveQuality === 'mistake' ||
-        pa?.moveQuality === 'blunder' ||
-        pa?.moveQuality === 'inaccuracy' ||
-        (pa?.scoreLoss ?? 0) >= 1.5);
+      !passAnomaly &&
+      (effectiveMoveQuality === 'mistake' ||
+        effectiveMoveQuality === 'blunder' ||
+        effectiveMoveQuality === 'inaccuracy' ||
+        (effectiveScoreLoss ?? 0) >= 1.5);
 
     for (const conceptId of concepts) {
       const bucket = conceptStats.get(conceptId) ?? {
@@ -643,9 +781,9 @@ export function extractGameEvidence(
       color: turn.playerColor,
       coord: turn.playerMoveGtp,
       capturedCount: turn.playerCapturedCount,
-      isPass: turn.playerMoveGtp.trim().toLowerCase() === 'pass',
-      moveQuality: pa?.moveQuality ?? null,
-      scoreLoss: pa?.scoreLoss ?? null,
+      isPass,
+      moveQuality: effectiveMoveQuality,
+      scoreLoss: effectiveScoreLoss,
       winrateAfter: pa?.winrateAfter ?? null,
       tacticalSummary: pa?.tacticalFacts.summary ?? 'Standard board progression',
       concepts,
@@ -660,7 +798,11 @@ export function extractGameEvidence(
   }
 
   const turningPoints: GameTurningPoint[] = [...turnEvidences]
-    .filter((t) => (t.scoreLoss ?? 0) >= 1.0 || t.moveQuality === 'mistake' || t.moveQuality === 'blunder')
+    .filter(
+      (t) =>
+        !(t.isPass && (t.scoreLoss ?? 0) < 1.0) &&
+        ((t.scoreLoss ?? 0) >= 1.0 || t.moveQuality === 'mistake' || t.moveQuality === 'blunder'),
+    )
     .sort((a, b) => (b.scoreLoss ?? 0) - (a.scoreLoss ?? 0) || a.moveNumber - b.moveNumber)
     .slice(0, 3)
     .map((t) => ({
@@ -766,9 +908,10 @@ export function extractGameEvidence(
     );
     const bestAlt = turn.topAlternatives[0]?.gtpCoord;
     const assistPart =
-      turn.assisted === false ? ', unassisted' : turn.assisted === true ? ', assisted' : '';
-    const extraPart = options.extraEvidenceTag ? `, ${options.extraEvidenceTag}` : '';
-    const altPart = bestAlt && bestAlt !== turn.coord ? `, topAlt=${bestAlt}` : '';
+      turn.assisted === false ? ' · unassisted' : turn.assisted === true ? ' · assisted' : '';
+    const extraPart = options.extraEvidenceTag ? ` · ${options.extraEvidenceTag}` : '';
+    const altPart = bestAlt && bestAlt !== turn.coord ? ` · best ${bestAlt}` : '';
+    const qualityWord = turn.moveQuality ? turn.moveQuality.replace(/_/g, ' ') : 'steady';
     journalCandidates.push({
       candidateId: options.candidateIdOverride ?? `cand_${game.gameId}_m${turn.moveNumber}`,
       gameId: game.gameId,
@@ -782,7 +925,7 @@ export function extractGameEvidence(
       suggestedReflection: options.suggestedReflection,
       engineEvidence:
         options.engineEvidenceOverride ??
-        `quality=${turn.moveQuality ?? 'steady'}, scoreLoss=${turn.scoreLoss !== null ? turn.scoreLoss.toFixed(1) : 'n/a'}${assistPart}${altPart}${extraPart}`,
+        `${qualityWord} · loss ${turn.scoreLoss !== null ? turn.scoreLoss.toFixed(1) : 'n/a'}${assistPart}${altPart}${extraPart}`,
       promotedEntryId: null,
     });
   };
@@ -817,9 +960,9 @@ export function extractGameEvidence(
     }
     const assistPart =
       unassistedTurns > 0 && assistedTurns === 0
-        ? ', unassisted'
+        ? ' · unassisted'
         : assistedTurns > 0 && unassistedTurns === 0
-          ? ', assisted'
+          ? ' · assisted'
           : '';
     appendCandidate(
       {
@@ -836,7 +979,7 @@ export function extractGameEvidence(
         candidateIdOverride: `cand_${game.gameId}_postgame`,
         dialogueOverride: dialogueParts.join(' | '),
         suggestedReflection: `Post-game reflection${resultNote}: "${latestReflection.playerMessage.slice(0, 180)}" — Edit into your own takeaway to remember next game.`,
-        engineEvidenceOverride: `post_game_reflection, exchanges=${reflections.length}${assistPart}`,
+        engineEvidenceOverride: `Post-game reflection · ${reflections.length} exchange${reflections.length === 1 ? '' : 's'}${assistPart}`,
       },
     );
   }
@@ -951,7 +1094,7 @@ export function extractGameEvidence(
       appendCandidate(askTurn, {
         dialogueOverride: qAndA,
         suggestedReflection: `Question moment at move ${askTurn.moveNumber} (${askTurn.color} ${askTurn.coord}, ${conceptName}): summarize in one note what clicked or what still feels open here.`,
-        extraEvidenceTag: 'qa_highlight',
+        extraEvidenceTag: 'Q&A highlight',
       });
       break;
     }
@@ -990,7 +1133,7 @@ export function extractGameEvidence(
     const bestAlt = pick.topAlternatives[0]?.gtpCoord;
     const altNote = bestAlt && bestAlt !== pick.coord ? ` Compare with ${bestAlt}.` : '';
     const conceptName = formatConceptName(pick.concepts[0], theme);
-    const fallbackTag = outcome === 'loss' ? 'fallback=loss_review' : 'fallback=clean_game';
+    const fallbackTag = outcome === 'loss' ? 'Loss review highlight' : 'Clean game highlight';
     const suggestedReflection =
       outcome === 'loss'
         ? `Loss takeaway${resultNote} at move ${pick.moveNumber} (${pick.color} ${pick.coord}, ${conceptName}): ${pick.tacticalSummary}.${altNote} Where did momentum shift, and what whole-board alternative would you test next game?`
@@ -1143,6 +1286,110 @@ export function extractGameEvidence(
     );
   }
 
+  // Build compact coaching digest for zero-raw-game longitudinal synthesis & Chronicles landing.
+  const undoCountsByMove = new Map<number, number>();
+  for (const branch of game.undoneBranches ?? []) {
+    const moveNum =
+      branch.toMoveCount >= 0 ? branch.toMoveCount + 1 : Math.max(1, branch.fromMoveCount);
+    undoCountsByMove.set(moveNum, (undoCountsByMove.get(moveNum) ?? 0) + 1);
+  }
+  const undoHotspots = Array.from(undoCountsByMove.entries())
+    .filter(([, count]) => count >= 2)
+    .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+    .slice(0, 3)
+    .map(([moveNumber, count]) => ({ moveNumber, undoCount: count }));
+
+  const breakthrough = strongMoments[0] ?? null;
+  const breakthroughSummary = breakthrough
+    ? `Move ${breakthrough.moveNumber} (${breakthrough.coord}): ${breakthrough.tacticalSummary}${breakthrough.scoreLoss !== null ? ` — ${breakthrough.scoreLoss.toFixed(1)} pt loss` : ''}`
+    : null;
+
+  const primaryTp = turningPoints[0] ?? null;
+  const primaryTpAlt = primaryTp?.topAlternatives[0]?.gtpCoord ?? null;
+  const isPrimaryTpUrgent = Boolean(
+    primaryTp &&
+      (primaryTp.concepts.includes('initiative_sente') ||
+        (() => {
+          const pXY = parseGtpCoordsXY(primaryTp.coord, game.rules.boardSize);
+          const aXY = parseGtpCoordsXY(primaryTpAlt, game.rules.boardSize);
+          const urgencyDist = game.rules.boardSize === 9 ? 3 : game.rules.boardSize === 13 ? 4 : 5;
+          return pXY !== null && aXY !== null && manhattanDistance(pXY, aXY) >= urgencyDist;
+        })()),
+  );
+  const keyDecisionSummary = primaryTp
+    ? `Move ${primaryTp.moveNumber} (${primaryTp.coord}, -${primaryTp.scoreLoss?.toFixed(1) ?? '?'} pts)${primaryTpAlt && primaryTpAlt !== primaryTp.coord ? ` vs ${primaryTpAlt}` : ''}${isPrimaryTpUrgent ? ' — urgent move elsewhere' : ' — local trade-off'}`
+    : null;
+
+  const voiceSeen = new Set<string>();
+  const playerVoiceHighlights: string[] = [];
+  const pushVoice = (raw: string) => {
+    const clean = raw.replace(/\s+/g, ' ').trim();
+    if (clean.length < 20 || isBoilerplateReviewPrompt(clean)) return;
+    if (!isBanterEligibleForExtraction(clean, theme, spoilersAllowed, catalog)) return;
+    const clipped = clean.length > 180 ? `${clean.slice(0, 177).trimEnd()}…` : clean;
+    const key = clipped.toLowerCase();
+    if (voiceSeen.has(key) || playerVoiceHighlights.length >= 3) return;
+    voiceSeen.add(key);
+    playerVoiceHighlights.push(clipped);
+  };
+  for (const r of [...(postGameDiscussion?.playerReflections ?? [])].reverse()) {
+    pushVoice(r.playerMessage);
+  }
+  for (const b of eligibleBanter) {
+    if (b.speakerRole === 'player') pushVoice(b.message);
+  }
+  for (const t of game.turns) {
+    if (t.playerMessage) pushVoice(t.playerMessage);
+  }
+
+  let nextGameCue: string;
+  if (urgencyClusterCount >= 2 || primaryTp?.concepts.includes('initiative_sente')) {
+    nextGameCue =
+      'Before answering locally, pause and check if another area on the board is more urgent.';
+  } else if ((undoStats?.undoCount ?? 0) >= 5) {
+    nextGameCue =
+      'Try capping takebacks to a few key moments—before undoing, name what you expected versus what happened.';
+  } else if (
+    primaryTp?.concepts.includes('life_death_eyes') ||
+    primaryTp?.concepts.includes('liberties_atari')
+  ) {
+    nextGameCue =
+      'Before committing in a tight fight, count liberties on both sides one move ahead.';
+  } else if (recommendationMetrics.unassistedTurns === 0 && recommendationMetrics.assistedTurns > 0) {
+    nextGameCue =
+      'Try playing a stretch of moves—or a full 9×9 game—with board recommendations off to test your own read first.';
+  } else {
+    nextGameCue =
+      'Keep trusting your opening read and pause once in the middle game to scan the whole board before replying locally.';
+  }
+
+  const modeNote =
+    unassistedTurns > 0 && assistedTurns === 0
+      ? 'fully unassisted'
+      : unassistedTurns > 0
+        ? `${unassistedTurns} unassisted / ${assistedTurns} assisted turns`
+        : assistedTurns > 0
+          ? `${assistedTurns} assisted turns`
+          : 'completed match';
+  const headline = `${game.rules.boardSize}×${game.rules.boardSize}${finalLabel ? ` (${finalLabel})` : ''} · ${modeNote}${undoStats?.undoCount ? ` · ${undoStats.undoCount} takeback${undoStats.undoCount === 1 ? '' : 's'}` : ''}`;
+
+  const coachingDigest: GameCoachingDigest = {
+    headline,
+    peakLead,
+    phaseArc: {
+      opening: summarizePhase(phaseBuckets.opening),
+      middle: summarizePhase(phaseBuckets.middle),
+      endgame: summarizePhase(phaseBuckets.endgame),
+    },
+    breakthroughSummary,
+    keyDecisionSummary,
+    urgencyClusterCount,
+    undoHotspots,
+    passAnomalyCount,
+    playerVoiceHighlights,
+    nextGameCue,
+  };
+
   return {
     gameId: game.gameId,
     gameRevision: game.gameRevision,
@@ -1162,6 +1409,7 @@ export function extractGameEvidence(
     conceptObservations,
     ...(undoStats ? { undoStats } : {}),
     ...(postGameDiscussion ? { postGameDiscussion } : {}),
+    coachingDigest,
     journalCandidates,
     personaMoments,
     deterministicSummary: summaryParts.join(' '),

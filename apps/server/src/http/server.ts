@@ -9,6 +9,7 @@ import {
   type ApiErrorResponse,
   type AskQuestionRequest,
   type BackupStatusResponse,
+  type CatchUpReviewsRequest,
   type CreateGameRequest,
   type CreateJournalEntryRequest,
   type DeleteGameResponse,
@@ -463,7 +464,39 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             } satisfies ApiErrorResponse);
             return;
           }
-          const enqueued = await intelligenceService.catchUpStaleReviews({ maxGames: 50 });
+          let catchUpBody: CatchUpReviewsRequest = {};
+          const hasJsonPayload =
+            (req.headers['content-length'] !== undefined && req.headers['content-length'] !== '0') ||
+            req.headers['transfer-encoding'] !== undefined;
+          if (hasJsonPayload) {
+            catchUpBody = (await readJsonBody(req)) as unknown as CatchUpReviewsRequest;
+          }
+          if (
+            catchUpBody.maxGames !== undefined &&
+            (typeof catchUpBody.maxGames !== 'number' ||
+              !Number.isInteger(catchUpBody.maxGames) ||
+              catchUpBody.maxGames < 1 ||
+              catchUpBody.maxGames > 100)
+          ) {
+            throw new HttpValidationError('maxGames must be an integer between 1 and 100');
+          }
+          if (
+            catchUpBody.refreshOutdatedExtractors !== undefined &&
+            typeof catchUpBody.refreshOutdatedExtractors !== 'boolean'
+          ) {
+            throw new HttpValidationError('refreshOutdatedExtractors must be a boolean');
+          }
+          if (
+            catchUpBody.preserveLlmSummaries !== undefined &&
+            typeof catchUpBody.preserveLlmSummaries !== 'boolean'
+          ) {
+            throw new HttpValidationError('preserveLlmSummaries must be a boolean');
+          }
+          const enqueued = await intelligenceService.catchUpStaleReviews({
+            maxGames: catchUpBody.maxGames ?? 50,
+            refreshOutdatedExtractors: catchUpBody.refreshOutdatedExtractors === true,
+            preserveLlmSummaries: catchUpBody.preserveLlmSummaries === true,
+          });
           sendJson(res, 200, { enqueued });
           return;
         }

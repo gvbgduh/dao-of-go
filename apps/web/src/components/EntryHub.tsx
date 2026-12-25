@@ -16,7 +16,7 @@ export interface EntryHubProps {
   readonly initialSetupFlow?: SetupFlow | null;
   readonly initialBoardSize?: BoardSize;
   readonly onOpenCodex?: (target?: CodexTarget) => void;
-  readonly onOpenInsights?: (target?: { readonly tab?: 'reviews' | 'progress' | 'memories' | 'journal'; readonly gameId?: string }) => void;
+  readonly onOpenInsights?: (target?: { readonly tab?: 'home' | 'reviews' | 'progress' | 'memories' | 'journal'; readonly gameId?: string }) => void;
   readonly themeMode?: ThemeMode;
   readonly onThemeModeChange?: (theme: ThemeMode) => void;
   appearance: AppearanceTheme;
@@ -191,7 +191,7 @@ export function EntryHub(props: EntryHubProps) {
         Azure {props.appearance === 'azure-dark' ? 'Dark' : 'Light'} Pavilion</button>
         <button aria-label={'Prose theme: ' + theme + '. Switch theme'} onClick={() => setTheme(classic ? 'xianxia' : 'classic')}>{classic ? 'Classic' : 'Xianxia'}</button>
         {props.onOpenInsights && (
-          <button type="button" onClick={() => props.onOpenInsights?.({ tab: 'reviews' })}>
+          <button type="button" onClick={() => props.onOpenInsights?.({ tab: 'home' })}>
             {classic ? 'Study Insights & Journal' : 'Chronicle & Journal'}
           </button>
         )}

@@ -38,10 +38,16 @@ import {
   computeGameplayFingerprint,
   extractGameEvidence,
   isBoilerplateReviewPrompt,
+  isPassScoringAnomaly,
+  isPrivateHistorySharingAllowed,
+  matchesExerciseGameplayFingerprint,
 } from '../src/intelligence/deterministic-extractor.js';
 import { NOVEL_POSITIONS } from '../src/intelligence/novel-positions.js';
 import { IntelligenceService } from '../src/intelligence/pipeline-service.js';
-import { buildTendencyArtifact } from '../src/intelligence/retrieval.js';
+import {
+  buildLongitudinalProgressReview,
+  buildTendencyArtifact,
+} from '../src/intelligence/retrieval.js';
 import { SqliteGameRepository } from '../src/repository/sqlite-repository.js';
 
 const ALL_ARTIFACT_CATEGORIES: readonly ArtifactCategory[] = [
@@ -1123,8 +1129,8 @@ describe('M9 Intelligence Pipeline', () => {
     const cand = status.candidates[0]!;
     expect(cand.moveNumber).toBe(3);
     expect(cand.coord).toBe('F4');
-    expect(cand.engineEvidence).toContain('fallback=clean_game');
-    expect(cand.engineEvidence).toContain('scoreLoss=0.6');
+    expect(cand.engineEvidence).toContain('Clean game highlight');
+    expect(cand.engineEvidence).toContain('loss 0.6');
     expect(cand.suggestedReflection).toContain('Steady game takeaway');
     expect(cand.boardSnapshot).toContain('"boardSize":9');
     expect(textContainsXianxiaTerms(cand.relevantDialogue)).toBe(false);
@@ -1157,7 +1163,7 @@ describe('M9 Intelligence Pipeline', () => {
     const unevalStatus = await service.getGameReviewStatus(unevaluatedGame.gameId);
     expect(unevalStatus.candidates).toHaveLength(1);
     expect(unevalStatus.candidates[0]!.coord).toBe('E5');
-    expect(unevalStatus.candidates[0]!.engineEvidence).toContain('fallback=clean_game');
+    expect(unevalStatus.candidates[0]!.engineEvidence).toContain('Clean game highlight');
   });
 
   it('produces rich multi-angle journal drafts on losses (turning points + bright spot + Q&A + loss_review) and filters LLM polish safely', async () => {
@@ -1310,7 +1316,7 @@ describe('M9 Intelligence Pipeline', () => {
     const lossRichStatus = await service.getGameReviewStatus(lossRichGame.gameId);
     expect(lossRichStatus.candidates).toHaveLength(4);
     expect(lossRichStatus.candidates.some((c) => c.suggestedReflection.includes('Bright spot despite the'))).toBe(true);
-    expect(lossRichStatus.candidates.some((c) => c.engineEvidence.includes('qa_highlight'))).toBe(true);
+    expect(lossRichStatus.candidates.some((c) => c.engineEvidence.includes('Q&A highlight'))).toBe(true);
     // Clean LLM candidate reflection accepted for m3, unsafe K5/Xianxia polish rejected for m1
     const m3 = lossRichStatus.candidates.find((c) => c.moveNumber === 3)!;
     const m1 = lossRichStatus.candidates.find((c) => c.moveNumber === 1)!;
@@ -1370,7 +1376,7 @@ describe('M9 Intelligence Pipeline', () => {
 
     const smoothLossStatus = await service.getGameReviewStatus(smoothLossGame.gameId);
     expect(smoothLossStatus.candidates).toHaveLength(2);
-    expect(smoothLossStatus.candidates[0]!.engineEvidence).toContain('fallback=loss_review');
+    expect(smoothLossStatus.candidates[0]!.engineEvidence).toContain('Loss review highlight');
     expect(smoothLossStatus.candidates[0]!.suggestedReflection).toContain('Loss takeaway');
     expect(smoothLossStatus.candidates[0]!.suggestedReflection).not.toMatch(/\b[a-z]+_[a-z]+\b/);
   });
@@ -2580,6 +2586,467 @@ describe('M9 Intelligence Pipeline', () => {
     expect(extracted.postGameDiscussion?.playerReflections.map((r) => r.askTurnId)).toEqual([
       'ask_after_finish',
     ]);
+    await service.close();
+  });
+
+  it('guards terminal pass scoring anomalies from distorting averages or turning into slips', async () => {
+    const { repo, service } = await createMemoryFixture();
+    const seeded = await seedFinishedSyntheticGame(repo, {
+      gameId: 'pass-anomaly-guard',
+      turnSpecs: [
+        {
+          blackGtp: 'E5',
+          whiteGtp: 'C3',
+          playerAssessment: {
+            moveQuality: 'good',
+            scoreLoss: 0.2,
+            rootScoreSwing: -0.2,
+            scoreLeadAfter: 17.8,
+          },
+          recommendationTelemetry: {
+            available: false,
+            shownAtCommit: false,
+            revealedDuringTurn: false,
+            countShown: 0,
+            moveSource: 'board',
+            source: 'live_client',
+          },
+        },
+        {
+          blackGtp: 'G7',
+          whiteGtp: 'F7',
+          playerAssessment: {
+            moveQuality: 'blunder',
+            scoreLoss: 9.617,
+            rootScoreSwing: -0.16,
+            scoreLeadBefore: 17.83,
+            scoreLeadAfter: 17.67,
+            topPlayerAlternatives: [
+              { gtpCoord: 'J9', winrate: 0.99, scoreLead: 17.88, visits: 13, pv: ['J9', 'pass'] },
+            ],
+          },
+          recommendationTelemetry: {
+            available: false,
+            shownAtCommit: false,
+            revealedDuringTurn: false,
+            countShown: 0,
+            moveSource: 'board',
+            source: 'live_client',
+          },
+        },
+      ],
+    });
+    const baseGame: StoredGame = {
+      ...seeded,
+      turns: seeded.turns.map((t, idx) =>
+        idx === 1 ? { ...t, playerMoveGtp: 'pass', aiMoveGtp: 'pass' } : t,
+      ),
+    };
+    expect(isPassScoringAnomaly(baseGame.turns[1]!)).toBe(true);
+    expect(isPassScoringAnomaly(baseGame.turns[0]!)).toBe(false);
+    // Midgame pass with -1.4 swing must NOT be relabeled as a scoring anomaly.
+    const midgamePass = {
+      ...baseGame.turns[1]!,
+      playerAssessment: {
+        ...baseGame.turns[1]!.playerAssessment!,
+        scoreLoss: 3.0,
+        rootScoreSwing: -1.4,
+      },
+    };
+    expect(
+      isPassScoringAnomaly(midgamePass, { endgamePhaseStart: 10, isLastTurn: false }),
+    ).toBe(false);
+
+    const extracted = extractGameEvidence(baseGame, await getCatalog());
+    expect(extracted.coachingDigest.passAnomalyCount).toBe(1);
+    expect(extracted.recommendationMetrics.avgScoreLossUnassisted).toBe(0.18);
+    expect(extracted.turningPoints).toHaveLength(0);
+    expect(extracted.turnEvidences[1]?.moveQuality).toBe('good');
+    expect(extracted.turnEvidences[1]?.scoreLoss).toBe(0.16);
+    await service.close();
+  });
+
+  it('extracts coachingDigest with phaseArc, urgency clusters, undo hotspots, Classic scrubbing, and human-readable candidate evidence', async () => {
+    const { repo, service } = await createMemoryFixture();
+    const baseGame = await seedFinishedSyntheticGame(repo, {
+      gameId: 'coaching-digest-test',
+      settings: { theme: 'classic', spoilerSettings: { spoilersEnabled: false } },
+      turnSpecs: [
+        {
+          blackGtp: 'E5',
+          whiteGtp: 'C3',
+          playerAssessment: {
+            moveQuality: 'good',
+            scoreLoss: 0.0,
+            rootScoreSwing: 0.5,
+            scoreLeadAfter: 12.4,
+            topPlayerAlternatives: [{ gtpCoord: 'E5', winrate: 0.7, scoreLead: 12.4, visits: 40, pv: ['E5'] }],
+          },
+          recommendationTelemetry: {
+            available: false,
+            shownAtCommit: false,
+            revealedDuringTurn: false,
+            countShown: 0,
+            moveSource: 'board',
+            source: 'live_client',
+          },
+        },
+        {
+          blackGtp: 'H8',
+          whiteGtp: 'G7',
+          playerAssessment: {
+            moveQuality: 'mistake',
+            scoreLoss: 4.5,
+            rootScoreSwing: -4.5,
+            scoreLeadAfter: 7.9,
+            topPlayerAlternatives: [{ gtpCoord: 'D1', winrate: 0.65, scoreLead: 12.4, visits: 40, pv: ['D1'] }],
+          },
+          recommendationTelemetry: {
+            available: false,
+            shownAtCommit: false,
+            revealedDuringTurn: false,
+            countShown: 0,
+            moveSource: 'board',
+            source: 'live_client',
+          },
+        },
+        {
+          blackGtp: 'G8',
+          whiteGtp: 'F7',
+          playerAssessment: {
+            moveQuality: 'mistake',
+            scoreLoss: 4.2,
+            rootScoreSwing: -4.2,
+            scoreLeadAfter: 3.7,
+            topPlayerAlternatives: [{ gtpCoord: 'D1', winrate: 0.6, scoreLead: 7.9, visits: 40, pv: ['D1'] }],
+          },
+          recommendationTelemetry: {
+            available: false,
+            shownAtCommit: false,
+            revealedDuringTurn: false,
+            countShown: 0,
+            moveSource: 'board',
+            source: 'live_client',
+          },
+        },
+      ],
+    });
+    const withVoicesAndUndos: StoredGame = {
+      ...baseGame,
+      undoneBranches: [
+        {
+          undoId: 'u1',
+          undoneAt: '2026-12-25T00:00:00.000Z',
+          fromRevision: 4,
+          toRevision: 3,
+          fromMoveCount: 3,
+          toMoveCount: 2,
+          undoneMoves: [],
+          undoneTurns: [],
+          undoneBanter: [],
+        },
+        {
+          undoId: 'u2',
+          undoneAt: '2026-12-25T00:00:10.000Z',
+          fromRevision: 5,
+          toRevision: 3,
+          fromMoveCount: 3,
+          toMoveCount: 2,
+          undoneMoves: [],
+          undoneTurns: [],
+          undoneBanter: [],
+        },
+      ],
+      banterHistory: [
+        ...baseGame.banterHistory,
+        {
+          entryId: 'voice_clean',
+          turnNumber: 3,
+          turnId: 'ask_v1',
+          gameRevision: baseGame.gameRevision,
+          speakerRole: 'player',
+          speakerName: 'Player',
+          message: 'I noticed I missed an urgent move elsewhere on the board twice.',
+          theme: 'classic',
+          personaId: baseGame.settings.personaId,
+          containsReminiscenceLore: false,
+          createdAt: '2026-12-25T00:01:00.000Z',
+        },
+        {
+          entryId: 'voice_xianxia',
+          turnNumber: 3,
+          turnId: 'ask_v2',
+          gameRevision: baseGame.gameRevision,
+          speakerRole: 'player',
+          speakerName: 'Player',
+          message: 'My qi foundation dao realm cultivation trembled before the tribulation!',
+          theme: 'xianxia',
+          personaId: baseGame.settings.personaId,
+          containsReminiscenceLore: false,
+          createdAt: '2026-12-25T00:01:30.000Z',
+        },
+      ],
+    };
+
+    const extracted = extractGameEvidence(withVoicesAndUndos, await getCatalog());
+    const d = extracted.coachingDigest;
+    expect(d.peakLead).toEqual({ moveNumber: 1, scoreLead: 12.4 });
+    expect(d.urgencyClusterCount).toBe(2);
+    expect(d.undoHotspots).toEqual([{ moveNumber: 3, undoCount: 2 }]);
+    expect(d.nextGameCue).toBe(
+      'Before answering locally, pause and check if another area on the board is more urgent.',
+    );
+    expect(d.playerVoiceHighlights.some((v) => v.includes('urgent move elsewhere'))).toBe(true);
+    expect(d.playerVoiceHighlights.some((v) => v.includes('cultivation'))).toBe(false);
+    expect(d.phaseArc.opening.turns + d.phaseArc.middle.turns + d.phaseArc.endgame.turns).toBe(3);
+
+    for (const cand of extracted.journalCandidates) {
+      expect(cand.engineEvidence).not.toMatch(
+        /post_game_reflection|qa_highlight|fallback=loss_review|fallback=clean_game|scoreLoss=|topAlt=/,
+      );
+    }
+    await service.close();
+  });
+
+  it('upgrades outdated reviews via catchUpStaleReviews(preserveLlmSummaries) with zero LLM calls and preserves summaries, promotions, and exercises', async () => {
+    let llmCalls = 0;
+    const mockOrchestrator = {
+      executeStructuredJson: async () => {
+        llmCalls += 1;
+        return {
+          ok: true,
+          data: {
+            mentorSummary: 'Custom LLM summary from initial run.',
+            candidateReflections: [],
+          },
+          providerId: 'codex',
+          model: 'gpt-6.3-astra',
+        };
+      },
+    } as unknown as AiOrchestrator;
+
+    const { repo, service } = await createMemoryFixture({ orchestrator: mockOrchestrator });
+    const game = await seedFinishedSyntheticGame(repo, {
+      gameId: 'digest-upgrade-preserve',
+      settings: {
+        aiConfig: { providerId: 'codex', model: 'gpt-6.3-astra', thinkingLevel: null },
+      },
+    });
+    await service.enqueuePostGameReview(game.gameId, game.gameRevision, 'game_finalized');
+    await service.processAllPendingJobs();
+    expect(llmCalls).toBe(1);
+
+    // Promote first candidate and dismiss nothing; award an exercise under an older fingerprint.
+    const initialStatus = await service.getGameReviewStatus(game.gameId);
+    const firstCand = initialStatus.candidates[0]!;
+    const promotedEntry = await service.createJournalEntry({
+      gameId: game.gameId,
+      moveNo: firstCand.moveNumber,
+      candidateId: firstCand.candidateId,
+      conceptTags: firstCand.conceptTags,
+      playerNote: 'My saved discovery note.',
+      confirmedByPlayer: true,
+    });
+    const secondCand = initialStatus.candidates[1];
+    if (secondCand) {
+      await service.dismissJournalCandidate(game.gameId, secondCand.candidateId);
+    }
+
+    const ex = await service.generateExercise({
+      conceptId: 'connection_cut',
+      kind: 'explanation',
+    });
+    expect(ex).not.toBeNull();
+    const evalRes = await service.evaluateIssuedExercise({
+      exerciseId: ex!.exerciseId,
+      selectedCoord: ex!.candidateOptions?.[0] ?? null,
+      explanationText:
+        'Connecting keeps the group linked and prevents the opponent from cutting the stones apart into weak shapes.',
+    });
+    expect(evalRes.awardedEvidenceType).toBe('explanation');
+
+    // Simulate a legacy v2 artifact missing coachingDigest and using an outdated fingerprint.
+    const revHead = (await repo.getArtifactHead('game_review', `game:${game.gameId}`))!;
+    const revArt = (await repo.getArtifact(revHead.artifactId))!;
+    const revPayload = JSON.parse(revArt.payload) as Record<string, unknown>;
+    delete revPayload.coachingDigest;
+    revPayload.gameplayFingerprint = 'legacy-v2-fp';
+    await repo.publishArtifact({
+      category: 'game_review',
+      scopeKey: `game:${game.gameId}`,
+      gameId: game.gameId,
+      gameRev: game.gameRevision,
+      confidence: revArt.confidence,
+      coverage: revArt.coverage,
+      modelMeta: revArt.modelMeta,
+      theme: revArt.theme,
+      spoilerEligible: revArt.spoilerEligible,
+      summary: revArt.summary,
+      payload: JSON.stringify(revPayload),
+      dependencies: [{ sourceGameId: game.gameId, sourceGameRev: game.gameRevision }],
+      expectedHeadVersion: revHead.version,
+    });
+
+    const enqueued = await service.catchUpStaleReviews({
+      maxGames: 10,
+      refreshOutdatedExtractors: true,
+      preserveLlmSummaries: true,
+    });
+    expect(enqueued).toBe(1);
+    await service.processAllPendingJobs();
+    expect(llmCalls).toBe(1);
+
+    const upgraded = await service.getGameReviewStatus(game.gameId);
+    expect(upgraded.review?.coachingDigest).toBeDefined();
+    expect(upgraded.review?.mentorSummary).toBe('Custom LLM summary from initial run.');
+    expect(upgraded.review?.llmSynthesized).toBe(true);
+    expect(
+      upgraded.candidates.find((c) => c.candidateId === firstCand.candidateId)?.promotedEntryId,
+    ).toBe(promotedEntry.entryId);
+    if (secondCand) {
+      expect(upgraded.candidates.some((c) => c.candidateId === secondCand.candidateId)).toBe(false);
+    }
+    const connConcept = (await service.getOverview()).concepts.find(
+      (c) => c.conceptId === 'connection_cut',
+    );
+    expect(connConcept?.explanationEvidenceCount ?? 0).toBeGreaterThanOrEqual(1);
+    await service.close();
+  });
+
+  it('builds longitudinal progress reviews from coachingDigest without raw fallback and respects external-LLM consent', async () => {
+    const prevEnv = process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM;
+    let capturedPrompt = '';
+    const mockOrchestrator = {
+      executeStructuredJson: async (args: { readonly prompt: string }) => {
+        capturedPrompt = args.prompt;
+        return {
+          ok: true,
+          data: {
+            summary: 'Compact digest synthesis.',
+            uncertaintyNote: 'Based on compact precomputed digests.',
+          },
+          providerId: 'codex',
+          model: 'gpt-6.3-astra',
+        };
+      },
+    } as unknown as AiOrchestrator;
+
+    try {
+      delete process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM;
+      const { repo, service } = await createMemoryFixture({ orchestrator: mockOrchestrator });
+      const g = await seedFinishedSyntheticGame(repo, {
+        gameId: 'progress-digest-consent',
+        turnSpecs: [
+          {
+            blackGtp: 'E5',
+            whiteGtp: 'C3',
+            playerMessage: 'Private reflection phrase about feeling calm without hints today.',
+            playerAssessment: { moveQuality: 'good', scoreLoss: 0.0, scoreLeadAfter: 5.5 },
+            recommendationTelemetry: {
+              available: false,
+              shownAtCommit: false,
+              revealedDuringTurn: false,
+              countShown: 0,
+              moveSource: 'board',
+              source: 'live_client',
+            },
+          },
+        ],
+      });
+      await service.enqueuePostGameReview(g.gameId, g.gameRevision, 'game_finalized');
+      await service.processAllPendingJobs();
+
+      const resNoConsent = await buildLongitudinalProgressReview({
+        repo,
+        catalog: await getCatalog(),
+        orchestrator: mockOrchestrator,
+        aiConfig: { providerId: 'codex', model: 'gpt-6.3-astra', thinkingLevel: null },
+        request: { useLlm: true, theme: 'classic', spoilersEnabled: false },
+      });
+      expect(resNoConsent.retrievalStats.tierUsed).toBe('structured_heads');
+      expect(resNoConsent.llmSynthesized).toBe(true);
+      expect(capturedPrompt).toContain('Compact game digests:');
+      expect(capturedPrompt).toContain('peak=+5.5@M1');
+      expect(capturedPrompt).not.toContain('feeling calm without hints today');
+
+      process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM = 'true';
+      await buildLongitudinalProgressReview({
+        repo,
+        catalog: await getCatalog(),
+        orchestrator: mockOrchestrator,
+        aiConfig: { providerId: 'codex', model: 'gpt-6.3-astra', thinkingLevel: null },
+        request: { useLlm: true, theme: 'classic', spoilersEnabled: false },
+      });
+      expect(capturedPrompt).toContain('feeling calm without hints today');
+      await service.close();
+    } finally {
+      if (prevEnv === undefined) {
+        delete process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM;
+      } else {
+        process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM = prevEnv;
+      }
+    }
+  });
+
+  it('enforces loopback-only ollama privacy, legacy exercise fingerprint matching, Classic digest masking, and updatedAt ordering', async () => {
+    const prevOllama = process.env.OLLAMA_BASE_URL;
+    const prevShare = process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM;
+    try {
+      delete process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM;
+      process.env.OLLAMA_BASE_URL = 'https://remote-ollama.example.com';
+      expect(isPrivateHistorySharingAllowed('ollama_local')).toBe(false);
+      process.env.OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
+      expect(isPrivateHistorySharingAllowed('ollama_local')).toBe(true);
+      expect(isPrivateHistorySharingAllowed('codex')).toBe(false);
+    } finally {
+      if (prevOllama === undefined) delete process.env.OLLAMA_BASE_URL;
+      else process.env.OLLAMA_BASE_URL = prevOllama;
+      if (prevShare === undefined) delete process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM;
+      else process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM = prevShare;
+    }
+
+    const { repo, service } = await createMemoryFixture();
+    const older = await seedFinishedSyntheticGame(repo, {
+      gameId: 'order-older-classic',
+      updatedAt: '2026-12-20T00:00:00.000Z',
+      turnSpecs: [
+        {
+          blackGtp: 'E5',
+          whiteGtp: 'C3',
+          playerAssessment: { moveQuality: 'good', scoreLoss: 0.1, scoreLeadAfter: 2.0 },
+        },
+      ],
+    });
+    const newer = await seedFinishedSyntheticGame(repo, {
+      gameId: 'order-newer-xianxia',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+      settings: { theme: 'xianxia', spoilerSettings: { spoilersEnabled: false } },
+      turnSpecs: [
+        {
+          blackGtp: 'D4',
+          whiteGtp: 'F6',
+          playerMessage: 'My qi foundation resonated strongly during that fight.',
+          playerAssessment: { moveQuality: 'brilliant', scoreLoss: 0.0, scoreLeadAfter: 9.0 },
+        },
+      ],
+    });
+    // Legacy v2 fingerprint matches unchanged board, rejects changed board.
+    const legacyV2Fp = computeGameplayFingerprint(older, 'm9-extractor-v2');
+    expect(matchesExerciseGameplayFingerprint(older, legacyV2Fp)).toBe(true);
+    const altered: StoredGame = { ...older, deadStoneVertices: [[0, 0]] };
+    expect(matchesExerciseGameplayFingerprint(altered, legacyV2Fp)).toBe(false);
+
+    await service.enqueuePostGameReview(older.gameId, older.gameRevision, 'game_finalized');
+    await service.enqueuePostGameReview(newer.gameId, newer.gameRevision, 'game_finalized');
+    await service.processAllPendingJobs();
+
+    // Passing older first must still pick newer by updatedAt, and Classic must mask Xianxia digest prose.
+    const rev = await buildLongitudinalProgressReview({
+      repo,
+      catalog: await getCatalog(),
+      request: { gameIds: [older.gameId, newer.gameId], theme: 'classic', spoilersEnabled: false },
+    });
+    expect(rev.summary).not.toMatch(/qi foundation|cultivation|Move 1 \(D4\)/i);
     await service.close();
   });
 });

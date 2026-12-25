@@ -196,6 +196,41 @@ export interface PostGameDiscussionSummary {
 
 export type ReflectionSyncStatus = 'synced' | 'updating' | 'pending_refresh' | 'failed';
 
+export interface GamePhaseSummary {
+  readonly turns: number;
+  readonly soundCount: number;
+  readonly soundRate: number | null;
+}
+
+export interface GameCoachingDigest {
+  readonly headline: string;
+  readonly peakLead: {
+    readonly moveNumber: number;
+    readonly scoreLead: number;
+  } | null;
+  readonly phaseArc: {
+    readonly opening: GamePhaseSummary;
+    readonly middle: GamePhaseSummary;
+    readonly endgame: GamePhaseSummary;
+  };
+  readonly breakthroughSummary: string | null;
+  readonly keyDecisionSummary: string | null;
+  readonly urgencyClusterCount: number;
+  readonly undoHotspots: readonly {
+    readonly moveNumber: number;
+    readonly undoCount: number;
+  }[];
+  readonly passAnomalyCount: number;
+  readonly playerVoiceHighlights: readonly string[];
+  readonly nextGameCue: string;
+}
+
+export interface CatchUpReviewsRequest {
+  readonly maxGames?: number;
+  readonly refreshOutdatedExtractors?: boolean;
+  readonly preserveLlmSummaries?: boolean;
+}
+
 export interface GameReviewArtifactPayload {
   readonly gameId: string;
   readonly gameRevision: number;
@@ -217,6 +252,7 @@ export interface GameReviewArtifactPayload {
     readonly nonDefaultAiPickCount: number;
   };
   readonly postGameDiscussion?: PostGameDiscussionSummary;
+  readonly coachingDigest?: GameCoachingDigest;
   readonly mentorSummary: string;
   readonly llmSynthesized: boolean;
   readonly modelMeta: string | null;
