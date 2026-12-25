@@ -294,7 +294,7 @@ Always verify that your destination repository is private. Never use this public
 
 ### Chronicle implementation and verification
 
-All five features shipped and passed verification. As of December 26, 2026, all five issues were closed and the repository had no open issues.
+All five core Chronicle features shipped, passed verification, and their issues are closed.
 
 | Feature | Implementation |
 | --- | --- |
