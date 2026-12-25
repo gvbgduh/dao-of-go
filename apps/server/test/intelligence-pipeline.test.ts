@@ -3995,4 +3995,121 @@ describe('M9 Intelligence Pipeline', () => {
     expect(afterDel.payload?.relationshipSummary).not.toContain('mentor-seventh-peak-master');
     await service.close();
   });
+
+  it('schedules journal_updated backups on CRUD, rejects empty note updates, projects Classic role names, and CAS-retries promotions', async () => {
+    const repo = new SqliteGameRepository(':memory:');
+    await repo.init();
+    const catalog = await getCatalog();
+    const triggers: string[] = [];
+    const fakeBackup = {
+      scheduleBackup(trigger: string) {
+        triggers.push(trigger);
+      },
+    } as unknown as import('../src/backup/backup-service.js').BackupService;
+
+    const service = new IntelligenceService({ repo, catalog, backupService: fakeBackup });
+
+    // Seed a game with Big Senior Sister (mentor vs opponent share display names across roles).
+    const mentorGame = await seedFinishedSyntheticGame(repo, {
+      gameId: 'jrn-role-game',
+      settings: { personaId: 'mentor-big-senior-sister', theme: 'xianxia' },
+    });
+    await service.enqueuePostGameReview(mentorGame.gameId, mentorGame.gameRevision, 'game_finalized');
+    await service.processAllPendingJobs();
+
+    // CRUD triggers backup + empty note update rejected
+    const created = await service.createJournalEntry({
+      gameId: mentorGame.gameId,
+      moveNo: 1,
+      conceptTags: ['opening_direction'],
+      playerNote: 'Big Senior Sister pointed out the wide corner.',
+      confirmedByPlayer: true,
+      theme: 'xianxia',
+      spoilerEligible: false,
+    });
+    expect(triggers).toEqual(['journal_updated']);
+
+    await expect(service.updateJournalEntry(created.entryId, { playerNote: '   ' })).rejects.toThrow(
+      /non-empty/i,
+    );
+    await service.updateJournalEntry(created.entryId, {
+      conceptTags: ['opening_direction', 'initiative_sente'],
+    });
+    expect(triggers).toEqual(['journal_updated', 'journal_updated']);
+
+    // Classic listJournal projects persona names using preferredPersonaId from the linked game
+    const classicList = await service.listJournal({ theme: 'classic', spoilersEnabled: false });
+    const projected = classicList.entries.find((e) => e.entryId === created.entryId);
+    expect(projected).toBeDefined();
+    expect(projected!.playerNote).not.toContain('Big Senior Sister');
+    expect(projected!.playerNoteProjected).toBe(true);
+
+    // Promote first candidate while a sibling candidate was concurrently dismissed on the head
+    const status = await service.getGameReviewStatus(mentorGame.gameId);
+    const cands = status.candidates;
+    if (cands.length >= 2) {
+      await service.dismissJournalCandidate(mentorGame.gameId, cands[1]!.candidateId);
+      const origPublish = repo.publishArtifact.bind(repo);
+      let injectedConflict = false;
+      repo.publishArtifact = async (input) => {
+        if (!injectedConflict && input.category === 'journal_candidate' && input.expectedHeadVersion !== undefined) {
+          injectedConflict = true;
+          const head = await repo.getArtifactHead('journal_candidate', `game:${mentorGame.gameId}`);
+          const art = head ? await repo.getArtifact(head.artifactId) : null;
+          if (head && art) {
+            await origPublish({
+              category: 'journal_candidate',
+              scopeKey: `game:${mentorGame.gameId}`,
+              gameId: mentorGame.gameId,
+              gameRev: art.gameRev,
+              theme: art.theme,
+              spoilerEligible: art.spoilerEligible,
+              modelMeta: 'test',
+              summary: 'concurrent bump',
+              payload: art.payload,
+              dependencies: [{ sourceGameId: mentorGame.gameId, sourceGameRev: art.gameRev ?? 1 }],
+              expectedHeadVersion: head.version,
+            });
+          }
+        }
+        return origPublish(input);
+      };
+      const promoted = await service.createJournalEntry({
+        gameId: mentorGame.gameId,
+        moveNo: cands[0]!.moveNumber,
+        candidateId: cands[0]!.candidateId,
+        conceptTags: cands[0]!.conceptTags,
+        playerNote: 'Promoted under concurrent head bump.',
+        confirmedByPlayer: true,
+      });
+      repo.publishArtifact = origPublish;
+      expect(injectedConflict).toBe(true);
+      const afterHead = await repo.getArtifactHead('journal_candidate', `game:${mentorGame.gameId}`);
+      const afterArt = afterHead ? await repo.getArtifact(afterHead.artifactId) : null;
+      const afterPayload = JSON.parse(afterArt!.payload) as {
+        candidates: Array<{ candidateId: string; promotedEntryId?: string | null; dismissed?: boolean }>;
+      };
+      expect(
+        afterPayload.candidates.find((c) => c.candidateId === cands[0]!.candidateId)?.promotedEntryId,
+      ).toBe(promoted.entryId);
+      expect(
+        afterPayload.candidates.find((c) => c.candidateId === cands[1]!.candidateId)?.dismissed,
+      ).toBe(true);
+      await expect(
+        service.createJournalEntry({
+          gameId: mentorGame.gameId,
+          moveNo: cands[0]!.moveNumber,
+          candidateId: cands[0]!.candidateId,
+          conceptTags: cands[0]!.conceptTags,
+          playerNote: 'Duplicate promotion must fail.',
+          confirmedByPlayer: true,
+        }),
+      ).rejects.toThrow(/already promoted/i);
+    }
+
+    const deleted = await service.deleteJournalEntry(created.entryId);
+    expect(deleted).toBe(true);
+    expect(triggers.at(-1)).toBe('journal_updated');
+    await service.close();
+  });
 });

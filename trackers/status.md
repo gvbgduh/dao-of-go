@@ -4,9 +4,26 @@
 
 > **Update Policy:** Update this tracker regularly at intermediate logical checkpoints and at the end of every work session per [AGENTS.md](../AGENTS.md). Keep durable specs in [docs/](../docs/design-overview.md) and living trackers here in `trackers/`. Never write bare task/decision IDs without a short parenthetical disclosure.
 
-**Current Phase:** `M9 (Post-Game Review & Historical Intelligence Pipeline)` **Complete + `#1`/`#3`/`#2` Closed + `2026-12-26` Issue `#4` Memory Upgrades — Ready for `#4` Closeout**  
-**Active Focus:** Closed GitHub Issue `#2` (`M9-2 (Comprehension tracking & transfer mastery)`) and shipped the Issue `#4` (`M9-4 (Fellow Daoist relationships & memories)`) audit & upgrade pass (same-game pruning, non-evicting cap for edits/suppressions, topic/word-boundary/CJK-bigram + rotation + diversity scoring, live finished-game filtering, CAS-retried invalidation w/ procedural display-name resolution, `Played Together` / procedural / `All / Active / Suppressed` UI w/ race guards & labeled edit field). Verified `176/176` tests, all `7` **Sol 6.2** findings resolved, `benchmark:intelligence` `parity.passed: true` (`70.4%` token reduction), zero-LLM live pruning (`32 → 24`, `8` duplicates removed), `db:check` OK, dual-theme 3-viewport Playwright E2E green, and HTTP `200` on `:5179` & `:8445`. Next: owner review/close of Issue `#4`, then `#5`.  
+**Current Phase:** `M9 (Post-Game Review & Historical Intelligence Pipeline)` **Complete + `#1`/`#3`/`#2`/`#4` Closed + `2026-12-26` Issue `#5` Journal Upgrades — Ready for Final `#5` Closeout**  
+**Active Focus:** Closed GitHub Issue `#4` (`M9-4 (Fellow Daoist relationships & memories)`) and shipped the Issue `#5` (`M9-5 (Player comprehension journal & replay)`) audit & upgrade pass (CAS-first candidate claim w/ duplicate rejection & rollback, `journal_updated` auto-backup triggers, role-aware Classic projection, whitespace update guard, search + concept filter, player-entries-first layout + collapsible drafts w/ `aria-expanded`, custom-tag-preserving inline editing, `playerNoteProjected` preservation on confirm, and `(Xianxia)`/`(Classic)` option labels on `MemoriesTabPanel`). Verified `177/177` tests, all `6` **Sol 6.2** findings resolved, `parity.passed: true` (`70.4%` token reduction), `db:check` OK, dual-theme 3-viewport `My Journal` Playwright E2E green, and HTTP `200` on `:5179` & `:8445`. Next: owner final review/close of Issue `#5`.  
 **Last Updated:** 2026-12-26
+
+---
+
+## 2026-12-26 (Checkpoint #5) — Issue `#4` Closed & Issue `#5` Comprehension Journal Upgrades (`M9-5 (Player comprehension journal & replay)`)
+
+- **Issue `#4` Closeout & Style-Separation Label Clarity:** Closed GitHub Issue `#4` (`M9-4 (Fellow Daoist relationships & memories)`) and confirmed strict `personaId:theme:safe|spoilers` separation is intentional; updated `MemoriesTabPanel` `Played Together` options to show `(Xianxia)`/`(Classic)` when matches belong to the other prose style (or `X Classic / Y total` when mixed).
+- **Backend Journal Reliability (`apps/server/src/intelligence/pipeline-service.ts`):**
+  - Updated `listJournal` to load `listGames()` once and pass each linked match's `personaId` (`preferredPersonaId`) into `projectClassicPersonaNames` and `projectJournalCandidate`.
+  - Changed `createJournalEntry` candidate promotion to **CAS-first** (up to `5` attempts) before `upsertJournalEntry`, rejecting already-promoted/dismissed/missing candidates cleanly and performing best-effort rollback on unexpected write failures.
+  - Added whitespace-only `playerNote` rejection in `updateJournalEntry` and wired `backupService?.scheduleBackup('journal_updated')` on create, update, and delete.
+- **Chronicles `My Journal` UX (`apps/web/src/components/InsightsView.tsx`):**
+  - Added responsive text search (`Search journal notes and drafts`, indexing both raw and `humanizeText` strings), concept filter (`Filter journal by concept`), and `Clear` / `Clear Filters` actions.
+  - Prioritized player-owned **Your Saved Entries** above **Agent Drafts from Your Completed Games**, added `Show all N drafts` / `Show fewer drafts` collapse (`> 6` drafts, `aria-expanded`), fixed `draft(s)` pluralization, stacked narrow card headers, enabled inline `conceptTags` editing preserving custom non-rubric tags, labeled edit textareas, and kept `playerNoteProjected` intact when confirming projected Classic entries.
+- **Sol 6.2 Review & Verification:**
+  - Independent read-only **Sol 6.2** (`codex exec -m gpt-6.2-sol -s read-only`) diff review caught `2` High + `2` Medium + `2` Low findings; all `6` resolved.
+  - `npm run build`, `npm --workspace=@dao-of-go/web run typecheck`, `npm --workspace=@dao-of-go/web run build` (`vite v8.4.1`, `1,590.24 kB` JS / `45.03 kB` CSS), `npm test` (`22/22` files, `177/177` tests), `verify:roster` PASS, `doctor` OK, `cmp -s AGENTS.md CLAUDE.md`, `benchmark:intelligence` (`parity.passed: true`, `70.4%` token reduction), and `db:check` (`ok: true`, `foreignKeyErrors: 0`).
+  - Dual-theme 3-viewport Playwright Chromium E2E (`xianxia` & `classic` × `430×932` / `820×1180` / `1440×900`) passed (`PLAYWRIGHT_JOURNAL_E2E_ALL_PASSED`: `savedAboveDrafts: true`, search + concept filter + `Clear Filters` + `Show all` `aria-expanded` + Xianxia `Edit` textarea label verified, `0` errors, `0` overflow, `0` controls `< 44px`, `0` raw game IDs/snake_case leaks).
 
 ---
 

@@ -2562,7 +2562,12 @@ function MemoriesTabPanel({
                 <optgroup label="Played Together">
                   {playedPersonaOptions.map(({ persona, stats }) => (
                     <option key={persona.id} value={persona.id}>
-                      {persona.name} — {stats.count} {stats.count === 1 ? 'game' : 'games'}
+                      {persona.name} —{' '}
+                      {stats.themeCount === 0
+                        ? `${pluralize(stats.count, 'game')} (${themeMode === 'classic' ? 'Xianxia' : 'Classic'})`
+                        : stats.themeCount < stats.count
+                          ? `${stats.themeCount} ${themeMode === 'classic' ? 'Classic' : 'Xianxia'} / ${stats.count} total`
+                          : pluralize(stats.count, 'game')}
                     </option>
                   ))}
                 </optgroup>
@@ -2792,6 +2797,9 @@ function JournalTabPanel({
   readonly onDismissCandidate: (gameId: string, candidateId: string) => Promise<void>;
 }) {
   const [filter, setFilter] = useState<'all' | 'confirmed' | 'suggestions'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [conceptFilter, setConceptFilter] = useState<GoConceptId | ''>('');
+  const [showAllDrafts, setShowAllDrafts] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
 
   useEffect(() => {
@@ -2808,22 +2816,73 @@ function JournalTabPanel({
 
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [editNote, setEditNote] = useState('');
+  const [editConceptTags, setEditConceptTags] = useState<readonly string[]>([]);
   const [editingCandidateId, setEditingCandidateId] = useState<string | null>(null);
   const [candidateNoteDraft, setCandidateNoteDraft] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const hasSearchOrConceptFilter = Boolean(normalizedQuery || conceptFilter);
+
   const visibleEntries = useMemo(() => {
     const safe = entries.filter((e) => !e.spoilerEligible);
-    if (filter === 'confirmed') return safe.filter((e) => e.confirmedByPlayer);
-    if (filter === 'suggestions') return safe.filter((e) => !e.confirmedByPlayer);
-    return safe;
-  }, [entries, filter]);
+    const byTab =
+      filter === 'confirmed'
+        ? safe.filter((e) => e.confirmedByPlayer)
+        : filter === 'suggestions'
+          ? safe.filter((e) => !e.confirmedByPlayer)
+          : safe;
+    return byTab.filter((entry) => {
+      if (conceptFilter && !entry.conceptTags.includes(conceptFilter)) return false;
+      if (!normalizedQuery) return true;
+      const entryGame = entry.gameId ? games.find((g) => g.gameId === entry.gameId) ?? null : null;
+      const haystack = [
+        entry.playerNote,
+        entry.mentorReflection ?? '',
+        humanizeText(entry.mentorReflection ?? '', themeMode),
+        entry.relevantDialogue ?? '',
+        entry.moveNo !== null ? `move ${entry.moveNo} #${entry.moveNo}` : '',
+        entryGame ? gameLabel(entryGame, roster) : '',
+        ...entry.conceptTags.map((cid) => conceptLabel(cid, themeMode)),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(normalizedQuery);
+    });
+  }, [entries, filter, conceptFilter, normalizedQuery, games, roster, themeMode]);
 
-  const visibleCandidates = useMemo(
-    () => (filter === 'confirmed' ? [] : candidates.filter((c) => !c.promotedEntryId && !c.dismissed)),
-    [candidates, filter],
-  );
+  const visibleCandidates = useMemo(() => {
+    if (filter === 'confirmed') return [];
+    return candidates
+      .filter((c) => !c.promotedEntryId && !c.dismissed)
+      .filter((c) => {
+        if (conceptFilter && !c.conceptTags.includes(conceptFilter)) return false;
+        if (!normalizedQuery) return true;
+        const sourceGame = games.find((g) => g.gameId === c.gameId) ?? null;
+        const haystack = [
+          c.suggestedReflection,
+          humanizeText(c.suggestedReflection, themeMode),
+          c.engineEvidence,
+          humanizeText(c.engineEvidence, themeMode),
+          c.relevantDialogue,
+          c.coord,
+          `move ${c.moveNumber} #${c.moveNumber}`,
+          sourceGame ? gameLabel(sourceGame, roster) : '',
+          ...c.conceptTags.map((cid) => conceptLabel(cid, themeMode)),
+        ]
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(normalizedQuery);
+      });
+  }, [candidates, filter, conceptFilter, normalizedQuery, games, roster, themeMode]);
+
+  const displayedCandidates = useMemo(() => {
+    if (showAllDrafts || hasSearchOrConceptFilter || visibleCandidates.length <= 6) {
+      return visibleCandidates;
+    }
+    return visibleCandidates.slice(0, 6);
+  }, [visibleCandidates, showAllDrafts, hasSearchOrConceptFilter]);
 
   const confirmedCount = useMemo(() => entries.filter((e) => !e.spoilerEligible && e.confirmedByPlayer).length, [entries]);
   const unconfirmedEntriesCount = useMemo(
@@ -2902,7 +2961,15 @@ function JournalTabPanel({
     setError(null);
     try {
       const res = await updateJournalEntry(entryId, { confirmedByPlayer: true });
-      onEntriesChange((prev) => prev.map((e) => (e.entryId === entryId ? res.entry : e)));
+      onEntriesChange((prev) =>
+        prev.map((e) =>
+          e.entryId === entryId
+            ? e.playerNoteProjected
+              ? { ...e, confirmedByPlayer: res.entry.confirmedByPlayer, updatedAt: res.entry.updatedAt }
+              : res.entry
+            : e,
+        ),
+      );
     } catch (err) {
       setError(errorMessage(err, 'Failed to confirm journal entry.'));
     } finally {
@@ -2910,12 +2977,19 @@ function JournalTabPanel({
     }
   }
 
+  function toggleEditConcept(cid: string) {
+    setEditConceptTags((prev) => (prev.includes(cid) ? prev.filter((id) => id !== cid) : [...prev, cid]));
+  }
+
   async function handleSaveEdit(entryId: string) {
     if (!editNote.trim()) return;
     setBusyId(entryId);
     setError(null);
     try {
-      const res = await updateJournalEntry(entryId, { playerNote: editNote.trim() });
+      const res = await updateJournalEntry(entryId, {
+        playerNote: editNote.trim(),
+        conceptTags: editConceptTags,
+      });
       onEntriesChange((prev) => prev.map((e) => (e.entryId === entryId ? res.entry : e)));
       setEditingEntryId(null);
     } catch (err) {
@@ -2977,6 +3051,42 @@ function JournalTabPanel({
           >
             {showAddForm ? 'Close Form' : 'Add Journal Entry'}
           </button>
+        </div>
+
+        <div className="mt-3 grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,15rem)_auto] sm:items-center">
+          <input
+            type="search"
+            aria-label="Search journal notes and drafts"
+            className={FIELD_INPUT}
+            value={searchQuery}
+            placeholder="Search notes, drafts, moves, or quotes…"
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+          <select
+            aria-label="Filter journal by concept"
+            className={FIELD_INPUT}
+            value={conceptFilter}
+            onChange={(e) => setConceptFilter(e.target.value as GoConceptId | '')}
+          >
+            <option value="">All concepts</option>
+            {GO_CONCEPT_RUBRIC.map((c) => (
+              <option key={c.id} value={c.id}>
+                {themeMode === 'xianxia' ? c.label : c.classicLabel}
+              </option>
+            ))}
+          </select>
+          {hasSearchOrConceptFilter && (
+            <button
+              type="button"
+              className={`${SECONDARY_BUTTON} min-h-[44px]`}
+              onClick={() => {
+                setSearchQuery('');
+                setConceptFilter('');
+              }}
+            >
+              Clear
+            </button>
+          )}
         </div>
 
         {error && <p className="mt-3 text-sm text-[var(--accent-rose)]">{error}</p>}
@@ -3061,6 +3171,177 @@ function JournalTabPanel({
         )}
       </section>
 
+      {visibleEntries.length === 0 && visibleCandidates.length === 0 ? (
+        <section className={SURFACE_PANEL}>
+          <p className="text-sm text-[var(--text-secondary)]">
+            {hasSearchOrConceptFilter
+              ? 'No journal entries or drafts match your current search/filter.'
+              : 'No journal entries in this view yet. Add a note above or wait for completed post-game reviews to generate agent drafts.'}
+          </p>
+          {hasSearchOrConceptFilter && (
+            <button
+              type="button"
+              className={`${SECONDARY_BUTTON} mt-3 min-h-[44px]`}
+              onClick={() => {
+                setSearchQuery('');
+                setConceptFilter('');
+              }}
+            >
+              Clear Filters
+            </button>
+          )}
+        </section>
+      ) : null}
+
+      {visibleEntries.length > 0 && (
+        <section className="grid gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <h2 className="text-base font-semibold">Your Saved Entries</h2>
+            <Badge tone="--accent-emerald">{pluralize(visibleEntries.length, 'entry', 'entries')}</Badge>
+          </div>
+          {visibleEntries.map((entry) => {
+            const isEditing = editingEntryId === entry.entryId;
+            const isBusy = busyId === entry.entryId;
+            const entryGame = entry.gameId ? games.find((g) => g.gameId === entry.gameId) ?? null : null;
+            const gameExists = Boolean(entryGame);
+            const cleanSnapshot = formatBoardSnapshotSummary(entry.boardSnapshot);
+            return (
+              <article key={entry.entryId} className={SURFACE_PANEL}>
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge tone={entry.confirmedByPlayer ? '--accent-emerald' : '--accent-amber'}>
+                      {entry.confirmedByPlayer ? 'Confirmed' : 'Suggestion'}
+                    </Badge>
+                    {entry.moveNo !== null && <Badge tone="--accent-cyan">Move #{entry.moveNo}</Badge>}
+                    {entryGame && (
+                      <Badge tone="--text-secondary">
+                        {entryGame.boardSize}×{entryGame.boardSize} · {resolvePersonaName(roster, entryGame.personaId)}
+                      </Badge>
+                    )}
+                    {entry.conceptTags.map((cid) => (
+                      <Badge key={cid} tone="--accent-azure">
+                        {conceptLabel(cid, themeMode)}
+                      </Badge>
+                    ))}
+                  </div>
+                  <span className="text-xs text-[var(--text-muted)]">{formatDate(entry.createdAt)}</span>
+                </div>
+
+                {cleanSnapshot && (
+                  <p className="mt-2 text-xs text-[var(--text-muted)]">{cleanSnapshot}</p>
+                )}
+
+                {isEditing ? (
+                  <div className="mt-3 grid gap-2.5">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--text-secondary)]">Concept Tags</div>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {GO_CONCEPT_RUBRIC.map((c) => {
+                          const active = editConceptTags.includes(c.id);
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              aria-pressed={active}
+                              className={`${active ? PRIMARY_BUTTON : SECONDARY_BUTTON} min-h-[44px] px-3 text-xs`}
+                              onClick={() => toggleEditConcept(c.id)}
+                            >
+                              {themeMode === 'xianxia' ? c.label : c.classicLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <textarea
+                      className={TEXTAREA_INPUT}
+                      aria-label="Edit journal reflection note"
+                      value={editNote}
+                      onChange={(e) => setEditNote(e.target.value)}
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className={PRIMARY_BUTTON}
+                        disabled={isBusy || !editNote.trim()}
+                        onClick={() => handleSaveEdit(entry.entryId)}
+                      >
+                        Save
+                      </button>
+                      <button type="button" className={SECONDARY_BUTTON} onClick={() => setEditingEntryId(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-[var(--text-primary)]">{entry.playerNote}</p>
+                )}
+
+                {entry.mentorReflection && (
+                  <p className="mt-2 whitespace-pre-line text-xs text-[var(--text-secondary)]">
+                    <strong>Engine / Mentor Note:</strong> {humanizeText(entry.mentorReflection, themeMode)}
+                  </p>
+                )}
+                {entry.relevantDialogue && (
+                  <blockquote className="mt-2 border-l-2 border-[var(--border-strong)] pl-3 text-xs italic text-[var(--text-muted)]">
+                    {entry.relevantDialogue}
+                  </blockquote>
+                )}
+
+                {!isEditing && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {!entry.confirmedByPlayer && (
+                      <button
+                        type="button"
+                        className={PRIMARY_BUTTON}
+                        disabled={isBusy}
+                        onClick={() => handleConfirmEntry(entry.entryId)}
+                      >
+                        Confirm / Promote
+                      </button>
+                    )}
+                    {entry.playerNoteProjected ? (
+                      <span className="inline-flex min-h-[44px] items-center text-xs text-[var(--text-muted)]">
+                        Switch to Xianxia Prose to edit original wording
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className={SECONDARY_BUTTON}
+                        disabled={isBusy}
+                        onClick={() => {
+                          setEditingEntryId(entry.entryId);
+                          setEditNote(entry.playerNote);
+                          setEditConceptTags(entry.conceptTags);
+                        }}
+                      >
+                        Edit
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={DANGER_BUTTON}
+                      disabled={isBusy}
+                      onClick={() => handleDeleteEntry(entry.entryId)}
+                    >
+                      Delete
+                    </button>
+                    {gameExists && entry.gameId && (
+                      <button
+                        type="button"
+                        className={SECONDARY_BUTTON}
+                        onClick={() => onOpenGame(entry.gameId!, true, entry.moveNo ?? undefined)}
+                      >
+                        Replay on Board →
+                      </button>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </section>
+      )}
+
       {visibleCandidates.length > 0 && (
         <section className={SURFACE_PANEL}>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3070,17 +3351,17 @@ function JournalTabPanel({
                 Automatically extracted key turning points and strong moves ready to save to your confirmed journal (or edit first).
               </p>
             </div>
-            <Badge tone="--accent-cyan">{visibleCandidates.length} draft(s)</Badge>
+            <Badge tone="--accent-cyan">{pluralize(visibleCandidates.length, 'draft')}</Badge>
           </div>
 
           <div className="mt-3 grid gap-3">
-            {visibleCandidates.map((c) => {
+            {displayedCandidates.map((c) => {
               const isBusy = busyId === c.candidateId;
               const isEditing = editingCandidateId === c.candidateId;
               const sourceGame = resolveCandidateGame(c.gameId);
               return (
                 <article key={c.candidateId} className={ELEVATED_CARD}>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge tone="--accent-cyan">Agent Draft</Badge>
                       <Badge tone="--accent-azure">
@@ -3103,6 +3384,7 @@ function JournalTabPanel({
                     <div className="mt-3 grid gap-2">
                       <textarea
                         className={TEXTAREA_INPUT}
+                        aria-label="Edit draft reflection"
                         value={candidateNoteDraft}
                         onChange={(e) => setCandidateNoteDraft(e.target.value)}
                       />
@@ -3184,138 +3466,20 @@ function JournalTabPanel({
               );
             })}
           </div>
+          {!hasSearchOrConceptFilter && visibleCandidates.length > 6 && (
+            <div className="mt-3 flex justify-center">
+              <button
+                type="button"
+                aria-expanded={showAllDrafts}
+                className={`${SECONDARY_BUTTON} min-h-[44px]`}
+                onClick={() => setShowAllDrafts((prev) => !prev)}
+              >
+                {showAllDrafts ? 'Show fewer drafts' : `Show all ${visibleCandidates.length} drafts`}
+              </button>
+            </div>
+          )}
         </section>
       )}
-
-      {visibleEntries.length === 0 && visibleCandidates.length === 0 ? (
-        <section className={SURFACE_PANEL}>
-          <p className="text-sm text-[var(--text-secondary)]">
-            No journal entries in this view yet. Add a note above or wait for completed post-game reviews to generate agent drafts.
-          </p>
-        </section>
-      ) : visibleEntries.length > 0 ? (
-        <div className="grid gap-3">
-          {visibleEntries.map((entry) => {
-            const isEditing = editingEntryId === entry.entryId;
-            const isBusy = busyId === entry.entryId;
-            const entryGame = entry.gameId ? games.find((g) => g.gameId === entry.gameId) ?? null : null;
-            const gameExists = Boolean(entryGame);
-            const cleanSnapshot = formatBoardSnapshotSummary(entry.boardSnapshot);
-            return (
-              <article key={entry.entryId} className={SURFACE_PANEL}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge tone={entry.confirmedByPlayer ? '--accent-emerald' : '--accent-amber'}>
-                      {entry.confirmedByPlayer ? 'Confirmed' : 'Suggestion'}
-                    </Badge>
-                    {entry.moveNo !== null && <Badge tone="--accent-cyan">Move #{entry.moveNo}</Badge>}
-                    {entryGame && (
-                      <Badge tone="--text-secondary">
-                        {entryGame.boardSize}×{entryGame.boardSize} · {resolvePersonaName(roster, entryGame.personaId)}
-                      </Badge>
-                    )}
-                    {entry.conceptTags.map((cid) => (
-                      <Badge key={cid} tone="--accent-azure">
-                        {conceptLabel(cid, themeMode)}
-                      </Badge>
-                    ))}
-                  </div>
-                  <span className="text-xs text-[var(--text-muted)]">{formatDate(entry.createdAt)}</span>
-                </div>
-
-                {cleanSnapshot && (
-                  <p className="mt-2 text-xs text-[var(--text-muted)]">{cleanSnapshot}</p>
-                )}
-
-                {isEditing ? (
-                  <div className="mt-3 grid gap-2">
-                    <textarea
-                      className={TEXTAREA_INPUT}
-                      value={editNote}
-                      onChange={(e) => setEditNote(e.target.value)}
-                    />
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        className={PRIMARY_BUTTON}
-                        disabled={isBusy || !editNote.trim()}
-                        onClick={() => handleSaveEdit(entry.entryId)}
-                      >
-                        Save
-                      </button>
-                      <button type="button" className={SECONDARY_BUTTON} onClick={() => setEditingEntryId(null)}>
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-[var(--text-primary)]">{entry.playerNote}</p>
-                )}
-
-                {entry.mentorReflection && (
-                  <p className="mt-2 whitespace-pre-line text-xs text-[var(--text-secondary)]">
-                    <strong>Engine / Mentor Note:</strong> {humanizeText(entry.mentorReflection, themeMode)}
-                  </p>
-                )}
-                {entry.relevantDialogue && (
-                  <blockquote className="mt-2 border-l-2 border-[var(--border-strong)] pl-3 text-xs italic text-[var(--text-muted)]">
-                    {entry.relevantDialogue}
-                  </blockquote>
-                )}
-
-                {!isEditing && (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {!entry.confirmedByPlayer && (
-                      <button
-                        type="button"
-                        className={PRIMARY_BUTTON}
-                        disabled={isBusy}
-                        onClick={() => handleConfirmEntry(entry.entryId)}
-                      >
-                        Confirm / Promote
-                      </button>
-                    )}
-                    {entry.playerNoteProjected ? (
-                      <span className="inline-flex min-h-[44px] items-center text-xs text-[var(--text-muted)]">
-                        Switch to Xianxia Prose to edit original wording
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className={SECONDARY_BUTTON}
-                        disabled={isBusy}
-                        onClick={() => {
-                          setEditingEntryId(entry.entryId);
-                          setEditNote(entry.playerNote);
-                        }}
-                      >
-                        Edit
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className={DANGER_BUTTON}
-                      disabled={isBusy}
-                      onClick={() => handleDeleteEntry(entry.entryId)}
-                    >
-                      Delete
-                    </button>
-                    {gameExists && entry.gameId && (
-                      <button
-                        type="button"
-                        className={SECONDARY_BUTTON}
-                        onClick={() => onOpenGame(entry.gameId!, true, entry.moveNo ?? undefined)}
-                      >
-                        Replay on Board →
-                      </button>
-                    )}
-                  </div>
-                )}
-              </article>
-            );
-          })}
-        </div>
-      ) : null}
     </div>
   );
 }

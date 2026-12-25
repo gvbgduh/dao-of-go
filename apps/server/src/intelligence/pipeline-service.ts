@@ -2796,7 +2796,7 @@ export class IntelligenceService {
     const theme = filter?.theme;
     const effectiveTheme: ThemeMode = theme ?? 'xianxia';
     const allowSpoilers = theme !== 'classic' && filter?.spoilersEnabled === true;
-    const [rawEntries, candHeads] = await Promise.all([
+    const [rawEntries, candHeads, allGames] = await Promise.all([
       this.repo.listJournalEntries({
         gameId: filter?.gameId,
         ...(allowSpoilers ? {} : { spoilerEligible: false }),
@@ -2806,15 +2806,24 @@ export class IntelligenceService {
         category: 'journal_candidate',
         ...(filter?.gameId ? { scopeKeyPrefix: `game:${filter.gameId}` } : {}),
       }),
+      this.repo.listGames(),
     ]);
+    const gamePersonaById = new Map(allGames.map((g) => [g.gameId, g.personaId]));
 
     const entries: JournalEntryRecord[] = rawEntries
       .map((entry) => {
         if (effectiveTheme !== 'classic') return entry;
-        const projNote = projectClassicPersonaNames(entry.playerNote, this.catalog);
-        const projSnap = entry.boardSnapshot ? projectClassicPersonaNames(entry.boardSnapshot, this.catalog) : null;
-        const projRefl = entry.mentorReflection ? projectClassicPersonaNames(entry.mentorReflection, this.catalog) : null;
-        const projDiag = entry.relevantDialogue ? projectClassicPersonaNames(entry.relevantDialogue, this.catalog) : null;
+        const preferredPersonaId = entry.gameId ? gamePersonaById.get(entry.gameId) : undefined;
+        const projNote = projectClassicPersonaNames(entry.playerNote, this.catalog, preferredPersonaId);
+        const projSnap = entry.boardSnapshot
+          ? projectClassicPersonaNames(entry.boardSnapshot, this.catalog, preferredPersonaId)
+          : null;
+        const projRefl = entry.mentorReflection
+          ? projectClassicPersonaNames(entry.mentorReflection, this.catalog, preferredPersonaId)
+          : null;
+        const projDiag = entry.relevantDialogue
+          ? projectClassicPersonaNames(entry.relevantDialogue, this.catalog, preferredPersonaId)
+          : null;
         return {
           ...entry,
           playerNote: projNote,
@@ -2847,7 +2856,15 @@ export class IntelligenceService {
         if (cand.promotedEntryId || cand.dismissed === true) continue;
         if (seenCandidateIds.has(cand.candidateId)) continue;
         seenCandidateIds.add(cand.candidateId);
-        candidates.push(this.projectJournalCandidate(cand, art.theme, effectiveTheme, allowSpoilers));
+        candidates.push(
+          this.projectJournalCandidate(
+            cand,
+            art.theme,
+            effectiveTheme,
+            allowSpoilers,
+            gamePersonaById.get(cand.gameId),
+          ),
+        );
         if (candidates.length >= 50) break;
       }
       if (candidates.length >= 50) break;
@@ -2911,8 +2928,11 @@ export class IntelligenceService {
     let theme: ThemeMode = req.theme ?? 'xianxia';
     let spoilerEligible = theme === 'xianxia' && req.spoilerEligible === true;
     let sourceArtifactId: string | null = req.sourceArtifactId ?? null;
-    let candArt: ArtifactRecord | null = null;
-    let candPayload: JournalCandidateArtifactPayload | null = null;
+    let claimedCandidateScope: {
+      readonly gameId: string;
+      readonly candidateId: string;
+      readonly scopeKey: string;
+    } | null = null;
 
     if (req.gameId) {
       const sourceGame = await this.repo.loadGame(req.gameId).catch(() => null);
@@ -2921,21 +2941,66 @@ export class IntelligenceService {
           throw new JournalValidationError(`Cannot promote candidate for missing game "${req.gameId}"`);
         }
         const scopeKey = `game:${req.gameId}`;
-        const candHead = await this.repo.getArtifactHead('journal_candidate', scopeKey);
-        candArt = candHead ? await this.repo.getArtifact(candHead.artifactId) : null;
-        candPayload = candArt
-          ? safeJsonParse<JournalCandidateArtifactPayload>(candArt.payload)
-          : null;
-        const matchedCand = candPayload?.candidates.find((c) => c.candidateId === req.candidateId);
-        if (!candArt || !candPayload || !matchedCand) {
+        let claimed = false;
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          const latestHead = await this.repo.getArtifactHead('journal_candidate', scopeKey);
+          const latestArt = latestHead ? await this.repo.getArtifact(latestHead.artifactId) : null;
+          const latestPayload = latestArt
+            ? safeJsonParse<JournalCandidateArtifactPayload>(latestArt.payload)
+            : null;
+          const matchedCand = latestPayload?.candidates.find((c) => c.candidateId === req.candidateId);
+          if (!latestHead || !latestArt || !latestPayload || !matchedCand) {
+            throw new JournalValidationError(
+              `Journal candidate "${req.candidateId}" not found for game "${req.gameId}"`,
+            );
+          }
+          if (matchedCand.promotedEntryId) {
+            throw new JournalValidationError(
+              `Journal candidate "${req.candidateId}" was already promoted`,
+            );
+          }
+          if (matchedCand.dismissed === true) {
+            throw new JournalValidationError(
+              `Journal candidate "${req.candidateId}" was already dismissed`,
+            );
+          }
+          // Inherit source artifact ID & classification from the canonical candidate/game.
+          sourceArtifactId = latestArt.artifactId;
+          theme = latestArt.theme;
+          spoilerEligible = latestArt.theme === 'xianxia' && latestArt.spoilerEligible;
+
+          const updatedCandidates = latestPayload.candidates.map((c) =>
+            c.candidateId === req.candidateId ? { ...c, promotedEntryId: entryId } : c,
+          );
+          try {
+            await this.repo.publishArtifact({
+              category: 'journal_candidate',
+              scopeKey,
+              gameId: req.gameId,
+              gameRev: latestArt.gameRev,
+              theme: latestArt.theme,
+              spoilerEligible: latestArt.spoilerEligible,
+              modelMeta: INTELLIGENCE_PROMPT_VERSION,
+              summary: `Promoted journal candidate ${req.candidateId} -> ${entryId}`,
+              payload: JSON.stringify({ gameId: req.gameId, candidates: updatedCandidates }),
+              dependencies: [{ sourceGameId: req.gameId, sourceGameRev: latestArt.gameRev ?? 1 }],
+              expectedHeadVersion: latestHead.version,
+            });
+            claimed = true;
+            claimedCandidateScope = { gameId: req.gameId, candidateId: req.candidateId, scopeKey };
+            break;
+          } catch (err) {
+            if (err instanceof ArtifactConcurrencyError && attempt < 4) {
+              continue;
+            }
+            throw err;
+          }
+        }
+        if (!claimed) {
           throw new JournalValidationError(
-            `Journal candidate "${req.candidateId}" not found for game "${req.gameId}"`,
+            `Failed to claim journal candidate "${req.candidateId}" due to concurrent update`,
           );
         }
-        // Inherit source artifact ID & classification from the canonical candidate/game.
-        sourceArtifactId = candArt.artifactId;
-        theme = candArt.theme;
-        spoilerEligible = candArt.theme === 'xianxia' && candArt.spoilerEligible;
       } else if (sourceGame) {
         // Clamp caller flags to at most the source game's classification when Classic.
         if (sourceGame.settings.theme === 'classic') {
@@ -2945,43 +3010,59 @@ export class IntelligenceService {
       }
     }
 
-    const entry = await this.repo.upsertJournalEntry({
-      entryId,
-      gameId: req.gameId ?? null,
-      moveNo: req.moveNo ?? null,
-      sourceArtifactId,
-      conceptTags: req.conceptTags ?? [],
-      boardSnapshot: req.boardSnapshot ?? null,
-      relevantDialogue: req.relevantDialogue ?? null,
-      playerNote: req.playerNote.trim(),
-      mentorReflection: req.mentorReflection?.trim() ?? null,
-      confirmedByPlayer: req.confirmedByPlayer ?? true,
-      theme,
-      spoilerEligible,
-    });
-
-    if (req.gameId && req.candidateId && candArt && candPayload) {
-      const scopeKey = `game:${req.gameId}`;
-      const updatedCandidates = candPayload.candidates.map((c) =>
-        c.candidateId === req.candidateId ? { ...c, promotedEntryId: entry.entryId } : c,
-      );
-      await this.repo.publishArtifact({
-        category: 'journal_candidate',
-        scopeKey,
-        gameId: req.gameId,
-        gameRev: candArt.gameRev,
-        theme: candArt.theme,
-        spoilerEligible: candArt.spoilerEligible,
-        modelMeta: INTELLIGENCE_PROMPT_VERSION,
-        summary: `Promoted journal candidate ${req.candidateId} -> ${entry.entryId}`,
-        payload: JSON.stringify({ gameId: req.gameId, candidates: updatedCandidates }),
-        dependencies: [{ sourceGameId: req.gameId, sourceGameRev: candArt.gameRev ?? 1 }],
+    let entry: JournalEntryRecord;
+    try {
+      entry = await this.repo.upsertJournalEntry({
+        entryId,
+        gameId: req.gameId ?? null,
+        moveNo: req.moveNo ?? null,
+        sourceArtifactId,
+        conceptTags: req.conceptTags ?? [],
+        boardSnapshot: req.boardSnapshot ?? null,
+        relevantDialogue: req.relevantDialogue ?? null,
+        playerNote: req.playerNote.trim(),
+        mentorReflection: req.mentorReflection?.trim() ?? null,
+        confirmedByPlayer: req.confirmedByPlayer ?? true,
+        theme,
+        spoilerEligible,
       });
+    } catch (err) {
+      if (claimedCandidateScope) {
+        try {
+          const head = await this.repo.getArtifactHead('journal_candidate', claimedCandidateScope.scopeKey);
+          const art = head ? await this.repo.getArtifact(head.artifactId) : null;
+          const payload = art ? safeJsonParse<JournalCandidateArtifactPayload>(art.payload) : null;
+          if (head && art && payload) {
+            const reverted = payload.candidates.map((c) =>
+              c.candidateId === claimedCandidateScope.candidateId && c.promotedEntryId === entryId
+                ? { ...c, promotedEntryId: null }
+                : c,
+            );
+            await this.repo.publishArtifact({
+              category: 'journal_candidate',
+              scopeKey: claimedCandidateScope.scopeKey,
+              gameId: claimedCandidateScope.gameId,
+              gameRev: art.gameRev,
+              theme: art.theme,
+              spoilerEligible: art.spoilerEligible,
+              modelMeta: INTELLIGENCE_PROMPT_VERSION,
+              summary: `Rolled back journal candidate claim ${claimedCandidateScope.candidateId}`,
+              payload: JSON.stringify({ gameId: claimedCandidateScope.gameId, candidates: reverted }),
+              dependencies: [{ sourceGameId: claimedCandidateScope.gameId, sourceGameRev: art.gameRev ?? 1 }],
+              expectedHeadVersion: head.version,
+            });
+          }
+        } catch {
+          // Best-effort rollback only; rethrow original write failure.
+        }
+      }
+      throw err;
     }
 
     if (entry.confirmedByPlayer) {
       await this.refreshAllContextPacks(undefined, 'journal_updated').catch(() => {});
     }
+    this.backupService?.scheduleBackup('journal_updated');
 
     return entry;
   }
@@ -2990,6 +3071,9 @@ export class IntelligenceService {
     entryId: string,
     req: UpdateJournalEntryRequest,
   ): Promise<JournalEntryRecord> {
+    if (req.playerNote !== undefined && !req.playerNote.trim()) {
+      throw new JournalValidationError('playerNote must be non-empty');
+    }
     const updated = await this.repo.patchJournalEntry(entryId, {
       ...(req.conceptTags !== undefined ? { conceptTags: req.conceptTags } : {}),
       ...(req.playerNote !== undefined ? { playerNote: req.playerNote.trim() } : {}),
@@ -2997,6 +3081,7 @@ export class IntelligenceService {
       ...(req.confirmedByPlayer !== undefined ? { confirmedByPlayer: req.confirmedByPlayer } : {}),
     });
     await this.refreshAllContextPacks(undefined, 'journal_updated').catch(() => {});
+    this.backupService?.scheduleBackup('journal_updated');
     return updated;
   }
 
@@ -3004,6 +3089,7 @@ export class IntelligenceService {
     const deleted = await this.repo.deleteJournalEntry(entryId);
     if (deleted) {
       await this.refreshAllContextPacks(undefined, 'journal_updated').catch(() => {});
+      this.backupService?.scheduleBackup('journal_updated');
     }
     return deleted;
   }
