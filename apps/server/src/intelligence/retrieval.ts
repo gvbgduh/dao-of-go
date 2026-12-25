@@ -408,6 +408,9 @@ export async function retrieveHistoricalContext(input: {
   readonly queryText?: string | null;
   readonly maxTokens?: number;
   readonly includePrivateNotes?: boolean;
+  /** 'tutor' includes global tendencies, concepts, mentor callbacks, and confirmed journal notes.
+   *  'duel_partner_only' strictly isolates memory to this exact personaId with zero global study bleed. */
+  readonly scopeMode?: 'tutor' | 'duel_partner_only';
 }): Promise<{
   readonly text: string;
   readonly tierUsed: 'context_pack' | 'structured_heads' | 'fts_expanded' | 'raw_fallback';
@@ -417,6 +420,8 @@ export async function retrieveHistoricalContext(input: {
 }> {
   const allowSpoilers = input.theme === 'xianxia' && input.spoilersEnabled === true;
   const includePrivateNotes = input.includePrivateNotes !== false;
+  const scopeMode = input.scopeMode ?? 'tutor';
+  const isDuelPartnerOnly = scopeMode === 'duel_partner_only';
   const maxTokens = input.maxTokens ?? 480;
   const packScope = buildPersonaMemoryScopeKey({
     personaId: input.personaId,
@@ -430,18 +435,34 @@ export async function retrieveHistoricalContext(input: {
   let surfacedMemoryIds: readonly string[] = [];
 
   // Read live confirmed journal entries & persona memories so edits/deletes take effect immediately.
-  const [packHead, liveMemHead, liveJournal] = await Promise.all([
-    input.repo.getArtifactHead('context_pack', packScope),
+  const [packHead, liveMemHead, rawLiveJournal] = await Promise.all([
+    isDuelPartnerOnly
+      ? Promise.resolve(null)
+      : input.repo.getArtifactHead('context_pack', packScope),
     input.repo.getArtifactHead('persona_memory', packScope),
-    includePrivateNotes
+    !isDuelPartnerOnly && includePrivateNotes
       ? input.repo.listJournalEntries({
           confirmedOnly: true,
-          theme: input.theme,
           ...(allowSpoilers ? {} : { spoilerEligible: false }),
-          limit: 4,
+          limit: 16,
         })
       : Promise.resolve([]),
   ]);
+
+  const liveJournal = rawLiveJournal
+    .map((entry) => {
+      if (input.theme !== 'classic') return entry;
+      return {
+        ...entry,
+        playerNote: projectClassicPersonaNames(entry.playerNote, input.catalog, input.personaId),
+      };
+    })
+    .filter((entry) =>
+      input.theme === 'classic'
+        ? sanitizeHistoryText(entry.playerNote, input.catalog, 'classic', false)
+        : allowSpoilers || !entry.spoilerEligible,
+    )
+    .slice(0, 4);
 
   const packPayload = packHead
     ? parseArtifactPayload<ContextPackArtifactPayload>(await input.repo.getArtifact(packHead.artifactId))
@@ -450,9 +471,29 @@ export async function retrieveHistoricalContext(input: {
     ? parseArtifactPayload<PersonaMemoryArtifactPayload>(await input.repo.getArtifact(liveMemHead.artifactId))
     : null;
   const selectedMemories = selectMemoriesForPrompt(liveMemPayload, 3);
-  surfacedMemoryIds = selectedMemories.memoryIds;
+  const safeMemPairs: Array<{ readonly id: string; readonly bullet: string }> = [];
+  for (let i = 0; i < selectedMemories.bullets.length; i += 1) {
+    const bullet = selectedMemories.bullets[i]!;
+    const projected =
+      input.theme === 'classic'
+        ? projectClassicPersonaNames(bullet, input.catalog, input.personaId)
+        : bullet;
+    if (sanitizeHistoryText(projected, input.catalog, input.theme, allowSpoilers)) {
+      safeMemPairs.push({ id: selectedMemories.memoryIds[i] ?? '', bullet: projected });
+    }
+  }
+  const safeMemBullets = safeMemPairs.map((p) => p.bullet);
+  const candidateSurfacedIds = includePrivateNotes
+    ? safeMemPairs.map((p) => p.id).filter(Boolean)
+    : [];
 
-  if (packPayload) {
+  if (isDuelPartnerOnly) {
+    tierUsed = 'structured_heads';
+    if (safeMemBullets.length > 0 && includePrivateNotes) {
+      artifactsConsulted += 1;
+      sections.push('Shared persona callbacks: ' + safeMemBullets.join(' | '));
+    }
+  } else if (packPayload) {
     artifactsConsulted += 1;
     if (packPayload.playerTendencyBullets.length > 0) {
       sections.push('Tendencies: ' + packPayload.playerTendencyBullets.join(' '));
@@ -460,7 +501,13 @@ export async function retrieveHistoricalContext(input: {
     if (packPayload.conceptFocusBullets.length > 0) {
       sections.push('Concept progress: ' + packPayload.conceptFocusBullets.join(' | '));
     }
-    const memBullets = liveMemHead ? selectedMemories.bullets : (includePrivateNotes ? packPayload.personaMemoryBullets : []);
+    const memBullets = liveMemHead
+      ? safeMemBullets
+      : includePrivateNotes
+        ? packPayload.personaMemoryBullets.filter((b) =>
+            sanitizeHistoryText(b, input.catalog, input.theme, allowSpoilers),
+          )
+        : [];
     if (memBullets.length > 0 && includePrivateNotes) {
       sections.push('Shared persona callbacks: ' + memBullets.join(' | '));
     }
@@ -487,9 +534,9 @@ export async function retrieveHistoricalContext(input: {
       artifactsConsulted += dynamicPack.conceptFocusBullets.length;
       sections.push('Concept progress: ' + dynamicPack.conceptFocusBullets.join(' | '));
     }
-    if (selectedMemories.bullets.length > 0 && includePrivateNotes) {
+    if (safeMemBullets.length > 0 && includePrivateNotes) {
       artifactsConsulted += 1;
-      sections.push('Shared persona callbacks: ' + selectedMemories.bullets.join(' | '));
+      sections.push('Shared persona callbacks: ' + safeMemBullets.join(' | '));
     }
     if (liveJournal.length > 0 && includePrivateNotes) {
       sections.push(
@@ -503,22 +550,35 @@ export async function retrieveHistoricalContext(input: {
   const queryEligible =
     trimmedQuery.length >= 2 || /\p{Unified_Ideograph}/u.test(trimmedQuery);
 
-  // Tier 2: FTS5 expansion over active heads when a player query asks about prior moments
+  // Tier 2: FTS5 expansion over active heads when query is >= 2 chars or contains a CJK ideograph
   if (queryEligible) {
     const ftsCandidates = await input.repo.searchArtifactsFts(trimmedQuery, {
       headsOnly: true,
       theme: input.theme,
       ...(allowSpoilers ? {} : { spoilerEligible: false }),
-      limit: 20,
+      limit: isDuelPartnerOnly ? 80 : 30,
     });
     if (ftsCandidates.length > 0) {
       const games = await input.repo.listGames();
       const finishedById = new Map(
-        games.filter((g) => g.phase === 'finished').map((g) => [g.gameId, g]),
+        games
+          .filter((g) => g.phase === 'finished' && g.opponentMode !== 'human_local')
+          .map((g) => [g.gameId, g]),
       );
-      const activeHits: ArtifactRecord[] = [];
+      const activeHits: Array<{ readonly art: ArtifactRecord; readonly summary: string }> = [];
       for (const a of ftsCandidates) {
         if (activeHits.length >= 4) break;
+        if (isDuelPartnerOnly) {
+          if (a.category === 'persona_memory') {
+            if (!a.scopeKey.startsWith(`${input.personaId}:`)) continue;
+            if (!includePrivateNotes) continue;
+          } else if (a.category === 'game_review' && a.gameId !== null) {
+            const game = finishedById.get(a.gameId);
+            if (!game || game.personaId !== input.personaId) continue;
+          } else {
+            continue;
+          }
+        }
         if (
           (a.category === 'persona_memory' || a.category === 'context_pack') &&
           !a.scopeKey.startsWith(`${input.personaId}:`)
@@ -542,6 +602,7 @@ export async function retrieveHistoricalContext(input: {
             if (
               !fullGame ||
               fullGame.phase !== 'finished' ||
+              fullGame.settings.opponentMode === 'human_local' ||
               computeGameplayFingerprint(fullGame) !== reviewPayload.gameplayFingerprint
             ) {
               continue;
@@ -554,32 +615,45 @@ export async function retrieveHistoricalContext(input: {
             }
           }
         }
-        activeHits.push(a);
+        const gamePersona = a.gameId ? finishedById.get(a.gameId)?.personaId : undefined;
+        const summary =
+          input.theme === 'classic'
+            ? projectClassicPersonaNames(a.summary, input.catalog, gamePersona)
+            : a.summary;
+        if (!sanitizeHistoryText(summary, input.catalog, input.theme, allowSpoilers)) {
+          continue;
+        }
+        activeHits.push({ art: a, summary });
       }
 
       if (activeHits.length > 0) {
         tierUsed = 'fts_expanded';
         artifactsConsulted += activeHits.length;
-        const lines = activeHits
-          .filter((a) => sanitizeHistoryText(a.summary, input.catalog, input.theme, allowSpoilers))
-          .map((a) => `[${a.category}:${a.scopeKey}] ${a.summary.slice(0, 180)}`);
-        if (lines.length > 0) {
-          sections.push('Relevant past records: ' + lines.join(' | '));
-        }
+        const lines = activeHits.map(
+          ({ art, summary }) => `[${art.category}:${art.scopeKey}] ${summary.slice(0, 180)}`,
+        );
+        sections.push('Relevant past records: ' + lines.join(' | '));
       }
     }
   }
 
   // Tier 3: bounded raw fallback ONLY if artifacts yielded nothing and query is non-empty
-  if (sections.length === 0 && queryEligible && includePrivateNotes) {
+  if (sections.filter((s) => sanitizeHistoryText(s, input.catalog, input.theme, allowSpoilers)).length === 0 && queryEligible && includePrivateNotes) {
     tierUsed = 'raw_fallback';
     const games = await input.repo.listGames();
     const recent = games
-      .filter((g) => g.phase === 'finished' && (input.theme !== 'classic' || g.theme !== 'xianxia'))
+      .filter(
+        (g) =>
+          g.phase === 'finished' &&
+          g.opponentMode !== 'human_local' &&
+          (input.theme !== 'classic' || g.theme !== 'xianxia') &&
+          (!isDuelPartnerOnly || g.personaId === input.personaId),
+      )
       .slice(0, 2);
     const notes: string[] = [];
     for (const g of recent) {
       const full = await input.repo.loadGame(g.gameId);
+      if (full.settings.opponentMode === 'human_local') continue;
       const eligible = filterEligibleHistory(
         full.banterHistory.map((b) => ({ ...b, id: b.entryId })),
         allowSpoilers ? { spoilersEnabled: true } : DEFAULT_SPOILER_SETTINGS,
@@ -591,7 +665,11 @@ export async function retrieveHistoricalContext(input: {
             sanitizeHistoryText(frag, input.catalog, input.theme, allowSpoilers),
           ),
       );
-      const lastAi = eligible.findLast((b) => b.speakerRole === 'ai');
+      const lastAi = eligible.findLast(
+        (b) =>
+          b.speakerRole === 'ai' &&
+          (!isDuelPartnerOnly || !b.personaId || b.personaId === input.personaId),
+      );
       if (lastAi) {
         notes.push(`${full.rules.boardSize}x${full.rules.boardSize} (${full.gameId}): ${lastAi.message.slice(0, 140)}`);
       }
@@ -610,6 +688,7 @@ export async function retrieveHistoricalContext(input: {
     text = safeLines.join('\n');
   }
   text = truncateToTokenCap(text, maxTokens);
+  surfacedMemoryIds = text.includes('Shared persona callbacks:') ? candidateSurfacedIds : [];
 
   return {
     text,

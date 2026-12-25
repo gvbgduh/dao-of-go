@@ -1194,9 +1194,14 @@ export function extractGameEvidence(
   const finalLabel = formatFinalResultLabel(game);
   const createdAt = game.updatedAt || new Date().toISOString();
 
-  if (turningPoints[0]) {
+  if (turningPoints[0] && game.settings.opponentMode !== 'human_local') {
     const tp = turningPoints[0];
-    const aiBanter = eligibleBanter.find((b) => b.turnNumber === tp.turnNumber && b.speakerRole === 'ai');
+    const aiBanter = eligibleBanter.find(
+      (b) =>
+        b.turnNumber === tp.turnNumber &&
+        b.speakerRole === 'ai' &&
+        (!b.personaId || b.personaId === game.settings.personaId),
+    );
     personaMoments.push({
       memoryId: `mem_${game.gameId}_tp_${tp.moveNumber}`,
       sourceGameId: game.gameId,
@@ -1211,7 +1216,7 @@ export function extractGameEvidence(
 
   const latestPostReflection =
     postGameDiscussion?.playerReflections[postGameDiscussion.playerReflections.length - 1];
-  if (latestPostReflection) {
+  if (latestPostReflection && game.settings.opponentMode !== 'human_local') {
     personaMoments.push({
       memoryId: `mem_${game.gameId}_postgame_reflection`,
       sourceGameId: game.gameId,
@@ -1225,7 +1230,7 @@ export function extractGameEvidence(
         : {}),
       createdAt,
     });
-  } else {
+  } else if (game.settings.opponentMode !== 'human_local') {
     const inGameQuestions = eligibleBanter.filter(
       (b) =>
         b.speakerRole === 'player' &&
@@ -1238,7 +1243,10 @@ export function extractGameEvidence(
       inGameQuestions[0];
     if (playerAsk) {
       const reply = eligibleBanter.find(
-        (b) => b.turnId === playerAsk.turnId && b.speakerRole === 'ai',
+        (b) =>
+          b.turnId === playerAsk.turnId &&
+          b.speakerRole === 'ai' &&
+          (!b.personaId || b.personaId === game.settings.personaId),
       );
       personaMoments.push({
         memoryId: `mem_${game.gameId}_q_${playerAsk.turnNumber}`,
@@ -1254,7 +1262,7 @@ export function extractGameEvidence(
     }
   }
 
-  if (strongMoments[0] && personaMoments.length < 3) {
+  if (strongMoments[0] && personaMoments.length < 3 && game.settings.opponentMode !== 'human_local') {
     const sm = strongMoments[0];
     personaMoments.push({
       memoryId: `mem_${game.gameId}_good_${sm.moveNumber}`,

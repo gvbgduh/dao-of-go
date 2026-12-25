@@ -2144,6 +2144,10 @@ export class IntelligenceService {
     queryText?: string | null,
     options?: { readonly includePrivateNotes?: boolean },
   ): Promise<string | null> {
+    if (game.settings.opponentMode === 'human_local') {
+      return null;
+    }
+    const scopeMode = game.settings.flow === 'duel' ? 'duel_partner_only' : 'tutor';
     try {
       const retrieved = await retrieveHistoricalContext({
         repo: this.repo,
@@ -2154,6 +2158,7 @@ export class IntelligenceService {
         queryText,
         maxTokens: 450,
         includePrivateNotes: options?.includePrivateNotes,
+        scopeMode,
       });
 
       if (retrieved.surfacedMemoryIds.length > 0 && options?.includePrivateNotes !== false) {

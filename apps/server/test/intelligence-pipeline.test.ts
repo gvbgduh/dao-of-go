@@ -3137,4 +3137,89 @@ describe('M9 Intelligence Pipeline', () => {
     expect(blockedSpoilerView.review?.coachingDigest?.playerVoiceHighlights).toEqual([]);
     await service.close();
   });
+
+  it('scopes getPromptContext for Tutor vs partner-isolated Daoist Duel vs null on human_local', async () => {
+    const { repo, service } = await createMemoryFixture();
+    const partnerA = 'mentor-seventh-peak-master';
+    const partnerB = 'opponent-alchemy-grandmaster';
+
+    const gameA = await seedFinishedSyntheticGame(repo, {
+      gameId: 'scope-game-a',
+      settings: { personaId: partnerA, theme: 'classic', flow: 'duel' },
+      turnSpecs: [
+        {
+          blackGtp: 'E5',
+          whiteGtp: 'C3',
+          playerMessage: 'Partner A tactical exchange about keeping liberties flexible.',
+          playerAssessment: { moveQuality: 'good', scoreLoss: 0.2 },
+        },
+      ],
+    });
+    const gameB = await seedFinishedSyntheticGame(repo, {
+      gameId: 'scope-game-b',
+      settings: { personaId: partnerB, theme: 'classic', flow: 'duel' },
+      turnSpecs: [
+        {
+          blackGtp: 'D4',
+          whiteGtp: 'F6',
+          playerMessage: 'Partner B private memory token zebra_secret_42.',
+          playerAssessment: { moveQuality: 'mistake', scoreLoss: 3.5 },
+        },
+      ],
+    });
+    await service.enqueuePostGameReview(gameA.gameId, gameA.gameRevision, 'game_finalized');
+    await service.enqueuePostGameReview(gameB.gameId, gameB.gameRevision, 'game_finalized');
+    await service.processAllPendingJobs();
+
+    // Confirmed Xianxia-origin clean Go journal note must reach Classic Tutor, NEVER Duel.
+    await service.createJournalEntry({
+      gameId: gameA.gameId,
+      moveNo: 1,
+      conceptTags: ['initiative_sente'],
+      playerNote: 'Tutor-only habit note: check whole-board urgency before answering locally.',
+      confirmedByPlayer: true,
+      theme: 'xianxia',
+      spoilerEligible: false,
+    });
+
+    const tutorGame: StoredGame = {
+      ...gameA,
+      settings: { ...gameA.settings, flow: 'tutor', opponentMode: 'ai', personaId: partnerA },
+    };
+    const tutorCtx = await service.getPromptContext(tutorGame, 'urgency liberties', {
+      includePrivateNotes: true,
+    });
+    expect(tutorCtx).not.toBeNull();
+    expect(tutorCtx).toContain('Tendencies:');
+    expect(tutorCtx).toContain('Concept progress:');
+    expect(tutorCtx).toContain('Tutor-only habit note');
+
+    const tutorNoPrivate = await service.getPromptContext(tutorGame, 'urgency liberties', {
+      includePrivateNotes: false,
+    });
+    expect(tutorNoPrivate).not.toBeNull();
+    expect(tutorNoPrivate).not.toContain('Tutor-only habit note');
+    expect(tutorNoPrivate).not.toContain('Shared persona callbacks:');
+
+    const duelAGame: StoredGame = {
+      ...gameA,
+      settings: { ...gameA.settings, flow: 'duel', opponentMode: 'ai', personaId: partnerA },
+    };
+    const duelACtx = await service.getPromptContext(duelAGame, 'zebra_secret_42 liberties', {
+      includePrivateNotes: true,
+    });
+    expect(duelACtx).not.toBeNull();
+    expect(duelACtx).not.toContain('Tendencies:');
+    expect(duelACtx).not.toContain('Concept progress:');
+    expect(duelACtx).not.toContain('Tutor-only habit note');
+    expect(duelACtx).not.toContain('zebra_secret_42');
+    expect(duelACtx).toContain('Shared persona callbacks:');
+
+    const localGame: StoredGame = {
+      ...gameA,
+      settings: { ...gameA.settings, opponentMode: 'human_local' },
+    };
+    expect(await service.getPromptContext(localGame, 'anything', { includePrivateNotes: true })).toBeNull();
+    await service.close();
+  });
 });

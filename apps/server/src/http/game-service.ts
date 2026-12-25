@@ -73,13 +73,11 @@ import {
 import { collectRecentlyUndoneAiCoords, shouldCommentTurn } from '../ai/prompt-builder.js';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
 import type { BackupService } from '../backup/backup-service.js';
-import { isBoilerplateReviewPrompt } from '../intelligence/deterministic-extractor.js';
+import {
+  isBoilerplateReviewPrompt,
+  isPrivateHistorySharingAllowed,
+} from '../intelligence/deterministic-extractor.js';
 import type { IntelligenceService } from '../intelligence/index.js';
-
-function shouldSharePrivateHistoryWithProvider(providerId: AiProviderConfig['providerId']): boolean {
-  if (providerId === 'offline_demo' || providerId === 'ollama_local') return true;
-  return process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM === 'true';
-}
 import type { GameRepository } from '../repository/types.js';
 import {
   IdempotencyMismatchError,
@@ -1169,7 +1167,7 @@ export class GameService {
               gameInNarrationPending,
               playerMessage,
               {
-                includePrivateNotes: shouldSharePrivateHistoryWithProvider(
+                includePrivateNotes: isPrivateHistorySharingAllowed(
                   gameInNarrationPending.settings.aiConfig.providerId,
                 ),
               },
@@ -1330,7 +1328,7 @@ export class GameService {
             gameInNarrationPending,
             playerMessage,
             {
-              includePrivateNotes: shouldSharePrivateHistoryWithProvider(
+              includePrivateNotes: isPrivateHistorySharingAllowed(
                 gameInNarrationPending.settings.aiConfig.providerId,
               ),
             },
@@ -1534,7 +1532,7 @@ export class GameService {
           begin.game,
           playerMessage,
           {
-            includePrivateNotes: shouldSharePrivateHistoryWithProvider(
+            includePrivateNotes: isPrivateHistorySharingAllowed(
               begin.game.settings.aiConfig.providerId,
             ),
           },
@@ -1861,7 +1859,7 @@ export class GameService {
     });
     const historicalContext = this.intelligenceService
       ? await this.intelligenceService.getPromptContext(game, question, {
-          includePrivateNotes: shouldSharePrivateHistoryWithProvider(game.settings.aiConfig.providerId),
+          includePrivateNotes: isPrivateHistorySharingAllowed(game.settings.aiConfig.providerId),
         })
       : null;
     const rawAnswer = await this.orchestrator.answerQuestion({

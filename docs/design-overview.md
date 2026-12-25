@@ -132,6 +132,9 @@
 - Automated `KataGo + Human-SL` onboarding (`scripts/setup-katago.mjs`, SHA256-verified, `data/katago/install.json`), one-command contributor install (`install.sh`, `scripts/setup.mjs`), local runner (`scripts/start.mjs`), and health checks (`scripts/doctor.mjs`, `.env.example`, `CONTRIBUTING.md`) support `Offline Demo`, CPU `eigenavx2`, and CLI harnesses cleanly (`M6-3 (OSS contributor onboarding)`).
 
 
-## Historical intelligence and post-game materialization
+## Historical intelligence, Chronicles & post-game materialization
 
-See [Historical Intelligence, Post-Game Review & Durable Memory](historical-intelligence-design.md) for the approved automatic post-scoring review pipeline, incremental versioned perception, progressive retrieval and private backup design. This extends the existing persistence and Max-Context-First architecture; implementation details remain open.
+See [Historical Intelligence, Post-Game Review & Durable Memory](historical-intelligence-design.md) for the **shipped** automatic post-scoring review pipeline, `m9-extractor-v3` `coachingDigest`, incremental versioned artifacts, flow-aware **Tutor vs. partner-isolated Daoist Duel** prompt scoping, progressive retrieval, and private backup design.
+
+- **Chronicles & Journal UI (`InsightsView.tsx`):** Leads with the additive **`Your Path`** (`At a Glance` in Classic) landing tab answering three learner-centered questions (*What You've Discovered* with `ResizeObserver`-measured inline `Show full note` expansion, *Your Latest Game* with celebrate/revisit/post-game words, and *One Idea for Your Next Game*), while keeping all four deep-dive tabs intact (`Game Reviews` with collapsed `Perception Delta`, `Comprehension & Progress` with `>= 44px` accessible controls, `Fellow Daoists`, and `My Journal` with multi-line `whitespace-pre-line` rendering).
+- **Classic/Xianxia Content-Hygiene Parity:** Both themes share clean Go notes, player-authored reflections, and deterministic highlights via case-insensitive role-aware persona projection (`projectClassicPersonaNames`) and read-only `playerNoteProjected` protection, while strictly blocking Xianxia jargon in Classic and spoiler-eligible items when `D8 (Spoiler Mode toggle)` is OFF.
