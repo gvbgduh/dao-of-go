@@ -1067,3 +1067,80 @@ it('persists undo_events with verbatim banter, analysis-grade undoneTurns, and c
   expect(emptySaved.undoneBranches).toEqual([]);
   expect((await reopened.loadGame(created.gameId)).undoneBranches).toEqual([]);
 });
+
+it('exposes aiProviderId, aiModel, and aiThinkingLevel in listGames with non-fallback banter fallback', async () => {
+  const { jsonDataDir, open } = await fixture();
+  const repo = open();
+  await repo.init();
+  const jsonRepo = new JsonFileGameRepository(jsonDataDir);
+  const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'chinese' });
+
+  const explicitSettings: GameSettings = {
+    ...settings,
+    aiConfig: { providerId: 'codex', model: 'gpt-6.3-astra', thinkingLevel: 'medium' },
+  };
+  await repo.createGame({ gameId: 'model-explicit', rules, settings: explicitSettings });
+  await jsonRepo.createGame({ gameId: 'model-explicit', rules, settings: explicitSettings });
+
+  const fallbackSettings: GameSettings = {
+    ...settings,
+    aiConfig: { providerId: 'agy', model: null, thinkingLevel: 'high' },
+  };
+  const gSql = await repo.createGame({ gameId: 'model-banter', rules, settings: fallbackSettings });
+  const gJson = await jsonRepo.createGame({ gameId: 'model-banter', rules, settings: fallbackSettings });
+  const banter = [
+    {
+      entryId: 'b_real',
+      turnNumber: 1,
+      turnId: 't_1',
+      gameRevision: 2,
+      speakerRole: 'ai' as const,
+      speakerName: 'Club Rival',
+      message: 'Real reply.',
+      containsReminiscenceLore: false,
+      providerId: 'agy' as const,
+      model: 'gemini-4-neon-high',
+      fallbackUsed: false,
+      createdAt: '2026-01-01T00:00:01Z',
+    },
+    {
+      entryId: 'b_fb',
+      turnNumber: 2,
+      turnId: 't_2',
+      gameRevision: 3,
+      speakerRole: 'ai' as const,
+      speakerName: 'Club Rival',
+      message: 'Fallback reply.',
+      containsReminiscenceLore: false,
+      providerId: 'offline_demo' as const,
+      model: 'scripted-demo-v1',
+      fallbackUsed: true,
+      createdAt: '2026-01-01T00:00:02Z',
+    },
+  ];
+  await repo.saveGame({ ...gSql, banterHistory: banter }, gSql.gameRevision);
+  await jsonRepo.saveGame({ ...gJson, banterHistory: banter }, gJson.gameRevision);
+
+  const sqlList = await repo.listGames();
+  const jsonList = await jsonRepo.listGames();
+  expect(sqlList.find((g) => g.gameId === 'model-explicit')).toMatchObject({
+    aiProviderId: 'codex',
+    aiModel: 'gpt-6.3-astra',
+    aiThinkingLevel: 'medium',
+  });
+  expect(sqlList.find((g) => g.gameId === 'model-banter')).toMatchObject({
+    aiProviderId: 'agy',
+    aiModel: 'gemini-4-neon-high',
+    aiThinkingLevel: 'high',
+  });
+  expect(jsonList.find((g) => g.gameId === 'model-explicit')).toMatchObject({
+    aiProviderId: 'codex',
+    aiModel: 'gpt-6.3-astra',
+    aiThinkingLevel: 'medium',
+  });
+  expect(jsonList.find((g) => g.gameId === 'model-banter')).toMatchObject({
+    aiProviderId: 'agy',
+    aiModel: 'gemini-4-neon-high',
+    aiThinkingLevel: 'high',
+  });
+});

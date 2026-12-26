@@ -566,7 +566,7 @@ const CONCEPT_EXPLANATION_PROMPTS: Record<GoConceptId, string> = {
   connection_cut:
     'Explain which stones stay linked or get separated, and what happens to cutting seams if the opponent pushes back.',
   shape_efficiency:
-    'Compare the shape efficiency and liberties of your choice against heavier or cramped alternatives like an empty triangle.',
+    'Compare the shape efficiency and liberties of your choice—such as kosumi diagonals, ponnuki capture diamonds, tiger’s mouths, or bamboo joints—against heavier alternatives like an empty triangle.',
   opening_direction:
     'Explain why moving toward this open corner or wide side beats playing near an already-settled area.',
   territory_influence:

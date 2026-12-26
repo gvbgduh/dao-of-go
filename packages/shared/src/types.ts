@@ -433,6 +433,9 @@ export interface GameListSummary {
   readonly margin: number | null;
   readonly resultLabel: string | null;
   readonly reviewStatus?: GameReviewStatus;
+  readonly aiProviderId?: AiProviderId;
+  readonly aiModel?: string | null;
+  readonly aiThinkingLevel?: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }

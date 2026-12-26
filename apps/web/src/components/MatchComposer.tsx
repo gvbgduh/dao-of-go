@@ -163,6 +163,13 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
   }, [focused, keyboardInset, resizeTextarea, restoreCaretToEnd]);
 
   useEffect(() => {
+    if (!focused && !actionPointerDownRef.current && value.length === 0 && (expanded || doneLatched)) {
+      setExpanded(false);
+      setDoneLatched(false);
+    }
+  }, [focused, value.length, expanded, doneLatched]);
+
+  useEffect(() => {
     const field = fieldRef.current;
     if (!field || typeof ResizeObserver === 'undefined') return;
     let lastWidth = field.clientWidth;
@@ -336,7 +343,16 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
             aria-label="Hide keyboard"
             title="Hide keyboard to inspect board"
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => textareaRef.current?.blur()}
+            onClick={() => {
+              clearActionReleaseListeners();
+              actionPointerDownRef.current = false;
+              cancelBlurCollapse();
+              focusedRef.current = false;
+              setFocused(false);
+              setExpanded(false);
+              setDoneLatched(false);
+              textareaRef.current?.blur();
+            }}
           >
             Done
           </button>

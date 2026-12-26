@@ -1447,4 +1447,199 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
       effort: null,
     });
   });
+
+  it('includes verified group liberties, active rank, player-asked evals without leaking unasked best coords, skips pass anomalies in review, and permits 6000-char ask messages', () => {
+    const catalog = {
+      schemaVersion: 1 as const,
+      mentors: [{
+        id: 'mentor-test',
+        name: 'Big Senior Sister',
+        title: 'Senior Sister',
+        bio: 'Patient guide.',
+        classicCounterpartName: 'Coach Lin',
+        classicCounterpartBio: 'Patient Go coach.',
+        humanSLProfile: 'rank_9d' as const,
+        playstyleBias: 'territorial' as const,
+        isDefault: true,
+        selectionTier: 'core' as const,
+        voiceDirective: 'Stay calm.',
+        reminiscencePack: null,
+      }],
+      opponents: [],
+    };
+    const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'chinese' });
+    const session = GoGameSession.create(rules);
+    const b1 = session.playGtp('B', 'E5');
+    const w1 = session.playGtp('W', 'D5');
+    const bPass = session.playGtp('B', 'pass');
+    if (!b1.ok || !w1.ok || !bPass.ok) throw new Error('expected legal moves');
+
+    const baseTurn = {
+      turnId: 't_1',
+      turnNumber: 1,
+      requestId: 'r_1',
+      attemptId: 'a_1',
+      preTurnGameRevision: 1,
+      gameRevision: 2,
+      phase: 'complete' as const,
+      playerColor: 'B' as const,
+      playerMoveNumber: 1,
+      playerMoveGtp: 'E5',
+      playerMoveSgf: 'ee',
+      playerCapturedCount: 0,
+      playerMessage: null,
+      playerAssessment: {
+        schemaVersion: 1 as const,
+        assessorTier: 'katago_dual' as const,
+        engineMode: 'katago_human_sl' as const,
+        humanSLProfile: 'rank_9d' as const,
+        rules,
+        komi: rules.komi,
+        perspective: 'B' as const,
+        visits: 40,
+        playedMoveVisits: 20,
+        winrateBefore: 0.5,
+        winrateAfter: 0.48,
+        scoreLeadBefore: 0.2,
+        scoreLeadAfter: -0.2,
+        scoreLoss: 0.4,
+        rootScoreSwing: -0.4,
+        humanPolicy: 0.2,
+        moveQuality: 'good' as const,
+        unknownReason: null,
+        topPlayerAlternatives: [
+          { gtpCoord: 'F5', winrate: 0.5, scoreLead: 0.2, visits: 20, pv: ['F5'] },
+        ],
+        tacticalFacts: {
+          capturedStones: 0,
+          placedGroupLiberties: 3,
+          isSelfAtari: false,
+          adjacentAtariCount: 0,
+          isKoCapture: false,
+          summary: '3 liberties',
+        },
+      },
+      aiColor: 'W' as const,
+      aiMoveNumber: 2,
+      aiMoveGtp: 'D5',
+      aiMoveSgf: 'de',
+      aiCapturedCount: 0,
+      aiAssessment: null,
+      candidateShortlist: [],
+      selectedCandidateId: null,
+      aiMessage: 'Solid.',
+      aiMood: 'calm' as const,
+      aiCoaching: null,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    };
+    const passAnomalyTurn = {
+      ...baseTurn,
+      turnId: 't_2',
+      turnNumber: 2,
+      playerMoveNumber: 3,
+      playerMoveGtp: 'pass',
+      playerMoveSgf: '',
+      aiColor: null,
+      aiMoveNumber: null,
+      aiMoveGtp: null,
+      aiMoveSgf: null,
+      playerAssessment: {
+        ...baseTurn.playerAssessment,
+        scoreLoss: 8.1,
+        rootScoreSwing: 0.2,
+        moveQuality: 'blunder' as const,
+        tacticalFacts: { ...baseTurn.playerAssessment.tacticalFacts, summary: 'pass at end' },
+      },
+    };
+    const game: StoredGame = {
+      gameId: 'prompt-check',
+      schemaVersion: 1,
+      gameRevision: 4,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      phase: 'playing',
+      rules,
+      settings: {
+        flow: 'tutor',
+        engineMode: 'katago_human_sl',
+        personaId: 'mentor-test',
+        humanSLProfile: 'rank_9d',
+        explicitRankOverride: null,
+        theme: 'classic',
+        spoilerSettings: DEFAULT_SPOILER_SETTINGS,
+        aiConfig: { providerId: 'codex', model: 'gpt-6.3-astra', thinkingLevel: 'medium' },
+        coachingFrequency: 'active',
+        opponentMode: 'ai',
+      },
+      moves: session.getMoves(),
+      turns: [baseTurn, passAnomalyTurn],
+      banterHistory: [],
+      deadStoneVertices: [],
+      finalScore: null,
+      latestEventId: 1,
+      revisionCheckpoints: [],
+    };
+
+    const askPrompt = buildMaxContextPrompt({
+      game,
+      session,
+      catalog,
+      mode: 'ask',
+      playerQuestion: 'Would E6 make sense here?',
+      recommendationsActive: false,
+      playerAskedMoveEvaluations: ['E6: blunder (~-5.0 pts) | 2 liberties'],
+    });
+    expect(askPrompt.prompt).toContain('Active Opponent Strength: 9d (persona default)');
+    expect(askPrompt.prompt).toContain('Verified Board Groups & Liberties');
+    expect(askPrompt.prompt).toContain('- 1 stone (E5): 3 liberties');
+    expect(askPrompt.prompt).toContain('- 1 stone (D5): 3 liberties');
+    expect(askPrompt.prompt).toContain('E6: blunder (~-5.0 pts) | 2 liberties');
+    expect(askPrompt.prompt).not.toContain('best=[F5');
+
+    // Asking "Analyze D4" during live play must NOT bypass unassisted mode.
+    const analyzeMovePrompt = buildMaxContextPrompt({
+      game,
+      session,
+      catalog,
+      mode: 'ask',
+      playerQuestion: 'Analyze D4 for me please',
+      recommendationsActive: false,
+    });
+    expect(analyzeMovePrompt.prompt).toContain('Unassisted Play Mode (Board Recommendations OFF)');
+    expect(analyzeMovePrompt.prompt).not.toContain('=== GAME REVIEW KEY TURNING POINTS ===');
+    expect(analyzeMovePrompt.prompt).not.toContain('best=[F5');
+
+    const reviewPrompt = buildMaxContextPrompt({
+      game: { ...game, phase: 'finished' },
+      session,
+      catalog,
+      mode: 'ask',
+      playerQuestion: 'Please review this game.',
+      recommendationsActive: true,
+    });
+    expect(reviewPrompt.prompt).toContain('terminal pass scoring quirk(s) ignored');
+    expect(reviewPrompt.prompt).not.toContain('Turn 2 (B pass, quality=blunder');
+
+    const askSchema = buildTurnOutputSchema({ allowedCandidateIds: [], mode: 'ask' }) as {
+      properties: { message: { maxLength: number } };
+    };
+    expect(askSchema.properties.message.maxLength).toBe(6000);
+    const okMsg = 'A'.repeat(5999);
+    const tooLongMsg = 'A'.repeat(6001);
+    expect(
+      validateAiOutput(JSON.stringify({ selectedCandidateId: null, mood: 'calm', message: okMsg, coaching: null }), {
+        mode: 'ask',
+        expectedGameRevision: 1,
+        candidateShortlist: [],
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateAiOutput(JSON.stringify({ selectedCandidateId: null, mood: 'calm', message: tooLongMsg, coaching: null }), {
+        mode: 'ask',
+        expectedGameRevision: 1,
+        candidateShortlist: [],
+      }).ok,
+    ).toBe(false);
+  });
 });

@@ -24,6 +24,7 @@ import {
   resolveReactionContext,
   textContainsXianxiaTerms,
 } from './fellow-daoists-bridge.js';
+import { isPassScoringAnomaly } from '../intelligence/deterministic-extractor.js';
 
 export function shouldCoach(
   mode: 'turn' | 'comment' | 'ask',
@@ -123,6 +124,25 @@ function summarizeAssessment(
   return `T${turnNumber} ${color} ${coord}: ${q} (${loss}, ${wr}, ${hp}) | ${a.tacticalFacts.summary}${altSuffix}`;
 }
 
+function coordToBoardRegion(gtpCoord: string, boardSize: number): string {
+  const upper = gtpCoord.trim().toUpperCase();
+  if (!upper || upper === 'PASS') return 'whole board';
+  const cols = 'ABCDEFGHJKLMNOPQRST';
+  const colIdx = cols.indexOf(upper[0] ?? '');
+  const rowNum = Number(upper.slice(1));
+  if (colIdx < 0 || colIdx >= boardSize || !Number.isInteger(rowNum) || rowNum < 1 || rowNum > boardSize) {
+    return 'whole board';
+  }
+  const horizRatio = colIdx / Math.max(1, boardSize - 1);
+  const vertRatio = (rowNum - 1) / Math.max(1, boardSize - 1);
+  const h = horizRatio < 0.36 ? 'left' : horizRatio > 0.64 ? 'right' : 'middle';
+  const v = vertRatio < 0.36 ? 'bottom' : vertRatio > 0.64 ? 'upper' : 'middle';
+  if (h === 'middle' && v === 'middle') return 'center';
+  if (h === 'middle') return `${v === 'upper' ? 'top' : 'bottom'} side`;
+  if (v === 'middle') return `${h} side`;
+  return `${v}-${h}`;
+}
+
 function buildGameReviewSummary(game: StoredGame): string {
   const evaluated = game.turns.filter(
     (t) => t.playerAssessment && t.playerAssessment.unknownReason !== 'offline_demo',
@@ -138,8 +158,25 @@ function buildGameReviewSummary(game: StoredGame): string {
     ].join('\n');
   }
 
+  const totalMoves = game.moves.length;
+  const openingEnd = totalMoves > 0 ? Math.max(6, Math.round(totalMoves * 0.3)) : 16;
+  const endgameStart = totalMoves > 0 ? Math.max(openingEnd + 1, Math.round(totalMoves * 0.72)) : 40;
+  const lastTurnNumber = game.turns.at(-1)?.turnNumber;
+  let passAnomalyCount = 0;
+
   const topMistakes = [...evaluated]
-    .filter((t) => (t.playerAssessment?.scoreLoss ?? 0) >= 0.8)
+    .filter((t) => {
+      if (
+        isPassScoringAnomaly(t, {
+          endgamePhaseStart: endgameStart,
+          isLastTurn: t.turnNumber === lastTurnNumber,
+        })
+      ) {
+        passAnomalyCount += 1;
+        return false;
+      }
+      return (t.playerAssessment?.scoreLoss ?? 0) >= 0.8;
+    })
     .sort((a, b) => (b.playerAssessment?.scoreLoss ?? 0) - (a.playerAssessment?.scoreLoss ?? 0))
     .slice(0, 5);
 
@@ -174,6 +211,11 @@ function buildGameReviewSummary(game: StoredGame): string {
         `- Turn ${t.turnNumber} (${t.playerColor} ${t.playerMoveGtp}, quality=${a.moveQuality}, loss=${a.scoreLoss?.toFixed(1) ?? '0.0'}): ${a.tacticalFacts.summary}`,
       );
     }
+  }
+  if (passAnomalyCount > 0) {
+    lines.push(
+      `Note: ${passAnomalyCount} terminal pass scoring quirk(s) ignored (root score barely changed; do NOT report passing at the end as a blunder).`,
+    );
   }
   const undoneBranches = game.undoneBranches ?? [];
   if (undoneBranches.length > 0) {
@@ -248,6 +290,13 @@ function buildStaticPrefix(input: {
     `Persona JSON: ${JSON.stringify(personaCtx.narrationPersona)}`,
   ];
 
+  if (!isHumanLocal) {
+    const rankShort = settings.humanSLProfile.replace('rank_', '');
+    const rankSource = settings.explicitRankOverride ? 'explicit rank override' : 'persona default';
+    lines.push(
+      `Active Opponent Strength: ${rankShort} (${rankSource}). If the player mentions playing at a different rank in chat, gently clarify that the active strength is ${rankShort} and can be changed via Rank Override in Settings.`,
+    );
+  }
   if (!isHumanLocal && personaCtx.rankFraming.narrationCue) {
     lines.push(`Rank Framing: ${personaCtx.rankFraming.narrationCue}`);
   }
@@ -274,7 +323,7 @@ function buildStaticPrefix(input: {
   if (mode === 'ask') {
     if (input.isGameReviewAsk) {
       lines.push(
-        'Game Review Task: The user asked for a review/summary of this game. Inside "message", write a thorough, structured, memorable in-character review covering: (1) overall arc and result/balance, (2) 2-3 pivotal turning points from GAME REVIEW KEY TURNING POINTS citing Turn numbers, played coordinates, approximate point swing, and stronger continuations in natural Go terms, (3) 1-2 recurring habits to practice next, and (4) a crisp closing takeaway. Set "coaching": null.',
+        'Game Review Task: The user asked for a review/summary of this game. Inside "message", write a thorough, structured, memorable in-character review covering: (1) overall arc and result/balance, (2) 2-3 pivotal turning points from GAME REVIEW KEY TURNING POINTS citing Turn numbers, played coordinates, approximate point swing, and stronger continuations in natural Go terms, (3) 1-2 recurring habits to practice next, and (4) a crisp closing takeaway. Keep the full review crisp, complete, and under ~4,500 characters so it never trails off mid-sentence. Set "coaching": null.',
       );
     } else if (unassistedMode) {
       lines.push(
@@ -651,7 +700,9 @@ export function detectAskIntent(
   if (
     game.phase === 'finished' ||
     game.phase === 'scoring' ||
-    /\b(review|recap|summary|analyze|analyse|postgame|post-game|lessons?)\b/i.test(playerQuestion ?? '')
+    /\b(?:post-?game|structured\s+review|review\s+(?:of\s+)?(?:this|the|my)?\s*game|recap\s+(?:of\s+)?(?:this|the|my)?\s*game|summary\s+(?:of\s+)?(?:this|the|my)?\s*game|analy[sz]e\s+(?:this|the|my)\s+game|overall\s+flow)\b/i.test(
+      playerQuestion ?? '',
+    )
   ) {
     return 'game_review';
   }
@@ -672,6 +723,7 @@ export function buildMaxContextPrompt(input: {
   readonly playerQuestion?: string | null;
   readonly recommendationsActive?: boolean;
   readonly historicalContext?: string | null;
+  readonly playerAskedMoveEvaluations?: readonly string[];
   readonly replyAlreadyCommitted?: boolean;
   readonly wisdomHint?: { readonly title: string; readonly quote: string };
   readonly contextWindowTokens?: number;
@@ -814,6 +866,9 @@ export function buildMaxContextPrompt(input: {
     'Current Labeled Board:',
     input.session.renderAsciiBoard(),
     '',
+    'Verified Board Groups & Liberties (authoritative — trust these exact counts over eyeballing the ASCII grid):',
+    input.session.summarizeBoardGroups(),
+    '',
     'Recent Grid Transitions:',
     ...transitions,
   ];
@@ -908,6 +963,38 @@ export function buildMaxContextPrompt(input: {
         `Weaker board candidates shown in Grey/Red (do NOT recommend these as good; explain why they lose ground if the player asks): ${riskList}`,
       );
     }
+  }
+  if (
+    unassistedMode &&
+    (settings.flow === 'tutor' || settings.opponentMode === 'human_local') &&
+    input.session.getPhase() === 'playing' &&
+    gradedRecs.length > 0 &&
+    input.session.getMoves().length === latestTurnMoveNum
+  ) {
+    const topRec = gradedRecs[0]!;
+    const lead = topRec.scoreLead;
+    const leadDesc =
+      Math.abs(lead) < 2.0
+        ? 'close game'
+        : lead > 0
+          ? `${input.session.getCurrentTurn()} leads comfortably`
+          : `${input.session.getCurrentTurn()} is behind (opponent leads)`;
+    const region = coordToBoardRegion(topRec.gtpCoord, input.game.rules.boardSize);
+    suffixParts.push(
+      '',
+      `Current Position Balance (internal guide — do NOT cite raw engine scores or exact coordinates): ${leadDesc}; General area of highest urgency: ${region}`,
+    );
+  }
+  if (
+    input.mode === 'ask' &&
+    input.playerAskedMoveEvaluations &&
+    input.playerAskedMoveEvaluations.length > 0
+  ) {
+    suffixParts.push(
+      '',
+      'Verified Analysis of Moves Player Explicitly Asked About (only these coordinates — NEVER leak unasked best-move coordinates in Unassisted Play Mode):',
+      ...input.playerAskedMoveEvaluations.map((line) => `- ${line}`),
+    );
   }
   if (isGameReviewAsk) {
     suffixParts.push('', '=== GAME REVIEW KEY TURNING POINTS ===', buildGameReviewSummary(input.game));

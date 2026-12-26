@@ -804,6 +804,41 @@ export class KataGoSupervisor {
     }
   }
 
+  async probeCandidateMoves(input: {
+    readonly session: GoGameSession;
+    readonly mover: StoneColor;
+    readonly engineMode: Exclude<EngineMode, 'offline_demo'>;
+    readonly humanSLProfile: HumanSLProfile;
+    readonly candidateMoves: readonly string[];
+    readonly maxVisits?: number;
+    readonly timeoutMs?: number;
+  }): Promise<KataGoAnalysisResultRaw | null> {
+    const cleaned = input.candidateMoves
+      .map((c) => c.trim().toUpperCase())
+      .filter((c, i, arr) => c.length > 0 && c !== 'PASS' && arr.indexOf(c) === i)
+      .slice(0, 3);
+    if (cleaned.length === 0) return null;
+    try {
+      await this.start();
+      const payload = this.buildAnalysisPayload(
+        input.session,
+        input.mover,
+        input.engineMode,
+        input.humanSLProfile,
+        input.maxVisits ?? 40,
+        cleaned,
+        { includePolicy: false, includeOwnership: false },
+      );
+      return await this.sendRawQuery(
+        payload,
+        input.session.getMoves().length,
+        input.timeoutMs ?? 6_000,
+      );
+    } catch {
+      return null;
+    }
+  }
+
   async analyzeAndSampleTurn(
     input: AnalyzeAndSampleTurnInput,
   ): Promise<AnalyzeAndSampleTurnOutput> {

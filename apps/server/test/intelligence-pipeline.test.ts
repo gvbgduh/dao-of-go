@@ -36,7 +36,9 @@ import {
 import {
   classifyMoveConcepts,
   computeGameplayFingerprint,
+  detectBoardShapePatterns,
   detectBoardShapeSignal,
+  detectJournalSaveIntent,
   extractGameEvidence,
   isBoilerplateReviewPrompt,
   isPassScoringAnomaly,
@@ -4111,5 +4113,256 @@ describe('M9 Intelligence Pipeline', () => {
     expect(deleted).toBe(true);
     expect(triggers.at(-1)).toBe('journal_updated');
     await service.close();
+  });
+
+  it('detects ponnuki, kosumi, and snapback patterns, chat-to-journal intent, and auto-saves explicit journal requests idempotently', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-go-patterns-'));
+    try {
+      const dbPath = path.join(dir, 'patterns.sqlite');
+      const repo = new SqliteGameRepository(dbPath);
+      await repo.init();
+      const catalog = await loadCuratedRosterFromDisk();
+      const service = new IntelligenceService({ repo, catalog, autoStartWorker: false });
+
+      // 1. detectJournalSaveIntent checks
+      expect(detectJournalSaveIntent('This previous response from you should go into the journal')).toEqual({
+        matched: true,
+        target: 'previous_ai',
+      });
+      expect(detectJournalSaveIntent('Please save this explanation to my journal')).toEqual({
+        matched: true,
+        target: 'current_exchange',
+      });
+      expect(detectJournalSaveIntent("Don't put this in the journal please")).toEqual({
+        matched: false,
+        target: 'current_exchange',
+      });
+
+      // 2. detectBoardShapePatterns: ponnuki + kosumi
+      const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'chinese' });
+      const pSess = GoGameSession.create(rules);
+      for (const [color, coord] of [
+        ['B', 'E6'],
+        ['W', 'E5'],
+        ['B', 'D5'],
+        ['W', 'C3'],
+        ['B', 'E4'],
+        ['W', 'G7'],
+      ] as const) {
+        const res = pSess.playGtp(color, coord);
+        if (!res.ok) throw new Error(`Expected legal setup move ${color} ${coord}`);
+      }
+      const beforePonnuki = pSess.getSignMap();
+      const capRes = pSess.playGtp('B', 'F5');
+      if (!capRes.ok) throw new Error('Expected legal ponnuki capture');
+      expect(capRes.move.capturedCount).toBe(1);
+      expect(capRes.tacticalFacts.summary).toContain('ponnuki');
+      expect(
+        detectBoardShapePatterns({
+          boardSize: 9,
+          signMapBefore: beforePonnuki,
+          signMapAfter: pSess.getSignMap(),
+          gtpCoord: 'F5',
+          color: 'B',
+          capturedCount: capRes.move.capturedCount,
+          inMidgame: true,
+        }),
+      ).toContain('ponnuki');
+
+      const kSess = GoGameSession.create(rules);
+      for (const [color, coord] of [
+        ['B', 'D5'],
+        ['W', 'C5'],
+        ['B', 'D3'],
+        ['W', 'F5'],
+        ['B', 'E3'],
+        ['W', 'C4'],
+      ] as const) {
+        const res = kSess.playGtp(color, coord);
+        if (!res.ok) throw new Error(`Expected legal kosumi setup ${color} ${coord}`);
+      }
+      const beforeKosumi = kSess.getSignMap();
+      const kosRes = kSess.playGtp('B', 'E6');
+      if (!kosRes.ok) throw new Error('Expected legal kosumi move');
+      expect(
+        detectBoardShapePatterns({
+          boardSize: 9,
+          signMapBefore: beforeKosumi,
+          signMapAfter: kSess.getSignMap(),
+          gtpCoord: 'E6',
+          color: 'B',
+          capturedCount: 0,
+          inMidgame: true,
+        }),
+      ).toContain('kosumi');
+
+      // 3. extractGameEvidence captures ponnuki + snapback + explicitJournalRequests + notablePatterns on review
+      const created = await repo.createGame({
+        gameId: 'pattern-auto-save',
+        rules,
+        settings: {
+          flow: 'tutor',
+          engineMode: 'offline_demo',
+          personaId: catalog.mentors[0]!.id,
+          humanSLProfile: 'rank_18k',
+          explicitRankOverride: 'rank_18k',
+          theme: 'classic',
+          spoilerSettings: { spoilersEnabled: false },
+          aiConfig: { providerId: 'codex', model: 'gpt-6.3-astra', thinkingLevel: 'medium' },
+          coachingFrequency: 'active',
+        },
+      });
+      const turns: TurnRecord[] = pSess.getMoves()
+        .filter((m) => m.color === 'B')
+        .map((m, i) => ({
+          turnId: `t_${i + 1}`,
+          turnNumber: i + 1,
+          requestId: `req_${i + 1}`,
+          attemptId: `att_${i + 1}`,
+          preTurnGameRevision: i + 1,
+          gameRevision: i + 2,
+          phase: 'complete' as const,
+          playerColor: 'B' as const,
+          playerMoveNumber: m.moveNumber,
+          playerMoveGtp: m.gtpCoord,
+          playerMoveSgf: m.sgfCoord,
+          playerCapturedCount: m.capturedCount,
+          playerMessage: null,
+          playerAssessment: {
+            schemaVersion: 1 as const,
+            assessorTier: 'katago_dual' as const,
+            engineMode: 'katago_human_sl' as const,
+            humanSLProfile: 'rank_18k' as const,
+            rules,
+            komi: rules.komi,
+            perspective: 'B' as const,
+            visits: 40,
+            playedMoveVisits: 20,
+            winrateBefore: 0.5,
+            winrateAfter: 0.55,
+            scoreLeadBefore: 0,
+            scoreLeadAfter: 1.5,
+            scoreLoss: 0.2,
+            rootScoreSwing: 1.5,
+            humanPolicy: 0.25,
+            moveQuality: 'good' as const,
+            unknownReason: null,
+            topPlayerAlternatives: [],
+            tacticalFacts: {
+              capturedStones: m.capturedCount,
+              placedGroupLiberties: i === 3 ? 1 : 4,
+              isSelfAtari: i === 3,
+              adjacentAtariCount: 0,
+              isKoCapture: false,
+              summary: i === 3 ? 'Captured one stone in a snapback trade.' : 'Clean move.',
+            },
+          },
+          aiColor: i < 3 ? ('W' as const) : null,
+          aiMoveNumber: i < 3 ? m.moveNumber + 1 : null,
+          aiMoveGtp: i < 3 ? pSess.getMoves()[m.moveNumber]?.gtpCoord ?? null : null,
+          aiMoveSgf: i < 3 ? pSess.getMoves()[m.moveNumber]?.sgfCoord ?? null : null,
+          aiCapturedCount: i === 3 ? 2 : 0,
+          aiAssessment: null,
+          candidateShortlist: [],
+          selectedCandidateId: null,
+          aiMessage: null,
+          aiMood: 'calm' as const,
+          aiCoaching: null,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        }));
+
+      const banterHistory: BanterEntry[] = [
+        {
+          entryId: 'b_ai_1',
+          turnNumber: 4,
+          turnId: 'ask_1',
+          gameRevision: 6,
+          speakerRole: 'ai',
+          speakerName: 'Mentor',
+          message: 'A ponnuki diamond around E5 and a kosumi diagonal radiate strong shape.',
+          containsReminiscenceLore: false,
+          theme: 'classic',
+          createdAt: '2026-01-01T00:01:00Z',
+        },
+        {
+          entryId: 'b_pl_2',
+          turnNumber: 4,
+          turnId: 'ask_2',
+          gameRevision: 7,
+          speakerRole: 'player',
+          speakerName: 'Player',
+          message: 'This previous response from you should go into the journal',
+          containsReminiscenceLore: false,
+          theme: 'classic',
+          createdAt: '2026-01-01T00:02:00Z',
+        },
+      ];
+
+      const finishedGame = await repo.saveGame(
+        {
+          ...created,
+          phase: 'finished',
+          gameRevision: 8,
+          moves: pSess.getMoves(),
+          turns,
+          banterHistory,
+        },
+        created.gameRevision,
+      );
+
+      const evidence = extractGameEvidence(finishedGame, catalog);
+      expect(evidence.notablePatterns.map((p) => p.patternId)).toContain('ponnuki');
+      expect(evidence.notablePatterns.map((p) => p.patternId)).toContain('snapback');
+      expect(evidence.explicitJournalRequests).toHaveLength(1);
+      expect(evidence.explicitJournalRequests[0]?.sourceArtifactId).toBe(
+        `chat_save:${finishedGame.gameId}:b_ai_1`,
+      );
+      expect(evidence.explicitJournalRequests[0]?.spoilerEligible).toBe(false);
+
+      // Idempotent autoSaveJournalFromChat
+      const firstSave = await service.autoSaveJournalFromChat({
+        game: finishedGame,
+        triggerMessage: banterHistory[1]!.message,
+        triggerEntryId: 'b_pl_2',
+      });
+      const secondSave = await service.autoSaveJournalFromChat({
+        game: finishedGame,
+        triggerMessage: banterHistory[1]!.message,
+        triggerEntryId: 'b_pl_2',
+      });
+      expect(firstSave).not.toBeNull();
+      expect(firstSave?.entryId).toMatch(/^jrn_chat_[0-9a-f]{24}$/);
+      expect(secondSave?.entryId).toBe(firstSave?.entryId);
+      expect((await repo.listJournalEntries({ gameId: finishedGame.gameId })).length).toBe(1);
+
+      // Classic mode must reject auto-saving a xianxia-tagged reply even without banned keywords
+      const xianxiaTaggedGame: StoredGame = {
+        ...finishedGame,
+        banterHistory: [
+          { ...banterHistory[0]!, entryId: 'b_ai_x', theme: 'xianxia', message: 'A simple shape note.' },
+          { ...banterHistory[1]!, entryId: 'b_pl_x', theme: 'classic' },
+        ],
+      };
+      expect(
+        await service.autoSaveJournalFromChat({
+          game: xianxiaTaggedGame,
+          triggerMessage: banterHistory[1]!.message,
+          triggerEntryId: 'b_pl_x',
+        }),
+      ).toBeNull();
+
+      // Post-game review job publishes notablePatterns & does not duplicate the journal entry
+      await service.enqueuePostGameReview(finishedGame.gameId, finishedGame.gameRevision, 'test');
+      await service.processAllPendingJobs(4);
+      const revStatus = await service.getGameReviewStatus(finishedGame.gameId);
+      expect(revStatus.review?.notablePatterns?.map((p) => p.patternId)).toContain('ponnuki');
+      expect((await repo.listJournalEntries({ gameId: finishedGame.gameId })).length).toBe(1);
+
+      await service.close();
+      await repo.close();
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 });

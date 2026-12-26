@@ -147,6 +147,12 @@ export abstract class GameRepositoryBase implements GameRepository {
               ? 'Draw'
               : `${g.finalScore.winner}+${g.finalScore.margin}`;
 
+        const lastRealAi = [...g.banterHistory]
+          .reverse()
+          .find((b) => b.speakerRole === 'ai' && !b.fallbackUsed && b.model);
+        const lastAnyAi = [...g.banterHistory]
+          .reverse()
+          .find((b) => b.speakerRole === 'ai' && b.model);
         summaries.push({
           gameId: g.gameId,
           gameRevision: g.gameRevision,
@@ -163,6 +169,9 @@ export abstract class GameRepositoryBase implements GameRepository {
           winner,
           margin,
           resultLabel,
+          aiProviderId: g.settings.aiConfig.providerId || lastRealAi?.providerId,
+          aiModel: g.settings.aiConfig.model ?? lastRealAi?.model ?? lastAnyAi?.model ?? null,
+          aiThinkingLevel: g.settings.aiConfig.thinkingLevel ?? null,
           createdAt: g.createdAt,
           updatedAt: g.updatedAt,
         });

@@ -70,10 +70,12 @@ import {
   resolvePersonaPromptContext,
   textContainsXianxiaTerms,
 } from '../ai/fellow-daoists-bridge.js';
-import { collectRecentlyUndoneAiCoords, shouldCommentTurn } from '../ai/prompt-builder.js';
+import { collectRecentlyUndoneAiCoords, detectAskIntent, shouldCommentTurn } from '../ai/prompt-builder.js';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
 import type { BackupService } from '../backup/backup-service.js';
 import {
+  detectBoardShapePatterns,
+  detectJournalSaveIntent,
   isBoilerplateReviewPrompt,
   isPrivateHistorySharingAllowed,
 } from '../intelligence/deterministic-extractor.js';
@@ -1091,6 +1093,7 @@ export class GameService {
         }
         const reloaded = await this.repo.loadGame(gameId);
         const doneTurn = reloaded.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+        this.triggerChatJournalAutoSave(reloaded, playerMessage, doneTurn.turnId, doneTurn.playerMoveNumber);
         return {
           snapshot: this.buildSnapshot(reloaded),
           turn: this.projectTurnRecord(doneTurn, reloaded),
@@ -1263,6 +1266,7 @@ export class GameService {
         }
         const reloaded = await this.repo.loadGame(gameId);
         const doneTurn = reloaded.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+        this.triggerChatJournalAutoSave(reloaded, playerMessage, doneTurn.turnId, doneTurn.playerMoveNumber);
         return {
           snapshot: this.buildSnapshot(reloaded),
           turn: this.projectTurnRecord(doneTurn, reloaded),
@@ -1291,6 +1295,7 @@ export class GameService {
         });
         const reloaded = await this.repo.loadGame(gameId);
         const doneTurn = reloaded.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+        this.triggerChatJournalAutoSave(reloaded, playerMessage, doneTurn.turnId, doneTurn.playerMoveNumber);
         return {
           snapshot: this.buildSnapshot(reloaded),
           turn: this.projectTurnRecord(doneTurn, reloaded),
@@ -1439,6 +1444,7 @@ export class GameService {
 
       const reloaded = await this.repo.loadGame(gameId);
       const doneTurn = reloaded.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+      this.triggerChatJournalAutoSave(reloaded, playerMessage, doneTurn.turnId, doneTurn.playerMoveNumber);
       return {
         snapshot: this.buildSnapshot(reloaded),
         turn: this.projectTurnRecord(doneTurn, reloaded),
@@ -1759,6 +1765,7 @@ export class GameService {
 
     const reloaded = await this.repo.loadGame(gameId);
     const doneTurn = reloaded.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+    this.triggerChatJournalAutoSave(reloaded, playerMessage, doneTurn.turnId, doneTurn.playerMoveNumber);
     const completed: PlayTurnResponse = {
       snapshot: this.buildSnapshot(reloaded),
       turn: this.projectTurnRecord(doneTurn, reloaded),
@@ -1784,6 +1791,154 @@ export class GameService {
     }
 
     return completed;
+  }
+
+  private triggerChatJournalAutoSave(
+    game: StoredGame,
+    playerMessage: string | null | undefined,
+    turnId: string,
+    moveNumber?: number | null,
+  ): void {
+    if (!this.intelligenceService || !playerMessage || !detectJournalSaveIntent(playerMessage).matched) {
+      return;
+    }
+    const triggerEntryId = game.banterHistory.find(
+      (b) => b.turnId === turnId && b.speakerRole === 'player',
+    )?.entryId;
+    void this.intelligenceService
+      .autoSaveJournalFromChat({
+        game,
+        triggerMessage: playerMessage,
+        triggerEntryId,
+        moveNumber,
+      })
+      .catch(() => {});
+  }
+
+  private async evaluatePlayerAskedMoves(
+    game: StoredGame,
+    session: GoGameSession,
+    question: string,
+  ): Promise<readonly string[] | undefined> {
+    if (game.phase !== 'playing' || detectAskIntent(game, question) === 'game_review') {
+      return undefined;
+    }
+    const mover = session.getCurrentTurn();
+    const candidates: Array<{ readonly coord: string; readonly vertex: BoardVertex }> = [];
+    const seen = new Set<string>();
+    const coordRe = /\b([A-HJ-T](?:1[0-9]|[1-9]))\b/gi;
+    for (const match of question.matchAll(coordRe)) {
+      const coord = match[1]?.toUpperCase();
+      if (!coord || seen.has(coord)) continue;
+      let vertex: BoardVertex | null = null;
+      try {
+        vertex = gtpToVertex(coord, game.rules.boardSize);
+      } catch {
+        continue;
+      }
+      if (!vertex || session.validateVertex(mover, vertex) !== null) continue;
+      seen.add(coord);
+      candidates.push({ coord, vertex });
+      if (candidates.length >= 3) break;
+    }
+    if (candidates.length === 0) return undefined;
+
+    const latestTurn = game.turns.at(-1);
+    const latestTurnMoveNum = latestTurn ? (latestTurn.aiMoveNumber ?? latestTurn.playerMoveNumber) : 0;
+    const scoreByCoord = new Map<string, number>();
+    let bestScoreLead: number | null = null;
+    if (latestTurn?.recommendedNextMoves && game.moves.length === latestTurnMoveNum) {
+      for (const rec of latestTurn.recommendedNextMoves) {
+        const key = rec.gtpCoord.trim().toUpperCase();
+        scoreByCoord.set(key, rec.scoreLead);
+        if (bestScoreLead === null || rec.scoreLead > bestScoreLead) {
+          bestScoreLead = rec.scoreLead;
+        }
+      }
+    }
+
+    const missingCoords = candidates.map((c) => c.coord).filter((c) => !scoreByCoord.has(c));
+    if (game.settings.engineMode !== 'offline_demo' && this.kataGo) {
+      if (bestScoreLead === null) {
+        try {
+          const baseline = await this.kataGo.analyzePosition(
+            session,
+            mover,
+            game.settings.engineMode,
+            game.settings.humanSLProfile,
+          );
+          for (const info of baseline.moveInfos ?? []) {
+            const key = info.move.trim().toUpperCase();
+            const lead = convertBlackScoreLeadToPerspective(info.scoreLead, mover);
+            if (!scoreByCoord.has(key)) scoreByCoord.set(key, lead);
+            if (bestScoreLead === null || lead > bestScoreLead) {
+              bestScoreLead = lead;
+            }
+          }
+          if (bestScoreLead === null && typeof baseline.rootInfo?.scoreLead === 'number') {
+            bestScoreLead = convertBlackScoreLeadToPerspective(baseline.rootInfo.scoreLead, mover);
+          }
+        } catch {
+          // Non-fatal: fall through to tactical facts if unrestricted baseline unavailable.
+        }
+      }
+      const stillMissing = candidates.map((c) => c.coord).filter((c) => !scoreByCoord.has(c));
+      if (stillMissing.length > 0) {
+        const probed = await this.kataGo.probeCandidateMoves({
+          session,
+          mover,
+          engineMode: game.settings.engineMode,
+          humanSLProfile: game.settings.humanSLProfile,
+          candidateMoves: stillMissing,
+          maxVisits: 40,
+          timeoutMs: 6_000,
+        });
+        if (probed) {
+          for (const info of probed.moveInfos ?? []) {
+            const key = info.move.trim().toUpperCase();
+            scoreByCoord.set(key, convertBlackScoreLeadToPerspective(info.scoreLead, mover));
+          }
+        }
+      }
+    }
+
+    const openingCutoff = game.rules.boardSize === 9 ? 10 : game.rules.boardSize === 13 ? 16 : 24;
+    const endgameStart = game.rules.boardSize === 9 ? 46 : game.rules.boardSize === 13 ? 90 : 160;
+    const lines: string[] = [];
+    for (const { coord, vertex } of candidates) {
+      const simSession = GoGameSession.replayFromPrefix(game.rules, game.moves, {
+        targetPhase: 'playing',
+      });
+      const signMapBefore = simSession.getSignMap();
+      const sim = simSession.playVertex(mover, vertex);
+      if (!sim.ok) continue;
+      const patterns = detectBoardShapePatterns({
+        boardSize: game.rules.boardSize,
+        signMapBefore,
+        signMapAfter: simSession.getSignMap(),
+        gtpCoord: coord,
+        color: mover,
+        capturedCount: sim.move.capturedCount,
+        inMidgame: game.moves.length + 1 > openingCutoff && game.moves.length + 1 < endgameStart,
+      });
+      const scoreLead = scoreByCoord.get(coord);
+      let verdict = 'tactical facts only (engine evaluation unavailable)';
+      if (scoreLead !== undefined && bestScoreLead !== null) {
+        const drop = Math.max(0, bestScoreLead - scoreLead);
+        if (drop < 0.8) {
+          verdict = `strong/sound (~${drop.toFixed(1)} pts behind best)`;
+        } else if (drop < 2.0) {
+          verdict = `playable / slight inaccuracy (~-${drop.toFixed(1)} pts)`;
+        } else if (drop < 4.5) {
+          verdict = `mistake (~-${drop.toFixed(1)} pts)`;
+        } else {
+          verdict = `blunder (~-${drop.toFixed(1)} pts)`;
+        }
+      }
+      const patternSuffix = patterns.length > 0 ? ` | shapes: ${patterns.join(', ')}` : '';
+      lines.push(`${coord}: ${verdict} | ${sim.tacticalFacts.summary}${patternSuffix}`);
+    }
+    return lines.length > 0 ? lines : undefined;
   }
 
   private buildProjectedAskResult(
@@ -1862,12 +2017,14 @@ export class GameService {
           includePrivateNotes: isPrivateHistorySharingAllowed(game.settings.aiConfig.providerId),
         })
       : null;
+    const playerAskedMoveEvaluations = await this.evaluatePlayerAskedMoves(game, session, question);
     const rawAnswer = await this.orchestrator.answerQuestion({
       game,
       session,
       question,
       recommendationsActive: body.recommendationsActive,
       historicalContext,
+      playerAskedMoveEvaluations,
     });
     const answer: AiProviderExecutionResult = {
       ...rawAnswer,
@@ -1982,6 +2139,7 @@ export class GameService {
     ]);
 
     const finalLatest = await this.repo.loadGame(gameId);
+    this.triggerChatJournalAutoSave(finalLatest, question, askTurnId);
     if (finalLatest.phase === 'finished') {
       void this.intelligenceService
         ?.schedulePostGameDiscussionRefresh(finalLatest.gameId, finalLatest.gameRevision, {

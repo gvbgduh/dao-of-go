@@ -208,7 +208,7 @@ export function MatchSetup(props: Setup) {
         {(duel ? [...BOARD_SIZES].reverse() : BOARD_SIZES).map(n => <option key={n} value={n}>{n}×{n}{tutor && n === 9 ? ' · Recommended' : ''}</option>)}</select></label>
       {!humanLocal && (
         <label>{duel ? 'Challenge rank override' : 'Rank override'}<select value={override} onChange={e => setOverride(e.target.value as typeof override)}>
-          <option value="">{role} Default</option>{HUMAN_SL_PROFILES.map(r => <option key={r} value={r}>{rank(r)}</option>)}</select></label>
+          <option value="">{role} Default{selectedPersona ? ` (${rank(selectedPersona.humanSLProfile)})` : ''}</option>{HUMAN_SL_PROFILES.map(r => <option key={r} value={r}>{rank(r)}</option>)}</select></label>
       )}
       {tutor && persona && override && HUMAN_SL_PROFILES.indexOf(override) < HUMAN_SL_PROFILES.indexOf(persona.humanSLProfile) &&
         <p className="full-field">{classic ? 'Your mentor will play at the selected rank.' : '“Please go easy.” Your mentor agrees to leave the thunderbolts at home.'}</p>}

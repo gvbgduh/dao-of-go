@@ -734,15 +734,15 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             if (typeof body.playerNote !== 'string' || !body.playerNote.trim()) {
               throw new HttpValidationError('playerNote must be a non-empty string');
             }
-            if (body.playerNote.length > 4000) {
-              throw new HttpValidationError('playerNote exceeds 4000 characters');
+            if (body.playerNote.length > 7000) {
+              throw new HttpValidationError('playerNote exceeds 7000 characters');
             }
             const optShortStrings: Array<[string, unknown, number]> = [
               ['gameId', body.gameId, 200],
               ['sourceArtifactId', body.sourceArtifactId, 200],
               ['candidateId', body.candidateId, 240],
               ['boardSnapshot', body.boardSnapshot, 20_000],
-              ['relevantDialogue', body.relevantDialogue, 4000],
+              ['relevantDialogue', body.relevantDialogue, 8000],
               ['mentorReflection', body.mentorReflection, 4000],
             ];
             for (const [field, val, maxLen] of optShortStrings) {
@@ -979,9 +979,9 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             const body = (await readJsonBody(req)) as UpdateJournalEntryRequest;
             if (
               body.playerNote !== undefined &&
-              (typeof body.playerNote !== 'string' || !body.playerNote.trim() || body.playerNote.length > 4000)
+              (typeof body.playerNote !== 'string' || !body.playerNote.trim() || body.playerNote.length > 7000)
             ) {
-              throw new HttpValidationError('playerNote must be a non-empty string <= 4000 chars');
+              throw new HttpValidationError('playerNote must be a non-empty string <= 7000 chars');
             }
             if (
               body.mentorReflection !== undefined &&

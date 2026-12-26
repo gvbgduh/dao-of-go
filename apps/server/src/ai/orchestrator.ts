@@ -438,6 +438,7 @@ export class AiOrchestrator {
     readonly question: string;
     readonly recommendationsActive?: boolean;
     readonly historicalContext?: string | null;
+    readonly playerAskedMoveEvaluations?: readonly string[];
     readonly fallbackOnProviderError?: boolean;
   }): Promise<AiProviderExecutionResult> {
     const schema = buildTurnOutputSchema({
@@ -458,6 +459,7 @@ export class AiOrchestrator {
           playerQuestion: input.question,
           recommendationsActive: input.recommendationsActive,
           historicalContext: input.historicalContext,
+          playerAskedMoveEvaluations: input.playerAskedMoveEvaluations,
           contextWindowTokens,
         }).prompt,
       makeRequest: (prompt) => ({

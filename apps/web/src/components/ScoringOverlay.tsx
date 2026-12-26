@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import type { ChineseAreaScoreBreakdown, RulesConfig, RulesetPreset, StoneColor } from '@dao-of-go/shared';
+import {
+  formatDrivingModelLabel,
+  type ChineseAreaScoreBreakdown,
+  type RulesConfig,
+  type RulesetPreset,
+  type StoneColor,
+} from '@dao-of-go/shared';
 import { getSgfDownloadUrl } from '../api/client';
 import { getMatchPersonaName, type ScoringOverlayProps } from './matchTypes';
 
@@ -291,6 +297,25 @@ function FinishedModal(props: ScoringOverlayProps) {
 
   const isHumanLocal = snapshot.settings.opponentMode === 'human_local';
   const personaName = props.personaName ?? getMatchPersonaName(snapshot, roster);
+  const lastAiEntry = snapshot.eligibleBanterHistory.findLast(
+    (e) =>
+      e.speakerRole === 'ai' &&
+      !e.fallbackUsed &&
+      Boolean(e.model || e.providerId) &&
+      (!snapshot.settings.aiConfig.providerId || e.providerId === snapshot.settings.aiConfig.providerId),
+  );
+  const modelLabel = isHumanLocal
+    ? null
+    : formatDrivingModelLabel({
+        providerId: snapshot.settings.aiConfig.providerId || lastAiEntry?.providerId,
+        model: snapshot.settings.aiConfig.model ?? lastAiEntry?.model,
+        thinkingLevel: snapshot.settings.aiConfig.thinkingLevel,
+      });
+  const modelTitle = [
+    snapshot.settings.aiConfig.providerId,
+    snapshot.settings.aiConfig.model ?? lastAiEntry?.model,
+    snapshot.settings.aiConfig.thinkingLevel,
+  ].filter(Boolean).join(' · ');
   const playerColor = snapshot.settings.playerColor ?? snapshot.turns[0]?.playerColor ?? 'B';
   let subline = isHumanLocal ? `Black vs. White · Refereed by ${personaName}` : `vs ${personaName}`;
   if (isHumanLocal) {
@@ -354,6 +379,11 @@ function FinishedModal(props: ScoringOverlayProps) {
             {headline}
           </h2>
           <p style={{ margin: 0, fontSize: '.85rem', color: 'var(--text-secondary)' }}>{subline}</p>
+          {modelLabel && (
+            <p style={{ margin: '.2rem 0 0', fontSize: '.75rem', color: 'var(--text-muted)' }} title={modelTitle || modelLabel}>
+              Driven by {modelLabel}
+            </p>
+          )}
           <ScoringFormula rules={snapshot.rules} />
         </div>
 

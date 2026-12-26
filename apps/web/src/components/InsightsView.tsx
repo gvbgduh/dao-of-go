@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { GoGameSession } from '@dao-of-go/go-core';
 import {
   COMPREHENSION_STAGES,
+  formatDrivingModelLabel,
   GO_CONCEPT_RUBRIC,
   type ComprehensionExercise,
   type ComprehensionExerciseEvaluation,
@@ -10,6 +11,7 @@ import {
   type GameReviewStatus,
   type GameReviewStatusResponse,
   type GoConceptId,
+  type GoShapePatternId,
   type IntelligenceOverviewResponse,
   type JournalCandidateItem,
   type JournalEntryRecord,
@@ -198,11 +200,37 @@ function resolvePersonaName(roster: PublicRosterSummary | null, personaId: strin
   return [...roster.mentors, ...roster.opponents].find((p) => p.id === personaId)?.name ?? personaId;
 }
 
+const PATTERN_LABELS: Readonly<Record<GoShapePatternId, string>> = {
+  ponnuki: 'Ponnuki',
+  kosumi: 'Kosumi',
+  tigers_mouth: "Tiger's Mouth",
+  bamboo_joint: 'Bamboo Joint',
+  empty_triangle: 'Empty Triangle',
+  contact_hane: 'Contact Hane',
+  snapback: 'Snapback',
+};
+
+function gameModelText(game: GameListSummary | null | undefined): string | null {
+  if (!game || game.opponentMode === 'human_local') return null;
+  return formatDrivingModelLabel({
+    providerId: game.aiProviderId,
+    model: game.aiModel,
+    thinkingLevel: game.aiThinkingLevel,
+  });
+}
+
+function gameModelTitle(game: GameListSummary | null | undefined): string | undefined {
+  if (!game) return undefined;
+  const parts = [game.aiProviderId, game.aiModel, game.aiThinkingLevel].filter(Boolean);
+  return parts.length > 0 ? parts.join(' · ') : undefined;
+}
+
 function gameLabel(game: GameListSummary, roster: PublicRosterSummary | null): string {
   const persona = resolvePersonaName(roster, game.personaId);
   const rank = formatRank(game.humanSLProfile);
   const result = game.resultLabel ?? (game.phase === 'finished' ? 'Finished' : game.status);
-  return `${game.boardSize}×${game.boardSize} vs ${persona} (${rank}) · ${result}`;
+  const model = gameModelText(game);
+  return `${game.boardSize}×${game.boardSize} vs ${persona} (${rank}) · ${result}${model ? ` · ${model}` : ''}`;
 }
 
 function formatBoardSnapshotSummary(snapshot: string | null | undefined): string | null {
@@ -342,6 +370,7 @@ function ChronicleHomePanel({
   onOpenAddJournalNote,
   onOpenGameReview,
   onOpenGame,
+  onPromoteCandidate,
 }: {
   readonly overview: IntelligenceOverviewResponse;
   readonly games: readonly GameListSummary[];
@@ -356,21 +385,38 @@ function ChronicleHomePanel({
   readonly onOpenAddJournalNote: () => void;
   readonly onOpenGameReview: (gameId: string) => void;
   readonly onOpenGame: (gameId: string, review: boolean, moveNumber?: number) => void;
+  readonly onPromoteCandidate?: (cand: JournalCandidateItem) => Promise<void>;
 }) {
   const isXianxia = themeMode === 'xianxia';
   const [expandedEntryIds, setExpandedEntryIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [savingCandidateId, setSavingCandidateId] = useState<string | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const finishedGames = useMemo(() => games.filter((g) => g.phase === 'finished'), [games]);
   const confirmedEntries = useMemo(
-    () => journalEntries.filter((e) => !e.spoilerEligible && e.confirmedByPlayer),
+    () =>
+      journalEntries
+        .filter((e) => !e.spoilerEligible && e.confirmedByPlayer)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [journalEntries],
+  );
+  const latestGameCandidates = useMemo(
+    () =>
+      latestGame
+        ? journalCandidates.filter(
+            (c) => c.gameId === latestGame.gameId && !c.promotedEntryId && !c.dismissed,
+          )
+        : [],
+    [journalCandidates, latestGame],
   );
   const activeDraftCount = useMemo(
     () => journalCandidates.filter((c) => !c.promotedEntryId && !c.dismissed).length,
     [journalCandidates],
   );
+  const latestGameModel = gameModelText(latestGame);
   const unassistedGamesCount = overview.tendency?.unassistedGamesCount ?? 0;
 
   const latestReview = latestReviewResponse?.review ?? null;
+  const latestPatterns = latestReview?.notablePatterns ?? [];
   const celebrate = latestReview?.strongMoments[0] ?? null;
   const revisit = latestReview?.turningPoints[0] ?? null;
   const latestReflection =
@@ -407,13 +453,78 @@ function ChronicleHomePanel({
               <Badge tone="--accent-emerald">{confirmedEntries.length} saved</Badge>
             </div>
 
+            {(latestPatterns.length > 0 || latestGameCandidates.length > 0) && (
+              <div className={ELEVATED_CARD}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--accent-cyan)]">
+                    New from your latest game
+                  </span>
+                  {latestGameCandidates.length > 0 && (
+                    <button
+                      type="button"
+                      className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--accent-cyan)] underline-offset-2 hover:underline"
+                      onClick={() => onNavigateTab('journal')}
+                    >
+                      Review {latestGameCandidates.length} new {latestGameCandidates.length === 1 ? 'draft' : 'drafts'} →
+                    </button>
+                  )}
+                </div>
+                {latestPatterns.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {latestPatterns.slice(0, 4).map((p) => (
+                      <Badge key={p.patternId} tone="--accent-cyan">
+                        {p.label} ×{p.count}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+                {latestGameCandidates[0] && (
+                  <div className="mt-2 grid gap-2 border-t border-[var(--border-glass)] pt-2">
+                    <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                      {humanizeText(latestGameCandidates[0].suggestedReflection, themeMode)}
+                    </p>
+                    {draftError && (
+                      <p role="alert" className="text-xs text-[var(--accent-rose)]">{draftError}</p>
+                    )}
+                    {onPromoteCandidate && (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          className={SECONDARY_BUTTON}
+                          disabled={savingCandidateId === latestGameCandidates[0].candidateId}
+                          onClick={async () => {
+                            const cand = latestGameCandidates[0]!;
+                            setDraftError(null);
+                            setSavingCandidateId(cand.candidateId);
+                            try {
+                              await onPromoteCandidate(cand);
+                            } catch (err) {
+                              setDraftError(errorMessage(err, 'Could not save draft'));
+                            } finally {
+                              setSavingCandidateId(null);
+                            }
+                          }}
+                        >
+                          {savingCandidateId === latestGameCandidates[0].candidateId
+                            ? 'Saving…'
+                            : 'Save to Journal'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {confirmedEntries.length > 0 ? (
               <div className="grid gap-2.5">
                 {confirmedEntries.slice(0, 3).map((entry) => {
                   const isExpanded = expandedEntryIds.has(entry.entryId);
+                  const isFromLatest = Boolean(latestGame && entry.gameId === latestGame.gameId);
                   return (
                     <article key={entry.entryId} className={ELEVATED_CARD}>
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {isFromLatest && <Badge tone="--accent-emerald">Latest game</Badge>}
                         {entry.moveNo !== null && <Badge tone="--accent-cyan">Move #{entry.moveNo}</Badge>}
                         {entry.conceptTags.slice(0, 2).map((cid) => (
                           <Badge key={cid} tone="--accent-azure">
@@ -495,6 +606,11 @@ function ChronicleHomePanel({
                 <div className={ELEVATED_CARD}>
                   <p className="text-sm font-semibold text-[var(--text-primary)]">
                     {latestGame.boardSize}×{latestGame.boardSize} vs {resolvePersonaName(roster, latestGame.personaId)} ({formatRank(latestGame.humanSLProfile)})
+                    {latestGameModel && (
+                      <span className="ml-1.5 text-xs font-normal text-[var(--text-muted)]" title={gameModelTitle(latestGame)}>
+                        · {latestGameModel}
+                      </span>
+                    )}
                   </p>
                   {latestReview && (
                     <p className="mt-1 text-xs text-[var(--text-secondary)]">
@@ -623,6 +739,7 @@ function ReviewsTabPanel({
   themeMode,
   initialGameId,
   onOpenGame,
+  onOpenCodex,
   onJournalEntryCreated,
   onCandidatePromoted,
   onRefreshOverview,
@@ -633,6 +750,7 @@ function ReviewsTabPanel({
   readonly themeMode: ThemeMode;
   readonly initialGameId?: string;
   readonly onOpenGame: (gameId: string, review: boolean, moveNumber?: number) => void;
+  readonly onOpenCodex?: InsightsViewProps['onOpenCodex'];
   readonly onJournalEntryCreated: (entry: JournalEntryRecord) => void;
   readonly onCandidatePromoted: (candidateId: string) => void;
   readonly onRefreshOverview: () => void;
@@ -956,6 +1074,9 @@ function ReviewsTabPanel({
                   </div>
                   <span className="text-xs text-[var(--text-secondary)]">
                     {g.resultLabel ?? (g.phase === 'finished' ? 'Finished' : 'In Progress')} · {g.moveCount} moves · {formatRank(g.humanSLProfile)}
+                    {gameModelText(g) && (
+                      <span className="text-[var(--text-muted)]" title={gameModelTitle(g)}> · {gameModelText(g)}</span>
+                    )}
                   </span>
                   <span className="text-[11px] text-[var(--text-muted)]">{formatDate(g.updatedAt)}</span>
                 </button>
@@ -996,7 +1117,13 @@ function ReviewsTabPanel({
                 </div>
                 <p className="mt-1 text-sm text-[var(--text-secondary)]">
                   {review?.finalResultLabel ?? selectedGame.resultLabel ?? selectedGame.status} · {selectedGame.moveCount} moves ·{' '}
-                  {formatRank(selectedGame.humanSLProfile)} · Updated {formatDate(selectedGame.updatedAt)}
+                  {formatRank(selectedGame.humanSLProfile)}
+                  {gameModelText(selectedGame) && (
+                    <span className="text-[var(--text-muted)]" title={gameModelTitle(selectedGame)}>
+                      {' '}· {gameModelText(selectedGame)}
+                    </span>
+                  )}{' '}
+                  · Updated {formatDate(selectedGame.updatedAt)}
                 </p>
               </div>
 
@@ -1193,6 +1320,57 @@ function ReviewsTabPanel({
           </section>
         )}
 
+        {review && review.notablePatterns && review.notablePatterns.length > 0 && (
+          <section className={SURFACE_PANEL}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-semibold">Shapes &amp; Patterns Spotted</h3>
+              <Badge tone="--accent-cyan">{review.notablePatterns.length} detected</Badge>
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {review.notablePatterns.map((pat) => (
+                <article key={pat.patternId} className={ELEVATED_CARD}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold">{pat.label}</span>
+                      <Badge tone="--accent-cyan">×{pat.count}</Badge>
+                    </div>
+                    {pat.relatedCodexLessonId && onOpenCodex && (
+                      <button
+                        type="button"
+                        className={`${SECONDARY_BUTTON} px-3 text-xs`}
+                        onClick={() =>
+                          onOpenCodex({
+                            section: 'lessons',
+                            lessonId: pat.relatedCodexLessonId,
+                            themeMode,
+                          })
+                        }
+                      >
+                        Learn in Codex →
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    {pat.summary}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {pat.moveNumbers.slice(0, 4).map((moveNum, idx) => (
+                      <button
+                        key={`${pat.patternId}-${moveNum}-${idx}`}
+                        type="button"
+                        className={`${SECONDARY_BUTTON} px-2.5 text-xs`}
+                        onClick={() => onOpenGame(review.gameId, true, moveNum)}
+                      >
+                        Move #{moveNum} ({pat.coords[idx] ?? ''}) →
+                      </button>
+                    ))}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+
         {review && review.turningPoints.length > 0 && (
           <section className={SURFACE_PANEL}>
             <h3 className="text-base font-semibold">Key Turning Points</h3>
@@ -1240,8 +1418,13 @@ function ReviewsTabPanel({
                           .join(' · ')}
                       </p>
                     )}
-                    {tp.concepts.length > 0 && (
+                    {(tp.concepts.length > 0 || (tp.detectedPatterns && tp.detectedPatterns.length > 0)) && (
                       <div className="mt-2 flex flex-wrap gap-1.5">
+                        {tp.detectedPatterns?.map((pid) => (
+                          <Badge key={pid} tone="--accent-cyan">
+                            {PATTERN_LABELS[pid]}
+                          </Badge>
+                        ))}
                         {tp.concepts.map((cid) => (
                           <Badge key={cid} tone="--accent-azure">
                             {conceptLabel(cid, themeMode)}
@@ -1281,6 +1464,15 @@ function ReviewsTabPanel({
                     </button>
                   </div>
                   <p className="mt-2 text-sm text-[var(--text-secondary)]">{sm.tacticalSummary}</p>
+                  {sm.detectedPatterns && sm.detectedPatterns.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {sm.detectedPatterns.map((pid) => (
+                        <Badge key={pid} tone="--accent-cyan">
+                          {PATTERN_LABELS[pid]}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
                 </article>
               ))}
             </div>
@@ -1961,7 +2153,9 @@ function ProgressTabPanel({
                     </span>
                     <span className="min-w-0">
                       <span className="block font-medium text-[var(--text-primary)]">{gameLabel(g, roster)}</span>
-                      <span className="block text-[11px] text-[var(--text-muted)]">{formatDate(g.updatedAt)}</span>
+                      <span className="block text-[11px] text-[var(--text-muted)]">
+                        {formatDate(g.updatedAt)}
+                      </span>
                     </span>
                   </label>
                   <div className="flex flex-wrap items-center gap-1.5 pl-7 sm:shrink-0 sm:pl-0">
@@ -3216,6 +3410,7 @@ function JournalTabPanel({
                     {entryGame && (
                       <Badge tone="--text-secondary">
                         {entryGame.boardSize}×{entryGame.boardSize} · {resolvePersonaName(roster, entryGame.personaId)}
+                        {gameModelText(entryGame) ? ` · ${gameModelText(entryGame)}` : ''}
                       </Badge>
                     )}
                     {entry.conceptTags.map((cid) => (
@@ -3374,8 +3569,9 @@ function JournalTabPanel({
                       ))}
                     </div>
                     {sourceGame && (
-                      <span className="text-xs text-[var(--text-muted)]">
+                      <span className="text-xs text-[var(--text-muted)]" title={gameModelTitle(sourceGame)}>
                         {sourceGame.boardSize}×{sourceGame.boardSize} · {resolvePersonaName(roster, sourceGame.personaId)}
+                        {gameModelText(sourceGame) ? ` · ${gameModelText(sourceGame)}` : ''}
                       </span>
                     )}
                   </div>
@@ -3560,9 +3756,19 @@ export function InsightsView(props: InsightsViewProps) {
     const finished = games.filter((g) => g.phase === 'finished');
     if (finished.length === 0) return null;
     return [...finished].sort(
-      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() ||
+        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
     )[0]!;
   }, [games]);
+
+  const latestReviewOverviewStatus = useMemo(
+    () =>
+      latestFinishedGame
+        ? overview?.gamesWithReviewStatus.find((g) => g.gameId === latestFinishedGame.gameId)?.status ?? null
+        : null,
+    [overview, latestFinishedGame],
+  );
 
   useEffect(() => {
     if (!overview?.storageSupported || !latestFinishedGame) {
@@ -3570,7 +3776,6 @@ export function InsightsView(props: InsightsViewProps) {
       return;
     }
     const controller = new AbortController();
-    setLatestReviewResponse(null);
     setLoadingLatestReview(true);
     fetchGameReviewStatus(
       latestFinishedGame.gameId,
@@ -3588,7 +3793,20 @@ export function InsightsView(props: InsightsViewProps) {
         setLoadingLatestReview(false);
       });
     return () => controller.abort();
-  }, [overview?.storageSupported, latestFinishedGame, themeMode, spoilersEnabled, refreshTick]);
+  }, [overview?.storageSupported, latestFinishedGame?.gameId, latestReviewOverviewStatus, themeMode, spoilersEnabled, refreshTick]);
+
+  useEffect(() => {
+    if (
+      latestReviewResponse?.status !== 'pending' &&
+      latestReviewResponse?.status !== 'running'
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setRefreshTick((t) => t + 1);
+    }, 3500);
+    return () => clearTimeout(timer);
+  }, [latestReviewResponse?.status]);
 
   const handlePromoteJournalCandidate = useCallback(
     async (cand: JournalCandidateItem, noteOverride?: string) => {
@@ -3794,6 +4012,7 @@ export function InsightsView(props: InsightsViewProps) {
                     navigateToTab('reviews', true);
                   }}
                   onOpenGame={onOpenGame}
+                  onPromoteCandidate={handlePromoteJournalCandidate}
                 />
               )}
               {activeTab === 'reviews' && (
@@ -3804,6 +4023,7 @@ export function InsightsView(props: InsightsViewProps) {
                   themeMode={themeMode}
                   initialGameId={focusedGameId}
                   onOpenGame={onOpenGame}
+                  onOpenCodex={onOpenCodex}
                   onJournalEntryCreated={(entry) => setJournalEntries((prev) => [entry, ...prev])}
                   onCandidatePromoted={(candidateId) =>
                     setJournalCandidates((prev) => prev.filter((item) => item.candidateId !== candidateId))

@@ -69,17 +69,17 @@ function collectClassicStrings(value: unknown): string[] {
 }
 
 describe('Interactive Codex curriculum (M5-2)', () => {
-  it('contains 19 ordered lessons across all 3 tiers and all 3 board sizes', () => {
-    expect(CODEX_LESSONS).toHaveLength(19);
+  it('contains 21 ordered lessons across all 3 tiers and all 3 board sizes', () => {
+    expect(CODEX_LESSONS).toHaveLength(21);
     expect(CODEX_LESSONS.map((l) => l.order)).toEqual(
-      Array.from({ length: 19 }, (_, idx) => idx + 1),
+      Array.from({ length: 21 }, (_, idx) => idx + 1),
     );
 
     const ids = new Set(CODEX_LESSONS.map((l) => l.id));
-    expect(ids.size).toBe(19);
+    expect(ids.size).toBe(21);
 
     expect(CODEX_LESSONS.filter((l) => l.tier === 'rules')).toHaveLength(6);
-    expect(CODEX_LESSONS.filter((l) => l.tier === 'tactics')).toHaveLength(8);
+    expect(CODEX_LESSONS.filter((l) => l.tier === 'tactics')).toHaveLength(10);
     expect(CODEX_LESSONS.filter((l) => l.tier === 'strategy')).toHaveLength(5);
 
     const sizes = new Set(CODEX_LESSONS.map((l) => l.boardSize));
@@ -95,7 +95,7 @@ describe('Interactive Codex curriculum (M5-2)', () => {
     expect(opener?.steps[0]?.acceptedMoves).toEqual(['E4']);
   });
 
-  it('replays every single one of the 19 lessons deterministically with GoGameSession', () => {
+  it('replays every single one of the 21 lessons deterministically with GoGameSession', () => {
     for (const lesson of CODEX_LESSONS) {
       expect(lesson.steps.length).toBeGreaterThanOrEqual(1);
 
@@ -168,6 +168,7 @@ describe('Interactive Codex curriculum (M5-2)', () => {
       'net-geta': { stepIndex: 1, minCaptures: 2 },
       'snapback-tesuji': { stepIndex: 1, minCaptures: 5 },
       'cut-and-connect': { stepIndex: 1, minCaptures: 2 },
+      'ponnuki-diamond': { stepIndex: 0, minCaptures: 1 },
     };
 
     for (const [lessonId, expected] of Object.entries(captureTargets)) {
@@ -250,6 +251,20 @@ describe('Interactive Codex curriculum (M5-2)', () => {
       }),
     );
     expect(snapSession.playGtp('B', 'B9')).toMatchObject({ ok: false, reason: 'suicide' });
+
+    // Kosumi lesson: E6 forms diagonal kosumi, W E5 wedges, B D6 connects
+    const kosumiLesson = CODEX_LESSONS.find((l) => l.id === 'kosumi-diagonal')!;
+    expect(kosumiLesson.steps).toHaveLength(2);
+    expect(kosumiLesson.steps[0]?.acceptedMoves).toEqual(['E6']);
+    expect(kosumiLesson.steps[0]?.opponentReply).toBe('E5');
+    expect(kosumiLesson.steps[1]?.acceptedMoves).toEqual(['D6']);
+
+    // Ponnuki lesson: F5 captures single interior stone E5, W G5 presses, follow-ups legal
+    const ponnukiLesson = CODEX_LESSONS.find((l) => l.id === 'ponnuki-diamond')!;
+    expect(ponnukiLesson.steps).toHaveLength(2);
+    expect(ponnukiLesson.steps[0]?.acceptedMoves).toEqual(['F5']);
+    expect(ponnukiLesson.steps[0]?.opponentReply).toBe('G5');
+    expect(ponnukiLesson.steps[1]?.acceptedMoves).toEqual(['G6', 'G4', 'F6', 'F4']);
   });
 });
 
@@ -281,6 +296,9 @@ describe('Scriptures Pavilion reference data & cross-links (M5-2b)', () => {
         expect(lessonIds.has(entry.linkedLessonId), `Unknown glossary lesson ${entry.linkedLessonId}`).toBe(true);
       }
     }
+
+    expect(WEIQI_GLOSSARY.find((e) => e.id === 'xiaojian')?.linkedLessonId).toBe('kosumi-diagonal');
+    expect(WEIQI_GLOSSARY.find((e) => e.id === 'bahua')?.linkedLessonId).toBe('ponnuki-diamond');
   });
 
   it('selects situational wisdom deterministically for every trigger', () => {

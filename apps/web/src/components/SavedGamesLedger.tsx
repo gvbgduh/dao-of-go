@@ -1,10 +1,11 @@
 import { useState, type CSSProperties } from 'react';
-import type {
-  FlowId,
-  GameListSummary,
-  GameReviewStatus,
-  PublicRosterSummary,
-  ThemeMode,
+import {
+  formatDrivingModelLabel,
+  type FlowId,
+  type GameListSummary,
+  type GameReviewStatus,
+  type PublicRosterSummary,
+  type ThemeMode,
 } from '@dao-of-go/shared';
 import { getSgfDownloadUrl } from '../api/client';
 import type { SavedGamesLedgerProps } from './entryTypes';
@@ -122,6 +123,14 @@ function LedgerRow({
   const personaName = resolvePersonaName(roster, game.personaId, themeMode === 'classic' ? role : game.personaId);
   const active = game.status === 'playing' || game.status === 'scoring';
   const rank = game.humanSLProfile.replace('rank_', '');
+  const modelLabel = isHumanLocal
+    ? null
+    : formatDrivingModelLabel({
+        providerId: game.aiProviderId,
+        model: game.aiModel,
+        thinkingLevel: game.aiThinkingLevel,
+      });
+  const modelTitle = [game.aiProviderId, game.aiModel, game.aiThinkingLevel].filter(Boolean).join(' · ');
 
   async function confirmDelete() {
     if (!onDeleteGame || deleting) return;
@@ -151,6 +160,11 @@ function LedgerRow({
             ? <span>Ref: {personaName}</span>
             : <span aria-label={`Rank ${rank}`}>Rank {rank}</span>}
           <span>{`${game.moveCount} moves`}</span>
+          {modelLabel && (
+            <span className="text-xs text-[color:var(--text-muted)]" title={modelTitle || modelLabel}>
+              {modelLabel}
+            </span>
+          )}
           <span className="text-[color:var(--text-muted)]">
             <time dateTime={game.updatedAt}>{formatUpdatedAt(game.updatedAt)}</time>
           </span>

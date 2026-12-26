@@ -454,6 +454,27 @@ export class GoGameSession {
     const parts: string[] = [];
     parts.push(`${placedLibs} ${placedLibs === 1 ? 'liberty' : 'liberties'}`);
     if (capturedCount > 0) parts.push(`captured ${capturedCount}`);
+    if (capturedCount === 1) {
+      const mySign = colorToSign(color);
+      const size = this.rules.boardSize;
+      const [vx, vy] = vertex;
+      const ortho: ReadonlyArray<readonly [number, number]> = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ];
+      for (const [dx, dy] of ortho) {
+        const ex = vx + dx;
+        const ey = vy + dy;
+        if (ex <= 0 || ex >= size - 1 || ey <= 0 || ey >= size - 1) continue;
+        if (board.get([ex, ey]) !== 0) continue;
+        if (ortho.every(([ndx, ndy]) => board.get([ex + ndx, ey + ndy]) === mySign)) {
+          parts.push('ponnuki');
+          break;
+        }
+      }
+    }
     if (isSelfAtari) parts.push('self-atari');
     if (adjacentAtariCount > 0) parts.push(`puts ${adjacentAtariCount} enemy group(s) in atari`);
     if (isKoCapture) parts.push('ko capture');
@@ -466,6 +487,57 @@ export class GoGameSession {
       isKoCapture,
       summary: parts.join(', '),
     };
+  }
+
+  summarizeBoardGroups(maxGroupsPerColor = 16): string {
+    const size: BoardSize = this.rules.boardSize;
+    const visited = new Set<string>();
+    const chains: Record<StoneColor, Array<{ readonly stones: string[]; readonly count: number; readonly liberties: number }>> = {
+      B: [],
+      W: [],
+    };
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const sign = this.board.get([x, y]);
+        if (sign !== 1 && sign !== -1) continue;
+        const startKey = `${x},${y}`;
+        if (visited.has(startKey)) continue;
+        const chain = this.board.getChain([x, y]);
+        for (const [cx, cy] of chain) {
+          visited.add(`${cx},${cy}`);
+        }
+        const liberties = this.board.getLiberties([x, y]).length;
+        const color: StoneColor = sign === 1 ? 'B' : 'W';
+        const coords = chain.map(([cx, cy]) => vertexToGtp([cx, cy], size));
+        chains[color].push({
+          stones: coords,
+          count: chain.length,
+          liberties,
+        });
+      }
+    }
+    const formatColor = (color: StoneColor, label: string): string[] => {
+      const list = chains[color].sort(
+        (a, b) => a.liberties - b.liberties || b.count - a.count || (a.stones[0] ?? '').localeCompare(b.stones[0] ?? ''),
+      );
+      if (list.length === 0) return [`${label} chains: (none)`];
+      const shown = list.slice(0, Math.max(1, maxGroupsPerColor));
+      const lines = [`${label} chains:`];
+      for (const c of shown) {
+        const coordList = c.stones.length > 6
+          ? `${c.stones.slice(0, 6).join(', ')} +${c.stones.length - 6} more`
+          : c.stones.join(', ');
+        const atari = c.liberties === 1 ? ' [ATARI]' : '';
+        lines.push(
+          `- ${c.count} ${c.count === 1 ? 'stone' : 'stones'} (${coordList}): ${c.liberties} ${c.liberties === 1 ? 'liberty' : 'liberties'}${atari}`,
+        );
+      }
+      if (list.length > shown.length) {
+        lines.push(`- (+${list.length - shown.length} more chain(s))`);
+      }
+      return lines;
+    };
+    return [...formatColor('B', 'Black'), ...formatColor('W', 'White')].join('\n');
   }
 
   renderAsciiBoard(): string {

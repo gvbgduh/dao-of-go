@@ -1469,13 +1469,216 @@ export const CODEX_LESSONS: readonly CodexLesson[] = [
       },
     },
   },
+  {
+    id: 'kosumi-diagonal',
+    order: 15,
+    tier: 'tactics',
+    boardSize: 9,
+    title: {
+      xianxia: 'Kosumi: The Agile Diagonal · 小尖灵步',
+      classic: 'Good Shape: The Kosumi (Diagonal Move)',
+    },
+    subtitle: {
+      xianxia: 'Step diagonally to keep stones linked by twin gateways instead of clumping heavily.',
+      classic: 'Use a flexible diagonal connection and answer a wedge on the opposite shared point.',
+    },
+    goal: {
+      xianxia: 'Black to play. Step into a flexible Kosumi at E6, then seal the link when White wedges E5.',
+      classic: 'Black to play. Form a Kosumi at E6, then connect at D6 after White wedges at E5.',
+    },
+    initialStones: [
+      { color: 'B', vertex: [3, 4] }, // D5
+      { color: 'W', vertex: [2, 4] }, // C5
+      { color: 'W', vertex: [2, 5] }, // C4
+      { color: 'W', vertex: [5, 4] }, // F5
+      { color: 'B', vertex: [3, 6] }, // D3
+      { color: 'W', vertex: [6, 2] }, // G7
+    ],
+    initialPlayer: 'B',
+    steps: [
+      {
+        prompt: {
+          xianxia: {
+            simple: 'White presses near D5 from C5 and F5. Step diagonally up-right to E6 to form a nimble Kosumi (小尖)!',
+            comprehensive: 'A Kosumi places two friendly stones diagonally with both shared intersections empty (D6 and E5). It expands smoothly without forming a cramped Empty Triangle, keeping D6 and E5 as miai connections.',
+          },
+          classic: {
+            simple: 'White presses near D5 from C5 and F5. Play diagonally at E6 to form a flexible Kosumi!',
+            comprehensive: 'A Kosumi (diagonal move) connects D5 and E6 through two empty shared points (D6 and E5). If White wedges one point, Black answers on the other to stay connected with good liberties.',
+          },
+        },
+        acceptedMoves: ['E6'],
+        hintCoord: 'E6',
+        opponentReply: 'E5',
+        highlightCoords: ['D5', 'E6'],
+        onCorrect: {
+          xianxia: 'Agile Kosumi! White wedges at E5 testing the seam—time to shut the other gate.',
+          classic: 'Nice Kosumi! Now White tests your connection by wedging at E5—connect through the other shared point.',
+        },
+        onWrong: {
+          xianxia: 'Avoid clinging heavily next to D5—step diagonally to E6 to craft a flexible Kosumi.',
+          classic: 'Keep light shape by stepping diagonally from D5 to E6.',
+        },
+      },
+      {
+        prompt: {
+          xianxia: {
+            simple: 'White wedged at E5! Seal the twin gateway by connecting solidly at D6.',
+            comprehensive: 'Because D6 and E5 are miai, White pushing into E5 lets Black unite D5 and E6 cleanly at D6 with generous liberties and strong posture.',
+          },
+          classic: {
+            simple: 'White wedged at E5! Connect D5 and E6 solidly by playing the other shared point, D6.',
+            comprehensive: 'Answering a wedge on the opposite shared intersection (D6) turns the diagonal Kosumi into a sturdy three-stone group with strong liberties.',
+          },
+        },
+        acceptedMoves: ['D6'],
+        hintCoord: 'D6',
+        highlightCoords: ['D6'],
+        onCorrect: {
+          xianxia: 'Linked cleanly! White’s wedge met the other half of your miai—solid, resilient posture.',
+          classic: 'Well connected! Answering at D6 keeps your D5–D6–E6 group linked with healthy liberties.',
+        },
+        onWrong: {
+          xianxia: 'Don’t leave D5 split from E6—answer White’s wedge at the other shared point, D6.',
+          classic: 'Connect D5 and E6 by playing D6, the other shared intersection of the Kosumi.',
+        },
+      },
+    ],
+    takeaway: {
+      xianxia: {
+        simple: 'A Kosumi links diagonally through twin empty points—if tested on one side, answer on the other.',
+        comprehensive: 'Diagonal moves gain pace and stay light; because both shared points act as miai, Kosumi shapes resist wedges while keeping liberties wide.',
+      },
+      classic: {
+        simple: 'The Kosumi (diagonal move) connects flexibly through two shared empty intersections.',
+        comprehensive: 'In fighting and settling, a Kosumi avoids heavy clumps while preserving miai connection—when wedged at one shared point, answer at the other.',
+      },
+    },
+    scriptureChapterId: 'tactics-cuts-connections-shapes',
+    scaleNotes: {
+      9: {
+        xianxia: '9×9 — crisp diagonal steps keep groups light in crowded skirmishes.',
+        classic: '9×9 — diagonal moves preserve liberties and flexibility in tight center fights.',
+      },
+      13: {
+        xianxia: '13×13 — Kosumi links defend corner territory cleanly without slowing down.',
+        classic: '13×13 — Kosumi connections neatly guard corner and side boundaries.',
+      },
+      19: {
+        xianxia: '19×19 — diagonal plays anchor corner enclosures and keep fighting groups unified.',
+        classic: '19×19 — Kosumi moves are core connecting and settling shapes across every board sector.',
+      },
+    },
+  },
+  {
+    id: 'ponnuki-diamond',
+    order: 16,
+    tier: 'tactics',
+    boardSize: 9,
+    title: {
+      xianxia: 'Ponnuki: The Capture Diamond · 拔花三十目',
+      classic: 'Good Shape: The Ponnuki (Capture Diamond)',
+    },
+    subtitle: {
+      xianxia: 'Capture one interior stone to bloom into a four-stone diamond radiating strength.',
+      classic: 'Capture a single interior stone to form a Ponnuki diamond with outward power.',
+    },
+    goal: {
+      xianxia: 'Black to play. Capture White E5 at F5 to bloom a Ponnuki diamond, then stand tall against White G5.',
+      classic: 'Black to play. Capture White E5 with F5 to form a Ponnuki, then use its strength against G5.',
+    },
+    initialStones: [
+      { color: 'W', vertex: [4, 4] }, // E5
+      { color: 'B', vertex: [4, 3] }, // E6
+      { color: 'B', vertex: [3, 4] }, // D5
+      { color: 'B', vertex: [4, 5] }, // E4
+      { color: 'W', vertex: [2, 2] }, // C7
+      { color: 'W', vertex: [2, 6] }, // C3
+      { color: 'W', vertex: [7, 2] }, // H7
+    ],
+    initialPlayer: 'B',
+    steps: [
+      {
+        prompt: {
+          xianxia: {
+            simple: 'White E5 sits down to a single breath! Capture it at F5 to bloom a radiant Ponnuki diamond (拔花).',
+            comprehensive: 'Capturing a single interior stone with four surrounding allies forms a Ponnuki (diamond). Proverb says a Ponnuki is worth thirty points on a full board because it radiates thickness in all four directions.',
+          },
+          classic: {
+            simple: 'White E5 has only one liberty left! Capture it by playing F5 to form a Ponnuki diamond.',
+            comprehensive: 'A Ponnuki is a four-stone diamond created by capturing one interior stone. It is one of the strongest shapes in Go, projecting outward influence on every side.',
+          },
+        },
+        acceptedMoves: ['F5'],
+        hintCoord: 'F5',
+        opponentReply: 'G5',
+        highlightCoords: ['F5', 'E6', 'D5', 'E4'],
+        onCorrect: {
+          xianxia: 'A radiant Ponnuki! White presses against the flank at G5—answer firmly to put that diamond to work.',
+          classic: 'Textbook Ponnuki! Now White presses at G5—lean into your diamond’s outward strength with a hane or block.',
+        },
+        onWrong: {
+          xianxia: 'Capture White E5 on its final breath at F5 to complete the four-stone diamond.',
+          classic: 'Fill E5’s last liberty at F5 to capture the stone and form the Ponnuki diamond.',
+        },
+      },
+      {
+        prompt: {
+          xianxia: {
+            simple: 'White attaches at G5 against your Ponnuki! Answer firmly with a hane at G6 (or G4), or solidify with F6/F4.',
+            comprehensive: 'Never waste a Ponnuki by playing timidly elsewhere. Answering at G6 or G4 fights outward with overwhelming backing, while F6 or F4 locks the center eye space solidly.',
+          },
+          classic: {
+            simple: 'White attaches at G5 against your Ponnuki! Answer actively at G6 (or G4), or solidify cleanly at F6 or F4.',
+            comprehensive: 'A Ponnuki gives you tremendous local support. Lean on it with a hane (G6 or G4) or keep the center airtight (F6 or F4) to turn outward thickness into points.',
+          },
+        },
+        acceptedMoves: ['G6', 'G4', 'F6', 'F4'],
+        hintCoord: 'G6',
+        highlightCoords: ['G6', 'G4', 'F6', 'F4'],
+        onCorrect: {
+          xianxia: 'Commanding follow-through! Your Ponnuki radiates control across the center board.',
+          classic: 'Strong response! Answering firmly lets your Ponnuki dominate the center fight.',
+        },
+        onWrong: {
+          xianxia: 'Press directly near White G5—try G6, G4, F6, or F4 to use your diamond’s strength.',
+          classic: 'Stay engaged right next to White G5 with G6, G4, F6, or F4 to capitalize on the Ponnuki.',
+        },
+      },
+    ],
+    takeaway: {
+      xianxia: {
+        simple: 'A Ponnuki (four-stone capture diamond) projects thickness across every nearby sector.',
+        comprehensive: '“A Ponnuki is worth thirty points” captures how efficiently this diamond fights, defends cuts, and anchors central influence.',
+      },
+      classic: {
+        simple: 'Capturing one stone into a Ponnuki diamond creates one of Go’s strongest outward shapes.',
+        comprehensive: 'Unlike a single capture on the edge, a central Ponnuki radiates strength in all four directions—use it actively when opponents press nearby.',
+      },
+    },
+    scriptureChapterId: 'tactics-cuts-connections-shapes',
+    scaleNotes: {
+      9: {
+        xianxia: '9×9 — a central Ponnuki often swings the whole miniature board at once.',
+        classic: '9×9 — a central Ponnuki immediately anchors eye space and attacks every side.',
+      },
+      13: {
+        xianxia: '13×13 — radiating strength from a Ponnuki helps unite two adjacent quadrants.',
+        classic: '13×13 — a Ponnuki turns neighboring fights cleanly in your favor.',
+      },
+      19: {
+        xianxia: '19×19 — here the classic saying “a Ponnuki is worth thirty points” shines brightest.',
+        classic: '19×19 — outward thickness from a central Ponnuki shapes entire board-wide frameworks.',
+      },
+    },
+  },
 
   // -------------------------------------------------------------------------
   // Tier 3 — Strategy (5 lessons)
   // -------------------------------------------------------------------------
   {
     id: 'corners-sides-center',
-    order: 15,
+    order: 17,
     tier: 'strategy',
     boardSize: 13,
     title: {
@@ -1549,7 +1752,7 @@ export const CODEX_LESSONS: readonly CodexLesson[] = [
   },
   {
     id: 'make-a-base',
-    order: 16,
+    order: 18,
     tier: 'strategy',
     boardSize: 19,
     title: {
@@ -1626,7 +1829,7 @@ export const CODEX_LESSONS: readonly CodexLesson[] = [
   },
   {
     id: 'sente-and-tenuki',
-    order: 17,
+    order: 19,
     tier: 'strategy',
     boardSize: 9,
     title: {
@@ -1731,7 +1934,7 @@ export const CODEX_LESSONS: readonly CodexLesson[] = [
   },
   {
     id: 'territory-vs-influence',
-    order: 18,
+    order: 20,
     tier: 'strategy',
     boardSize: 13,
     title: {
@@ -1812,7 +2015,7 @@ export const CODEX_LESSONS: readonly CodexLesson[] = [
   },
   {
     id: 'invasion-and-endgame',
-    order: 19,
+    order: 21,
     tier: 'strategy',
     boardSize: 13,
     title: {

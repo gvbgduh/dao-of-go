@@ -411,6 +411,54 @@ export const NOVEL_POSITIONS: readonly NovelPositionEntry[] = [
     novelVariationNote:
       'Contextual-mastery exception test: outer shape or whole-board compensation overrides rescuing every cut stone.',
   }),
+  buildValidatedNovelPosition({
+    id: 'shape_efficiency_kosumi_diagonal',
+    conceptId: 'shape_efficiency',
+    preferredKinds: ['transfer', 'discovery', 'recognition', 'explanation'],
+    moveSpecs: [
+      { color: 'B', coord: 'D5' },
+      { color: 'W', coord: 'C5' },
+      { color: 'B', coord: 'D3' },
+      { color: 'W', coord: 'F5' },
+      { color: 'B', coord: 'E3' },
+      { color: 'W', coord: 'C4' },
+    ],
+    candidateOptions: ['E6', 'D6', 'C3', 'G7'],
+    expectedSoundCoords: ['E6'],
+    playableCoords: ['D6'],
+    prompt:
+      'Black to play (move 7). White presses near Black’s central stone at D5 from C5 and F5. Which light, non-contact diagonal move expands upward with twin open shared intersections?',
+    explanationPrompt:
+      'Explain why a diagonal kosumi step preserves flexibility and reach compared with filling a cramped empty triangle or playing slowly elsewhere.',
+    revealSummary:
+      'E6 steps diagonally (kosumi) from D5 with both shared intersections (D6 and E5) open, preserving miai connection and light outward posture while facing C5 and F5.',
+    novelVariationNote:
+      'Novel 9x9 kosumi diagonal study contrasting light diagonal support against heavy or passive replies.',
+  }),
+  buildValidatedNovelPosition({
+    id: 'shape_efficiency_ponnuki_capture',
+    conceptId: 'shape_efficiency',
+    preferredKinds: ['transfer', 'discovery', 'recognition', 'explanation'],
+    moveSpecs: [
+      { color: 'B', coord: 'E6' },
+      { color: 'W', coord: 'E5' },
+      { color: 'B', coord: 'D5' },
+      { color: 'W', coord: 'C3' },
+      { color: 'B', coord: 'F5' },
+      { color: 'W', coord: 'G7' },
+    ],
+    candidateOptions: ['E4', 'C4', 'B2', 'G3'],
+    expectedSoundCoords: ['E4'],
+    playableCoords: ['C4', 'G3'],
+    prompt:
+      'Black to play (move 7). White’s central stone at E5 has just one liberty left inside Black’s surrounding trio. Which capture completes a powerful four-stone ponnuki diamond?',
+    explanationPrompt:
+      'Explain why completing this central ponnuki capture diamond radiates outward strength in every direction.',
+    revealSummary:
+      'Capturing at E4 completes a clean four-stone ponnuki diamond around E5, strengthening the whole center in all four directions.',
+    novelVariationNote:
+      'Novel 9x9 ponnuki capture diamond position illustrating central thickness from capturing a single stone.',
+  }),
 ];
 
 export function selectNovelPositionsForConcept(

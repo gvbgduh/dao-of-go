@@ -16,6 +16,7 @@ import type {
   EvaluateExerciseRequest,
   GameCoachingDigest,
   GameListSummary,
+  GamePatternHighlight,
   GameReviewArtifactPayload,
   GameReviewStatus,
   GameReviewStatusResponse,
@@ -44,6 +45,7 @@ import type {
 import { getPersonaById, GO_CONCEPT_RUBRIC } from '@dao-of-go/shared';
 import {
   containsSpoilerOrLoreTerms,
+  filterEligibleHistory,
   textContainsXianxiaTerms,
 } from '../ai/fellow-daoists-bridge.js';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
@@ -63,9 +65,12 @@ import {
 } from './comprehension.js';
 import {
   computeGameplayFingerprint,
+  detectJournalSaveIntent,
+  type ExplicitJournalRequest,
   EXTRACTOR_CLASSIFIER_VERSION,
   extractGameEvidence,
   type ExtractedTurnEvidence,
+  inferConceptTagsFromText,
   isMoveSound,
   isPrivateHistorySharingAllowed,
   matchesExerciseGameplayFingerprint,
@@ -382,7 +387,7 @@ export class IntelligenceService {
         const revHead = await this.repo.getArtifactHead('game_review', `game:${summary.gameId}`);
         const revArt = revHead ? await this.repo.getArtifact(revHead.artifactId) : null;
         const revPayload = revArt ? safeJsonParse<GameReviewArtifactPayload>(revArt.payload) : null;
-        if (!revPayload?.coachingDigest) {
+        if (!revPayload?.coachingDigest || !revPayload.notablePatterns) {
           needsExtractorRefresh = true;
         } else {
           const fullGame = await this.repo.loadGame(summary.gameId).catch(() => null);
@@ -970,9 +975,17 @@ export class IntelligenceService {
       ? safeJsonParse<JournalCandidateArtifactPayload>(preCandArt.payload)
       : null;
 
+    if (
+      extracted.explicitJournalRequests.length > 0 &&
+      (!prevReviewPayload || prevReviewPayload.notablePatterns === undefined)
+    ) {
+      await this.upsertExplicitJournalRequests(game.gameId, extracted.explicitJournalRequests).catch(() => {});
+    }
+
     const isCompleteForRev = await this.isReviewCompleteForGame(game.gameId, game.gameRevision);
     const isExtractorCurrent = Boolean(
       prevReviewPayload?.coachingDigest &&
+        prevReviewPayload.notablePatterns &&
         prevReviewPayload.gameplayFingerprint === extracted.gameplayFingerprint,
     );
     if (isCompleteForRev && (!refreshOutdatedExtractors || isExtractorCurrent)) {
@@ -1051,6 +1064,11 @@ export class IntelligenceService {
               .map((r) => `"${r.playerMessage.slice(0, 220)}"`)
               .join(' | ')
           : '';
+        const discoveryLines = sharePrivateWithProvider
+          ? extracted.inGameDiscoveryHighlights
+              .filter((line) => this.projectTextAllowed(line, game.settings.theme, allowSpoilers))
+              .slice(0, 2)
+          : [];
         const llmOutcome = await this.orchestrator.executeStructuredJson<{
           readonly mentorSummary: string;
           readonly candidateReflections?: ReadonlyArray<{
@@ -1064,8 +1082,12 @@ export class IntelligenceService {
           prompt: [
             `Summarize this completed Go game in character (${game.settings.theme} theme, 2-4 sentences). Never equate assisted moves with unassisted mastery. Keep deterministic engine verdicts intact.`,
             `Deterministic overview: ${extracted.deterministicSummary}`,
+            `Detected patterns: ${extracted.notablePatterns.map((p) => `${p.label} x${p.count} (${p.moveNumbers.map((m, i) => `M${m} ${p.coords[i] ?? ''}`).join(', ')})`).join('; ') || 'none'}`,
             `Turning points: ${extracted.turningPoints.map((tp) => `M${tp.moveNumber} ${tp.coord} (${tp.tacticalSummary})`).join('; ') || 'none'}`,
-            `Strong moments: ${extracted.strongMoments.map((sm) => `M${sm.moveNumber} ${sm.coord}`).join('; ') || 'none'}`,
+            `Strong moments: ${extracted.strongMoments.map((sm) => `M${sm.moveNumber} ${sm.coord} (${sm.tacticalSummary})`).join('; ') || 'none'}`,
+            ...(discoveryLines.length > 0
+              ? [`In-game discovery Q&A highlights: ${discoveryLines.join(' | ')}`]
+              : []),
             ...(reflLines
               ? [
                   `Post-game player reflections (weave their stated intentions and uncertainty naturally into mentorSummary and any post_game_reflection candidate): ${reflLines}`,
@@ -1161,6 +1183,7 @@ export class IntelligenceService {
       turningPoints: extracted.turningPoints,
       strongMoments: extracted.strongMoments,
       conceptObservations: extracted.conceptObservations,
+      notablePatterns: extracted.notablePatterns,
       ...(extracted.undoStats ? { undoStats: extracted.undoStats } : {}),
       ...(extracted.postGameDiscussion ? { postGameDiscussion: extracted.postGameDiscussion } : {}),
       coachingDigest: extracted.coachingDigest,
@@ -3083,6 +3106,154 @@ export class IntelligenceService {
     await this.refreshAllContextPacks(undefined, 'journal_updated').catch(() => {});
     this.backupService?.scheduleBackup('journal_updated');
     return updated;
+  }
+
+  private async upsertExplicitJournalRequests(
+    gameId: string,
+    requests: readonly ExplicitJournalRequest[],
+  ): Promise<number> {
+    let inserted = 0;
+    const existingIds = new Set<string>();
+    const entries = await this.repo.listJournalEntries({ gameId, limit: 100 });
+    for (const e of entries) {
+      if (e.sourceArtifactId) existingIds.add(e.sourceArtifactId);
+    }
+    for (const req of requests) {
+      if (existingIds.has(req.sourceArtifactId)) continue;
+      if (!this.projectTextAllowed(req.playerNote, req.theme, req.spoilerEligible)) continue;
+      await this.repo.upsertJournalEntry({
+        entryId: `jrn_chat_${crypto.createHash('sha256').update(req.sourceArtifactId).digest('hex').slice(0, 24)}`,
+        gameId,
+        moveNo: req.moveNumber,
+        sourceArtifactId: req.sourceArtifactId,
+        conceptTags: [...req.conceptTags],
+        boardSnapshot: req.boardSnapshot,
+        relevantDialogue: req.relevantDialogue,
+        playerNote: req.playerNote,
+        mentorReflection: req.mentorReflection,
+        confirmedByPlayer: true,
+        theme: req.theme,
+        spoilerEligible: req.spoilerEligible,
+      });
+      existingIds.add(req.sourceArtifactId);
+      inserted += 1;
+    }
+    if (inserted > 0) {
+      await this.refreshAllContextPacks(undefined, 'journal_updated').catch(() => {});
+      this.backupService?.scheduleBackup('journal_updated');
+    }
+    return inserted;
+  }
+
+  async autoSaveJournalFromChat(input: {
+    readonly game: StoredGame;
+    readonly triggerMessage: string;
+    readonly triggerEntryId?: string;
+    readonly moveNumber?: number | null;
+  }): Promise<JournalEntryRecord | null> {
+    const intent = detectJournalSaveIntent(input.triggerMessage);
+    if (!intent.matched) return null;
+
+    const history = input.game.banterHistory;
+    let triggerIdx = -1;
+    if (input.triggerEntryId) {
+      triggerIdx = history.findIndex((b) => b.entryId === input.triggerEntryId);
+    }
+    if (triggerIdx < 0) {
+      const targetMsg = input.triggerMessage.trim();
+      for (let i = history.length - 1; i >= 0; i -= 1) {
+        const entry = history[i]!;
+        if (entry.speakerRole === 'player' && entry.message.trim() === targetMsg) {
+          triggerIdx = i;
+          break;
+        }
+      }
+    }
+    if (triggerIdx < 0) return null;
+
+    const triggerEntry = history[triggerIdx]!;
+    let targetEntry = undefined;
+    if (intent.target === 'previous_ai') {
+      for (let j = triggerIdx - 1; j >= 0; j -= 1) {
+        if (history[j]!.speakerRole === 'ai') {
+          targetEntry = history[j];
+          break;
+        }
+      }
+    } else {
+      targetEntry = history.find(
+        (b, idx) => idx > triggerIdx && b.turnId === triggerEntry.turnId && b.speakerRole === 'ai',
+      );
+    }
+    if (!targetEntry) return null;
+
+    const theme = input.game.settings.theme;
+    const allowSpoilers =
+      theme === 'xianxia' && input.game.settings.spoilerSettings.spoilersEnabled === true;
+    const eligibleTarget = filterEligibleHistory(
+      [{ ...targetEntry, id: targetEntry.entryId }],
+      input.game.settings.spoilerSettings,
+      theme,
+    );
+    if (eligibleTarget.length === 0) return null;
+    if (
+      theme === 'classic' &&
+      (targetEntry.theme === 'xianxia' ||
+        triggerEntry.theme === 'xianxia' ||
+        textContainsXianxiaTerms(targetEntry.message) ||
+        textContainsXianxiaTerms(triggerEntry.message))
+    ) {
+      return null;
+    }
+    const isLore =
+      targetEntry.containsReminiscenceLore === true ||
+      containsSpoilerOrLoreTerms(targetEntry.message, this.catalog) ||
+      containsSpoilerOrLoreTerms(triggerEntry.message, this.catalog);
+    if (!allowSpoilers && isLore) return null;
+
+    const sourceArtifactId = `chat_save:${input.game.gameId}:${targetEntry.entryId}`;
+    const existing = await this.repo.listJournalEntries({
+      gameId: input.game.gameId,
+      limit: 100,
+    });
+    const alreadySaved = existing.find((e) => e.sourceArtifactId === sourceArtifactId);
+    if (alreadySaved) return alreadySaved;
+
+    const matchingTurn = input.game.turns.find((t) => t.turnNumber === targetEntry!.turnNumber);
+    const moveNumber =
+      input.moveNumber ??
+      matchingTurn?.playerMoveNumber ??
+      (targetEntry.turnNumber > 0 ? targetEntry.turnNumber : null);
+    const conceptTags = inferConceptTagsFromText(`${triggerEntry.message}\n${targetEntry.message}`);
+    const personaDisplayName = this.resolvePersonaDisplayName(
+      input.game.settings.personaId,
+      theme,
+      input.game.settings.proceduralPersona,
+    );
+    const rankShort = input.game.settings.humanSLProfile.replace('rank_', '');
+    const coordSuffix = matchingTurn ? ` (${matchingTurn.playerMoveGtp})` : '';
+    const boardSnapshot =
+      moveNumber !== null
+        ? `${input.game.rules.boardSize}×${input.game.rules.boardSize} vs ${personaDisplayName} (${rankShort}) · Move #${moveNumber}${coordSuffix}`
+        : `${input.game.rules.boardSize}×${input.game.rules.boardSize} vs ${personaDisplayName} (${rankShort})`;
+
+    const entry = await this.repo.upsertJournalEntry({
+      entryId: `jrn_chat_${crypto.createHash('sha256').update(sourceArtifactId).digest('hex').slice(0, 24)}`,
+      gameId: input.game.gameId,
+      moveNo: moveNumber,
+      sourceArtifactId,
+      conceptTags: [...conceptTags],
+      boardSnapshot,
+      relevantDialogue: `${personaDisplayName}: ${targetEntry.message.trim()}`,
+      playerNote: targetEntry.message.trim(),
+      mentorReflection: `Saved from your request during the match: "${triggerEntry.message.trim().slice(0, 220)}"`,
+      confirmedByPlayer: true,
+      theme,
+      spoilerEligible: allowSpoilers && isLore,
+    });
+    await this.refreshAllContextPacks(undefined, 'journal_updated').catch(() => {});
+    this.backupService?.scheduleBackup('journal_updated');
+    return entry;
   }
 
   async deleteJournalEntry(entryId: string): Promise<boolean> {

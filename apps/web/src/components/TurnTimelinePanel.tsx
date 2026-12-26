@@ -1,17 +1,18 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
-import type {
-  BanterEntry,
-  FlowId,
-  MoveQuality,
-  StoneColor,
-  TurnAssessment,
-  TurnRecord,
+import {
+  formatDrivingModelLabel,
+  type BanterEntry,
+  type FlowId,
+  type MoveQuality,
+  type StoneColor,
+  type TurnAssessment,
+  type TurnRecord,
 } from '@dao-of-go/shared';
 import type { SseStatus } from '../api/sse';
 import { getVisibleMovesForDisplay, type VisualMoodId } from '../go/boardState';
 import type { PendingTurnStage } from '../hooks/useGameController';
-import { getMatchPersonaName, type TurnTimelinePanelProps } from './matchTypes';
+import { getMatchPersonaName, type JournalSaveTarget, type TurnTimelinePanelProps } from './matchTypes';
 
 // ---------------------------------------------------------------------------
 // Labels & palettes (theme-token driven so Azure Dark & Azure Light both work)
@@ -351,6 +352,20 @@ function GameTimeline(props: TurnTimelinePanelProps) {
     window.dispatchEvent(new CustomEvent(storageKey, { detail: next }));
   }
   const isHumanLocal = snapshot.settings.opponentMode === 'human_local';
+  const lastAiModelEntry = snapshot.eligibleBanterHistory.findLast(
+    (e) =>
+      e.speakerRole === 'ai' &&
+      !e.fallbackUsed &&
+      Boolean(e.model || e.providerId) &&
+      (!snapshot.settings.aiConfig.providerId || e.providerId === snapshot.settings.aiConfig.providerId),
+  );
+  const drivingModelLabel = isHumanLocal
+    ? null
+    : formatDrivingModelLabel({
+        providerId: snapshot.settings.aiConfig.providerId || lastAiModelEntry?.providerId,
+        model: snapshot.settings.aiConfig.model ?? lastAiModelEntry?.model,
+        thinkingLevel: snapshot.settings.aiConfig.thinkingLevel,
+      });
   const roleLabel = isHumanLocal
     ? 'Referee / Commentator'
     : snapshot.settings.flow === 'duel'
@@ -449,6 +464,7 @@ function GameTimeline(props: TurnTimelinePanelProps) {
               title={persona?.title ? `${roleLabel} · ${persona.title}` : roleLabel}
             >
               {persona?.title ? `${roleLabel} · ${persona.title}` : roleLabel}
+              {drivingModelLabel ? ` · ${drivingModelLabel}` : ''}
             </div>
           </div>
           {onClose && (
@@ -600,7 +616,23 @@ function GameTimeline(props: TurnTimelinePanelProps) {
               onSaveToJournal={onSaveToJournal}
             />
           ) : (
-            <AskCard key={item.key} entries={item.entries} personaName={personaName} isHumanLocal={isHumanLocal} />
+            (() => {
+              const askTurnNum = Math.max(0, ...item.entries.map((e) => e.turnNumber));
+              const matchedTurn = snapshot.turns.find((t) => t.turnNumber === askTurnNum);
+              const askMoveNumber = matchedTurn
+                ? (matchedTurn.aiMoveNumber ?? matchedTurn.playerMoveNumber)
+                : snapshot.moves.length;
+              return (
+                <AskCard
+                  key={item.key}
+                  entries={item.entries}
+                  moveNumber={askMoveNumber}
+                  personaName={personaName}
+                  isHumanLocal={isHumanLocal}
+                  onSaveToJournal={onSaveToJournal}
+                />
+              );
+            })()
           ),
         )}
 
@@ -699,7 +731,7 @@ function TurnCard(props: {
   readonly onReturnToLive: () => void;
   readonly isBookmarked: boolean;
   readonly onToggleBookmark: (turnId: string) => void;
-  readonly onSaveToJournal?: (turn: TurnRecord) => void;
+  readonly onSaveToJournal?: (target: JournalSaveTarget) => void;
 }) {
   const { turn, personaName, isHumanLocal, previewMoveCount, onSelect, onReturnToLive, isBookmarked, onToggleBookmark, onSaveToJournal } = props;
   const hidePendingAi = turn.phase === 'narration_pending';
@@ -763,7 +795,7 @@ function TurnCard(props: {
             title="Save move note to Comprehension Journal"
             onClick={(event) => {
               event.stopPropagation();
-              onSaveToJournal(turn);
+              onSaveToJournal({ kind: 'turn', turn });
             }}
             style={{ ...buttonBase, minHeight: 44, minWidth: 44, padding: '0 .55rem', borderRadius: '.45rem', fontSize: '.72rem', fontWeight: 600 }}
           >
@@ -809,7 +841,14 @@ function TurnCard(props: {
   );
 }
 
-function AskCard(props: { readonly entries: readonly BanterEntry[]; readonly personaName: string; readonly isHumanLocal: boolean }) {
+function AskCard(props: {
+  readonly entries: readonly BanterEntry[];
+  readonly moveNumber: number;
+  readonly personaName: string;
+  readonly isHumanLocal: boolean;
+  readonly onSaveToJournal?: (target: JournalSaveTarget) => void;
+}) {
+  const hasAiReply = props.entries.some((e) => e.speakerRole === 'ai');
   return (
     <article
       style={{
@@ -818,9 +857,22 @@ function AskCard(props: { readonly entries: readonly BanterEntry[]; readonly per
         borderColor: tint('var(--accent-cyan)', 40),
       }}
     >
-      <span style={{ ...mutedText, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
-        Ask
-      </span>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '.25rem' }}>
+        <span style={{ ...mutedText, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
+          Ask
+        </span>
+        {props.onSaveToJournal && hasAiReply && (
+          <button
+            type="button"
+            aria-label="Save Q&A to journal"
+            title="Save this exchange to Comprehension Journal"
+            onClick={() => props.onSaveToJournal?.({ kind: 'ask', entries: props.entries, moveNumber: props.moveNumber })}
+            style={{ ...buttonBase, minHeight: 44, minWidth: 44, padding: '0 .55rem', borderRadius: '.45rem', fontSize: '.72rem', fontWeight: 600 }}
+          >
+            Journal
+          </button>
+        )}
+      </div>
       {props.entries.map(entry => {
         const isPlayer = entry.speakerRole === 'player';
         const isSystem = entry.speakerRole === 'system';

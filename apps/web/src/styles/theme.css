@@ -167,7 +167,8 @@
 }
 
 .match-composer[data-expanded="false"] textarea {
-  height: 44px;
+  height: 44px !important;
+  max-height: 44px;
   overflow: hidden;
 }
 

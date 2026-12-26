@@ -609,6 +609,9 @@ export class SqliteGameRepository extends GameRepositoryBase {
             g.persona_id,
             g.winner,
             g.margin,
+            g.ai_provider_id,
+            g.ai_model,
+            g.ai_thinking_level,
             g.settings_extra_json,
             g.final_score_json,
             g.created_at,
@@ -619,7 +622,36 @@ export class SqliteGameRepository extends GameRepositoryBase {
               WHERE gt.game_id = g.game_id
               ORDER BY gt.seq ASC
               LIMIT 1
-            ) AS first_turn_player_color
+            ) AS first_turn_player_color,
+            (
+              SELECT be.model
+              FROM banter_entries be
+              WHERE be.game_id = g.game_id
+                AND be.speaker_role = 'ai'
+                AND COALESCE(be.fallback_used, 0) = 0
+                AND be.model IS NOT NULL
+              ORDER BY be.seq DESC
+              LIMIT 1
+            ) AS last_real_ai_model,
+            (
+              SELECT be.provider_id
+              FROM banter_entries be
+              WHERE be.game_id = g.game_id
+                AND be.speaker_role = 'ai'
+                AND COALESCE(be.fallback_used, 0) = 0
+                AND be.model IS NOT NULL
+              ORDER BY be.seq DESC
+              LIMIT 1
+            ) AS last_real_ai_provider,
+            (
+              SELECT be.model
+              FROM banter_entries be
+              WHERE be.game_id = g.game_id
+                AND be.speaker_role = 'ai'
+                AND be.model IS NOT NULL
+              ORDER BY be.seq DESC
+              LIMIT 1
+            ) AS last_any_ai_model
           FROM games g
           ORDER BY g.updated_at DESC
         `)
@@ -669,6 +701,19 @@ export class SqliteGameRepository extends GameRepositoryBase {
           winner,
           margin,
           resultLabel,
+          ...(row.ai_provider_id || row.last_real_ai_provider
+            ? { aiProviderId: String(row.ai_provider_id || row.last_real_ai_provider) as AiProviderId }
+            : {}),
+          aiModel:
+            row.ai_model !== null
+              ? String(row.ai_model)
+              : row.last_real_ai_model !== null
+                ? String(row.last_real_ai_model)
+                : row.last_any_ai_model !== null
+                  ? String(row.last_any_ai_model)
+                  : null,
+          aiThinkingLevel:
+            row.ai_thinking_level !== null ? String(row.ai_thinking_level) : null,
           createdAt: String(row.created_at),
           updatedAt: String(row.updated_at),
         };

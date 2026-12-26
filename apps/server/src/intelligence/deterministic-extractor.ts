@@ -10,11 +10,13 @@ import {
   type CuratedRosterCatalog,
   type GameCoachingDigest,
   type GameConceptObservation,
+  type GamePatternHighlight,
   type GamePhaseSummary,
   type GameRecommendationMetrics,
   type GameStrongMoment,
   type GameTurningPoint,
   type GoConceptId,
+  type GoShapePatternId,
   type HumanSLProfile,
   type JournalCandidateItem,
   type MoveQuality,
@@ -46,6 +48,7 @@ export interface ExtractedTurnEvidence {
   readonly winrateAfter: number | null;
   readonly tacticalSummary: string;
   readonly concepts: readonly GoConceptId[];
+  readonly detectedPatterns?: readonly GoShapePatternId[];
   readonly assisted: boolean | null;
   readonly explicitAccepted: boolean;
   readonly independentSound: boolean;
@@ -53,6 +56,19 @@ export interface ExtractedTurnEvidence {
   readonly humanSLProfile?: HumanSLProfile;
   readonly topAlternatives: readonly AlternativeMove[];
   readonly boardSnapshotJson: string;
+}
+
+export interface ExplicitJournalRequest {
+  readonly sourceArtifactId: string;
+  readonly targetEntryId: string;
+  readonly moveNumber: number | null;
+  readonly conceptTags: readonly GoConceptId[];
+  readonly boardSnapshot: string | null;
+  readonly playerNote: string;
+  readonly relevantDialogue: string;
+  readonly mentorReflection: string | null;
+  readonly theme: ThemeMode;
+  readonly spoilerEligible: boolean;
 }
 
 export interface ExtractedGameEvidence {
@@ -72,6 +88,9 @@ export interface ExtractedGameEvidence {
   readonly turningPoints: readonly GameTurningPoint[];
   readonly strongMoments: readonly GameStrongMoment[];
   readonly conceptObservations: readonly GameConceptObservation[];
+  readonly notablePatterns: readonly GamePatternHighlight[];
+  readonly explicitJournalRequests: readonly ExplicitJournalRequest[];
+  readonly inGameDiscoveryHighlights: readonly string[];
   readonly undoStats?: {
     readonly undoCount: number;
     readonly undoneTurnCount: number;
@@ -128,8 +147,13 @@ function extractInBoundsCoords(text: string, boardSize: BoardSize): readonly str
   return found;
 }
 
-export const EXTRACTOR_CLASSIFIER_VERSION = 'm9-extractor-v4';
-const LEGACY_CLASSIFIER_VERSIONS: readonly string[] = ['m9-extractor-v1', 'm9-extractor-v2', 'm9-extractor-v3'];
+export const EXTRACTOR_CLASSIFIER_VERSION = 'm9-extractor-v5';
+const LEGACY_CLASSIFIER_VERSIONS: readonly string[] = [
+  'm9-extractor-v1',
+  'm9-extractor-v2',
+  'm9-extractor-v3',
+  'm9-extractor-v4',
+];
 
 function escapeRegExpLiteral(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -421,18 +445,116 @@ function parseEdgeDistance(gtpCoord: string, boardSize: BoardSize): number | nul
   return Math.min(xDist, yDist);
 }
 
-export function detectBoardShapeSignal(input: {
+const SHAPE_PATTERN_LABELS: Record<GoShapePatternId, string> = {
+  ponnuki: 'Ponnuki',
+  kosumi: 'Kosumi',
+  tigers_mouth: "Tiger's Mouth",
+  bamboo_joint: 'Bamboo Joint',
+  empty_triangle: 'Empty Triangle',
+  contact_hane: 'Contact Hane',
+  snapback: 'Snapback',
+};
+
+const SHAPE_PATTERN_CODEX_LINKS: Partial<Record<GoShapePatternId, string>> = {
+  ponnuki: 'ponnuki-diamond',
+  kosumi: 'kosumi-diagonal',
+  snapback: 'snapback-tesuji',
+  tigers_mouth: 'good-vs-bad-shapes',
+  bamboo_joint: 'good-vs-bad-shapes',
+  empty_triangle: 'good-vs-bad-shapes',
+};
+
+const SHAPE_PATTERN_SUMMARIES: Record<GoShapePatternId, string> = {
+  ponnuki: 'Four-stone diamond formed by capturing a single interior stone, radiating outward thickness in all directions.',
+  kosumi: 'Flexible diagonal step keeping mutual support while preserving room to expand.',
+  tigers_mouth: 'Three stones cradling an empty point where an enemy move steps straight into atari.',
+  bamboo_joint: 'Two parallel pairs separated by a single line, strongly connected through miai.',
+  empty_triangle: 'Three stones bent around an empty point; typically heavy unless forced tactically.',
+  contact_hane: 'Direct diagonal turn against an opposing stone during active midgame fighting.',
+  snapback: 'Snapback recapture sequence (throw-in self-atari immediately recaptured in a multi-stone swing).',
+};
+
+const SHAPE_PATTERN_PRIORITY: readonly GoShapePatternId[] = [
+  'ponnuki',
+  'snapback',
+  'kosumi',
+  'bamboo_joint',
+  'tigers_mouth',
+  'empty_triangle',
+];
+
+export function inferConceptTagsFromText(text: string): readonly GoConceptId[] {
+  const lower = text.toLowerCase();
+  const tags: GoConceptId[] = [];
+  const add = (id: GoConceptId) => {
+    if (!tags.includes(id)) tags.push(id);
+  };
+  if (/\b(?:ponnuki|kosumi|diamond|bamboo|tiger'?s?\s*mouth|empty\s+triangle|shape|hane)\b/.test(lower)) {
+    add('shape_efficiency');
+  }
+  if (/\b(?:two\s+eyes?|double\s+eyes?|false\s+eye|eyes?|alive|dead|immortal|suicide)\b/.test(lower)) {
+    add('life_death_eyes');
+  }
+  if (/\b(?:ko|superko|recapture|repeat(?:ing)?\s+(?:a\s+)?(?:board\s+)?position)\b/.test(lower)) {
+    add('ko_tactics');
+  }
+  if (/\b(?:snapback|throw[- ]?in|sacrific|trade[- ]?off)\b/.test(lower)) {
+    add('sacrifice_trade');
+  }
+  if (/\b(?:atari|libert(?:y|ies)|captur)\b/.test(lower)) {
+    add('liberties_atari');
+  }
+  if (/\b(?:cut|cutting|connect|seam|ladder|net|geta)\b/.test(lower)) {
+    add('connection_cut');
+  }
+  if (/\b(?:sente|gote|tenuki|initiative|urgent|elsewhere)\b/.test(lower)) {
+    add('initiative_sente');
+  }
+  if (/\b(?:endgame|pass(?:ing)?|scor(?:e|ing)|count(?:ing)?|dame|border)\b/.test(lower)) {
+    add('endgame_counting');
+  }
+  if (/\b(?:territory|influence|moyo|framework|thickness)\b/.test(lower)) {
+    add('territory_influence');
+  }
+  return tags.slice(0, 5);
+}
+
+export function detectJournalSaveIntent(message: string): {
+  readonly matched: boolean;
+  readonly target: 'previous_ai' | 'current_exchange';
+} {
+  const clean = message.trim();
+  if (!clean || !/\bjournal\b/i.test(clean)) {
+    return { matched: false, target: 'current_exchange' };
+  }
+  const negated = /\b(?:don'?t|do\s+not|never|shouldn'?t|should\s+not|no\s+need\s+to)\b[\s\S]{0,28}\b(?:go|save|add|put|log|record|journal)\b/i.test(clean);
+  if (negated) {
+    return { matched: false, target: 'current_exchange' };
+  }
+  const matched =
+    /\b(?:should\s+(?:go|be\s+saved|be\s+added|make\s+it)\s+(?:in|into|to)|go(?:es)?\s+into|(?:save|add|put|record|log|bookmark)\b[\s\S]{0,60}\b(?:in|into|to))\s+(?:the\s+|my\s+)?journal\b/i.test(clean) ||
+    /\bjournal\s+(?:this|that)\b/i.test(clean);
+  if (!matched) {
+    return { matched: false, target: 'current_exchange' };
+  }
+  const isPrevious =
+    /\b(?:prev(?:ious)?|prior|last|earlier|above|that\s+(?:response|reply|message|explanation))\b/i.test(clean);
+  return { matched: true, target: isPrevious ? 'previous_ai' : 'current_exchange' };
+}
+
+export function detectBoardShapePatterns(input: {
   readonly boardSize: BoardSize;
+  readonly signMapBefore?: readonly (readonly (-1 | 0 | 1)[])[] | null;
   readonly signMapAfter: readonly (readonly (-1 | 0 | 1)[])[];
   readonly gtpCoord: string;
   readonly color: StoneColor;
   readonly capturedCount: number;
   readonly inMidgame: boolean;
-}): boolean {
-  const { boardSize, signMapAfter, gtpCoord, color, capturedCount, inMidgame } = input;
-  if (signMapAfter.length !== boardSize) return false;
+}): readonly GoShapePatternId[] {
+  const { boardSize, signMapBefore, signMapAfter, gtpCoord, color, capturedCount, inMidgame } = input;
+  if (signMapAfter.length !== boardSize) return [];
   const parsedXY = parseGtpCoordsXY(gtpCoord, boardSize);
-  if (!parsedXY) return false;
+  if (!parsedXY) return [];
   const x = parsedXY[0];
   const y = boardSize - 1 - parsedXY[1];
   const c: -1 | 1 = color === 'B' ? 1 : -1;
@@ -442,10 +564,44 @@ export function detectBoardShapeSignal(input: {
     const val = signMapAfter[cy]?.[cx];
     return val === -1 || val === 0 || val === 1 ? val : null;
   };
-  if (at(x, y) !== c) return false;
+  const atBefore = (cx: number, cy: number): -1 | 0 | 1 | null => {
+    if (!signMapBefore || signMapBefore.length !== boardSize) return null;
+    if (cx < 0 || cx >= boardSize || cy < 0 || cy >= boardSize) return null;
+    const val = signMapBefore[cy]?.[cx];
+    return val === -1 || val === 0 || val === 1 ? val : null;
+  };
+  if (at(x, y) !== c) return [];
+
+  const patterns: GoShapePatternId[] = [];
+  const add = (p: GoShapePatternId) => {
+    if (!patterns.includes(p)) patterns.push(p);
+  };
+
+  const dirs: ReadonlyArray<readonly [number, number]> = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+
+  // Ponnuki: capture of 1 strictly interior enemy stone leaving a 4-stone friendly diamond.
+  if (capturedCount === 1) {
+    for (const [dx, dy] of dirs) {
+      const ex = x + dx;
+      const ey = y + dy;
+      if (ex <= 0 || ex >= boardSize - 1 || ey <= 0 || ey >= boardSize - 1) continue;
+      if (at(ex, ey) !== 0) continue;
+      if (signMapBefore && atBefore(ex, ey) !== opp) continue;
+      if (dirs.every(([ndx, ndy]) => at(ex + ndx, ey + ndy) === c)) {
+        add('ponnuki');
+        break;
+      }
+    }
+  }
 
   // Empty triangle: any in-bounds 2x2 block containing (x, y) with 3 friendly + 1 empty (non-capture).
   if (capturedCount === 0) {
+    outerEmptyTri:
     for (let bx = x - 1; bx <= x; bx += 1) {
       for (let by = y - 1; by <= y; by += 1) {
         if (bx < 0 || by < 0 || bx + 1 >= boardSize || by + 1 >= boardSize) continue;
@@ -458,17 +614,13 @@ export function detectBoardShapeSignal(input: {
             else if (v === 0) empty += 1;
           }
         }
-        if (friendly === 3 && empty === 1) return true;
+        if (friendly === 3 && empty === 1) {
+          add('empty_triangle');
+          break outerEmptyTri;
+        }
       }
     }
   }
-
-  const dirs: ReadonlyArray<readonly [number, number]> = [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ];
 
   // Tiger's mouth: strictly interior empty orthogonal neighbor surrounded by 3 friendly + 1 non-friendly.
   for (const [dx, dy] of dirs) {
@@ -486,13 +638,17 @@ export function detectBoardShapeSignal(input: {
     if (friendly === 3 && nonFriendly === 1) {
       const diagA = at(x - dy, y - dx);
       const diagB = at(x + dy, y + dx);
-      if (diagA !== c || diagB !== c) return true;
+      if (diagA !== c || diagB !== c) {
+        add('tigers_mouth');
+        break;
+      }
     }
   }
 
   // Bamboo joint: horizontal 3x2 ([c, 0, c] x 2 rows) or vertical 2x3 ([c, c] / [0, 0] / [c, c]).
-  for (let bx = x - 2; bx <= x; bx += 1) {
-    for (let by = y - 1; by <= y; by += 1) {
+  let foundBamboo = false;
+  for (let bx = x - 2; bx <= x && !foundBamboo; bx += 1) {
+    for (let by = y - 1; by <= y && !foundBamboo; by += 1) {
       if (bx < 0 || by < 0 || bx + 2 >= boardSize || by + 1 >= boardSize) continue;
       if (
         at(bx, by) === c &&
@@ -502,12 +658,13 @@ export function detectBoardShapeSignal(input: {
         at(bx + 1, by + 1) === 0 &&
         at(bx + 2, by + 1) === c
       ) {
-        return true;
+        add('bamboo_joint');
+        foundBamboo = true;
       }
     }
   }
-  for (let bx = x - 1; bx <= x; bx += 1) {
-    for (let by = y - 2; by <= y; by += 1) {
+  for (let bx = x - 1; bx <= x && !foundBamboo; bx += 1) {
+    for (let by = y - 2; by <= y && !foundBamboo; by += 1) {
       if (bx < 0 || by < 0 || bx + 1 >= boardSize || by + 2 >= boardSize) continue;
       if (
         at(bx, by) === c &&
@@ -517,30 +674,75 @@ export function detectBoardShapeSignal(input: {
         at(bx, by + 2) === c &&
         at(bx + 1, by + 2) === c
       ) {
-        return true;
+        add('bamboo_joint');
+        foundBamboo = true;
+      }
+    }
+  }
+
+  // Kosumi (diagonal move): 0 orthogonal friendly, >= 1 diagonal friendly with >= 1 shared empty intersection,
+  // and either an opponent stone within Chebyshev distance <= 2 OR >= 2 diagonal friendly stones (diagonal mesh).
+  let orthoFriendly = 0;
+  const orthoOpponents: Array<readonly [number, number, number, number]> = [];
+  for (const [dx, dy] of dirs) {
+    const v = at(x + dx, y + dy);
+    if (v === c) orthoFriendly += 1;
+    else if (v === opp) orthoOpponents.push([x + dx, y + dy, dx, dy]);
+  }
+  if (orthoFriendly === 0 && orthoOpponents.length === 0) {
+    const diagOffsets: ReadonlyArray<readonly [number, number]> = [
+      [1, 1],
+      [1, -1],
+      [-1, 1],
+      [-1, -1],
+    ];
+    let diagFriendlyWithOpenShared = 0;
+    let totalDiagFriendly = 0;
+    for (const [dx, dy] of diagOffsets) {
+      if (at(x + dx, y + dy) === c) {
+        totalDiagFriendly += 1;
+        if (at(x + dx, y) === 0 || at(x, y + dy) === 0) {
+          diagFriendlyWithOpenShared += 1;
+        }
+      }
+    }
+    if (diagFriendlyWithOpenShared >= 1) {
+      let hasNearbyOpp = false;
+      for (let ox = x - 2; ox <= x + 2 && !hasNearbyOpp; ox += 1) {
+        for (let oy = y - 2; oy <= y + 2 && !hasNearbyOpp; oy += 1) {
+          if (ox === x && oy === y) continue;
+          if (at(ox, oy) === opp) hasNearbyOpp = true;
+        }
+      }
+      if (hasNearbyOpp || totalDiagFriendly >= 2) {
+        add('kosumi');
       }
     }
   }
 
   // Contact hane (midgame): 0 orthogonal friendly, >= 1 orthogonal opponent, >= 1 diagonal friendly adjacent to that opponent.
-  if (inMidgame) {
-    let orthoFriendly = 0;
-    const orthoOpponents: Array<readonly [number, number, number, number]> = [];
-    for (const [dx, dy] of dirs) {
-      const v = at(x + dx, y + dy);
-      if (v === c) orthoFriendly += 1;
-      else if (v === opp) orthoOpponents.push([x + dx, y + dy, dx, dy]);
-    }
-    if (orthoFriendly === 0 && orthoOpponents.length > 0) {
-      for (const [ox, oy, dx, dy] of orthoOpponents) {
-        if (at(ox + dy, oy + dx) === c || at(ox - dy, oy - dx) === c) {
-          return true;
-        }
+  if (inMidgame && orthoFriendly === 0 && orthoOpponents.length > 0) {
+    for (const [ox, oy, dx, dy] of orthoOpponents) {
+      if (at(ox + dy, oy + dx) === c || at(ox - dy, oy - dx) === c) {
+        add('contact_hane');
+        break;
       }
     }
   }
 
-  return false;
+  return patterns;
+}
+
+export function detectBoardShapeSignal(input: {
+  readonly boardSize: BoardSize;
+  readonly signMapBefore?: readonly (readonly (-1 | 0 | 1)[])[] | null;
+  readonly signMapAfter: readonly (readonly (-1 | 0 | 1)[])[];
+  readonly gtpCoord: string;
+  readonly color: StoneColor;
+  readonly capturedCount: number;
+  readonly inMidgame: boolean;
+}): boolean {
+  return detectBoardShapePatterns(input).length > 0;
 }
 
 export function classifyMoveConcepts(input: {
@@ -548,9 +750,10 @@ export function classifyMoveConcepts(input: {
   readonly moveNumber: number;
   readonly turn: TurnRecord;
   readonly prevOpponentGtp?: string | null;
+  readonly signMapBefore?: readonly (readonly (-1 | 0 | 1)[])[] | null;
   readonly signMapAfter?: readonly (readonly (-1 | 0 | 1)[])[] | null;
 }): readonly GoConceptId[] {
-  const { boardSize, moveNumber, turn, prevOpponentGtp, signMapAfter } = input;
+  const { boardSize, moveNumber, turn, prevOpponentGtp, signMapBefore, signMapAfter } = input;
   const pa = turn.playerAssessment;
   const summary = (pa?.tacticalFacts.summary ?? '').toLowerCase();
   const isPass = turn.playerMoveGtp.trim().toLowerCase() === 'pass';
@@ -655,6 +858,8 @@ export function classifyMoveConcepts(input: {
     summary.includes('triangle') ||
     summary.includes('tiger') ||
     summary.includes('bamboo') ||
+    summary.includes('kosumi') ||
+    summary.includes('ponnuki') ||
     summary.includes('hane') ||
     summary.includes('stretch') ||
     summary.includes('base') ||
@@ -664,6 +869,7 @@ export function classifyMoveConcepts(input: {
     signMapAfter != null &&
     detectBoardShapeSignal({
       boardSize,
+      signMapBefore,
       signMapAfter,
       gtpCoord: turn.playerMoveGtp,
       color: turn.playerColor,
@@ -769,6 +975,7 @@ export function extractGameEvidence(
   const signMapsByMoveNumber = new Map<number, readonly (readonly (-1 | 0 | 1)[])[]>();
   const replaySession = GoGameSession.create(game.rules);
   snapshotsByMoveNumber.set(0, buildCompactBoardSnapshot(replaySession, null));
+  signMapsByMoveNumber.set(0, replaySession.getSignMap().map((row) => [...row]));
   for (const move of game.moves) {
     const res = replaySession.playVertex(move.color, move.vertex);
     if (!res.ok) {
@@ -909,13 +1116,58 @@ export function extractGameEvidence(
 
     const prevMove =
       turn.playerMoveNumber >= 2 ? game.moves[turn.playerMoveNumber - 2] : undefined;
+    const signMapBefore = signMapsByMoveNumber.get(turn.playerMoveNumber - 1) ?? null;
+    const signMapAfter = signMapsByMoveNumber.get(turn.playerMoveNumber) ?? null;
+    const openingCutoffForPatterns = game.rules.boardSize === 9 ? 10 : game.rules.boardSize === 13 ? 16 : 24;
+    const endgameStartForPatterns = game.rules.boardSize === 9 ? 46 : game.rules.boardSize === 13 ? 90 : 160;
+    const rawPatterns =
+      !isPass && signMapAfter
+        ? detectBoardShapePatterns({
+            boardSize: game.rules.boardSize,
+            signMapBefore,
+            signMapAfter,
+            gtpCoord: turn.playerMoveGtp,
+            color: turn.playerColor,
+            capturedCount: turn.playerCapturedCount,
+            inMidgame: turn.playerMoveNumber > openingCutoffForPatterns && turn.playerMoveNumber < endgameStartForPatterns,
+          })
+        : [];
+    const paSummaryLower = (pa?.tacticalFacts.summary ?? '').toLowerCase();
+    const playerXY = parseGtpCoordsXY(turn.playerMoveGtp, game.rules.boardSize);
+    const signMapAfterAi =
+      turn.aiMoveNumber !== null ? signMapsByMoveNumber.get(turn.aiMoveNumber) ?? null : null;
+    const playerStoneRecaptured =
+      playerXY !== null &&
+      signMapAfterAi !== null &&
+      signMapAfterAi[game.rules.boardSize - 1 - playerXY[1]]?.[playerXY[0]] === 0;
+    const isSnapback =
+      (pa?.tacticalFacts.isSelfAtari === true &&
+        turn.playerCapturedCount > 0 &&
+        turn.aiCapturedCount >= 2 &&
+        playerStoneRecaptured) ||
+      paSummaryLower.includes('snapback');
+    const detectedPatterns: readonly GoShapePatternId[] =
+      isSnapback && !rawPatterns.includes('snapback')
+        ? [...rawPatterns, 'snapback']
+        : rawPatterns;
     const concepts = classifyMoveConcepts({
       boardSize: game.rules.boardSize,
       moveNumber: turn.playerMoveNumber,
       turn,
       prevOpponentGtp: prevMove && prevMove.color !== turn.playerColor ? prevMove.gtpCoord : null,
-      signMapAfter: signMapsByMoveNumber.get(turn.playerMoveNumber) ?? null,
+      signMapBefore,
+      signMapAfter,
     });
+    const baseTacticalSummary = pa?.tacticalFacts.summary ?? 'Standard board progression';
+    const baseLower = baseTacticalSummary.toLowerCase();
+    const patternTagAdditions = detectedPatterns
+      .filter((p) => p !== 'contact_hane')
+      .map((p) => SHAPE_PATTERN_LABELS[p].toLowerCase())
+      .filter((lbl) => !baseLower.includes(lbl));
+    const tacticalSummary =
+      patternTagAdditions.length > 0
+        ? `${baseTacticalSummary}, ${patternTagAdditions.join(', ')}`
+        : baseTacticalSummary;
     const isSlip =
       isEvaluated &&
       !passAnomaly &&
@@ -968,8 +1220,9 @@ export function extractGameEvidence(
       moveQuality: effectiveMoveQuality,
       scoreLoss: effectiveScoreLoss,
       winrateAfter: pa?.winrateAfter ?? null,
-      tacticalSummary: pa?.tacticalFacts.summary ?? 'Standard board progression',
+      tacticalSummary,
       concepts,
+      ...(detectedPatterns.length > 0 ? { detectedPatterns } : {}),
       assisted,
       explicitAccepted,
       independentSound,
@@ -1002,6 +1255,7 @@ export function extractGameEvidence(
       tacticalSummary: t.tacticalSummary,
       topAlternatives: t.topAlternatives,
       concepts: t.concepts,
+      ...(t.detectedPatterns && t.detectedPatterns.length > 0 ? { detectedPatterns: t.detectedPatterns } : {}),
       assisted: t.assisted,
     }));
 
@@ -1027,6 +1281,7 @@ export function extractGameEvidence(
       scoreLoss: t.scoreLoss,
       tacticalSummary: t.tacticalSummary,
       concepts: t.concepts,
+      ...(t.detectedPatterns && t.detectedPatterns.length > 0 ? { detectedPatterns: t.detectedPatterns } : {}),
       assisted: t.assisted,
     }));
 
@@ -1056,10 +1311,127 @@ export function extractGameEvidence(
   const postGameDiscussion = extractPostGameDiscussion({ game, eligibleBanter });
   const gameplayFingerprint = computeGameplayFingerprint(game);
 
+  // Build notable shape/pattern highlights prioritized for Game Reviews & Your Path discovery cards.
+  const patternBuckets = new Map<GoShapePatternId, { moveNumbers: number[]; coords: string[] }>();
+  for (const t of turnEvidences) {
+    if (!t.detectedPatterns || t.detectedPatterns.length === 0) continue;
+    for (const p of t.detectedPatterns) {
+      if (!SHAPE_PATTERN_PRIORITY.includes(p)) continue;
+      const entry = patternBuckets.get(p) ?? { moveNumbers: [], coords: [] };
+      entry.moveNumbers.push(t.moveNumber);
+      entry.coords.push(t.coord);
+      patternBuckets.set(p, entry);
+    }
+  }
+  const notablePatterns: GamePatternHighlight[] = [];
+  for (const patternId of SHAPE_PATTERN_PRIORITY) {
+    const bucket = patternBuckets.get(patternId);
+    if (!bucket || bucket.moveNumbers.length === 0) continue;
+    const lessonId = SHAPE_PATTERN_CODEX_LINKS[patternId];
+    notablePatterns.push({
+      patternId,
+      label: SHAPE_PATTERN_LABELS[patternId],
+      moveNumbers: bucket.moveNumbers.slice(0, 6),
+      coords: bucket.coords.slice(0, 6),
+      count: bucket.moveNumbers.length,
+      summary: SHAPE_PATTERN_SUMMARIES[patternId],
+      ...(lessonId ? { relatedCodexLessonId: lessonId } : {}),
+    });
+  }
+
+  // Detect explicit chat requests asking to save the previous AI message or current exchange into the journal.
   const safeSpeakerLabel = (entry: { readonly speakerRole: string; readonly speakerName: string }) => {
     if (entry.speakerRole === 'ai') return personaDisplayName;
     return theme === 'classic' ? 'Player' : entry.speakerName;
   };
+  const eligibleBanterIds = new Set(eligibleBanter.map((b) => b.entryId));
+  const rawBanter = game.banterHistory;
+  const explicitJournalRequests: ExplicitJournalRequest[] = [];
+  const capturedBanterIds = new Set<string>();
+  const rankShort = game.settings.humanSLProfile.replace('rank_', '');
+  for (let i = 0; i < rawBanter.length; i += 1) {
+    const entry = rawBanter[i]!;
+    if (entry.speakerRole !== 'player') continue;
+    const intent = detectJournalSaveIntent(entry.message);
+    if (!intent.matched) continue;
+    let targetEntry: BanterEntry | undefined;
+    if (intent.target === 'previous_ai') {
+      for (let j = i - 1; j >= 0; j -= 1) {
+        if (rawBanter[j]!.speakerRole === 'ai') {
+          targetEntry = rawBanter[j];
+          break;
+        }
+      }
+    } else {
+      targetEntry = rawBanter.find(
+        (b, idx) => idx > i && b.turnId === entry.turnId && b.speakerRole === 'ai',
+      );
+    }
+    if (!targetEntry) continue;
+    if (!eligibleBanterIds.has(entry.entryId) || !eligibleBanterIds.has(targetEntry.entryId)) continue;
+    capturedBanterIds.add(entry.entryId);
+    capturedBanterIds.add(targetEntry.entryId);
+    const matchingTurn = turnEvidences.find((t) => t.turnNumber === targetEntry!.turnNumber);
+    const moveNumber = matchingTurn?.moveNumber ?? (targetEntry.turnNumber > 0 ? targetEntry.turnNumber : null);
+    const inferredTags = inferConceptTagsFromText(`${entry.message}\n${targetEntry.message}`);
+    const conceptTags: readonly GoConceptId[] =
+      inferredTags.length > 0
+        ? inferredTags
+        : matchingTurn?.concepts.slice(0, 3) ?? [];
+    const boardSnapshot = moveNumber !== null
+      ? `${game.rules.boardSize}×${game.rules.boardSize} vs ${personaDisplayName} (${rankShort}) · Move #${moveNumber}${matchingTurn ? ` (${matchingTurn.coord})` : ''}`
+      : `${game.rules.boardSize}×${game.rules.boardSize} vs ${personaDisplayName} (${rankShort})`;
+    const isLore =
+      targetEntry.containsReminiscenceLore === true ||
+      (catalog
+        ? containsSpoilerOrLoreTerms(targetEntry.message, catalog) ||
+          containsSpoilerOrLoreTerms(entry.message, catalog)
+        : false);
+    explicitJournalRequests.push({
+      sourceArtifactId: `chat_save:${game.gameId}:${targetEntry.entryId}`,
+      targetEntryId: targetEntry.entryId,
+      moveNumber,
+      conceptTags,
+      boardSnapshot,
+      playerNote: targetEntry.message.trim(),
+      relevantDialogue: `${safeSpeakerLabel(targetEntry)}: ${targetEntry.message.trim()}`,
+      mentorReflection: `Saved from your request during the match: "${entry.message.trim().slice(0, 220)}"`,
+      theme,
+      spoilerEligible: spoilersAllowed && isLore,
+    });
+  }
+
+  // Capture top substantive in-game discovery Q&A highlights for Game Review LLM synthesis.
+  const DISCOVERY_TERM_RE = /\b(?:ponnuki|kosumi|snapback|two\s+eyes?|double\s+eyes?|false\s+eye|ko|superko|bamboo|tiger'?s?\s*mouth|empty\s+triangle|mesh|diamond|tenuki|sente|sacrifice)\b/i;
+  const discoveryCandidates = eligibleBanter
+    .filter(
+      (b) =>
+        b.speakerRole === 'player' &&
+        b.turnNumber > 0 &&
+        b.message.trim().length >= 16 &&
+        !isBoilerplateReviewPrompt(b.message),
+    )
+    .map((askEntry) => {
+      const reply = eligibleBanter.find(
+        (b) => b.turnId === askEntry.turnId && b.speakerRole === 'ai',
+      );
+      let score = 0;
+      if (askEntry.message.includes('?')) score += 2;
+      if (DISCOVERY_TERM_RE.test(askEntry.message)) score += 4;
+      if (reply && DISCOVERY_TERM_RE.test(reply.message)) score += 5;
+      if (reply && reply.message.length >= 200) score += 2;
+      if (capturedBanterIds.has(askEntry.entryId)) score += 6;
+      return { askEntry, reply, score };
+    })
+    .filter((item) => item.score >= 4)
+    .sort((a, b) => b.score - a.score || b.askEntry.turnNumber - a.askEntry.turnNumber);
+  const inGameDiscoveryHighlights = discoveryCandidates
+    .slice(0, 2)
+    .map(({ askEntry, reply }) => {
+      const q = askEntry.message.replace(/\s+/g, ' ').trim().slice(0, 180);
+      const a = reply ? reply.message.replace(/\s+/g, ' ').trim().slice(0, 240) : '';
+      return `Turn ${askEntry.turnNumber}: Player asked "${q}"${a ? ` -> ${personaDisplayName}: "${a}"` : ''}`;
+    });
 
   const { outcome, resultLabel } = classifyGameOutcome(game);
   const resultNote = resultLabel ? ` (${resultLabel})` : '';
@@ -1251,24 +1623,36 @@ export function extractGameEvidence(
     );
   }
 
-  // Pass 3: Highlight an interactive player Q&A moment when available.
-  const qaPlayers = eligibleBanter.filter(
-    (b) =>
-      b.speakerRole === 'player' &&
-      b.message.trim().length >= 8 &&
-      b.turnNumber > 0 &&
-      !isBoilerplateReviewPrompt(b.message) &&
-      !(postGameDiscussion?.playerReflections.some((r) => r.askTurnId === b.turnId) ?? false),
-  );
+  // Pass 3: Highlight the most substantive interactive player Q&A moment when available.
+  const qaPlayers = eligibleBanter
+    .filter(
+      (b) =>
+        b.speakerRole === 'player' &&
+        b.message.trim().length >= 8 &&
+        b.turnNumber > 0 &&
+        !isBoilerplateReviewPrompt(b.message) &&
+        !capturedBanterIds.has(b.entryId) &&
+        !(postGameDiscussion?.playerReflections.some((r) => r.askTurnId === b.turnId) ?? false),
+    )
+    .map((qaAsk) => {
+      const reply = eligibleBanter.find(
+        (b) => b.turnId === qaAsk.turnId && b.speakerRole === 'ai',
+      );
+      let score = 0;
+      if (qaAsk.message.includes('?')) score += 2;
+      if (DISCOVERY_TERM_RE.test(qaAsk.message)) score += 4;
+      if (reply && DISCOVERY_TERM_RE.test(reply.message)) score += 5;
+      if (qaAsk.message.trim().length >= 40) score += 1;
+      if (reply && reply.message.trim().length >= 200) score += 2;
+      return { qaAsk, reply, score };
+    })
+    .sort((a, b) => b.score - a.score || b.qaAsk.turnNumber - a.qaAsk.turnNumber);
   if (journalCandidates.length < 4) {
-    for (const qaAsk of qaPlayers) {
+    for (const { qaAsk, reply } of qaPlayers) {
       const askTurn = turnEvidences.find(
         (t) => t.turnNumber === qaAsk.turnNumber && !t.isPass && !usedMoves.has(t.moveNumber),
       );
       if (!askTurn) continue;
-      const reply = eligibleBanter.find(
-        (b) => b.turnId === qaAsk.turnId && b.speakerRole === 'ai',
-      );
       const conceptName = formatConceptName(askTurn.concepts[0], theme);
       const qAndA = [
         `${safeSpeakerLabel(qaAsk)}: ${qaAsk.message}`,
@@ -1600,6 +1984,9 @@ export function extractGameEvidence(
     turningPoints,
     strongMoments,
     conceptObservations,
+    notablePatterns,
+    explicitJournalRequests,
+    inGameDiscoveryHighlights,
     ...(undoStats ? { undoStats } : {}),
     ...(postGameDiscussion ? { postGameDiscussion } : {}),
     coachingDigest,

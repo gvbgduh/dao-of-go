@@ -36,7 +36,7 @@ export function buildTurnOutputSchema(options: {
   const isShortTurn =
     (options.mode === 'turn' || options.mode === 'comment') &&
     options.remarkStyle === 'short_subtext';
-  const messageMaxLength = isShortTurn ? 360 : options.mode === 'ask' ? 3500 : 1500;
+  const messageMaxLength = isShortTurn ? 360 : options.mode === 'ask' ? 6000 : 1500;
   const coachingMaxLength = options.mode === 'ask' ? 2500 : 1500;
   const coachingProp = isShortTurn
     ? { type: 'null' }
@@ -257,7 +257,7 @@ export function validateAiOutput(
   const isShortTurn =
     (options.mode === 'turn' || options.mode === 'comment') &&
     options.remarkStyle === 'short_subtext';
-  const messageMaxLength = isShortTurn ? 360 : options.mode === 'ask' ? 3500 : 1500;
+  const messageMaxLength = isShortTurn ? 360 : options.mode === 'ask' ? 6000 : 1500;
   const coachingMaxLength = options.mode === 'ask' ? 2500 : 1500;
 
   if (typeof obj.message !== 'string' || !obj.message.trim() || obj.message.length > messageMaxLength) {

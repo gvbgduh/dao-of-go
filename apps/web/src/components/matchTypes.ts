@@ -1,5 +1,6 @@
 import type {
   AiMood,
+  BanterEntry,
   DeadGroupProposal,
   GameSnapshot,
   ProvidersListResponse,
@@ -38,6 +39,10 @@ export interface StreamingNarrationView {
   readonly coaching: string | null;
 }
 
+export type JournalSaveTarget =
+  | { readonly kind: 'turn'; readonly turn: TurnRecord }
+  | { readonly kind: 'ask'; readonly entries: readonly BanterEntry[]; readonly moveNumber: number };
+
 export interface TurnTimelinePanelProps {
   readonly snapshot: GameSnapshot;
   readonly roster: PublicRosterSummary | null;
@@ -49,7 +54,7 @@ export interface TurnTimelinePanelProps {
   readonly sseStatus: SseStatus;
   readonly visualMood: VisualMoodId;
   readonly onCycleMood?: () => void;
-  readonly onSaveToJournal?: (turn: TurnRecord) => void;
+  readonly onSaveToJournal?: (target: JournalSaveTarget) => void;
   readonly onClose?: () => void;
 }
 

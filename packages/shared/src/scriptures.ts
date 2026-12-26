@@ -363,7 +363,7 @@ export const SCRIPTURE_CHAPTERS: readonly ScriptureChapter[] = [
       xianxia: 'Why splitting stones wins fights, and why elders groan at Empty Triangles.',
       classic: 'How cuts work, strong connecting shapes (Tiger’s Mouth, Bamboo Joint), and avoiding Empty Triangles.',
     },
-    linkedLessonIds: ['cut-and-connect', 'good-vs-bad-shapes'],
+    linkedLessonIds: ['cut-and-connect', 'good-vs-bad-shapes', 'kosumi-diagonal', 'ponnuki-diamond'],
     sections: [
       {
         heading: {
@@ -386,22 +386,26 @@ export const SCRIPTURE_CHAPTERS: readonly ScriptureChapter[] = [
       },
       {
         heading: {
-          xianxia: 'Tiger’s Mouth, Bamboo Joint & The Empty Triangle',
-          classic: 'Strong Shapes vs. The Empty Triangle',
+          xianxia: 'Tiger’s Mouth, Bamboo Joint, Kosumi, Ponnuki & The Empty Triangle',
+          classic: 'Strong Shapes: Tiger’s Mouth, Bamboo Joint, Kosumi, Ponnuki & Empty Triangle',
         },
         simple: [
           'A Tiger’s Mouth (虎口, hǔkǒu) arranges three stones around one open point like open jaws—if an enemy steps into the jaws, they are immediately in atari!',
           'A Bamboo Joint (竹节, zhújié) puts two parallel two-stone pillars one line apart; even with two empty intersections between them, no enemy cut can ever separate them.',
+          'A Kosumi (小尖, xiǎojiān) steps diagonally from an allied stone: it is light, flexible, and keeps mutual support because the opponent cannot cut both shared intersections at once.',
+          'A Ponnuki (拔花, báhuā) is the four-stone diamond left after capturing a single enemy stone in the center—radiating balanced outward strength in every direction.',
           'An Empty Triangle (空三角, kōngsānjiǎo)—three stones bent in an L-shape around an empty point—is famously clumsy: it uses three stones for only 7 liberties and blocks your own flexibility.',
         ],
         comprehensive: [
           'Compare efficiency: three stones in a straight line have 8 liberties; three stones in a solid L-shape around an empty intersection (Empty Triangle) have only 7 liberties and cover almost no extra space.',
+          'A Kosumi (diagonal move) connects flexibly through miai of the two adjacent empty points: if an enemy wedges into one side, answering on the other keeps both stones linked while gaining reach toward the center or side.',
+          'An interior Ponnuki formed by capturing one stone leaves four orthogonally surrounding stones facing outward in every direction. An old proverb praises a ponnuki as "worth thirty points" because of its central thickness—though timing still matters if capturing ignores a more urgent area.',
           'A knight’s move (飞, fēi, 2 lines across and 1 line over) is light, fast, and ideal for corner enclosures and soft attacks—though be ready to answer if the opponent attaches or cuts across it.',
-          'Occasionally a forced triangle is the only tactical move to capture an enemy stone, which is fine—just never build an empty triangle out of habit when a bamboo joint or tiger’s mouth is available!',
+          'Occasionally a forced triangle is the only tactical move to capture an enemy stone, which is fine—just never build an empty triangle out of habit when a bamboo joint, kosumi, or tiger’s mouth is available!',
         ],
         keyTakeaway: {
-          xianxia: 'Build Tiger’s Mouths and Bamboo Joints that breathe; shun the stiff Empty Triangle.',
-          classic: 'Prefer Tiger’s Mouths, Bamboo Joints, and Knight’s Moves; avoid Empty Triangles that waste liberties.',
+          xianxia: 'Build Tiger’s Mouths, Bamboo Joints, Kosumi diagonals, and Ponnuki diamonds that breathe; shun the stiff Empty Triangle.',
+          classic: 'Prefer Tiger’s Mouths, Bamboo Joints, Kosumi diagonals, and timely Ponnuki captures; avoid Empty Triangles that waste liberties.',
         },
       },
     ],
@@ -709,6 +713,28 @@ export const WEIQI_GLOSSARY: readonly GlossaryEntry[] = [
     simple: 'Three stones bent around an empty point—a famously heavy, inefficient shape to avoid.',
     comprehensive: 'An empty triangle spends three stones to gain only 7 liberties instead of 8 and gives up outward reach. Avoid forming one unless forced by an immediate tactical capture.',
     linkedLessonId: 'good-vs-bad-shapes',
+  },
+  {
+    id: 'xiaojian',
+    hanzi: '小尖',
+    pinyin: 'xiǎojiān',
+    japanese: 'Kosumi',
+    english: 'Diagonal Move (Kosumi)',
+    category: 'tactics',
+    simple: 'A nimble diagonal step from a friendly stone that keeps flexible connection without forming a stiff triangle.',
+    comprehensive: 'Because the two empty intersections touching a diagonal pair act as miai, a kosumi provides quiet mutual support while leaving room to expand—watch carefully when the enemy is strong enough to wedge through.',
+    linkedLessonId: 'kosumi-diagonal',
+  },
+  {
+    id: 'bahua',
+    hanzi: '拔花',
+    pinyin: 'báhuā',
+    japanese: 'Ponnuki',
+    english: 'Ponnuki (Four-Stone Diamond Capture)',
+    category: 'tactics',
+    simple: 'The four-stone diamond left behind after capturing one enemy stone—famous for its balanced outward strength.',
+    comprehensive: 'An interior ponnuki radiates thickness in all four directions, inspiring the proverb that it is worth thirty points. Still weigh the whole board before capturing, because taking a stone too early can cede bigger territory elsewhere.',
+    linkedLessonId: 'ponnuki-diamond',
   },
   {
     id: 'shoujin',
@@ -1237,7 +1263,7 @@ export const MASTER_WISDOM_POOL: readonly WisdomEntry[] = [
     explanation: {
       xianxia: {
         simple: 'Rescuing a tiny doomed stone often drags five more stones into the same trap.',
-        comprehensive: 'Squeezing from the outside while letting your opponent spend moves capturing small stones is called “ponnuki / sacrifice”—and often wins the whole region.',
+        comprehensive: 'Squeezing from the outside while letting your opponent spend moves capturing small stones is called “squeezing / sacrifice”—and often wins the whole region.',
       },
       classic: {
         simple: 'Not every stone deserves rescue; sometimes letting 1 or 2 stones go lets you surround a much bigger area.',
@@ -1266,6 +1292,30 @@ export const MASTER_WISDOM_POOL: readonly WisdomEntry[] = [
       classic: {
         simple: 'Extending from a cross-cut raises your liberties immediately and creates strong pressure.',
         comprehensive: 'Only play atari in a cross-cut when you have read out a clear capture or working ladder.',
+      },
+    },
+  },
+  {
+    id: 'ponnuki-thirty-points',
+    trigger: 'brilliant',
+    hanzi: '拔花三十目',
+    pinyin: 'Báhuā sānshí mù',
+    title: {
+      xianxia: 'The Blossom of Four Stones',
+      classic: 'A Ponnuki Is Worth Thirty Points',
+    },
+    quote: {
+      xianxia: 'A ponnuki is worth thirty points—when earned in the right moment, its diamond radiates power across every direction.',
+      classic: 'A ponnuki is worth thirty points.',
+    },
+    explanation: {
+      xianxia: {
+        simple: 'Capturing one stone into a clean four-stone diamond creates strong outward shape pointing in all four directions.',
+        comprehensive: 'The proverb celebrates thickness and efficiency rather than literal cash points—always check whether capturing right now beats playing a larger urgent move elsewhere.',
+      },
+      classic: {
+        simple: 'Capturing a single stone to leave a four-stone diamond builds thick outward influence across all four sides.',
+        comprehensive: 'The proverb highlights the strategic value of central shape and connectivity, not an automatic 30-point territory guarantee; timing still governs every capture.',
       },
     },
   },

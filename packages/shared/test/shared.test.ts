@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_RECOMMENDATION_COUNT,
   filterQualityRecommendedMoves,
+  formatDrivingModelLabel,
   getCoreOpponents,
   getDefaultMentor,
   gradeRecommendedMoves,
@@ -146,5 +147,29 @@ describe('@dao-of-go/shared', () => {
       ['D4', 'bad'],
       ['J3', 'blunder'],
     ]);
+  });
+
+  it('formats driving model labels concisely across known models, effort suffixes, and fallbacks', () => {
+    expect(
+      formatDrivingModelLabel({ providerId: 'codex', model: 'gpt-6.3-astra', thinkingLevel: 'medium' }),
+    ).toBe('Astra 6.3 · medium');
+    expect(
+      formatDrivingModelLabel({ providerId: 'agy', model: 'gemini-4-neon-high', thinkingLevel: null }),
+    ).toBe('Gemini Neon · high');
+    expect(
+      formatDrivingModelLabel({ providerId: 'agy', model: 'gemini-4-neon-high', thinkingLevel: 'none' }),
+    ).toBe('Gemini Neon');
+    expect(
+      formatDrivingModelLabel({ providerId: 'offline_demo', model: 'scripted-demo-v1', thinkingLevel: 'high' }),
+    ).toBe('Offline Demo');
+    expect(
+      formatDrivingModelLabel({ providerId: 'agy', model: null, thinkingLevel: null }),
+    ).toBe('AGY');
+    expect(
+      formatDrivingModelLabel({ providerId: 'codex', model: 'custom-model-v2', thinkingLevel: 'low' }),
+    ).toBe('custom-model-v2 · low');
+    expect(
+      formatDrivingModelLabel({ providerId: null, model: null, thinkingLevel: null }),
+    ).toBeNull();
   });
 });

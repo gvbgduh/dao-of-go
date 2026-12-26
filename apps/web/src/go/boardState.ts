@@ -292,6 +292,13 @@ export function recommendCodexLessonId(input: {
   if (assessment?.tacticalFacts.isSelfAtari || input.atariCount > 0) {
     return { lessonId: 'save-atari-stone', label: 'Escaping Atari' };
   }
+  const summaryLower = assessment?.tacticalFacts?.summary?.toLowerCase() ?? '';
+  if (summaryLower.includes('ponnuki')) {
+    return { lessonId: 'ponnuki-diamond', label: 'Ponnuki Diamond' };
+  }
+  if (summaryLower.includes('kosumi')) {
+    return { lessonId: 'kosumi-diagonal', label: 'Kosumi Diagonal' };
+  }
   if (assessment?.moveQuality === 'blunder' || assessment?.moveQuality === 'mistake') {
     return { lessonId: 'two-eyes-life', label: 'Two Eyes & Shape' };
   }

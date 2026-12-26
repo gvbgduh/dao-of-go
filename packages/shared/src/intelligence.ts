@@ -28,6 +28,28 @@ export const GO_CONCEPT_IDS = [
 
 export type GoConceptId = (typeof GO_CONCEPT_IDS)[number];
 
+export const GO_SHAPE_PATTERN_IDS = [
+  'ponnuki',
+  'kosumi',
+  'tigers_mouth',
+  'bamboo_joint',
+  'empty_triangle',
+  'contact_hane',
+  'snapback',
+] as const;
+
+export type GoShapePatternId = (typeof GO_SHAPE_PATTERN_IDS)[number];
+
+export interface GamePatternHighlight {
+  readonly patternId: GoShapePatternId;
+  readonly label: string;
+  readonly moveNumbers: readonly number[];
+  readonly coords: readonly string[];
+  readonly count: number;
+  readonly summary: string;
+  readonly relatedCodexLessonId?: string;
+}
+
 export interface GoConceptRubricEntry {
   readonly id: GoConceptId;
   readonly label: string;
@@ -62,8 +84,8 @@ export const GO_CONCEPT_RUBRIC: readonly GoConceptRubricEntry[] = [
     id: 'shape_efficiency',
     label: 'Stone Shape (棋形)',
     classicLabel: 'Shape & Efficiency',
-    description: 'Building resilient tiger mouths, bamboo joints, and bases instead of heavy empty triangles.',
-    relatedCodexLessons: ['good-vs-bad-shapes', 'make-a-base'],
+    description: 'Building resilient kosumi diagonals, ponnuki capture diamonds, tiger mouths, bamboo joints, and bases instead of heavy empty triangles.',
+    relatedCodexLessons: ['good-vs-bad-shapes', 'kosumi-diagonal', 'ponnuki-diamond', 'make-a-base'],
   },
   {
     id: 'opening_direction',
@@ -147,6 +169,7 @@ export interface GameTurningPoint {
   readonly tacticalSummary: string;
   readonly topAlternatives: readonly AlternativeMove[];
   readonly concepts: readonly GoConceptId[];
+  readonly detectedPatterns?: readonly GoShapePatternId[];
   readonly assisted: boolean | null;
 }
 
@@ -160,6 +183,7 @@ export interface GameStrongMoment {
   readonly scoreLoss: number | null;
   readonly tacticalSummary: string;
   readonly concepts: readonly GoConceptId[];
+  readonly detectedPatterns?: readonly GoShapePatternId[];
   readonly assisted: boolean | null;
 }
 
@@ -246,6 +270,7 @@ export interface GameReviewArtifactPayload {
   readonly turningPoints: readonly GameTurningPoint[];
   readonly strongMoments: readonly GameStrongMoment[];
   readonly conceptObservations: readonly GameConceptObservation[];
+  readonly notablePatterns?: readonly GamePatternHighlight[];
   readonly undoStats?: {
     readonly undoCount: number;
     readonly undoneTurnCount: number;

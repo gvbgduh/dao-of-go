@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  formatDrivingModelLabel,
   GO_CONCEPT_RUBRIC,
   type GoConceptId,
   type ProvidersListResponse,
   type PublicRosterSummary,
   type ThemeMode,
-  type TurnRecord,
 } from '@dao-of-go/shared';
 import { fetchProviders, fetchRoster, getSgfDownloadUrl, probeProviders } from '../api/client';
 import { createJournalEntry } from '../api/intelligence';
@@ -33,7 +33,7 @@ import {
 import { MatchComposer } from './MatchComposer';
 import { trapDialogTabKey } from './dialogA11y';
 import type { AppearanceTheme, BackdropId } from './entryTypes';
-import { getMatchPersonaName, type MatchSettingsDrawerProps, type QualityTier } from './matchTypes';
+import { getMatchPersonaName, type JournalSaveTarget, type MatchSettingsDrawerProps, type QualityTier } from './matchTypes';
 import { MatchSettingsDrawer } from './MatchSettingsDrawer';
 import { ScoringOverlay } from './ScoringOverlay';
 import { TurnTimelinePanel } from './TurnTimelinePanel';
@@ -89,6 +89,24 @@ function compactLegalityReason(reason: string): string {
     default:
       return reason;
   }
+}
+
+function inferConceptTagsLocal(text: string): readonly GoConceptId[] {
+  const lower = text.toLowerCase();
+  const tags: GoConceptId[] = [];
+  const add = (id: GoConceptId) => {
+    if (!tags.includes(id)) tags.push(id);
+  };
+  if (/\b(?:ponnuki|kosumi|diamond|bamboo|tiger'?s?\s*mouth|empty\s+triangle|shape|hane)\b/.test(lower)) add('shape_efficiency');
+  if (/\b(?:two\s+eyes?|double\s+eyes?|false\s+eye|eyes?|alive|dead|suicide)\b/.test(lower)) add('life_death_eyes');
+  if (/\b(?:ko|superko|recapture)\b/.test(lower)) add('ko_tactics');
+  if (/\b(?:snapback|throw[- ]?in|sacrific|trade[- ]?off)\b/.test(lower)) add('sacrifice_trade');
+  if (/\b(?:atari|libert(?:y|ies)|captur)\b/.test(lower)) add('liberties_atari');
+  if (/\b(?:cut|cutting|connect|seam|ladder|net|geta)\b/.test(lower)) add('connection_cut');
+  if (/\b(?:sente|gote|tenuki|initiative|urgent|elsewhere)\b/.test(lower)) add('initiative_sente');
+  if (/\b(?:endgame|pass(?:ing)?|scor(?:e|ing)|count(?:ing)?|dame|border)\b/.test(lower)) add('endgame_counting');
+  if (/\b(?:territory|influence|moyo|framework|thickness)\b/.test(lower)) add('territory_influence');
+  return tags.slice(0, 5);
 }
 
 const CAMERA_ANGLE_STORAGE_KEY = 'dao-of-go:camera-angle';
@@ -307,7 +325,7 @@ export function MatchView(props: MatchViewProps) {
   }, [snapshot, props.initialReviewMode, props.initialMoveNumber, game.setPreviewMoveCount]);
 
   interface JournalDraftState {
-    readonly turn: TurnRecord;
+    readonly target: JournalSaveTarget;
     readonly note: string;
     readonly conceptTags: readonly GoConceptId[];
     readonly saving: boolean;
@@ -317,18 +335,30 @@ export function MatchView(props: MatchViewProps) {
   const [journalSavedNotice, setJournalSavedNotice] = useState('');
   const journalDialogRef = useRef<HTMLDivElement>(null);
   const journalReturnFocusRef = useRef<HTMLElement | null>(null);
-  const openSaveToJournal = useCallback((turn: TurnRecord) => {
+  const openSaveToJournal = useCallback((target: JournalSaveTarget) => {
     if (document.activeElement instanceof HTMLElement) {
       journalReturnFocusRef.current = document.activeElement;
     }
     setJournalSavedNotice('');
-    setJournalDraft({
-      turn,
-      note: `Move ${turn.playerMoveNumber} (${turn.playerColor} ${turn.playerMoveGtp}): `,
-      conceptTags: [],
-      saving: false,
-      error: null,
-    });
+    if (target.kind === 'ask') {
+      const aiEntry = [...target.entries].reverse().find((e) => e.speakerRole === 'ai');
+      const playerEntry = target.entries.find((e) => e.speakerRole === 'player');
+      setJournalDraft({
+        target,
+        note: aiEntry?.message.trim() ?? '',
+        conceptTags: inferConceptTagsLocal(`${playerEntry?.message ?? ''}\n${aiEntry?.message ?? ''}`),
+        saving: false,
+        error: null,
+      });
+    } else {
+      setJournalDraft({
+        target,
+        note: `Move ${target.turn.playerMoveNumber} (${target.turn.playerColor} ${target.turn.playerMoveGtp}): `,
+        conceptTags: [],
+        saving: false,
+        error: null,
+      });
+    }
   }, []);
   const closeSaveToJournal = useCallback(() => {
     setJournalDraft(null);
@@ -503,6 +533,24 @@ export function MatchView(props: MatchViewProps) {
   const trimmed = message.trim();
   const canPlace = playing && idle && legality?.ok;
   const personaName = getMatchPersonaName(snapshot, roster);
+  const lastAiEntry = aiBanterEntries.findLast(
+    (e) =>
+      !e.fallbackUsed &&
+      Boolean(e.model || e.providerId) &&
+      (!snapshot.settings.aiConfig.providerId || e.providerId === snapshot.settings.aiConfig.providerId),
+  );
+  const drivingModelLabel = isHumanLocal
+    ? null
+    : formatDrivingModelLabel({
+        providerId: snapshot.settings.aiConfig.providerId || lastAiEntry?.providerId,
+        model: snapshot.settings.aiConfig.model ?? lastAiEntry?.model,
+        thinkingLevel: snapshot.settings.aiConfig.thinkingLevel,
+      });
+  const drivingModelTitle = [
+    snapshot.settings.aiConfig.providerId,
+    snapshot.settings.aiConfig.model ?? lastAiEntry?.model,
+    snapshot.settings.aiConfig.thinkingLevel,
+  ].filter(Boolean).join(' · ');
   const lastTurn = snapshot.turns.at(-1);
   const recommended = recommendCodexLessonId({
     phase: snapshot.phase, latestTurn: lastTurn, atariCount: tactical?.atariCoords.length ?? 0,
@@ -649,7 +697,14 @@ export function MatchView(props: MatchViewProps) {
               <span className="hidden sm:inline truncate max-w-[11rem]" title={personaName}>Ref: {personaName}</span>
             </>
           ) : (
-            <span className={activeStageLabel ? 'hidden sm:inline' : ''}>{snapshot.settings.humanSLProfile.replace('rank_', '')}</span>
+            <>
+              <span className={activeStageLabel ? 'hidden sm:inline' : ''}>{snapshot.settings.humanSLProfile.replace('rank_', '')}</span>
+              {drivingModelLabel && (
+                <span className="hidden md:inline truncate max-w-[12rem] text-[var(--text-muted)]" title={drivingModelTitle || drivingModelLabel}>
+                  · {drivingModelLabel}
+                </span>
+              )}
+            </>
           )}
           <span className={activeStageLabel ? 'hidden sm:inline' : ''} title="Enemy stones captured so far by Black and White">B {boardView.captures.B} / W {boardView.captures.W}</span>
           <span className={activeStageLabel ? 'hidden sm:inline' : ''}>M{boardView.moveCount}</span>
@@ -1104,7 +1159,26 @@ export function MatchView(props: MatchViewProps) {
     <MatchSettingsDrawer {...props} open={settingsOpen} onClose={closeSettings} snapshot={snapshot} roster={roster}
       providersInfo={providersInfo} probingProviders={probing} onProbeProviders={probe} saving={!idle} onSaveSettings={saveSettings}
       quality={quality} onQualityChange={setQuality} sgfUrl={sgfUrl} metrics={!clarity ? diagnosticsMetrics : null} gestureStats={gestureDiagnostics}/>
-    {journalDraft && snapshot && (
+    {journalDraft && snapshot && (() => {
+      const target = journalDraft.target;
+      const isAskTarget = target.kind === 'ask';
+      const askAiEntry = isAskTarget ? [...target.entries].reverse().find((e) => e.speakerRole === 'ai') : undefined;
+      const askPlayerEntry = isAskTarget ? target.entries.find((e) => e.speakerRole === 'player') : undefined;
+      const dialogTitle = isAskTarget
+        ? `Save Q&A (Move #${target.moveNumber})`
+        : `Save Turn ${target.turn.turnNumber} (Move ${target.turn.playerMoveNumber} · ${target.turn.playerMoveGtp})`;
+      const previewReply = isAskTarget ? askAiEntry?.message : target.turn.aiMessage;
+      const saveMoveNo = isAskTarget ? target.moveNumber : target.turn.playerMoveNumber;
+      const rankShort = snapshot.settings.humanSLProfile.replace('rank_', '');
+      const coordPart = !isAskTarget ? ` (${target.turn.playerMoveGtp})` : '';
+      const readableSnapshot = `${size}×${size} vs ${personaName} (${rankShort}) · Move #${saveMoveNo}${coordPart}`;
+      const dialogueToSave = (isAskTarget
+        ? [
+            askPlayerEntry ? `You: ${askPlayerEntry.message}` : '',
+            askAiEntry ? `${personaName}: ${askAiEntry.message}` : '',
+          ].filter(Boolean).join(' | ') || null
+        : target.turn.aiMessage ?? null)?.slice(0, 8000) ?? null;
+      return (
       <div
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3"
         onClick={(event) => { if (event.target === event.currentTarget && !journalDraft.saving) closeSaveToJournal(); }}
@@ -1114,19 +1188,42 @@ export function MatchView(props: MatchViewProps) {
           tabIndex={-1}
           role="dialog"
           aria-modal="true"
-          aria-label="Save move note to Comprehension Journal"
-          className={panel + ' w-full max-w-lg rounded-2xl border p-4 shadow-2xl outline-none space-y-3'}
+          aria-label="Save note to Comprehension Journal"
+          className={panel + ' w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border p-4 shadow-2xl outline-none space-y-3'}
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-[var(--text-primary)]">
-              Save Turn {journalDraft.turn.turnNumber} (Move {journalDraft.turn.playerMoveNumber} · {journalDraft.turn.playerMoveGtp})
-            </h2>
+            <h2 className="text-base font-bold text-[var(--text-primary)]">{dialogTitle}</h2>
             <button type="button" className={control} disabled={journalDraft.saving} onClick={closeSaveToJournal}>Close</button>
           </div>
-          {journalDraft.turn.aiMessage && (
-            <p className="rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] p-2 text-xs text-[var(--text-secondary)] line-clamp-3">
-              {personaName}: {journalDraft.turn.aiMessage}
-            </p>
+          {previewReply && (
+            <div className="space-y-1.5">
+              <p className="rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] p-2 text-xs text-[var(--text-secondary)] line-clamp-4">
+                {personaName}: {previewReply}
+              </p>
+              {!isAskTarget && (
+                <button
+                  type="button"
+                  className={control + ' text-xs'}
+                  onClick={() => {
+                    setJournalDraft((curr) =>
+                      curr
+                        ? {
+                            ...curr,
+                            note: previewReply,
+                            conceptTags:
+                              curr.conceptTags.length > 0
+                                ? curr.conceptTags
+                                : inferConceptTagsLocal(previewReply),
+                            error: null,
+                          }
+                        : curr,
+                    );
+                  }}
+                >
+                  Use mentor&apos;s reply
+                </button>
+              )}
+            </div>
           )}
           <div className="space-y-1">
             <span className="text-xs font-semibold text-[var(--text-muted)]">Concept tags (optional)</span>
@@ -1162,7 +1259,8 @@ export function MatchView(props: MatchViewProps) {
           <label className="grid gap-1 text-xs font-semibold text-[var(--text-muted)]">
             Your comprehension note
             <textarea
-              rows={3}
+              rows={isAskTarget ? 5 : 3}
+              maxLength={7000}
               value={journalDraft.note}
               onChange={(event) => {
                 const val = event.target.value;
@@ -1188,9 +1286,10 @@ export function MatchView(props: MatchViewProps) {
                 try {
                   await createJournalEntry({
                     gameId: snapshot.gameId,
-                    moveNo: journalDraft.turn.playerMoveNumber,
+                    moveNo: saveMoveNo,
                     conceptTags: journalDraft.conceptTags,
-                    relevantDialogue: journalDraft.turn.aiMessage ?? null,
+                    boardSnapshot: readableSnapshot,
+                    relevantDialogue: dialogueToSave,
                     playerNote: trimmedNote,
                     confirmedByPlayer: true,
                     theme: snapshot.settings.theme,
@@ -1198,7 +1297,7 @@ export function MatchView(props: MatchViewProps) {
                       snapshot.settings.theme === 'xianxia' &&
                       snapshot.settings.spoilerSettings.spoilersEnabled === true,
                   });
-                  setJournalSavedNotice(`Saved Move ${journalDraft.turn.playerMoveNumber} to Comprehension Journal.`);
+                  setJournalSavedNotice(`Saved Move #${saveMoveNo} to Comprehension Journal.`);
                   setJournalDraft(null);
                 } catch (err) {
                   const errMsg = err instanceof Error ? err.message : 'Failed to save journal entry';
@@ -1211,6 +1310,7 @@ export function MatchView(props: MatchViewProps) {
           </div>
         </div>
       </div>
-    )}
+      );
+    })()}
   </main>;
 }

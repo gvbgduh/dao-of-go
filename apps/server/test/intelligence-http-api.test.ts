@@ -791,6 +791,25 @@ describe('Intelligence, Persona Memory, Exercise & Journal HTTP API', () => {
       method: 'DELETE',
     });
 
+    // Journal POST accepts a 5000-char playerNote & relevantDialogue matching 6000-char Ask limit
+    const longText = 'P'.repeat(5000);
+    const longEntryRes = await jsonRequest<{ entry: JournalEntryRecord }>(`${baseUrl}/api/journal`, {
+      method: 'POST',
+      body: JSON.stringify({
+        gameId: finishedGameId,
+        moveNo: candidate.moveNumber,
+        playerNote: longText,
+        relevantDialogue: longText,
+        confirmedByPlayer: true,
+        theme: 'classic',
+        spoilerEligible: false,
+      }),
+    });
+    expect(longEntryRes.status).toBe(201);
+    await jsonRequest(`${baseUrl}/api/journal/${encodeURIComponent(longEntryRes.body.entry.entryId)}`, {
+      method: 'DELETE',
+    });
+
     // Update & delete CRUD
     const patched = await jsonRequest<{ entry: JournalEntryRecord }>(
       `${baseUrl}/api/journal/${encodeURIComponent(entryId)}`,
