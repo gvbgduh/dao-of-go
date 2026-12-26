@@ -21,7 +21,7 @@
 - **Sol 6.2 Review & Verification:**
   - Read-only **Sol 6.2** (`codex exec -m gpt-6.2-sol -s read-only`) diff review surfaced `3` findings (AI snapback misattribution to player's prior move, historical false-positive/missed-replay detection, and unreachable secondary rubric lesson in `InsightsView.tsx`) plus conditional `onWrong` wording polish; all resolved and unit-tested.
   - `npm run build`, `npm --workspace=@dao-of-go/web run typecheck`, `npm --workspace=@dao-of-go/web run build` (`vite v8.4.1`, `1,621.75 kB` JS / `45.42 kB` CSS), `npm run verify:roster` PASS, `npm run doctor` OK, `cmp -s AGENTS.md CLAUDE.md`, `npm test` (`22/22` files, `188/188` tests), `npm run benchmark:intelligence` (`parity.passed: true`, `70.5%` token reduction), and `npm run db:check` (`ok: true`, `foreignKeyErrors: 0`).
-  - Restarted `dao-of-go.service` (`active`, HTTP `200` on `:5179` & `:8445`, `/api/health` green; `:8443`/`:8444`/`:8787`/`:9119` untouched) and saved two confirmed journal entries cleanly without altering prior notes (`5` total entries).
+  - Restarted `dao-of-go.service` (`active`, HTTP `200` on `:5179` & `:8445`, `/api/health` green w/ `backupWarning: null`; `:8443`/`:8444`/`:8787`/`:9119` untouched), saved two confirmed journal entries cleanly without altering prior notes (`5` total entries), and verified private backup (`BACKUP_RESTORE_VERIFY_OK`, clean follow-up `/api/backup/run` `consecutiveFailures: 0`).
 
 ---
 
