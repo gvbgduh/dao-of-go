@@ -57,11 +57,13 @@ import {
   createRulesConfig,
   GoGameSession,
   gtpToVertex,
+  type KataGoAnalysisResultRaw,
   OfflineDemoEngineAdapter,
   oppositeColor,
   proposeDeadGroupsFromOwnership,
   sampleHumanSLMove,
   vertexToGtp,
+  vertexToOwnershipIndex,
 } from '@dao-of-go/go-core';
 import type { KataGoSupervisor } from '@dao-of-go/go-core/katago';
 import {
@@ -1815,14 +1817,245 @@ export class GameService {
       .catch(() => {});
   }
 
+  private summarizeOwnershipGroupSafety(
+    session: GoGameSession,
+    ownership: readonly number[] | undefined,
+  ): readonly string[] {
+    const size: BoardSize = session.rules.boardSize;
+    if (!ownership || ownership.length !== size * size) return [];
+    const board = session.getBoard();
+    const visited = new Set<string>();
+    const chains: Array<{
+      readonly color: StoneColor;
+      readonly count: number;
+      readonly stones: string[];
+      readonly meanSigned: number;
+      readonly status: string;
+      readonly riskRank: number;
+    }> = [];
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const sign = board.get([x, y]);
+        if (sign !== 1 && sign !== -1) continue;
+        const startKey = `${x},${y}`;
+        if (visited.has(startKey)) continue;
+        const chain = board.getChain([x, y]);
+        let sum = 0;
+        let finiteCount = 0;
+        for (const [cx, cy] of chain) {
+          visited.add(`${cx},${cy}`);
+          const val = ownership[vertexToOwnershipIndex([cx, cy], size)];
+          if (typeof val === 'number' && Number.isFinite(val)) {
+            sum += sign * val;
+            finiteCount += 1;
+          }
+        }
+        if (finiteCount === 0) continue;
+        const meanSigned = sum / finiteCount;
+        let status: string;
+        let riskRank: number;
+        if (meanSigned >= 0.65) {
+          status = 'alive / secure';
+          riskRank = 4;
+        } else if (meanSigned >= 0.2) {
+          status = 'leaning alive';
+          riskRank = 3;
+        } else if (meanSigned > -0.2) {
+          status = 'unsettled / contested';
+          riskRank = 0;
+        } else if (meanSigned > -0.65) {
+          status = 'under heavy pressure / leaning dead';
+          riskRank = 1;
+        } else {
+          status = 'likely dead / captured';
+          riskRank = 2;
+        }
+        chains.push({
+          color: sign === 1 ? 'B' : 'W',
+          count: chain.length,
+          stones: chain.map(([cx, cy]) => vertexToGtp([cx, cy], size)),
+          meanSigned,
+          status,
+          riskRank,
+        });
+      }
+    }
+    if (chains.length === 0) return [];
+    chains.sort(
+      (a, b) =>
+        a.riskRank - b.riskRank ||
+        Math.abs(a.meanSigned) - Math.abs(b.meanSigned) ||
+        b.count - a.count ||
+        (a.stones[0] ?? '').localeCompare(b.stones[0] ?? ''),
+    );
+    return chains.slice(0, 12).map((c) => {
+      const coordList =
+        c.stones.length > 6 ? `${c.stones.slice(0, 6).join(', ')} +${c.stones.length - 6} more` : c.stones.join(', ');
+      const side = c.color === 'B' ? 'Black' : 'White';
+      const stoneLabel = c.count === 1 ? '1-stone' : `${c.count}-stone`;
+      return `- ${side} ${stoneLabel} group (${coordList}): ${c.status}`;
+    });
+  }
+
+  private async buildLiveAskBoardContext(
+    game: StoredGame,
+    session: GoGameSession,
+    question: string,
+  ): Promise<{
+    readonly liveRecommendedNextMoves?: readonly AlternativeMove[];
+    readonly currentBoardPositionGuide?: string;
+    readonly playerAskedMoveEvaluations?: readonly string[];
+  }> {
+    if (game.phase !== 'playing' || detectAskIntent(game, question) === 'game_review') {
+      return {};
+    }
+    const mover = session.getCurrentTurn();
+    const askDeadlineMs = Date.now() + 10_000;
+    const remainingAskMs = () => Math.max(0, askDeadlineMs - Date.now());
+    let baseline: KataGoAnalysisResultRaw | null = null;
+    let baselineFetchAttempted = false;
+    if (game.settings.engineMode !== 'offline_demo' && this.kataGo && remainingAskMs() >= 500) {
+      baselineFetchAttempted = true;
+      try {
+        baseline = await this.kataGo.analyzePosition(
+          session,
+          mover,
+          game.settings.engineMode,
+          game.settings.humanSLProfile,
+          undefined,
+          Math.min(6_000, remainingAskMs()),
+        );
+      } catch {
+        baseline = null;
+      }
+    }
+
+    const liveRecommendedNextMoves = baseline?.moveInfos
+      ? this.extractLegalRecommendedMoves(session, mover, baseline.moveInfos)
+      : undefined;
+
+    const guideLines: string[] = [];
+    if (baseline) {
+      let bestLead: number | null = null;
+      for (const info of baseline.moveInfos ?? []) {
+        if (!Number.isFinite(info.scoreLead)) continue;
+        const lead = convertBlackScoreLeadToPerspective(info.scoreLead, mover);
+        if (bestLead === null || lead > bestLead) bestLead = lead;
+      }
+      const rootLead =
+        typeof baseline.rootInfo?.scoreLead === 'number' && Number.isFinite(baseline.rootInfo.scoreLead)
+          ? convertBlackScoreLeadToPerspective(baseline.rootInfo.scoreLead, mover)
+          : null;
+      const balanceLead = rootLead ?? bestLead;
+      if (balanceLead !== null && Number.isFinite(balanceLead)) {
+        const abs = Math.abs(balanceLead);
+        const side = mover === 'B' ? 'Black' : 'White';
+        const opp = mover === 'B' ? 'White' : 'Black';
+        const leader = balanceLead > 0 ? side : opp;
+        const balDesc =
+          abs < 1.5
+            ? 'roughly even / close game'
+            : abs < 4.0
+              ? `${leader} leads slightly`
+              : abs < 10.0
+                ? `${leader} leads comfortably`
+                : `${leader} leads decisively`;
+        guideLines.push(`Overall balance (conceptual, do NOT cite raw scores): ${balDesc}`);
+      }
+
+      const groupLines = this.summarizeOwnershipGroupSafety(session, baseline.ownership);
+      if (groupLines.length > 0) {
+        guideLines.push('Group life/safety estimate (existing stones on board):', ...groupLines);
+      }
+
+      const asksAboutPass =
+        /\b(?:pass(?:ing)?|game\s+over|done\s+scoring|ready\s+to\s+score|end\s+the\s+game|anything\s+left)\b/i.test(
+          question,
+        );
+      const passInfo = (baseline.moveInfos ?? []).find(
+        (m) => m.move.trim().toUpperCase() === 'PASS',
+      );
+      if (passInfo || asksAboutPass) {
+        const refLead = bestLead ?? rootLead;
+        let passLead: number | null =
+          passInfo && Number.isFinite(passInfo.scoreLead)
+            ? convertBlackScoreLeadToPerspective(passInfo.scoreLead, mover)
+            : null;
+        let passOpensScoringWithoutEstimate = false;
+        if (passLead === null && asksAboutPass && this.kataGo && game.settings.engineMode !== 'offline_demo') {
+          const passSession = GoGameSession.replayFromPrefix(game.rules, game.moves, {
+            targetPhase: 'playing',
+          });
+          const passRes = passSession.playVertex(mover, null);
+          if (passRes.ok && passRes.enteredScoring) {
+            passOpensScoringWithoutEstimate = true;
+          } else if (passRes.ok && remainingAskMs() >= 1_000) {
+            try {
+              const afterPass = await this.kataGo.analyzePosition(
+                passSession,
+                oppositeColor(mover),
+                game.settings.engineMode,
+                game.settings.humanSLProfile,
+                40,
+                Math.min(4_000, remainingAskMs()),
+              );
+              if (
+                typeof afterPass.rootInfo?.scoreLead === 'number' &&
+                Number.isFinite(afterPass.rootInfo.scoreLead)
+              ) {
+                passLead = convertBlackScoreLeadToPerspective(afterPass.rootInfo.scoreLead, mover);
+              }
+            } catch {
+              passLead = null;
+            }
+          }
+        }
+        if (passOpensScoringWithoutEstimate) {
+          guideLines.push(
+            'Pass check: Opponent already passed, so passing now would end play and open scoring; check whether any meaningful points or unsettled borders remain before accepting.',
+          );
+        } else if (passLead !== null && refLead !== null) {
+          const passDrop = Math.max(0, refLead - passLead);
+          if (passDrop < 1.0) {
+            guideLines.push('Pass check: Passing is reasonable here (little or no value remains on the board).');
+          } else if (passDrop < 3.0) {
+            guideLines.push('Pass check: Small endgame points still remain before passing.');
+          } else {
+            guideLines.push(
+              'Pass check: Too early to pass — significant points or unresolved groups still remain on the board.',
+            );
+          }
+        }
+      }
+    }
+
+    const playerAskedMoveEvaluations = await this.evaluatePlayerAskedMoves(
+      game,
+      session,
+      question,
+      baselineFetchAttempted ? { fetched: true, data: baseline } : undefined,
+      askDeadlineMs,
+    );
+
+    return {
+      ...(liveRecommendedNextMoves ? { liveRecommendedNextMoves } : {}),
+      ...(guideLines.length > 0 ? { currentBoardPositionGuide: guideLines.join('\n') } : {}),
+      ...(playerAskedMoveEvaluations ? { playerAskedMoveEvaluations } : {}),
+    };
+  }
+
   private async evaluatePlayerAskedMoves(
     game: StoredGame,
     session: GoGameSession,
     question: string,
+    baselineOverride?: { readonly fetched: boolean; readonly data: KataGoAnalysisResultRaw | null },
+    askDeadlineMs?: number,
   ): Promise<readonly string[] | undefined> {
     if (game.phase !== 'playing' || detectAskIntent(game, question) === 'game_review') {
       return undefined;
     }
+    const remainingMs = () =>
+      askDeadlineMs === undefined ? Number.POSITIVE_INFINITY : Math.max(0, askDeadlineMs - Date.now());
     const mover = session.getCurrentTurn();
     const candidates: Array<{ readonly coord: string; readonly vertex: BoardVertex }> = [];
     const seen = new Set<string>();
@@ -1847,7 +2080,33 @@ export class GameService {
     const latestTurnMoveNum = latestTurn ? (latestTurn.aiMoveNumber ?? latestTurn.playerMoveNumber) : 0;
     const scoreByCoord = new Map<string, number>();
     let bestScoreLead: number | null = null;
-    if (latestTurn?.recommendedNextMoves && game.moves.length === latestTurnMoveNum) {
+    const seedFromBaseline = (baseline: KataGoAnalysisResultRaw) => {
+      for (const info of baseline.moveInfos ?? []) {
+        if (!Number.isFinite(info.scoreLead)) continue;
+        const key = info.move.trim().toUpperCase();
+        const lead = convertBlackScoreLeadToPerspective(info.scoreLead, mover);
+        if (!scoreByCoord.has(key)) scoreByCoord.set(key, lead);
+        if (bestScoreLead === null || lead > bestScoreLead) {
+          bestScoreLead = lead;
+        }
+      }
+      if (
+        bestScoreLead === null &&
+        typeof baseline.rootInfo?.scoreLead === 'number' &&
+        Number.isFinite(baseline.rootInfo.scoreLead)
+      ) {
+        bestScoreLead = convertBlackScoreLeadToPerspective(baseline.rootInfo.scoreLead, mover);
+      }
+    };
+
+    if (baselineOverride?.data) {
+      seedFromBaseline(baselineOverride.data);
+    } else if (
+      (!baselineOverride?.fetched || game.settings.engineMode === 'offline_demo' || !this.kataGo) &&
+      latestTurn?.recommendedNextMoves &&
+      (game.settings.opponentMode === 'human_local' || latestTurn.aiMoveNumber !== null) &&
+      game.moves.length === latestTurnMoveNum
+    ) {
       for (const rec of latestTurn.recommendedNextMoves) {
         const key = rec.gtpCoord.trim().toUpperCase();
         scoreByCoord.set(key, rec.scoreLead);
@@ -1857,33 +2116,24 @@ export class GameService {
       }
     }
 
-    const missingCoords = candidates.map((c) => c.coord).filter((c) => !scoreByCoord.has(c));
     if (game.settings.engineMode !== 'offline_demo' && this.kataGo) {
-      if (bestScoreLead === null) {
+      if (bestScoreLead === null && !baselineOverride?.fetched && remainingMs() >= 500) {
         try {
           const baseline = await this.kataGo.analyzePosition(
             session,
             mover,
             game.settings.engineMode,
             game.settings.humanSLProfile,
+            undefined,
+            askDeadlineMs === undefined ? undefined : Math.min(6_000, remainingMs()),
           );
-          for (const info of baseline.moveInfos ?? []) {
-            const key = info.move.trim().toUpperCase();
-            const lead = convertBlackScoreLeadToPerspective(info.scoreLead, mover);
-            if (!scoreByCoord.has(key)) scoreByCoord.set(key, lead);
-            if (bestScoreLead === null || lead > bestScoreLead) {
-              bestScoreLead = lead;
-            }
-          }
-          if (bestScoreLead === null && typeof baseline.rootInfo?.scoreLead === 'number') {
-            bestScoreLead = convertBlackScoreLeadToPerspective(baseline.rootInfo.scoreLead, mover);
-          }
+          seedFromBaseline(baseline);
         } catch {
           // Non-fatal: fall through to tactical facts if unrestricted baseline unavailable.
         }
       }
       const stillMissing = candidates.map((c) => c.coord).filter((c) => !scoreByCoord.has(c));
-      if (stillMissing.length > 0) {
+      if (stillMissing.length > 0 && remainingMs() >= 1_000) {
         const probed = await this.kataGo.probeCandidateMoves({
           session,
           mover,
@@ -1891,10 +2141,11 @@ export class GameService {
           humanSLProfile: game.settings.humanSLProfile,
           candidateMoves: stillMissing,
           maxVisits: 40,
-          timeoutMs: 6_000,
+          timeoutMs: askDeadlineMs === undefined ? 6_000 : Math.min(4_000, remainingMs()),
         });
         if (probed) {
           for (const info of probed.moveInfos ?? []) {
+            if (!Number.isFinite(info.scoreLead)) continue;
             const key = info.move.trim().toUpperCase();
             scoreByCoord.set(key, convertBlackScoreLeadToPerspective(info.scoreLead, mover));
           }
@@ -2017,14 +2268,16 @@ export class GameService {
           includePrivateNotes: isPrivateHistorySharingAllowed(game.settings.aiConfig.providerId),
         })
       : null;
-    const playerAskedMoveEvaluations = await this.evaluatePlayerAskedMoves(game, session, question);
+    const liveAskContext = await this.buildLiveAskBoardContext(game, session, question);
     const rawAnswer = await this.orchestrator.answerQuestion({
       game,
       session,
       question,
       recommendationsActive: body.recommendationsActive,
       historicalContext,
-      playerAskedMoveEvaluations,
+      liveRecommendedNextMoves: liveAskContext.liveRecommendedNextMoves,
+      currentBoardPositionGuide: liveAskContext.currentBoardPositionGuide,
+      playerAskedMoveEvaluations: liveAskContext.playerAskedMoveEvaluations,
     });
     const answer: AiProviderExecutionResult = {
       ...rawAnswer,

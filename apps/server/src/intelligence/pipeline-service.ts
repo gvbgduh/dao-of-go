@@ -1069,6 +1069,23 @@ export class IntelligenceService {
               .filter((line) => this.projectTextAllowed(line, game.settings.theme, allowSpoilers))
               .slice(0, 2)
           : [];
+        const opponentPersona = getPersonaById(this.catalog, extracted.personaId);
+        const opponentName =
+          game.settings.theme === 'classic'
+            ? (game.settings.proceduralPersona?.classicCounterpartName ??
+                opponentPersona?.classicCounterpartName ??
+                extracted.personaId)
+            : (game.settings.proceduralPersona?.name ??
+                opponentPersona?.name ??
+                extracted.personaId);
+        const opponentLabel =
+          game.settings.opponentMode === 'human_local'
+            ? 'Local 2-Player Match'
+            : game.settings.engineMode === 'katago_human_sl'
+              ? `${opponentName} (${extracted.humanSLProfile.replace('rank_', '')} Human-SL)`
+              : game.settings.engineMode === 'katago_standard'
+                ? `${opponentName} (KataGo Standard)`
+                : `${opponentName} (Offline Demo)`;
         const llmOutcome = await this.orchestrator.executeStructuredJson<{
           readonly mentorSummary: string;
           readonly candidateReflections?: ReadonlyArray<{
@@ -1082,6 +1099,7 @@ export class IntelligenceService {
           prompt: [
             `Summarize this completed Go game in character (${game.settings.theme} theme, 2-4 sentences). Never equate assisted moves with unassisted mastery. Keep deterministic engine verdicts intact.`,
             `Deterministic overview: ${extracted.deterministicSummary}`,
+            `Opponent & strength: ${opponentLabel}`,
             `Detected patterns: ${extracted.notablePatterns.map((p) => `${p.label} x${p.count} (${p.moveNumbers.map((m, i) => `M${m} ${p.coords[i] ?? ''}`).join(', ')})`).join('; ') || 'none'}`,
             `Turning points: ${extracted.turningPoints.map((tp) => `M${tp.moveNumber} ${tp.coord} (${tp.tacticalSummary})`).join('; ') || 'none'}`,
             `Strong moments: ${extracted.strongMoments.map((sm) => `M${sm.moveNumber} ${sm.coord} (${sm.tacticalSummary})`).join('; ') || 'none'}`,

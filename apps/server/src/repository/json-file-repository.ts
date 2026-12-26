@@ -609,8 +609,12 @@ export abstract class GameRepositoryBase implements GameRepository {
       if (isHumanLocal || (turn.aiMoveNumber !== null && turn.aiMoveNumber <= targetMoveCount)) {
         keptTurns.push(turn);
       } else {
-        // Player move retained while AI move was undone: strip AI move, selection telemetry & narration cleanly.
-        const { candidateSelectionTelemetry: _droppedSel, ...keptTurnRest } = turn;
+        // Player move retained while AI move was undone: strip AI move, recommendations, selection telemetry & narration cleanly.
+        const {
+          candidateSelectionTelemetry: _droppedSel,
+          recommendedNextMoves: _droppedRecs,
+          ...keptTurnRest
+        } = turn;
         keptTurns.push({
           ...keptTurnRest,
           aiColor: null,

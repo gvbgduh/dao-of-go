@@ -4365,4 +4365,119 @@ describe('M9 Intelligence Pipeline', () => {
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
+
+  it('includes opponent strength in post-game review synthesis prompt', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-review-rank-'));
+    try {
+      const repo = new SqliteGameRepository(path.join(dir, 'test.sqlite'));
+      await repo.init();
+      const catalog = await loadCuratedRosterFromDisk();
+      const capturedPrompts: string[] = [];
+      const fakeOrchestrator = {
+        async executeStructuredJson(input: { readonly prompt: string }) {
+          capturedPrompts.push(input.prompt);
+          return {
+            ok: true as const,
+            providerId: 'codex' as const,
+            model: 'test-model',
+            data: { mentorSummary: 'Sharp game against a 9d teacher.', candidateReflections: [] },
+          };
+        },
+      } as unknown as AiOrchestrator;
+      const service = new IntelligenceService({
+        repo,
+        catalog,
+        orchestrator: fakeOrchestrator,
+        autoStartWorker: false,
+      });
+
+      const rules = createRulesConfig({ boardSize: 9, komi: 6.5, rulesetPreset: 'chinese' });
+      const baseGame = await repo.createGame({
+        gameId: 'review-rank-game',
+        rules,
+        settings: {
+          flow: 'tutor',
+          engineMode: 'katago_human_sl',
+          personaId: 'mentor-seventh-peak-master',
+          humanSLProfile: 'rank_9d',
+          explicitRankOverride: null,
+          theme: 'classic',
+          spoilerSettings: { spoilersEnabled: false },
+          aiConfig: { providerId: 'codex', model: 'test-model', thinkingLevel: null },
+          coachingFrequency: 'active',
+          opponentMode: 'ai',
+        },
+      });
+      const session = GoGameSession.create(rules);
+      const m1 = session.playGtp('B', 'E5');
+      if (!m1.ok) throw new Error('expected E5 legal');
+      const turnRes = await repo.createOrResumeTurn({
+        gameId: baseGame.gameId,
+        expectedGameRevision: baseGame.gameRevision,
+        requestId: 'r1',
+        attemptId: 'a1',
+        playerColor: 'B',
+        playerMove: m1.move,
+        nextPhaseAfterPlayer: 'playing',
+      });
+      const finished = await repo.saveGame(
+        {
+          ...turnRes.game,
+          phase: 'finished',
+          gameRevision: turnRes.game.gameRevision + 1,
+        },
+        turnRes.game.gameRevision,
+      );
+      await service.enqueuePostGameReview(finished.gameId, finished.gameRevision, 'test');
+      await service.processAllPendingJobs(4);
+      expect(capturedPrompts.length).toBe(1);
+      expect(capturedPrompts[0]).toContain('Opponent & strength:');
+      expect(capturedPrompts[0]).toContain('(9d Human-SL)');
+
+      // Non-Human-SL games must NOT be labeled with a calibrated rank
+      const stdGame = await repo.createGame({
+        gameId: 'review-std-game',
+        rules,
+        settings: {
+          flow: 'tutor',
+          engineMode: 'katago_standard',
+          personaId: 'mentor-seventh-peak-master',
+          humanSLProfile: 'rank_9d',
+          explicitRankOverride: null,
+          theme: 'classic',
+          spoilerSettings: { spoilersEnabled: false },
+          aiConfig: { providerId: 'codex', model: 'test-model', thinkingLevel: null },
+          coachingFrequency: 'active',
+          opponentMode: 'ai',
+        },
+      });
+      const stdTurn = await repo.createOrResumeTurn({
+        gameId: stdGame.gameId,
+        expectedGameRevision: stdGame.gameRevision,
+        requestId: 'rs1',
+        attemptId: 'as1',
+        playerColor: 'B',
+        playerMove: m1.move,
+        nextPhaseAfterPlayer: 'playing',
+      });
+      const stdFinished = await repo.saveGame(
+        {
+          ...stdTurn.game,
+          phase: 'finished',
+          gameRevision: stdTurn.game.gameRevision + 1,
+        },
+        stdTurn.game.gameRevision,
+      );
+      await service.enqueuePostGameReview(stdFinished.gameId, stdFinished.gameRevision, 'test');
+      await service.processAllPendingJobs(4);
+      expect(capturedPrompts.length).toBe(2);
+      expect(capturedPrompts[1]).toContain('(KataGo Standard)');
+      expect(capturedPrompts[1]).not.toContain('9d');
+
+      await service.close();
+      await repo.close();
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 });

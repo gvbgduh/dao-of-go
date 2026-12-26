@@ -263,6 +263,7 @@ export class KataGoSupervisor {
   private readonly pending = new Map<string, PendingQuery>();
   private readonly terminatedIds = new Set<string>();
   private readonly ponderCache = new Map<string, KataGoAnalysisResultRaw>();
+  private readonly inFlightAnalyses = new Map<string, Promise<KataGoAnalysisResultRaw>>();
   private writeQueue: Promise<void> = Promise.resolve();
   private lastConfigFingerprint = '';
   private readonly maxLineLengthBytes: number;
@@ -373,6 +374,7 @@ export class KataGoSupervisor {
 
     if (this.lastConfigFingerprint && this.lastConfigFingerprint !== configFingerprint) {
       this.ponderCache.clear();
+      this.inFlightAnalyses.clear();
     }
     this.lastConfigFingerprint = configFingerprint;
     this.proc = proc;
@@ -776,6 +778,7 @@ export class KataGoSupervisor {
     engineMode: Exclude<EngineMode, 'offline_demo'>,
     humanSLProfile: HumanSLProfile,
     maxVisits = this.options.maxVisits ?? 150,
+    timeoutMs?: number,
   ): Promise<KataGoAnalysisResultRaw> {
     await this.start();
     const key = this.buildPonderKey(session, mover, engineMode, humanSLProfile, maxVisits);
@@ -784,10 +787,40 @@ export class KataGoSupervisor {
       return cached;
     }
 
+    const existing = this.inFlightAnalyses.get(key);
+    if (existing) {
+      if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await Promise.race([
+            existing,
+            new Promise<KataGoAnalysisResultRaw>((_, reject) => {
+              timer = setTimeout(
+                () => reject(new KataGoSupervisorError(`KataGo query timed out after ${timeoutMs}ms`)),
+                timeoutMs,
+              );
+            }),
+          ]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+      return existing;
+    }
+
     const payload = this.buildAnalysisPayload(session, mover, engineMode, humanSLProfile, maxVisits);
-    const result = await this.sendRawQuery(payload, session.getMoves().length);
-    this.putPonderCache(key, result);
-    return result;
+    const rawPromise = this.sendRawQuery(payload, session.getMoves().length, timeoutMs)
+      .then((result) => {
+        this.putPonderCache(key, result);
+        return result;
+      })
+      .finally(() => {
+        if (this.inFlightAnalyses.get(key) === rawPromise) {
+          this.inFlightAnalyses.delete(key);
+        }
+      });
+    this.inFlightAnalyses.set(key, rawPromise);
+    return rawPromise;
   }
 
   async ponderPosition(

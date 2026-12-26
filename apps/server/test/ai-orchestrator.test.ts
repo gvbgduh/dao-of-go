@@ -1594,8 +1594,20 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
     expect(askPrompt.prompt).toContain('Verified Board Groups & Liberties');
     expect(askPrompt.prompt).toContain('- 1 stone (E5): 3 liberties');
     expect(askPrompt.prompt).toContain('- 1 stone (D5): 3 liberties');
+    expect(askPrompt.prompt).not.toContain('(at ');
     expect(askPrompt.prompt).toContain('E6: blunder (~-5.0 pts) | 2 liberties');
     expect(askPrompt.prompt).not.toContain('best=[F5');
+
+    // Assisted Ask includes exact low-liberty coordinates.
+    const assistedAskPrompt = buildMaxContextPrompt({
+      game,
+      session,
+      catalog,
+      mode: 'ask',
+      playerQuestion: 'What are the liberties right now?',
+      recommendationsActive: true,
+    });
+    expect(assistedAskPrompt.prompt).toContain('- 1 stone (E5): 3 liberties (at E4, E6, F5)');
 
     // Asking "Analyze D4" during live play must NOT bypass unassisted mode.
     const analyzeMovePrompt = buildMaxContextPrompt({
@@ -1641,5 +1653,104 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
         candidateShortlist: [],
       }).ok,
     ).toBe(false);
+  });
+
+  it('grounds post-undo and duel Ask prompts using liveRecommendedNextMoves and currentBoardPositionGuide without leaking unasked coordinates', async () => {
+    const catalog = await loadCuratedRosterFromDisk();
+    const rules = createRulesConfig({ boardSize: 9, komi: 6.5, rulesetPreset: 'chinese' });
+    const session = GoGameSession.create(rules);
+    expect(session.playGtp('B', 'E5').ok).toBe(true);
+    // Simulate post-undo mismatch: turn record claims move 2, current board has only 1 move.
+    const staleTurn: TurnRecord = {
+      turnNumber: 1,
+      turnId: 't1',
+      playerColor: 'B',
+      playerMoveNumber: 1,
+      playerMoveGtp: 'E5',
+      playerCapturedCount: 0,
+      playerAssessment: null,
+      aiColor: 'W',
+      aiMoveNumber: 2,
+      aiMoveGtp: 'D5',
+      aiCapturedCount: 0,
+      aiAssessment: null,
+      selectedCandidateId: 'cand_1',
+      recommendedNextMoves: [
+        { gtpCoord: 'G7', winrate: 0.55, scoreLead: 1.5, visits: 60, pv: ['G7'] },
+      ],
+      createdAt: '2026-01-01T00:00:00Z',
+    };
+    const duelGame: StoredGame = {
+      gameId: 'ask-post-undo-duel',
+      schemaVersion: 1,
+      gameRevision: 3,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      phase: 'playing',
+      rules,
+      settings: {
+        flow: 'duel',
+        engineMode: 'katago_human_sl',
+        personaId: 'mentor-test',
+        humanSLProfile: 'rank_9d',
+        explicitRankOverride: null,
+        theme: 'classic',
+        spoilerSettings: DEFAULT_SPOILER_SETTINGS,
+        aiConfig: { providerId: 'codex', model: 'gpt-6.3-astra', thinkingLevel: 'medium' },
+        coachingFrequency: 'mistakes_only',
+        opponentMode: 'ai',
+      },
+      moves: session.getMoves(),
+      turns: [staleTurn],
+      banterHistory: [],
+      deadStoneVertices: [],
+      finalScore: null,
+      latestEventId: 1,
+      revisionCheckpoints: [],
+    };
+    const liveRecs = [
+      { gtpCoord: 'F5', winrate: 0.58, scoreLead: 2.8, visits: 80, pv: ['F5'] },
+      { gtpCoord: 'C3', winrate: 0.35, scoreLead: -3.2, visits: 10, pv: ['C3'] },
+    ];
+    const guide = [
+      'Overall balance (conceptual, do NOT cite raw scores): White leads slightly',
+      'Group life/safety estimate (existing stones on board):',
+      '- Black 1-stone group (E5): unsettled / contested',
+      'Pass check: Too early to pass — significant points or unresolved groups still remain on the board.',
+    ].join('\n');
+
+    const assistedAsk = buildMaxContextPrompt({
+      game: duelGame,
+      session,
+      catalog,
+      mode: 'ask',
+      playerQuestion: 'Is my group safe? Should I pass?',
+      recommendationsActive: true,
+      liveRecommendedNextMoves: liveRecs,
+      currentBoardPositionGuide: guide,
+    });
+    expect(assistedAsk.prompt).toContain('Strongest continuations for W right now: F5(2.8)');
+    expect(assistedAsk.prompt).not.toContain('G7(1.5)');
+    expect(assistedAsk.prompt).toContain('Current Board Reading (verified from current position');
+    expect(assistedAsk.prompt).toContain('Black 1-stone group (E5): unsettled / contested');
+    expect(assistedAsk.prompt).toContain('Pass check: Too early to pass');
+
+    const unassistedAsk = buildMaxContextPrompt({
+      game: duelGame,
+      session,
+      catalog,
+      mode: 'ask',
+      playerQuestion: 'Is my group safe? Should I pass?',
+      recommendationsActive: false,
+      liveRecommendedNextMoves: liveRecs,
+      currentBoardPositionGuide: guide,
+    });
+    expect(unassistedAsk.prompt).toContain('Current Position Balance (internal guide');
+    expect(unassistedAsk.prompt).toContain('Black 1-stone group (E5): unsettled / contested');
+    expect(unassistedAsk.prompt).toContain('Pass check: Too early to pass');
+    expect(unassistedAsk.prompt).not.toContain('Strongest continuations for');
+    expect(unassistedAsk.prompt).not.toContain('Weaker board candidates');
+    expect(unassistedAsk.prompt).not.toContain('F5');
+    expect(unassistedAsk.prompt).not.toContain('C3');
   });
 });

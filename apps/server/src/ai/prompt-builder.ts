@@ -1,4 +1,5 @@
 import {
+  type AlternativeMove,
   type BanterEntry,
   type CandidateMove,
   type CoachingFrequency,
@@ -723,6 +724,8 @@ export function buildMaxContextPrompt(input: {
   readonly playerQuestion?: string | null;
   readonly recommendationsActive?: boolean;
   readonly historicalContext?: string | null;
+  readonly liveRecommendedNextMoves?: readonly AlternativeMove[];
+  readonly currentBoardPositionGuide?: string | null;
   readonly playerAskedMoveEvaluations?: readonly string[];
   readonly replyAlreadyCommitted?: boolean;
   readonly wisdomHint?: { readonly title: string; readonly quote: string };
@@ -867,7 +870,7 @@ export function buildMaxContextPrompt(input: {
     input.session.renderAsciiBoard(),
     '',
     'Verified Board Groups & Liberties (authoritative — trust these exact counts over eyeballing the ASCII grid):',
-    input.session.summarizeBoardGroups(),
+    input.session.summarizeBoardGroups(16, { includeLibertyCoords: !unassistedMode }),
     '',
     'Recent Grid Transitions:',
     ...transitions,
@@ -923,19 +926,30 @@ export function buildMaxContextPrompt(input: {
   }
   const latestTurn = input.game.turns.at(-1);
   const latestTurnMoveNum = latestTurn ? (latestTurn.aiMoveNumber ?? latestTurn.playerMoveNumber) : 0;
-  const gradedRecs = latestTurn?.recommendedNextMoves
-    ? gradeRecommendedMoves(
-        latestTurn.recommendedNextMoves,
-        input.game.rules.boardSize,
-        normalizeRecommendationCount(settings.recommendationCount),
-      )
-    : [];
+  const hasLiveRecs = Boolean(input.liveRecommendedNextMoves && input.liveRecommendedNextMoves.length > 0);
+  const turnRecsFresh = Boolean(
+    latestTurn?.recommendedNextMoves &&
+      (settings.opponentMode === 'human_local' || latestTurn.aiMoveNumber !== null) &&
+      input.session.getMoves().length === latestTurnMoveNum,
+  );
+  const hasFreshRecs = hasLiveRecs || turnRecsFresh;
+  const recSource = hasLiveRecs ? input.liveRecommendedNextMoves : latestTurn?.recommendedNextMoves;
+  const gradedRecs =
+    hasFreshRecs && recSource
+      ? gradeRecommendedMoves(
+          recSource,
+          input.game.rules.boardSize,
+          normalizeRecommendationCount(settings.recommendationCount),
+        )
+      : [];
+  const showRecsForMode =
+    input.mode === 'ask' || settings.flow === 'tutor' || settings.opponentMode === 'human_local';
   if (
     !unassistedMode &&
-    (settings.flow === 'tutor' || settings.opponentMode === 'human_local') &&
+    showRecsForMode &&
     input.session.getPhase() === 'playing' &&
-    gradedRecs.length > 0 &&
-    input.session.getMoves().length === latestTurnMoveNum
+    hasFreshRecs &&
+    gradedRecs.length > 0
   ) {
     const nextColor = input.session.getCurrentTurn();
     const soundRecs = gradedRecs.filter(
@@ -966,10 +980,10 @@ export function buildMaxContextPrompt(input: {
   }
   if (
     unassistedMode &&
-    (settings.flow === 'tutor' || settings.opponentMode === 'human_local') &&
+    showRecsForMode &&
     input.session.getPhase() === 'playing' &&
-    gradedRecs.length > 0 &&
-    input.session.getMoves().length === latestTurnMoveNum
+    hasFreshRecs &&
+    gradedRecs.length > 0
   ) {
     const topRec = gradedRecs[0]!;
     const lead = topRec.scoreLead;
@@ -983,6 +997,17 @@ export function buildMaxContextPrompt(input: {
     suffixParts.push(
       '',
       `Current Position Balance (internal guide — do NOT cite raw engine scores or exact coordinates): ${leadDesc}; General area of highest urgency: ${region}`,
+    );
+  }
+  if (
+    input.mode === 'ask' &&
+    input.currentBoardPositionGuide &&
+    input.currentBoardPositionGuide.trim().length > 0
+  ) {
+    suffixParts.push(
+      '',
+      'Current Board Reading (verified from current position — safe conceptual/group facts; NEVER invent or leak unasked move coordinates in Unassisted Play Mode):',
+      input.currentBoardPositionGuide.trim(),
     );
   }
   if (

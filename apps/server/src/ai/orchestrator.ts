@@ -3,6 +3,7 @@ import {
   type AiModelOption,
   type AiProviderConfig,
   type AiProviderId,
+  type AlternativeMove,
   type CandidateMove,
   type CuratedRosterCatalog,
   type SpoilerSettings,
@@ -438,6 +439,8 @@ export class AiOrchestrator {
     readonly question: string;
     readonly recommendationsActive?: boolean;
     readonly historicalContext?: string | null;
+    readonly liveRecommendedNextMoves?: readonly AlternativeMove[];
+    readonly currentBoardPositionGuide?: string | null;
     readonly playerAskedMoveEvaluations?: readonly string[];
     readonly fallbackOnProviderError?: boolean;
   }): Promise<AiProviderExecutionResult> {
@@ -459,6 +462,8 @@ export class AiOrchestrator {
           playerQuestion: input.question,
           recommendationsActive: input.recommendationsActive,
           historicalContext: input.historicalContext,
+          liveRecommendedNextMoves: input.liveRecommendedNextMoves,
+          currentBoardPositionGuide: input.currentBoardPositionGuide,
           playerAskedMoveEvaluations: input.playerAskedMoveEvaluations,
           contextWindowTokens,
         }).prompt,

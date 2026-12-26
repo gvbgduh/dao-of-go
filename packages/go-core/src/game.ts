@@ -489,10 +489,53 @@ export class GoGameSession {
     };
   }
 
-  summarizeBoardGroups(maxGroupsPerColor = 16): string {
+  summarizeBoardGroups(
+    maxGroupsPerColor = 16,
+    options?: { readonly includeLibertyCoords?: boolean },
+  ): string {
+    const includeLibertyCoords = options?.includeLibertyCoords ?? true;
     const size: BoardSize = this.rules.boardSize;
+    const caps = this.getCaptures();
+    let koCoord: string | null = null;
+    if (this.phase === 'playing' && this.moves.length > 0) {
+      const lastMove = this.moves[this.moves.length - 1]!;
+      if (lastMove.vertex !== null && lastMove.capturedCount === 1) {
+        const [lx, ly] = lastMove.vertex;
+        const dirs: ReadonlyArray<readonly [number, number]> = [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ];
+        for (const [dx, dy] of dirs) {
+          const nx = lx + dx;
+          const ny = ly + dy;
+          if (!isVertexInBounds([nx, ny], size)) continue;
+          if (this.board.get([nx, ny]) !== 0) continue;
+          if (this.validateVertex(this.currentTurn, [nx, ny]) === 'ko') {
+            koCoord = vertexToGtp([nx, ny], size);
+            break;
+          }
+        }
+      }
+    }
+    const koBanner = koCoord
+      ? includeLibertyCoords
+        ? ` | Active ko ban for ${this.currentTurn}: ${koCoord}`
+        : ` | Active ko ban in effect for ${this.currentTurn}`
+      : '';
+    const header = `Captures: Black ${caps.B}, White ${caps.W}${koBanner}`;
+
     const visited = new Set<string>();
-    const chains: Record<StoneColor, Array<{ readonly stones: string[]; readonly count: number; readonly liberties: number }>> = {
+    const chains: Record<
+      StoneColor,
+      Array<{
+        readonly stones: string[];
+        readonly count: number;
+        readonly liberties: number;
+        readonly libertyCoords: string[];
+      }>
+    > = {
       B: [],
       W: [],
     };
@@ -506,13 +549,17 @@ export class GoGameSession {
         for (const [cx, cy] of chain) {
           visited.add(`${cx},${cy}`);
         }
-        const liberties = this.board.getLiberties([x, y]).length;
+        const libVertices = this.board.getLiberties([x, y]);
+        const libertyCoords = includeLibertyCoords
+          ? libVertices.map(([lx, ly]) => vertexToGtp([lx, ly], size)).sort()
+          : [];
         const color: StoneColor = sign === 1 ? 'B' : 'W';
         const coords = chain.map(([cx, cy]) => vertexToGtp([cx, cy], size));
         chains[color].push({
           stones: coords,
           count: chain.length,
-          liberties,
+          liberties: libVertices.length,
+          libertyCoords,
         });
       }
     }
@@ -527,9 +574,13 @@ export class GoGameSession {
         const coordList = c.stones.length > 6
           ? `${c.stones.slice(0, 6).join(', ')} +${c.stones.length - 6} more`
           : c.stones.join(', ');
+        const libCoordsNote =
+          includeLibertyCoords && c.liberties >= 1 && c.liberties <= 3
+            ? ` (at ${c.libertyCoords.join(', ')})`
+            : '';
         const atari = c.liberties === 1 ? ' [ATARI]' : '';
         lines.push(
-          `- ${c.count} ${c.count === 1 ? 'stone' : 'stones'} (${coordList}): ${c.liberties} ${c.liberties === 1 ? 'liberty' : 'liberties'}${atari}`,
+          `- ${c.count} ${c.count === 1 ? 'stone' : 'stones'} (${coordList}): ${c.liberties} ${c.liberties === 1 ? 'liberty' : 'liberties'}${libCoordsNote}${atari}`,
         );
       }
       if (list.length > shown.length) {
@@ -537,7 +588,7 @@ export class GoGameSession {
       }
       return lines;
     };
-    return [...formatColor('B', 'Black'), ...formatColor('W', 'White')].join('\n');
+    return [header, ...formatColor('B', 'Black'), ...formatColor('W', 'White')].join('\n');
   }
 
   renderAsciiBoard(): string {

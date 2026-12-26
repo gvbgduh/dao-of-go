@@ -1897,4 +1897,230 @@ describe('Backend HTTP & Resumable SSE API', () => {
     });
     expect(capturedPrompts[3]).toContain('ORPHAN_PRE_NARRATION_NOTE');
   });
+
+  it('grounds live Ask with single-call KataGo baseline, ownership safety, pass check, and zero-duplicate probes', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-live-ask-'));
+    cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const repo = new JsonFileGameRepository(dir);
+    await repo.init();
+    const catalog = await loadCuratedRosterFromDisk();
+    const capturedPrompts: string[] = [];
+    const probeProvider: AiProvider = {
+      providerId: 'openai_api',
+      getStatus: () => ({
+        providerId: 'openai_api',
+        tier: 'byok_api',
+        enabled: true,
+        status: 'ready',
+        reason: null,
+        supportsThinkingLevel: false,
+        defaultModel: 'probe-model',
+        lastProbedAt: null,
+      }),
+      async execute(req) {
+        capturedPrompts.push(req.prompt);
+        return {
+          selectedCandidateId: null,
+          mood: 'calm',
+          message: 'Steady reading.',
+          coaching: null,
+        };
+      },
+    };
+    let analyzeCalls = 0;
+    let probeCalls = 0;
+    const ownership = Array<number>(81).fill(0);
+    // Mark Black E5 (x=4, y=4 -> idx = 4*9+4 = 40) as strongly White-owned (-0.85 -> likely dead for Black).
+    ownership[4 * 9 + 4] = -0.85;
+    const mockKataGo = {
+      async analyzePosition(_session: unknown, _mover: string, _mode: string, _rank: string, maxVisits?: number) {
+        analyzeCalls += 1;
+        // KataGo reports Black-perspective scoreLead; after B E5, mover is W.
+        // Pass simulation uses maxVisits=40 (Black +6.0 => White -6.0 => 5.0 pts behind F5).
+        if (maxVisits === 40) {
+          return {
+            rootInfo: { winrate: 0.72, scoreLead: 6.0, visits: 40 },
+            moveInfos: [],
+          };
+        }
+        return {
+          rootInfo: { winrate: 0.55, scoreLead: 1.5, visits: 100 },
+          moveInfos: [
+            { move: 'F5', winrate: 0.54, scoreLead: 1.0, visits: 60, order: 0, pv: ['F5'] },
+            { move: 'C3', winrate: 0.65, scoreLead: 5.5, visits: 10, order: 1, pv: ['C3'] },
+          ],
+          ownership,
+        };
+      },
+      async probeCandidateMoves() {
+        probeCalls += 1;
+        return {
+          rootInfo: { winrate: 0.55, scoreLead: 1.5, visits: 40 },
+          // Black +6.0 => White -6.0 => 5.0 pts behind F5 (blunder).
+          moveInfos: [{ move: 'E6', winrate: 0.7, scoreLead: 6.0, visits: 40, order: 0 }],
+        };
+      },
+    };
+    const orchestrator = new AiOrchestrator({ catalog, customProviders: [probeProvider] });
+    const sseHub = new SseHub({ maxBufferSize: 64, keepaliveIntervalMs: 10_000 });
+    const gameService = new GameService({
+      repo,
+      orchestrator,
+      catalog,
+      sseHub,
+      kataGo: mockKataGo as unknown as import('@dao-of-go/go-core/katago').KataGoSupervisor,
+    });
+    const created = await gameService.createGame({
+      gameId: 'live-ask-grounding',
+      boardSize: 9,
+      flow: 'duel',
+      engineMode: 'katago_human_sl',
+      aiConfig: { providerId: 'openai_api', model: 'probe-model', thinkingLevel: null },
+    });
+    const { GoGameSession } = await import('@dao-of-go/go-core');
+    const session = GoGameSession.create(created.rules);
+    const mv = session.playGtp('B', 'E5');
+    if (!mv.ok) throw new Error('expected E5 legal');
+    const withMove = await repo.createOrResumeTurn({
+      gameId: 'live-ask-grounding',
+      expectedGameRevision: created.gameRevision,
+      requestId: 'm1',
+      attemptId: 'att1',
+      playerColor: 'B',
+      playerMove: mv.move,
+      nextPhaseAfterPlayer: 'playing',
+    });
+
+    // 1) Non-coordinate unassisted Ask about life/death + passing
+    const res1 = await gameService.askQuestion('live-ask-grounding', {
+      expectedGameRevision: withMove.game.gameRevision,
+      requestId: 'ask_life_pass',
+      question: 'Is my group alive? Should I pass?',
+      recommendationsActive: false,
+    });
+    expect(analyzeCalls).toBe(2); // 1 baseline + 1 pass simulation (maxVisits=40)
+    expect(probeCalls).toBe(0);
+    expect(capturedPrompts[0]).toContain('Black 1-stone group (E5): likely dead / captured');
+    expect(capturedPrompts[0]).toContain('Pass check: Too early to pass');
+    expect(capturedPrompts[0]).not.toContain('Strongest continuations for');
+    expect(capturedPrompts[0]).not.toContain('F5');
+    expect(capturedPrompts[0]).not.toContain('C3');
+
+    // 2) Coordinate Ask reuses baseline without calling analyzePosition twice
+    analyzeCalls = 0;
+    probeCalls = 0;
+    await gameService.askQuestion('live-ask-grounding', {
+      expectedGameRevision: res1.snapshot.gameRevision,
+      requestId: 'ask_coord_e6',
+      question: 'What about E6?',
+      recommendationsActive: false,
+    });
+    expect(analyzeCalls).toBe(1);
+    expect(probeCalls).toBe(1);
+    expect(capturedPrompts[1]).toContain('E6: blunder (~-5.0 pts)');
+    expect(capturedPrompts[1]).not.toContain('F5');
+
+    // 3) Entering-scoring pass check reports honest uncertainty instead of claiming "Passing is reasonable here"
+    const passSession = GoGameSession.replayFromPrefix(created.rules, withMove.game.moves, {
+      targetPhase: 'playing',
+    });
+    const wPass = passSession.playVertex('W', null);
+    if (!wPass.ok) throw new Error('expected W pass legal');
+    const afterPassGame = await repo.commitEngineTurnResult({
+      gameId: 'live-ask-grounding',
+      turnId: withMove.turn.turnId,
+      attemptId: 'att1',
+      expectedGameRevision: (await repo.loadGame('live-ask-grounding')).gameRevision,
+      playerAssessment: null,
+      aiColor: 'W',
+      aiMove: wPass.move,
+      nextPhaseAfterAi: 'playing',
+      aiAssessment: null,
+      candidateShortlist: [],
+    });
+    await gameService.askQuestion('live-ask-grounding', {
+      expectedGameRevision: afterPassGame.gameRevision,
+      requestId: 'ask_enter_scoring',
+      question: 'Should I pass now?',
+      recommendationsActive: false,
+    });
+    expect(capturedPrompts[2]).toContain(
+      'Pass check: Opponent already passed, so passing now would end play and open scoring',
+    );
+    expect(capturedPrompts[2]).not.toContain('Passing is reasonable here');
+
+    // 4) Partial undo strips stale recommendedNextMoves so engine-down Ask cannot leak them
+    const undoDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-partial-undo-'));
+    cleanups.push(() => fs.rm(undoDir, { recursive: true, force: true }));
+    const undoRepo = new JsonFileGameRepository(undoDir);
+    await undoRepo.init();
+    const undoPrompts: string[] = [];
+    const undoOrch = new AiOrchestrator({
+      catalog,
+      customProviders: [
+        {
+          ...probeProvider,
+          async execute(req) {
+            undoPrompts.push(req.prompt);
+            return { selectedCandidateId: null, mood: 'calm', message: 'Noted.', coaching: null };
+          },
+        },
+      ],
+    });
+    const undoSvc = new GameService({
+      repo: undoRepo,
+      orchestrator: undoOrch,
+      catalog,
+      sseHub: new SseHub({ maxBufferSize: 64, keepaliveIntervalMs: 10_000 }),
+    });
+    const ug = await undoSvc.createGame({
+      gameId: 'partial-undo-rec-clear',
+      boardSize: 9,
+      flow: 'tutor',
+      engineMode: 'offline_demo',
+      aiConfig: { providerId: 'openai_api', model: 'probe-model', thinkingLevel: null },
+    });
+    const us = GoGameSession.create(ug.rules);
+    const up = us.playGtp('B', 'E5');
+    const ua = us.playGtp('W', 'D5');
+    if (!up.ok || !ua.ok) throw new Error('expected legal moves');
+    const startedTurn = await undoRepo.createOrResumeTurn({
+      gameId: 'partial-undo-rec-clear',
+      expectedGameRevision: ug.gameRevision,
+      requestId: 'ut1',
+      attemptId: 'ua1',
+      playerColor: 'B',
+      playerMove: up.move,
+      nextPhaseAfterPlayer: 'playing',
+    });
+    const withAi = await undoRepo.commitEngineTurnResult({
+      gameId: 'partial-undo-rec-clear',
+      turnId: startedTurn.turn.turnId,
+      attemptId: 'ua1',
+      expectedGameRevision: startedTurn.game.gameRevision,
+      playerAssessment: null,
+      aiColor: 'W',
+      aiMove: ua.move,
+      nextPhaseAfterAi: 'playing',
+      aiAssessment: null,
+      candidateShortlist: [],
+      recommendedNextMoves: [
+        { gtpCoord: 'G7', winrate: 0.6, scoreLead: 2.0, visits: 40, pv: ['G7'] },
+      ],
+    });
+    const undonePartial = await undoRepo.undoToMoveCount({
+      gameId: 'partial-undo-rec-clear',
+      expectedGameRevision: withAi.gameRevision,
+      targetMoveCount: 1,
+    });
+    expect(undonePartial.turns[0]?.aiMoveNumber).toBeNull();
+    expect(undonePartial.turns[0]?.recommendedNextMoves).toBeUndefined();
+    await undoSvc.askQuestion('partial-undo-rec-clear', {
+      expectedGameRevision: undonePartial.gameRevision,
+      requestId: 'u_ask1',
+      question: 'What looks strong?',
+      recommendationsActive: true,
+    });
+    expect(undoPrompts[0]).not.toContain('G7(2.0)');
+  });
 });

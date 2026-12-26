@@ -424,4 +424,53 @@ describe('KataGo + Human-SL supervisor, policy sampler & OfflineDemoEngineAdapte
       'D6',
     ]);
   });
+
+  it('coalesces concurrent cold analyzePosition calls for the same key into one engine query', async () => {
+    let queryCount = 0;
+    const supervisor = new KataGoSupervisor({
+      modelPath: '/fake/model.bin.gz',
+      queryTimeoutMs: 2_000,
+      warmupTimeoutMs: 2_000,
+      spawnProcess: () =>
+        new MockKataGoChild((msg, child) => {
+          const id = String(msg.id ?? '');
+          if (id.startsWith('warmup_')) {
+            child.emitSplitStdout(
+              JSON.stringify({
+                id,
+                turnNumber: 0,
+                isDuringSearch: false,
+                rootInfo: { visits: 1, winrate: 0.5, scoreLead: 0 },
+                moveInfos: [],
+              }),
+            );
+            return;
+          }
+          queryCount += 1;
+          setTimeout(() => {
+            child.emitSplitStdout(
+              JSON.stringify({
+                id,
+                turnNumber: 0,
+                isDuringSearch: false,
+                rootInfo: { visits: 20, winrate: 0.52, scoreLead: 0.4 },
+                moveInfos: [{ move: 'E5', visits: 20, winrate: 0.52, scoreLead: 0.4, order: 0 }],
+              }),
+            );
+          }, 25);
+        }),
+    });
+    try {
+      const rules = createRulesConfig({ boardSize: 9, komi: 6.5 });
+      const session = GoGameSession.create(rules);
+      const [a, b] = await Promise.all([
+        supervisor.analyzePosition(session, 'B', 'katago_standard', 'rank_9d', 20),
+        supervisor.analyzePosition(session, 'B', 'katago_standard', 'rank_9d', 20),
+      ]);
+      expect(queryCount).toBe(1);
+      expect(a).toEqual(b);
+    } finally {
+      await supervisor.shutdown();
+    }
+  });
 });
