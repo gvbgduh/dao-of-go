@@ -4480,4 +4480,185 @@ describe('M9 Intelligence Pipeline', () => {
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
+
+  it('credits replayed AI snapback recaptures to the exact recapture move and rejects non-snapback multi-stone recaptures', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-snap-extract-'));
+    try {
+      const repo = new SqliteGameRepository(path.join(dir, 'test.sqlite'));
+      await repo.init();
+      const catalog = await loadCuratedRosterFromDisk();
+
+      // 1) AI (White) springs the throw-in snapback: B E9 (captures W F9?) -> actually W throws in at F9, B captures 1 at E9, W snaps back 5 at F9.
+      const aiSnapRules = createRulesConfig({
+        boardSize: 9,
+        komi: 6.5,
+        initialPlayer: 'W',
+        initialStones: [
+          { color: 'B', vertex: [3, 0] }, // D9
+          { color: 'B', vertex: [3, 1] }, // D8
+          { color: 'B', vertex: [4, 1] }, // E8
+          { color: 'B', vertex: [5, 1] }, // F8
+          { color: 'B', vertex: [6, 0] }, // G9
+          { color: 'B', vertex: [7, 0] }, // H9
+          { color: 'B', vertex: [7, 1] }, // H8
+          { color: 'W', vertex: [2, 0] }, // C9
+          { color: 'W', vertex: [2, 1] }, // C8
+          { color: 'W', vertex: [3, 2] }, // D7
+          { color: 'W', vertex: [4, 2] }, // E7
+          { color: 'W', vertex: [5, 2] }, // F7
+          { color: 'W', vertex: [6, 1] }, // G8
+        ],
+      });
+      const sess = GoGameSession.create(aiSnapRules);
+      const wThrow = sess.playGtp('W', 'F9');
+      const bCap = sess.playGtp('B', 'E9');
+      const wSnap = sess.playGtp('W', 'F9');
+      if (!wThrow.ok || !bCap.ok || !wSnap.ok) throw new Error('expected legal AI snapback sequence');
+      const moves = sess.getMoves();
+      const created = await repo.createGame({
+        gameId: 'ai-snapback-exact',
+        rules: aiSnapRules,
+        settings: {
+          flow: 'tutor',
+          engineMode: 'katago_human_sl',
+          personaId: 'mentor-seventh-peak-master',
+          humanSLProfile: 'rank_9d',
+          explicitRankOverride: null,
+          theme: 'classic',
+          spoilerSettings: { spoilersEnabled: false },
+          aiConfig: { providerId: 'codex', model: 'test-model', thinkingLevel: null },
+          coachingFrequency: 'active',
+          opponentMode: 'ai',
+        },
+      });
+      const aiSnapGame: StoredGame = {
+        ...created,
+        phase: 'finished',
+        gameRevision: 4,
+        moves,
+        turns: [
+          {
+            turnId: 't_ai_snap',
+            turnNumber: 1,
+            gameRevision: 3,
+            phase: 'complete',
+            playerColor: 'B',
+            playerMoveNumber: bCap.move.moveNumber,
+            playerMoveGtp: bCap.move.gtpCoord,
+            playerMoveSgf: bCap.move.sgfCoord,
+            playerCapturedCount: bCap.move.capturedCount,
+            playerMessage: null,
+            playerAssessment: null,
+            aiColor: 'W',
+            aiMoveNumber: wSnap.move.moveNumber,
+            aiMoveGtp: wSnap.move.gtpCoord,
+            aiMoveSgf: wSnap.move.sgfCoord,
+            aiCapturedCount: wSnap.move.capturedCount,
+            aiAssessment: null,
+            candidateShortlist: [],
+            selectedCandidateId: null,
+            aiMessage: null,
+            aiMood: null,
+            aiCoaching: null,
+            createdAt: '2026-01-01T00:00:00Z',
+            updatedAt: '2026-01-01T00:00:00Z',
+          },
+        ],
+      };
+      const aiEv = extractGameEvidence(aiSnapGame, catalog);
+      const snapHighlight = aiEv.notablePatterns.find((p) => p.patternId === 'snapback');
+      expect(snapHighlight).toBeDefined();
+      expect(snapHighlight?.moveNumbers).toEqual([wSnap.move.moveNumber]); // Move 3, NOT player's Move 2!
+      expect(snapHighlight?.coords).toEqual(['F9']); // NOT player's E9!
+
+      // 2) Self-atari 1-stone capture followed by AI capturing >=2 stones in a NON-snapback must NOT report snapback.
+      const nonSnapRules = createRulesConfig({
+        boardSize: 9,
+        komi: 6.5,
+        initialPlayer: 'B',
+        initialStones: [
+          { color: 'W', vertex: [0, 0] }, // A9 (1 stone with 1 lib B9 if surrounded)
+          { color: 'B', vertex: [0, 1] }, // A8 (1 lib B8 if W surrounds)
+          { color: 'B', vertex: [0, 2] }, // A7
+          { color: 'W', vertex: [1, 1] }, // B8
+          { color: 'W', vertex: [1, 2] }, // B7
+          { color: 'W', vertex: [0, 3] }, // A6
+        ],
+      });
+      const nsSess = GoGameSession.create(nonSnapRules);
+      const bPlay = nsSess.playGtp('B', 'B9'); // captures W A9, leaving B9 with 1 lib at A9 (Wait: B A8-A7 has lib A9? No, B A8-A7-B9 not connected! Let's capture B A8-A7 via W A9!)
+      if (!bPlay.ok) throw new Error('expected legal B B9');
+      const wTakeChain = nsSess.playGtp('W', 'A9'); // wait: B9 is captured? No, A8-A7 has 1 lib A9, W A9 captures 2 B stones (A8, A7) without removing B B9!
+      if (!wTakeChain.ok) throw new Error('expected legal W A9');
+      const nsGame: StoredGame = {
+        ...created,
+        gameId: 'non-snapback-false-pos',
+        rules: nonSnapRules,
+        phase: 'finished',
+        gameRevision: 4,
+        moves: nsSess.getMoves(),
+        turns: [
+          {
+            turnId: 't_ns',
+            turnNumber: 1,
+            gameRevision: 3,
+            phase: 'complete',
+            playerColor: 'B',
+            playerMoveNumber: bPlay.move.moveNumber,
+            playerMoveGtp: bPlay.move.gtpCoord,
+            playerMoveSgf: bPlay.move.sgfCoord,
+            playerCapturedCount: bPlay.move.capturedCount,
+            playerMessage: null,
+            playerAssessment: {
+              assessorTier: 'katago_human_sl',
+              engineMode: 'katago_human_sl',
+              humanSLProfile: 'rank_9d',
+              rules: nonSnapRules,
+              komi: nonSnapRules.komi,
+              perspective: 'B',
+              visits: 20,
+              playedMoveVisits: 20,
+              winrateBefore: 0.5,
+              winrateAfter: 0.4,
+              scoreLeadBefore: 0,
+              scoreLeadAfter: -2,
+              scoreLoss: 2,
+              rootScoreSwing: -2,
+              humanPolicy: 0.2,
+              moveQuality: 'inaccuracy',
+              unknownReason: null,
+              topPlayerAlternatives: [],
+              tacticalFacts: {
+                capturedStones: 1,
+                placedGroupLiberties: 1,
+                isSelfAtari: true,
+                adjacentAtariCount: 0,
+                isKoCapture: false,
+                summary: '1 liberty, captured 1, self-atari',
+              },
+            },
+            aiColor: 'W',
+            aiMoveNumber: wTakeChain.move.moveNumber,
+            aiMoveGtp: wTakeChain.move.gtpCoord,
+            aiMoveSgf: wTakeChain.move.sgfCoord,
+            aiCapturedCount: wTakeChain.move.capturedCount,
+            aiAssessment: null,
+            candidateShortlist: [],
+            selectedCandidateId: null,
+            aiMessage: null,
+            aiMood: null,
+            aiCoaching: null,
+            createdAt: '2026-01-01T00:00:00Z',
+            updatedAt: '2026-01-01T00:00:00Z',
+          },
+        ],
+      };
+      const nsEv = extractGameEvidence(nsGame, catalog);
+      expect(nsEv.notablePatterns.map((p) => p.patternId)).not.toContain('snapback');
+
+      await repo.close();
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 });

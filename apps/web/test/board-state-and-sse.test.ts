@@ -209,6 +209,17 @@ describe('browser board adapter', () => {
       expect(recommendCodexLessonId({ ...playing, latestTurn: turn(quality) }))
         .toEqual({ lessonId: 'two-eyes-life', label: 'Two Eyes & Shape' });
     }
+    const playerSnapTurn = {
+      playerAssessment: { moveQuality: 'brilliant', tacticalFacts: { isKoCapture: false, isSelfAtari: false, summary: '5 liberties, captured 5, snapback' } },
+    } as TurnRecord;
+    const aiSnapTurn = {
+      playerAssessment: { moveQuality: 'good', tacticalFacts: { isKoCapture: false, isSelfAtari: true, summary: '1 liberty, captured 1, self-atari' } },
+      aiAssessment: { moveQuality: 'good', tacticalFacts: { isKoCapture: false, isSelfAtari: false, summary: '8 liberties, captured 8, snapback' } },
+    } as TurnRecord;
+    expect(recommendCodexLessonId({ ...playing, atariCount: 1, latestTurn: playerSnapTurn }))
+      .toEqual({ lessonId: 'snapback-throw-in', label: 'Throw-In Snapback' });
+    expect(recommendCodexLessonId({ ...playing, atariCount: 1, latestTurn: aiSnapTurn }))
+      .toEqual({ lessonId: 'snapback-throw-in', label: 'Throw-In Snapback' });
     expect(recommendCodexLessonId(playing)).toEqual({ lessonId: 'capture-opener', label: 'Codex Basics' });
   });
 

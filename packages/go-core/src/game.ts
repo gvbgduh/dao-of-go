@@ -335,6 +335,8 @@ export class GoGameSession {
       isKoCapture = chain.length === 1 && libs.length === 1;
     }
 
+    const boardBefore = this.board;
+    const prevMove = this.moves.at(-1) ?? null;
     this.board = nextBoard;
     const gtpCoord = vertexToGtp(vertex, this.rules.boardSize);
     const sgfCoord = vertexToSgf(vertex, this.rules.boardSize);
@@ -357,7 +359,7 @@ export class GoGameSession {
       this.phase = 'scoring';
     }
 
-    const tacticalFacts = this.computeTacticalFacts(move, isKoCapture);
+    const tacticalFacts = this.computeTacticalFacts(move, isKoCapture, boardBefore, prevMove);
     const transitionSummary = move.isPass
       ? `T${move.moveNumber}: ${color} PASS${enteredScoring ? ` (${this.consecutivePasses} consecutive passes -> scoring)` : ''}`
       : `T${move.moveNumber}: ${color} ${gtpCoord}${capturedCount > 0 ? ` (captured ${capturedCount})` : ''}`;
@@ -401,16 +403,31 @@ export class GoGameSession {
       const chain = nextBoard.getChain(v);
       isKoCapture = chain.length === 1 && libs.length === 1;
     }
-    return this.computeTacticalFactsOnBoard(nextBoard, color, v, capturedCount, isKoCapture);
+    return this.computeTacticalFactsOnBoard(
+      nextBoard,
+      color,
+      v,
+      capturedCount,
+      isKoCapture,
+      this.board,
+      this.moves.at(-1) ?? null,
+    );
   }
 
-  private computeTacticalFacts(move: PlayedMove, isKoCapture: boolean): TacticalFacts {
+  private computeTacticalFacts(
+    move: PlayedMove,
+    isKoCapture: boolean,
+    boardBefore?: SabakiGoBoard,
+    prevMove?: PlayedMove | null,
+  ): TacticalFacts {
     return this.computeTacticalFactsOnBoard(
       this.board,
       move.color,
       move.vertex ? [move.vertex[0], move.vertex[1]] : null,
       move.capturedCount,
       isKoCapture,
+      boardBefore,
+      prevMove,
     );
   }
 
@@ -420,6 +437,8 @@ export class GoGameSession {
     vertex: Vertex | null,
     capturedCount: number,
     isKoCapture: boolean,
+    boardBefore?: SabakiGoBoard,
+    prevMove?: PlayedMove | null,
   ): TacticalFacts {
     if (vertex === null) {
       return {
@@ -478,6 +497,23 @@ export class GoGameSession {
     if (isSelfAtari) parts.push('self-atari');
     if (adjacentAtariCount > 0) parts.push(`puts ${adjacentAtariCount} enemy group(s) in atari`);
     if (isKoCapture) parts.push('ko capture');
+    if (
+      capturedCount >= 2 &&
+      boardBefore &&
+      prevMove !== null &&
+      prevMove !== undefined &&
+      prevMove.vertex !== null &&
+      prevMove.color === oppositeColor(color) &&
+      prevMove.capturedCount === 1
+    ) {
+      const pv: Vertex = [prevMove.vertex[0], prevMove.vertex[1]];
+      if (boardBefore.get(pv) === colorToSign(prevMove.color) && board.get(pv) === 0) {
+        const prevLibs = boardBefore.getLiberties(pv);
+        if (prevLibs.length === 1 && prevLibs[0]![0] === vertex[0] && prevLibs[0]![1] === vertex[1]) {
+          parts.push('snapback');
+        }
+      }
+    }
 
     return {
       capturedStones: capturedCount,

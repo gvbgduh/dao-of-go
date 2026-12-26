@@ -69,17 +69,17 @@ function collectClassicStrings(value: unknown): string[] {
 }
 
 describe('Interactive Codex curriculum (M5-2)', () => {
-  it('contains 21 ordered lessons across all 3 tiers and all 3 board sizes', () => {
-    expect(CODEX_LESSONS).toHaveLength(21);
+  it('contains 22 ordered lessons across all 3 tiers and all 3 board sizes', () => {
+    expect(CODEX_LESSONS).toHaveLength(22);
     expect(CODEX_LESSONS.map((l) => l.order)).toEqual(
-      Array.from({ length: 21 }, (_, idx) => idx + 1),
+      Array.from({ length: 22 }, (_, idx) => idx + 1),
     );
 
     const ids = new Set(CODEX_LESSONS.map((l) => l.id));
-    expect(ids.size).toBe(21);
+    expect(ids.size).toBe(22);
 
     expect(CODEX_LESSONS.filter((l) => l.tier === 'rules')).toHaveLength(6);
-    expect(CODEX_LESSONS.filter((l) => l.tier === 'tactics')).toHaveLength(10);
+    expect(CODEX_LESSONS.filter((l) => l.tier === 'tactics')).toHaveLength(11);
     expect(CODEX_LESSONS.filter((l) => l.tier === 'strategy')).toHaveLength(5);
 
     const sizes = new Set(CODEX_LESSONS.map((l) => l.boardSize));
@@ -95,7 +95,7 @@ describe('Interactive Codex curriculum (M5-2)', () => {
     expect(opener?.steps[0]?.acceptedMoves).toEqual(['E4']);
   });
 
-  it('replays every single one of the 21 lessons deterministically with GoGameSession', () => {
+  it('replays every single one of the 22 lessons deterministically with GoGameSession', () => {
     for (const lesson of CODEX_LESSONS) {
       expect(lesson.steps.length).toBeGreaterThanOrEqual(1);
 
@@ -167,6 +167,7 @@ describe('Interactive Codex curriculum (M5-2)', () => {
       'ladder-breaker': { stepIndex: 1, minCaptures: 2 },
       'net-geta': { stepIndex: 1, minCaptures: 2 },
       'snapback-tesuji': { stepIndex: 1, minCaptures: 5 },
+      'snapback-throw-in': { stepIndex: 1, minCaptures: 5 },
       'cut-and-connect': { stepIndex: 1, minCaptures: 2 },
       'ponnuki-diamond': { stepIndex: 0, minCaptures: 1 },
     };
@@ -265,6 +266,37 @@ describe('Interactive Codex curriculum (M5-2)', () => {
     expect(ponnukiLesson.steps[0]?.acceptedMoves).toEqual(['F5']);
     expect(ponnukiLesson.steps[0]?.opponentReply).toBe('G5');
     expect(ponnukiLesson.steps[1]?.acceptedMoves).toEqual(['G6', 'G4', 'F6', 'F4']);
+
+    // Throw-in snapback lesson: B F9 -> W E9 -> B F9 captures 5 and emits 'snapback'; wrong B E9 lets W connect at F9
+    const throwSnapLesson = CODEX_LESSONS.find((l) => l.id === 'snapback-throw-in')!;
+    const tsSession = GoGameSession.create(
+      createRulesConfig({
+        boardSize: throwSnapLesson.boardSize,
+        initialStones: throwSnapLesson.initialStones,
+        initialPlayer: throwSnapLesson.initialPlayer,
+      }),
+    );
+    expect(tsSession.playGtp('B', 'F9').ok).toBe(true);
+    expect(tsSession.playGtp('W', 'E9').ok).toBe(true);
+    const tsFinal = tsSession.playGtp('B', 'F9');
+    expect(tsFinal.ok).toBe(true);
+    if (tsFinal.ok) {
+      expect(tsFinal.move.capturedCount).toBe(5);
+      expect(tsFinal.tacticalFacts.summary).toContain('snapback');
+    }
+    const wrongSession = GoGameSession.create(
+      createRulesConfig({
+        boardSize: throwSnapLesson.boardSize,
+        initialStones: throwSnapLesson.initialStones,
+        initialPlayer: throwSnapLesson.initialPlayer,
+      }),
+    );
+    expect(wrongSession.playGtp('B', 'E9').ok).toBe(true);
+    const wConnect = wrongSession.playGtp('W', 'F9');
+    expect(wConnect.ok).toBe(true);
+    if (wConnect.ok) {
+      expect(wConnect.move.capturedCount).toBe(1);
+    }
   });
 });
 

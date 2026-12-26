@@ -60,5 +60,77 @@ describe('@dao-of-go/go-core smoke', () => {
     expect(unassistedKo).not.toContain('for B: E5');
     expect(unassistedKo).toContain('- 1 stone (D5): 1 liberty [ATARI]');
     expect(unassistedKo).not.toContain('(at ');
+
+    // Single-stone ko capture must NOT emit 'snapback'.
+    const koAgain = GoGameSession.create(rules);
+    let lastKoFacts = null;
+    for (const [color, coord] of seq) {
+      const r = koAgain.playGtp(color, coord);
+      expect(r.ok).toBe(true);
+      if (r.ok) lastKoFacts = r.tacticalFacts;
+    }
+    expect(lastKoFacts?.summary).toContain('ko capture');
+    expect(lastKoFacts?.summary).not.toContain('snapback');
+  });
+
+  it('detects live snapback recapture in playVertex and probeMoveTacticalFacts without false positives', () => {
+    const snapRules = createRulesConfig({
+      boardSize: 9,
+      komi: 6.5,
+      initialPlayer: 'B',
+      initialStones: [
+        { color: 'W', vertex: [3, 0] }, // D9
+        { color: 'W', vertex: [3, 1] }, // D8
+        { color: 'W', vertex: [4, 1] }, // E8
+        { color: 'W', vertex: [5, 1] }, // F8
+        { color: 'W', vertex: [6, 0] }, // G9
+        { color: 'W', vertex: [7, 0] }, // H9
+        { color: 'W', vertex: [7, 1] }, // H8
+        { color: 'B', vertex: [2, 0] }, // C9
+        { color: 'B', vertex: [2, 1] }, // C8
+        { color: 'B', vertex: [3, 2] }, // D7
+        { color: 'B', vertex: [4, 2] }, // E7
+        { color: 'B', vertex: [5, 2] }, // F7
+        { color: 'B', vertex: [6, 1] }, // G8
+      ],
+    });
+    const session = GoGameSession.create(snapRules);
+    const throwIn = session.playGtp('B', 'F9');
+    expect(throwIn.ok).toBe(true);
+    if (throwIn.ok) expect(throwIn.tacticalFacts.summary).not.toContain('snapback');
+    const wCap = session.playGtp('W', 'E9');
+    expect(wCap.ok).toBe(true);
+    if (wCap.ok) {
+      expect(wCap.move.capturedCount).toBe(1);
+      expect(wCap.tacticalFacts.summary).not.toContain('snapback');
+    }
+    const probed = session.probeMoveTacticalFacts('B', [5, 0]); // F9
+    expect(probed?.summary).toContain('snapback');
+    const snapRes = session.playGtp('B', 'F9');
+    expect(snapRes.ok).toBe(true);
+    if (snapRes.ok) {
+      expect(snapRes.move.capturedCount).toBe(5);
+      expect(snapRes.tacticalFacts.summary).toContain('snapback');
+    }
+
+    // Ordinary multi-stone capture (no prior 1-stone throw-in recapture) must NOT emit 'snapback'.
+    const ordRules = createRulesConfig({
+      boardSize: 9,
+      komi: 6.5,
+      initialPlayer: 'B',
+      initialStones: [
+        { color: 'W', vertex: [0, 0] }, // A9
+        { color: 'W', vertex: [1, 0] }, // B9
+        { color: 'B', vertex: [0, 1] }, // A8
+        { color: 'B', vertex: [1, 1] }, // B8
+      ],
+    });
+    const ordSession = GoGameSession.create(ordRules);
+    const ordCap = ordSession.playGtp('B', 'C9');
+    expect(ordCap.ok).toBe(true);
+    if (ordCap.ok) {
+      expect(ordCap.move.capturedCount).toBe(2);
+      expect(ordCap.tacticalFacts.summary).not.toContain('snapback');
+    }
   });
 });

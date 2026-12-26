@@ -1283,8 +1283,118 @@ export const CODEX_LESSONS: readonly CodexLesson[] = [
     },
   },
   {
-    id: 'cut-and-connect',
+    id: 'snapback-throw-in',
     order: 13,
+    tier: 'tactics',
+    boardSize: 9,
+    title: {
+      xianxia: 'The Throw-In Snapback · 扑入倒扑',
+      classic: 'Throw-In Snapback (Hōrikomi Uttegaeshi)',
+    },
+    subtitle: {
+      xianxia: 'Drop one stone straight into enemy teeth to split their link and recapture five at once.',
+      classic: 'Throw in one stone in self-atari to cut the opponent off, then immediately recapture five.',
+    },
+    goal: {
+      xianxia: 'Black to play. Throw in at F9 to spring a 5-stone snapback on White’s top-side group.',
+      classic: 'Black to play. Throw in at F9, let White capture, and snap back to capture 5 stones.',
+    },
+    initialStones: [
+      { color: 'W', vertex: [3, 0] }, // D9
+      { color: 'W', vertex: [3, 1] }, // D8
+      { color: 'W', vertex: [4, 1] }, // E8
+      { color: 'W', vertex: [5, 1] }, // F8
+      { color: 'W', vertex: [6, 0] }, // G9
+      { color: 'W', vertex: [7, 0] }, // H9
+      { color: 'W', vertex: [7, 1] }, // H8
+      { color: 'B', vertex: [2, 0] }, // C9
+      { color: 'B', vertex: [2, 1] }, // C8
+      { color: 'B', vertex: [3, 2] }, // D7
+      { color: 'B', vertex: [4, 2] }, // E7
+      { color: 'B', vertex: [5, 2] }, // F7
+      { color: 'B', vertex: [6, 1] }, // G8
+    ],
+    initialPlayer: 'B',
+    steps: [
+      {
+        prompt: {
+          xianxia: {
+            simple: 'White’s four-stone group (D9–D8–E8–F8) is almost linked to G9–H9. Throw a bait stone into F9 to sever the bridge and put White in atari!',
+            comprehensive: 'If you play E9, White links safely to G9–H9 via F9. Instead, throw in at F9 in self-atari—severing the connection and dropping White’s four stones to one breath at E9.',
+          },
+          classic: {
+            simple: 'White’s D9–D8–E8–F8 group threatens to link up with G9–H9. Throw in at F9 to cut them apart and put White in atari!',
+            comprehensive: 'Playing E9 allows White to capture and link up cleanly at F9. Throw in at F9 instead so White’s four stones fall to a single liberty at E9.',
+          },
+        },
+        acceptedMoves: ['F9'],
+        hintCoord: 'F9',
+        opponentReply: 'E9',
+        atariAt: ['D9', 'D8', 'E8', 'F8'],
+        highlightCoords: ['F9'],
+        onCorrect: {
+          xianxia: 'White captures F9 at E9—and seals all five stones inside a single-breath trap at F9!',
+          classic: 'White captures F9 by playing E9, leaving White’s five-stone group in atari with only F9 open!',
+        },
+        onWrong: {
+          xianxia: 'Tip: if you play E9, White can capture and link directly to G9–H9 at F9. Throw in at F9 first to split them!',
+          classic: 'Tip: if you play E9, White can capture and connect to G9–H9 at F9. Throw in at F9 first to cut the connection!',
+        },
+      },
+      {
+        prompt: {
+          xianxia: {
+            simple: 'Spring the snapback at F9 right away! Taking five stones changes the board completely, so no ko ban applies.',
+            comprehensive: 'White’s five-stone chain (D9–E9–D8–E8–F8) has only F9 left. Play F9 immediately to capture all five White stones.',
+          },
+          classic: {
+            simple: 'Now recapture immediately at F9! Because capturing removes 5 stones (not a 1-stone loop), ko does not apply.',
+            comprehensive: 'White’s five-stone group has a single liberty at F9. Play F9 at once to finish the snapback and capture all 5 stones.',
+          },
+        },
+        acceptedMoves: ['F9'],
+        hintCoord: 'F9',
+        atariAt: ['D9', 'E9', 'D8', 'E8', 'F8'],
+        highlightCoords: ['F9'],
+        onCorrect: {
+          xianxia: 'Five White stones swept off the top edge in one heartbeat—that is the active throw-in snapback (扑入倒扑)!',
+          classic: 'Five stones captured! Throwing in to split and snap back turns a near-connection into a decisive sweep.',
+        },
+        onWrong: {
+          xianxia: 'Look right at F9—White’s entire 5-stone group only has that one breath remaining!',
+          classic: 'Play F9 immediately to capture all five White stones!',
+        },
+      },
+    ],
+    takeaway: {
+      xianxia: {
+        simple: 'A throw-in (扑) placed right on a cutting point can force the opponent to capture straight into a multi-stone snapback.',
+        comprehensive: 'When an enemy group has two liberties near a connection, test throwing in on the connecting point first—if capturing drops the larger group to one liberty, snap right back immediately.',
+      },
+      classic: {
+        simple: 'Check whether throwing in on a cutting point forces the opponent to capture into a 1-liberty snapback.',
+        comprehensive: 'Throw-in snapbacks both cut connections and capture multiple stones immediately without triggering the ko rule.',
+      },
+    },
+    scriptureChapterId: 'tactics-ladders-nets-snapback',
+    scaleNotes: {
+      9: {
+        xianxia: '9×9 — edge bridges on the first and second lines frequently hide throw-in snapbacks.',
+        classic: '9×9 — check first- and second-line connections for hidden throw-in snapbacks.',
+      },
+      13: {
+        xianxia: '13×13 — throw-in snapbacks often punish sloppy connections during corner fights.',
+        classic: '13×13 — watch for throw-in snapbacks before trusting a thin connection near the edge.',
+      },
+      19: {
+        xianxia: '19×19 — throw-ins turn supposed living eye spaces into sudden captures.',
+        classic: '19×19 — throw-in snapbacks frequently decide life-and-death and boundary fights.',
+      },
+    },
+  },
+  {
+    id: 'cut-and-connect',
+    order: 14,
     tier: 'tactics',
     boardSize: 9,
     title: {
@@ -1394,7 +1504,7 @@ export const CODEX_LESSONS: readonly CodexLesson[] = [
   },
   {
     id: 'good-vs-bad-shapes',
-    order: 14,
+    order: 15,
     tier: 'tactics',
     boardSize: 9,
     title: {
@@ -1471,7 +1581,7 @@ export const CODEX_LESSONS: readonly CodexLesson[] = [
   },
   {
     id: 'kosumi-diagonal',
-    order: 15,
+    order: 16,
     tier: 'tactics',
     boardSize: 9,
     title: {
@@ -1572,7 +1682,7 @@ export const CODEX_LESSONS: readonly CodexLesson[] = [
   },
   {
     id: 'ponnuki-diamond',
-    order: 16,
+    order: 17,
     tier: 'tactics',
     boardSize: 9,
     title: {
@@ -1678,7 +1788,7 @@ export const CODEX_LESSONS: readonly CodexLesson[] = [
   // -------------------------------------------------------------------------
   {
     id: 'corners-sides-center',
-    order: 17,
+    order: 18,
     tier: 'strategy',
     boardSize: 13,
     title: {
@@ -1752,7 +1862,7 @@ export const CODEX_LESSONS: readonly CodexLesson[] = [
   },
   {
     id: 'make-a-base',
-    order: 18,
+    order: 19,
     tier: 'strategy',
     boardSize: 19,
     title: {
@@ -1829,7 +1939,7 @@ export const CODEX_LESSONS: readonly CodexLesson[] = [
   },
   {
     id: 'sente-and-tenuki',
-    order: 19,
+    order: 20,
     tier: 'strategy',
     boardSize: 9,
     title: {
@@ -1934,7 +2044,7 @@ export const CODEX_LESSONS: readonly CodexLesson[] = [
   },
   {
     id: 'territory-vs-influence',
-    order: 20,
+    order: 21,
     tier: 'strategy',
     boardSize: 13,
     title: {
@@ -2015,7 +2125,7 @@ export const CODEX_LESSONS: readonly CodexLesson[] = [
   },
   {
     id: 'invasion-and-endgame',
-    order: 21,
+    order: 22,
     tier: 'strategy',
     boardSize: 13,
     title: {

@@ -309,7 +309,7 @@ export const SCRIPTURE_CHAPTERS: readonly ScriptureChapter[] = [
       xianxia: 'Classical capturing techniques when an enemy stone is only half-trapped.',
       classic: 'How to read ladders, spot ladder breakers, cast a net, and spring snapbacks.',
     },
-    linkedLessonIds: ['ladder-chase', 'ladder-breaker', 'net-geta', 'snapback-tesuji'],
+    linkedLessonIds: ['ladder-chase', 'ladder-breaker', 'net-geta', 'snapback-tesuji', 'snapback-throw-in'],
     sections: [
       {
         heading: {
@@ -647,7 +647,7 @@ export const WEIQI_GLOSSARY: readonly GlossaryEntry[] = [
     category: 'tactics',
     simple: 'Deliberately dropping a stone in atari inside an enemy pocket to reduce liberties or destroy an eye.',
     comprehensive: 'A classic tactical sacrifice used to trigger snapbacks, eliminate false eyes, or shorten an opponent’s liberties by one crucial tempo in a capturing race.',
-    linkedLessonId: 'snapback-tesuji',
+    linkedLessonId: 'snapback-throw-in',
   },
   {
     id: 'jinqi',
@@ -1292,6 +1292,30 @@ export const MASTER_WISDOM_POOL: readonly WisdomEntry[] = [
       classic: {
         simple: 'Extending from a cross-cut raises your liberties immediately and creates strong pressure.',
         comprehensive: 'Only play atari in a cross-cut when you have read out a clear capture or working ladder.',
+      },
+    },
+  },
+  {
+    id: 'snapback-throw-in',
+    trigger: 'atari',
+    hanzi: '弃一倒扑',
+    pinyin: 'Qì yī dàopū',
+    title: {
+      xianxia: 'Feed One, Sweep Many',
+      classic: 'Look for the Throw-In Snapback',
+    },
+    quote: {
+      xianxia: 'Before retreating from a tight seam, ask whether tossing one bait stone drops their whole group onto one breath.',
+      classic: 'When an enemy capture leaves their larger group with one liberty, snap right back.',
+    },
+    explanation: {
+      xianxia: {
+        simple: 'A single throw-in inside an enemy pocket can force their capture straight into a multi-stone snapback.',
+        comprehensive: 'Because recapturing two or more stones changes the whole board shape, the ko rule never blocks a snapback—always check throw-ins on thin connections.',
+      },
+      classic: {
+        simple: 'Throwing one stone into atari can force the opponent to capture right into a multi-stone snapback.',
+        comprehensive: 'Unlike a ko, recapturing two or more stones changes the full-board position and is immediately legal—check thin edge bridges for hidden throw-ins.',
       },
     },
   },

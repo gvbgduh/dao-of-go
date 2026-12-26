@@ -289,10 +289,14 @@ export function recommendCodexLessonId(input: {
   const assessment = input.latestTurn?.playerAssessment;
   if (input.phase === 'scoring') return { lessonId: 'area-scoring', label: 'Scoring Guide' };
   if (assessment?.tacticalFacts.isKoCapture) return { lessonId: 'ko-rule', label: 'Ko Rule' };
+  const summaryLower = assessment?.tacticalFacts?.summary?.toLowerCase() ?? '';
+  const aiSummaryLower = input.latestTurn?.aiAssessment?.tacticalFacts?.summary?.toLowerCase() ?? '';
+  if (summaryLower.includes('snapback') || aiSummaryLower.includes('snapback')) {
+    return { lessonId: 'snapback-throw-in', label: 'Throw-In Snapback' };
+  }
   if (assessment?.tacticalFacts.isSelfAtari || input.atariCount > 0) {
     return { lessonId: 'save-atari-stone', label: 'Escaping Atari' };
   }
-  const summaryLower = assessment?.tacticalFacts?.summary?.toLowerCase() ?? '';
   if (summaryLower.includes('ponnuki')) {
     return { lessonId: 'ponnuki-diamond', label: 'Ponnuki Diamond' };
   }

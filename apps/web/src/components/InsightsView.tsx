@@ -210,6 +210,41 @@ const PATTERN_LABELS: Readonly<Record<GoShapePatternId, string>> = {
   snapback: 'Snapback',
 };
 
+const CODEX_LESSON_LABELS: Readonly<Record<string, string>> = {
+  'snapback-tesuji': 'Snapback',
+  'snapback-throw-in': 'Throw-In Snapback',
+  'kosumi-diagonal': 'Kosumi Diagonal',
+  'ponnuki-diamond': 'Ponnuki Diamond',
+  'good-vs-bad-shapes': 'Good vs. Bad Shapes',
+  'suicide-capture-exception': 'Capture Exception',
+  'intersections-and-liberties': 'Liberties',
+  'capture-opener': 'First Capture',
+  'save-atari-stone': 'Escaping Atari',
+  'two-eyes-life': 'Two Eyes',
+  'false-eye-kill': 'False Eyes',
+  'cut-and-connect': 'Cut & Connect',
+  'ladder-chase': 'Ladders',
+  'ladder-breaker': 'Ladder Breakers',
+  'net-geta': 'Net (Geta)',
+  'make-a-base': 'Make a Base',
+  'corners-sides-center': 'Corners & Sides',
+  'territory-vs-influence': 'Territory vs. Influence',
+  'sente-and-tenuki': 'Sente & Tenuki',
+  'ko-rule': 'Ko Rule',
+  'area-scoring': 'Area Scoring',
+  'invasion-and-endgame': 'Endgame',
+};
+
+function formatCodexLessonLabel(lessonId: string): string {
+  return (
+    CODEX_LESSON_LABELS[lessonId] ??
+    lessonId
+      .split('-')
+      .map((w) => (w ? `${w[0]!.toUpperCase()}${w.slice(1)}` : ''))
+      .join(' ')
+  );
+}
+
 function gameModelText(game: GameListSummary | null | undefined): string | null {
   if (!game || game.opponentMode === 'human_local') return null;
   return formatDrivingModelLabel({
@@ -2022,6 +2057,27 @@ function ProgressTabPanel({
                       : ''}{' '}
                     · {humanizeText(data.whyChanged, themeMode)}
                   </p>
+                )}
+                {onOpenCodex && rubric.relatedCodexLessons.length > 1 && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-[var(--text-muted)]">Lessons:</span>
+                    {rubric.relatedCodexLessons.map((lessonId) => (
+                      <button
+                        key={lessonId}
+                        type="button"
+                        className="min-h-[44px] rounded-full border border-[var(--border-glass)] bg-[var(--bg-surface)] px-3 text-[11px] font-medium text-[var(--text-secondary)] transition hover:border-[var(--accent-azure)] hover:text-[var(--text-primary)]"
+                        onClick={() =>
+                          onOpenCodex({
+                            section: 'lessons',
+                            lessonId,
+                            themeMode,
+                          })
+                        }
+                      >
+                        {formatCodexLessonLabel(lessonId)}
+                      </button>
+                    ))}
+                  </div>
                 )}
                 {data && data.recentEvidence.length > 0 && (
                   <details className="mt-2 rounded-lg border border-[var(--border-glass)] bg-[var(--bg-surface)] px-2.5 py-1.5">

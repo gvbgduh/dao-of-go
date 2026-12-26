@@ -113,7 +113,7 @@ export const GO_CONCEPT_RUBRIC: readonly GoConceptRubricEntry[] = [
     label: 'Discarding Stones (弃子 · 扑)',
     classicLabel: 'Sacrifice & Trades',
     description: 'Letting go of damaged stones or using snapbacks/throw-ins to win a larger outside gain.',
-    relatedCodexLessons: ['snapback-tesuji', 'suicide-capture-exception'],
+    relatedCodexLessons: ['snapback-tesuji', 'snapback-throw-in', 'suicide-capture-exception'],
   },
   {
     id: 'ko_tactics',

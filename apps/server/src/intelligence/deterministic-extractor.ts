@@ -973,6 +973,8 @@ export function extractGameEvidence(
   // Replay moves incrementally so turning points and journal candidates carry exact board snapshots.
   const snapshotsByMoveNumber = new Map<number, string>();
   const signMapsByMoveNumber = new Map<number, readonly (readonly (-1 | 0 | 1)[])[]>();
+  const replayedSnapbacks: Array<{ readonly moveNumber: number; readonly coord: string }> = [];
+  const replayedSnapbackMoveNums = new Set<number>();
   const replaySession = GoGameSession.create(game.rules);
   snapshotsByMoveNumber.set(0, buildCompactBoardSnapshot(replaySession, null));
   signMapsByMoveNumber.set(0, replaySession.getSignMap().map((row) => [...row]));
@@ -982,6 +984,10 @@ export function extractGameEvidence(
       throw new Error(
         `Failed replaying move #${move.moveNumber} during extraction for "${game.gameId}": ${res.message}`,
       );
+    }
+    if (res.tacticalFacts.summary.toLowerCase().includes('snapback')) {
+      replayedSnapbacks.push({ moveNumber: move.moveNumber, coord: move.gtpCoord });
+      replayedSnapbackMoveNums.add(move.moveNumber);
     }
     if (replaySession.getPhase() === 'scoring' && move.moveNumber < game.moves.length) {
       replaySession.disputeScoring();
@@ -1133,18 +1139,8 @@ export function extractGameEvidence(
           })
         : [];
     const paSummaryLower = (pa?.tacticalFacts.summary ?? '').toLowerCase();
-    const playerXY = parseGtpCoordsXY(turn.playerMoveGtp, game.rules.boardSize);
-    const signMapAfterAi =
-      turn.aiMoveNumber !== null ? signMapsByMoveNumber.get(turn.aiMoveNumber) ?? null : null;
-    const playerStoneRecaptured =
-      playerXY !== null &&
-      signMapAfterAi !== null &&
-      signMapAfterAi[game.rules.boardSize - 1 - playerXY[1]]?.[playerXY[0]] === 0;
     const isSnapback =
-      (pa?.tacticalFacts.isSelfAtari === true &&
-        turn.playerCapturedCount > 0 &&
-        turn.aiCapturedCount >= 2 &&
-        playerStoneRecaptured) ||
+      replayedSnapbackMoveNums.has(turn.playerMoveNumber) ||
       paSummaryLower.includes('snapback');
     const detectedPatterns: readonly GoShapePatternId[] =
       isSnapback && !rawPatterns.includes('snapback')
@@ -1313,13 +1309,21 @@ export function extractGameEvidence(
 
   // Build notable shape/pattern highlights prioritized for Game Reviews & Your Path discovery cards.
   const patternBuckets = new Map<GoShapePatternId, { moveNumbers: number[]; coords: string[] }>();
+  if (replayedSnapbacks.length > 0) {
+    patternBuckets.set('snapback', {
+      moveNumbers: replayedSnapbacks.map((s) => s.moveNumber),
+      coords: replayedSnapbacks.map((s) => s.coord),
+    });
+  }
   for (const t of turnEvidences) {
     if (!t.detectedPatterns || t.detectedPatterns.length === 0) continue;
     for (const p of t.detectedPatterns) {
       if (!SHAPE_PATTERN_PRIORITY.includes(p)) continue;
       const entry = patternBuckets.get(p) ?? { moveNumbers: [], coords: [] };
-      entry.moveNumbers.push(t.moveNumber);
-      entry.coords.push(t.coord);
+      if (!entry.moveNumbers.includes(t.moveNumber)) {
+        entry.moveNumbers.push(t.moveNumber);
+        entry.coords.push(t.coord);
+      }
       patternBuckets.set(p, entry);
     }
   }
