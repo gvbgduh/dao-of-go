@@ -126,7 +126,7 @@ const VALID_ENGINE_MODES: readonly EngineMode[] = [
 ];
 const VALID_COACHING_FREQ: readonly CoachingFrequency[] = ['active', 'mistakes_only', 'on_demand'];
 const VALID_OPPONENT_MODES: readonly OpponentMode[] = ['ai', 'human_local'];
-const VALID_REMARK_STYLES: readonly RemarkStyle[] = ['standard', 'short_subtext'];
+const VALID_REMARK_STYLES: readonly RemarkStyle[] = ['standard', 'short_subtext', 'off'];
 
 function assertRecommendationCount(value: unknown): number {
   if (
@@ -669,25 +669,27 @@ export class GameService {
         proceduralPersona,
       );
       initialMoves = [openingPlay.move];
-      initialBanterHistory = [
-        {
-          entryId: `banter_${crypto.randomUUID()}`,
-          turnNumber: 0,
-          turnId: 'opening_ai_move',
-          gameRevision: 1,
-          speakerRole: 'ai',
-          speakerName,
-          message: `Opening move at ${openingPlay.move.gtpCoord}. Your turn!`,
-          mood: 'calm',
-          coaching: null,
-          theme,
-          personaId: persona.id,
-          containsReminiscenceLore: false,
-          providerId: 'offline_demo',
-          model: null,
-          createdAt: new Date().toISOString(),
-        },
-      ];
+      if (remarkStyle !== 'off') {
+        initialBanterHistory = [
+          {
+            entryId: `banter_${crypto.randomUUID()}`,
+            turnNumber: 0,
+            turnId: 'opening_ai_move',
+            gameRevision: 1,
+            speakerRole: 'ai',
+            speakerName,
+            message: `Opening move at ${openingPlay.move.gtpCoord}. Your turn!`,
+            mood: 'calm',
+            coaching: null,
+            theme,
+            personaId: persona.id,
+            containsReminiscenceLore: false,
+            providerId: 'offline_demo',
+            model: null,
+            createdAt: new Date().toISOString(),
+          },
+        ];
+      }
     }
 
     const created = await this.repo.createGame({
@@ -1110,12 +1112,15 @@ export class GameService {
       );
 
       if (isHumanLocalTurn) {
-        const wantsComment = shouldCommentTurn(
-          gameInNarrationPending.settings.coachingFrequency,
-          committedTurn.playerAssessment,
-          playerMessage,
-          committedTurn.playerCapturedCount,
-        );
+        const remarksOff = (gameInNarrationPending.settings.remarkStyle ?? 'standard') === 'off';
+        const wantsComment =
+          !remarksOff &&
+          shouldCommentTurn(
+            gameInNarrationPending.settings.coachingFrequency,
+            committedTurn.playerAssessment,
+            playerMessage,
+            committedTurn.playerCapturedCount,
+          );
         if (!wantsComment) {
           const narrationCommit = await this.repo.completeTurnNarration({
             gameId,
@@ -1157,6 +1162,7 @@ export class GameService {
           }
           const reloaded = await this.repo.loadGame(gameId);
           const doneTurn = reloaded.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+          this.triggerChatJournalAutoSave(reloaded, playerMessage, doneTurn.turnId, doneTurn.playerMoveNumber);
           return {
             snapshot: this.buildSnapshot(reloaded),
             turn: this.projectTurnRecord(doneTurn, reloaded),
@@ -1326,6 +1332,94 @@ export class GameService {
               styleTag: 'committed',
             },
           ];
+
+      if ((gameInNarrationPending.settings.remarkStyle ?? 'standard') === 'off') {
+        const silentScoringMsg =
+          gameInNarrationPending.phase === 'scoring'
+            ? 'Both players passed. Enter scoring to confirm dead stones.'
+            : null;
+        const narrationCommit = await this.repo.completeTurnNarration({
+          gameId,
+          turnId: committedTurn.turnId,
+          attemptId: effectiveAttemptId,
+          expectedGameRevision: gameInNarrationPending.gameRevision,
+          selectedCandidateId: lockedShortlist[0]?.candidateId ?? null,
+          aiMessage: silentScoringMsg,
+          aiMood: silentScoringMsg ? 'calm' : null,
+          aiCoaching: null,
+          speakerName,
+          playerSpeakerName,
+          containsReminiscenceLore: false,
+          playerContainsReminiscenceLore: playerMessage
+            ? containsSpoilerOrLoreTerms(playerMessage, this.catalog)
+            : false,
+          theme: gameInNarrationPending.settings.theme,
+          personaId: gameInNarrationPending.settings.personaId,
+        });
+        if (narrationCommit.committed) {
+          const latestForSse = await this.repo.loadGame(gameId);
+          const doneTurn = latestForSse.turns.find((t) => t.turnId === committedTurn.turnId);
+          if (doneTurn) {
+            if (silentScoringMsg !== null) {
+              const deltaEvId = this.sseHub.reserveEventId(gameId, latestForSse.latestEventId);
+              const completeEvId = this.sseHub.reserveEventId(gameId, deltaEvId);
+              await this.commitAndPublishEvents(gameId, [
+                {
+                  eventId: deltaEvId,
+                  gameRevision: latestForSse.gameRevision,
+                  type: 'narration_delta',
+                  payload: {
+                    turnId: committedTurn.turnId,
+                    text: silentScoringMsg,
+                    mood: 'calm',
+                    coaching: null,
+                    containsReminiscenceLore: false,
+                    theme: latestForSse.settings.theme,
+                  },
+                },
+                {
+                  eventId: completeEvId,
+                  gameRevision: latestForSse.gameRevision,
+                  type: 'turn_completed',
+                  payload: {
+                    turnId: doneTurn.turnId,
+                    turnNumber: doneTurn.turnNumber,
+                    phase: latestForSse.phase,
+                    selectedCandidateId: doneTurn.selectedCandidateId,
+                    aiMove: doneTurn.aiMoveGtp,
+                    fallbackUsed: false,
+                  },
+                },
+              ]);
+            } else {
+              const completeEvId = this.sseHub.reserveEventId(gameId, latestForSse.latestEventId);
+              await this.commitAndPublishEvents(gameId, [
+                {
+                  eventId: completeEvId,
+                  gameRevision: latestForSse.gameRevision,
+                  type: 'turn_completed',
+                  payload: {
+                    turnId: doneTurn.turnId,
+                    turnNumber: doneTurn.turnNumber,
+                    phase: latestForSse.phase,
+                    selectedCandidateId: doneTurn.selectedCandidateId,
+                    aiMove: doneTurn.aiMoveGtp,
+                    fallbackUsed: false,
+                  },
+                },
+              ]);
+            }
+          }
+        }
+        const reloaded = await this.repo.loadGame(gameId);
+        const doneTurn = reloaded.turns.find((t) => t.turnId === committedTurn.turnId) ?? committedTurn;
+        this.triggerChatJournalAutoSave(reloaded, playerMessage, doneTurn.turnId, doneTurn.playerMoveNumber);
+        return {
+          snapshot: this.buildSnapshot(reloaded),
+          turn: this.projectTurnRecord(doneTurn, reloaded),
+          idempotentHit: begin.idempotentHit || !narrationCommit.committed,
+        };
+      }
 
       const recommendationsActive = committedTurn.recommendationTelemetry
         ? committedTurn.recommendationTelemetry.shownAtCommit
@@ -1528,49 +1622,11 @@ export class GameService {
     }
 
     // Stage 2b (AI turn): present full generic candidate menu (defaulting to cand_1) so the LLM can
-    // intentionally pick another legal candidate when steered in chat, Ask, or undone branches.
+    // intentionally pick another legal candidate when steered in chat, Ask, or undone branches —
+    // or commit immediately with zero LLM wait when turn remarks are turned off (`remarkStyle === 'off'`).
     const menuShortlist: readonly CandidateMove[] = (
       candidateShortlist.length > 0 ? candidateShortlist : [chosenMove]
     ).map((c) => ({ ...c, gameRevision: begin.game.gameRevision }));
-    const recommendationsActive = begin.turn.recommendationTelemetry
-      ? begin.turn.recommendationTelemetry.shownAtCommit
-      : true;
-    const historicalContext = this.intelligenceService
-      ? await this.intelligenceService.getPromptContext(
-          begin.game,
-          playerMessage,
-          {
-            includePrivateNotes: isPrivateHistorySharingAllowed(
-              begin.game.settings.aiConfig.providerId,
-            ),
-          },
-        )
-      : null;
-    const promptTurns = begin.game.turns.map((t) =>
-      t.turnId === begin.turn.turnId
-        ? { ...t, playerAssessment }
-        : t,
-    );
-    const promptGame: StoredGame = { ...begin.game, turns: promptTurns };
-    const aiResult = await this.orchestrator.narrateTurn({
-      game: promptGame,
-      session: afterPlayerSession,
-      candidateShortlist: menuShortlist,
-      latestPlayerAssessment: playerAssessment,
-      latestCapturedCount: playerMove.capturedCount,
-      playerMessage,
-      recommendationsActive,
-      historicalContext,
-      replyAlreadyCommitted: false,
-    });
-
-    const pickedIdxRaw = menuShortlist.findIndex(
-      (c) => c.candidateId === aiResult.output.selectedCandidateId,
-    );
-    const pickedIndex = pickedIdxRaw >= 0 ? pickedIdxRaw : 0;
-    const selectedCand = menuShortlist[pickedIndex]!;
-    const defaultCand = menuShortlist[0]!;
-
     const currentMoveCount = begin.game.moves.length;
     const recentlyUndoneSet = collectRecentlyUndoneAiCoords(
       begin.game.undoneBranches,
@@ -1578,8 +1634,60 @@ export class GameService {
       'turn',
     );
     const recentlyUndoneCoords = Array.from(recentlyUndoneSet);
-    const pickedUpper = selectedCand.gtpCoord.trim().toUpperCase();
+    const defaultCand = menuShortlist[0]!;
     const defaultUpper = defaultCand.gtpCoord.trim().toUpperCase();
+    const remarksOff = (begin.game.settings.remarkStyle ?? 'standard') === 'off';
+
+    let aiResult: AiProviderExecutionResult | null = null;
+    let pickedIndex = 0;
+    if (remarksOff) {
+      if (recentlyUndoneSet.has(defaultUpper)) {
+        const altIdx = menuShortlist.findIndex(
+          (c, idx) => idx > 0 && !recentlyUndoneSet.has(c.gtpCoord.trim().toUpperCase()),
+        );
+        if (altIdx > 0) pickedIndex = altIdx;
+      }
+    } else {
+      const recommendationsActive = begin.turn.recommendationTelemetry
+        ? begin.turn.recommendationTelemetry.shownAtCommit
+        : true;
+      const historicalContext = this.intelligenceService
+        ? await this.intelligenceService.getPromptContext(
+            begin.game,
+            playerMessage,
+            {
+              includePrivateNotes: isPrivateHistorySharingAllowed(
+                begin.game.settings.aiConfig.providerId,
+              ),
+            },
+          )
+        : null;
+      const promptTurns = begin.game.turns.map((t) =>
+        t.turnId === begin.turn.turnId
+          ? { ...t, playerAssessment }
+          : t,
+      );
+      const promptGame: StoredGame = { ...begin.game, turns: promptTurns };
+      aiResult = await this.orchestrator.narrateTurn({
+        game: promptGame,
+        session: afterPlayerSession,
+        candidateShortlist: menuShortlist,
+        latestPlayerAssessment: playerAssessment,
+        latestCapturedCount: playerMove.capturedCount,
+        playerMessage,
+        recommendationsActive,
+        historicalContext,
+        replyAlreadyCommitted: false,
+      });
+
+      const pickedIdxRaw = menuShortlist.findIndex(
+        (c) => c.candidateId === aiResult!.output.selectedCandidateId,
+      );
+      pickedIndex = pickedIdxRaw >= 0 ? pickedIdxRaw : 0;
+    }
+    const selectedCand = menuShortlist[pickedIndex]!;
+    const pickedUpper = selectedCand.gtpCoord.trim().toUpperCase();
+    const fallbackUsed = aiResult?.fallbackUsed ?? false;
     const candidateSelectionTelemetry: TurnCandidateSelectionTelemetry = {
       shownCandidateIds: menuShortlist.map((c) => c.candidateId),
       shownCoords: menuShortlist.map((c) => c.gtpCoord),
@@ -1595,13 +1703,13 @@ export class GameService {
         selectedCand.styleTag === 'engine_strong' ||
         selectedCand.styleTag === 'strong_alternative',
       avoidedRecentlyUndone:
-        !aiResult.fallbackUsed &&
+        !fallbackUsed &&
         pickedIndex > 0 &&
         recentlyUndoneSet.has(defaultUpper) &&
         !recentlyUndoneSet.has(pickedUpper),
       recentlyUndoneCoords,
       undoContextCount: begin.game.undoneBranches?.length ?? 0,
-      fallbackUsed: aiResult.fallbackUsed,
+      fallbackUsed,
     };
 
     const aiColor = afterPlayerSession.getCurrentTurn();
@@ -1680,12 +1788,19 @@ export class GameService {
     const committedTurn =
       afterEngine.turns.find((t) => t.turnId === begin.turn.turnId) ?? begin.turn;
     const playerSpeakerName = 'Player';
-    const combined = aiResult.output.message;
+    const silentScoringNotice =
+      aiResult === null && afterEngine.phase === 'scoring'
+        ? 'Both players passed. Enter scoring to confirm dead stones.'
+        : null;
+    const effectiveAiMessage = aiResult ? aiResult.output.message : silentScoringNotice;
+    const effectiveAiMood = aiResult ? aiResult.output.mood : (silentScoringNotice ? 'calm' : null);
+    const combined = effectiveAiMessage ?? '';
     const containsLore =
-      (afterEngine.settings.theme === 'xianxia' &&
+      aiResult !== null &&
+      ((afterEngine.settings.theme === 'xianxia' &&
         afterEngine.settings.spoilerSettings.spoilersEnabled &&
         personaCtx.reminiscenceDirective !== null) ||
-      containsSpoilerOrLoreTerms(combined, this.catalog);
+        containsSpoilerOrLoreTerms(combined, this.catalog));
     const playerContainsLore = playerMessage
       ? containsLore || containsSpoilerOrLoreTerms(playerMessage, this.catalog)
       : false;
@@ -1696,8 +1811,8 @@ export class GameService {
       attemptId,
       expectedGameRevision: afterEngine.gameRevision,
       selectedCandidateId: selectedCand.candidateId,
-      aiMessage: aiResult.output.message,
-      aiMood: aiResult.output.mood,
+      aiMessage: effectiveAiMessage,
+      aiMood: effectiveAiMood,
       aiCoaching: null,
       speakerName,
       playerSpeakerName,
@@ -1705,63 +1820,86 @@ export class GameService {
       playerContainsReminiscenceLore: playerContainsLore,
       theme: afterEngine.settings.theme,
       personaId: afterEngine.settings.personaId,
-      providerId: aiResult.providerId,
-      model: aiResult.model,
-      fallbackUsed: aiResult.fallbackUsed,
-      fallbackReason: aiResult.fallbackReason,
+      ...(aiResult
+        ? {
+            providerId: aiResult.providerId,
+            model: aiResult.model,
+            fallbackUsed: aiResult.fallbackUsed,
+            fallbackReason: aiResult.fallbackReason,
+          }
+        : {}),
     });
-    const finalGame = narrationCommit.game;
 
     if (narrationCommit.committed) {
       const latestForSse = await this.repo.loadGame(gameId);
       const doneTurn = latestForSse.turns.find((t) => t.turnId === committedTurn.turnId);
       if (doneTurn) {
-        const committedAiBanter = latestForSse.banterHistory.find(
-          (b) => b.turnId === committedTurn.turnId && b.speakerRole === 'ai',
-        );
-        const hideUnderFinalSettings =
-          (committedAiBanter !== undefined &&
-            this.isBanterEntryHiddenBySettings(committedAiBanter, latestForSse.settings)) ||
-          (latestForSse.settings.theme === 'classic' &&
-            (begin.game.settings.theme === 'xianxia' ||
-              textContainsXianxiaTerms(combined) ||
-              containsSpoilerOrLoreTerms(combined, this.catalog))) ||
-          (latestForSse.settings.spoilerSettings.spoilersEnabled !== true &&
-            (containsLore || containsSpoilerOrLoreTerms(combined, this.catalog)));
-        const safeText = hideUnderFinalSettings
-          ? '[Content hidden under current Spoiler/Theme settings]'
-          : aiResult.output.message;
-        const deltaEvId = this.sseHub.reserveEventId(gameId, latestForSse.latestEventId);
-        const completeEvId = this.sseHub.reserveEventId(gameId, deltaEvId);
-        await this.commitAndPublishEvents(gameId, [
-          {
-            eventId: deltaEvId,
-            gameRevision: latestForSse.gameRevision,
-            type: 'narration_delta',
-            payload: {
-              turnId: committedTurn.turnId,
-              text: safeText,
-              mood: aiResult.output.mood,
-              coaching: null,
-              containsReminiscenceLore: containsLore,
-              theme: latestForSse.settings.theme,
-              ...(hideUnderFinalSettings ? { redacted: true } : {}),
+        if (effectiveAiMessage !== null) {
+          const committedAiBanter = latestForSse.banterHistory.find(
+            (b) => b.turnId === committedTurn.turnId && b.speakerRole === 'ai',
+          );
+          const hideUnderFinalSettings =
+            aiResult !== null &&
+            ((committedAiBanter !== undefined &&
+              this.isBanterEntryHiddenBySettings(committedAiBanter, latestForSse.settings)) ||
+              (latestForSse.settings.theme === 'classic' &&
+                (begin.game.settings.theme === 'xianxia' ||
+                  textContainsXianxiaTerms(combined) ||
+                  containsSpoilerOrLoreTerms(combined, this.catalog))) ||
+              (latestForSse.settings.spoilerSettings.spoilersEnabled !== true &&
+                (containsLore || containsSpoilerOrLoreTerms(combined, this.catalog))));
+          const safeText = hideUnderFinalSettings
+            ? '[Content hidden under current Spoiler/Theme settings]'
+            : effectiveAiMessage;
+          const deltaEvId = this.sseHub.reserveEventId(gameId, latestForSse.latestEventId);
+          const completeEvId = this.sseHub.reserveEventId(gameId, deltaEvId);
+          await this.commitAndPublishEvents(gameId, [
+            {
+              eventId: deltaEvId,
+              gameRevision: latestForSse.gameRevision,
+              type: 'narration_delta',
+              payload: {
+                turnId: committedTurn.turnId,
+                text: safeText,
+                mood: effectiveAiMood,
+                coaching: null,
+                containsReminiscenceLore: containsLore,
+                theme: latestForSse.settings.theme,
+                ...(hideUnderFinalSettings ? { redacted: true } : {}),
+              },
             },
-          },
-          {
-            eventId: completeEvId,
-            gameRevision: latestForSse.gameRevision,
-            type: 'turn_completed',
-            payload: {
-              turnId: doneTurn.turnId,
-              turnNumber: doneTurn.turnNumber,
-              phase: latestForSse.phase,
-              selectedCandidateId: doneTurn.selectedCandidateId,
-              aiMove: doneTurn.aiMoveGtp,
-              fallbackUsed: aiResult.fallbackUsed,
+            {
+              eventId: completeEvId,
+              gameRevision: latestForSse.gameRevision,
+              type: 'turn_completed',
+              payload: {
+                turnId: doneTurn.turnId,
+                turnNumber: doneTurn.turnNumber,
+                phase: latestForSse.phase,
+                selectedCandidateId: doneTurn.selectedCandidateId,
+                aiMove: doneTurn.aiMoveGtp,
+                fallbackUsed,
+              },
             },
-          },
-        ]);
+          ]);
+        } else {
+          const completeEvId = this.sseHub.reserveEventId(gameId, latestForSse.latestEventId);
+          await this.commitAndPublishEvents(gameId, [
+            {
+              eventId: completeEvId,
+              gameRevision: latestForSse.gameRevision,
+              type: 'turn_completed',
+              payload: {
+                turnId: doneTurn.turnId,
+                turnNumber: doneTurn.turnNumber,
+                phase: latestForSse.phase,
+                selectedCandidateId: doneTurn.selectedCandidateId,
+                aiMove: doneTurn.aiMoveGtp,
+                fallbackUsed: false,
+              },
+            },
+          ]);
+        }
       }
     }
 

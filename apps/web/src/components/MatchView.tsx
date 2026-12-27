@@ -30,7 +30,7 @@ import {
   type GestureDiagnostics,
   type ThreeDAnglePreset,
 } from './board/boardTypes';
-import { MatchComposer } from './MatchComposer';
+import { MatchComposer, type MatchComposerActionHandlers } from './MatchComposer';
 import { trapDialogTabKey } from './dialogA11y';
 import type { AppearanceTheme, BackdropId } from './entryTypes';
 import { getMatchPersonaName, type JournalSaveTarget, type MatchSettingsDrawerProps, type QualityTier } from './matchTypes';
@@ -51,7 +51,7 @@ export interface MatchViewProps {
   onOpenCodex?: (target?: { readonly section?: 'lessons' | 'pavilion'; readonly lessonId?: string; readonly themeMode?: ThemeMode }) => void;
 }
 
-const controlBase = 'min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-2.5 sm:px-3 text-xs sm:text-sm hover:border-[var(--border-strong)] disabled:opacity-45';
+const controlBase = 'min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--border-glass)] bg-[var(--bg-elevated)] px-2.5 xl:px-3 text-xs sm:text-sm hover:border-[var(--border-strong)] disabled:opacity-45';
 const control = 'inline-flex ' + controlBase;
 const panel = 'border-[var(--border-glass)] bg-[var(--bg-surface-strong)]';
 const directions = [['←', -1, 0, 'left'], ['↑', 0, -1, 'up'], ['↓', 0, 1, 'down'], ['→', 1, 0, 'right']] as const;
@@ -110,6 +110,17 @@ function inferConceptTagsLocal(text: string): readonly GoConceptId[] {
 }
 
 const CAMERA_ANGLE_STORAGE_KEY = 'dao-of-go:camera-angle';
+const LAST_ACTIVE_REMARK_STYLE_KEY = 'dao-of-go:last-active-remark-style';
+
+function readSavedActiveRemarkStyle(): 'standard' | 'short_subtext' {
+  try {
+    const saved = window.localStorage.getItem(LAST_ACTIVE_REMARK_STYLE_KEY);
+    if (saved === 'short_subtext' || saved === 'standard') return saved;
+  } catch {
+    // Ignore storage access failures.
+  }
+  return 'standard';
+}
 
 function readSavedAngle(): ThreeDAnglePreset {
   try {
@@ -135,12 +146,21 @@ export function MatchView(props: MatchViewProps) {
   const [showRecommended, setShowRecommended] = useState(false);
   const [keyboardInset, setKeyboardInset] = useState(0);
   const [isDesktop, setIsDesktop] = useState(() => matchMedia('(min-width: 1024px)').matches);
+  const [isTabletOrUp, setIsTabletOrUp] = useState(() => matchMedia('(min-width: 768px)').matches);
   useEffect(() => {
     const desk = matchMedia('(min-width: 1024px)');
-    const sync = () => setIsDesktop(desk.matches);
+    const tab = matchMedia('(min-width: 768px)');
+    const sync = () => {
+      setIsDesktop(desk.matches);
+      setIsTabletOrUp(tab.matches);
+    };
     sync();
     desk.addEventListener('change', sync);
-    return () => desk.removeEventListener('change', sync);
+    tab.addEventListener('change', sync);
+    return () => {
+      desk.removeEventListener('change', sync);
+      tab.removeEventListener('change', sync);
+    };
   }, []);
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -275,11 +295,38 @@ export function MatchView(props: MatchViewProps) {
   const legendRef = useRef<HTMLDivElement>(null);
   const legendPopoverRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const drawerTriggerRef = useRef<HTMLButtonElement>(null);
   const previousDrawerFocus = useRef<HTMLElement | null>(null);
+  const composerActionHandlersRef = useRef<MatchComposerActionHandlers | null>(null);
+  const lastActiveRemarkStyleRef = useRef<'standard' | 'short_subtext'>(readSavedActiveRemarkStyle());
+  useEffect(() => {
+    const style = snapshot?.settings.remarkStyle;
+    if (style === 'standard' || style === 'short_subtext') {
+      lastActiveRemarkStyleRef.current = style;
+      try {
+        window.localStorage.setItem(LAST_ACTIVE_REMARK_STYLE_KEY, style);
+      } catch {
+        // Ignore storage quota/access failures.
+      }
+    }
+  }, [snapshot?.settings.remarkStyle]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const raf = requestAnimationFrame(() => {
+      const menu = moreMenuRef.current;
+      if (!menu) return;
+      const items = Array.from(
+        menu.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not([disabled])'),
+      ).filter(el => el.getBoundingClientRect().width > 0);
+      items[0]?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [moreOpen]);
 
   useEffect(() => {
     if (!legendOpen && !moreOpen && !viewOpen) return;
@@ -299,7 +346,10 @@ export function MatchView(props: MatchViewProps) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (legendOpen) { setLegendPinned(false); setLegendHover(false); }
-      if (moreOpen) setMoreOpen(false);
+      if (moreOpen) {
+        setMoreOpen(false);
+        moreTriggerRef.current?.focus();
+      }
       if (viewOpen) setViewOpen(false);
     };
     window.addEventListener('pointerdown', onPointerDown, true);
@@ -625,6 +675,33 @@ export function MatchView(props: MatchViewProps) {
     ? (live ? game.recommendedCoords : game.highlightCoords)
     : [];
   const isScoring = snapshot.phase === 'scoring';
+  const useTallPlaceButton = isTabletOrUp && !isScoring;
+  const currentRemarkStyle = snapshot.settings.remarkStyle ?? 'standard';
+  const remarksEnabled = currentRemarkStyle !== 'off';
+  function toggleTurnRemarks() {
+    if (!idle) return;
+    const nextStyle = remarksEnabled ? 'off' : lastActiveRemarkStyleRef.current;
+    void saveSettings({ remarkStyle: nextStyle });
+  }
+  async function handlePlace() {
+    if (!ghostCoord) return;
+    if (!idle || !live) {
+      handleGestureEvent('busy');
+      return;
+    }
+    const coord = ghostCoord;
+    const outgoing = message.trim();
+    const submittedKey = positionKeyRef.current;
+    setGhost(null);
+    setMessage('');
+    const ok = await game.placeMove(coord, outgoing || null, getTurnTelemetry());
+    if (!ok) {
+      if (positionKeyRef.current === submittedKey) {
+        setGhost(current => current ?? coord);
+      }
+      setMessage(current => current || outgoing);
+    }
+  }
   const playerColor = snapshot.settings.playerColor ?? 'B';
   const minUndoMoves =
     !isHumanLocal &&
@@ -633,7 +710,7 @@ export function MatchView(props: MatchViewProps) {
       ? 1
       : 0;
   const canReview = snapshot.moves.length >= 4 || snapshot.phase === 'finished';
-  const showMoreMenu = showLearningAids || canReview || (!isDesktop && !isScoring);
+  const showMoreMenu = showLearningAids || canReview || !isDesktop;
   const activeStageLabel = getPendingStageLabel(pendingStage, isHumanLocal, tutorMode);
   const inspectedCoord = showLiberties ? (inspectCoord ?? hover) : null;
   let footerStatusText = 'Select point';
@@ -886,7 +963,7 @@ export function MatchView(props: MatchViewProps) {
         </aside>
       )}
     </div>
-    <footer inert={finishedModalOpen || undefined} className={panel + ' relative shrink-0 space-y-1 border-t px-2 py-1 sm:px-3 sm:py-1.5'}>
+    <footer inert={finishedModalOpen || undefined} className={panel + ' relative shrink-0 space-y-1 border-t px-2 py-1 lg:px-3 sm:py-1.5'}>
       {legendOpen && (
         <div
           id="board-legend-popover"
@@ -963,66 +1040,8 @@ export function MatchView(props: MatchViewProps) {
           </ul>
         </div>
       )}
-      {moreOpen && (
-        <div
-          id="match-more-menu"
-          ref={moreMenuRef}
-          role="menu"
-          aria-label={showLearningAids ? 'Tutor and match actions' : 'Match actions'}
-          className={panel + ' absolute left-2 sm:left-3 bottom-full mb-2 z-40 grid w-60 max-w-[calc(100vw-1rem)] gap-1 rounded-xl border p-1.5 shadow-xl'}
-        >
-          {showLearningAids && !isScoring && (
-            <button role="menuitem" className={controlBase + ' flex lg:hidden w-full justify-start'} disabled={!playing || !idle || !live} onClick={() => {
-              setMoreOpen(false);
-              if (!isDesktop) setDrawer(true);
-              void game.askQuestion(
-                'Please give me a gentle strategic nudge for my next move without spoiling a single coordinate right away.',
-                { recommendationsActive: getAskRecommendationsActive() },
-              );
-            }}>{isHumanLocal || theme === 'classic' ? 'Hint' : 'Consult Elder'}</button>
-          )}
-          {showLearningAids && lastTurn && (
-            <button role="menuitem" className={control + ' w-full justify-start'} disabled={!idle || !live} onClick={() => {
-              setMoreOpen(false);
-              if (!isDesktop) setDrawer(true);
-              void game.askQuestion(
-                `Please explain the tactical reason behind the assessment for Move ${lastTurn.playerMoveNumber} (${lastTurn.playerMoveGtp}).`,
-                { recommendationsActive: getAskRecommendationsActive() },
-              );
-            }}>Ask Why (Move {lastTurn.playerMoveNumber} · {lastTurn.playerMoveGtp})</button>
-          )}
-          {showLearningAids && (
-            <button role="menuitem" className={control + ' w-full justify-start'} disabled={!idle || !live} onClick={() => {
-              setMoreOpen(false);
-              requestCoachingTip();
-            }}>Coaching Tip</button>
-          )}
-          {canReview && (
-            <button role="menuitem" className={control + ' w-full justify-start'} disabled={!idle || !live} onClick={() => {
-              setMoreOpen(false);
-              requestGameReview();
-            }}>Review Game</button>
-          )}
-          {showLearningAids && props.onOpenCodex && (
-            <button role="menuitem" className={control + ' w-full justify-start'} onClick={() => {
-              setMoreOpen(false);
-              props.onOpenCodex?.({ section: 'lessons', lessonId: recommended.lessonId, themeMode: theme });
-            }}>Learn: {recommended.label}</button>
-          )}
-          {!isScoring && (
-            <>
-              <button role="menuitem" className={controlBase + ' flex md:hidden w-full justify-start'} disabled={!playing || !idle} onClick={async () => {
-                setMoreOpen(false);
-                if (await game.passTurn(null, getTurnTelemetry())) setGhost(null);
-              }}>Pass Turn</button>
-              <button role="menuitem" className={controlBase + ' flex lg:hidden w-full justify-start'} disabled={!playing || !idle || snapshot.moves.length <= minUndoMoves} onClick={async () => {
-                setMoreOpen(false);
-                if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); }
-              }}>Undo Last Turn</button>
-            </>
-          )}
-        </div>
-      )}
+      <div className={useTallPlaceButton ? 'flex items-stretch gap-2' : ''}>
+      <div className={useTallPlaceButton ? 'min-w-0 flex-1 space-y-1' : 'space-y-1'}>
       <div className="flex flex-col gap-1 md:flex-row md:items-center md:justify-between">
         <div role="group" aria-label="Board helpers" className="flex items-center gap-1">
           <button className={control + ' aid-toggle'} aria-pressed={showLiberties} title="Toggle liberty dots and atari rings" onClick={() => setLibertyPreference(!showLiberties)}>
@@ -1033,8 +1052,20 @@ export function MatchView(props: MatchViewProps) {
               Recommend
             </button>
           )}
+          <button
+            type="button"
+            className={controlBase + ' aid-toggle hidden lg:inline-flex'}
+            aria-pressed={remarksEnabled}
+            disabled={!idle}
+            title={remarksEnabled
+              ? 'Skip automatic AI turn commentary so moves never wait on the LLM (Ask & Review still work)'
+              : 'Re-enable automatic AI turn commentary'}
+            onClick={toggleTurnRemarks}
+          >
+            Remarks
+          </button>
           {showLearningAids && !isScoring && (
-            <button className={controlBase + ' hidden lg:inline-flex'} disabled={!playing || !idle || !live} title={isHumanLocal || theme === 'classic' ? 'Request a gentle hint' : 'Consult Elder for a strategic hint'} onClick={() => {
+            <button className={controlBase + ' hidden xl:inline-flex'} disabled={!playing || !idle || !live} title={isHumanLocal || theme === 'classic' ? 'Request a gentle hint' : 'Consult Elder for a strategic hint'} onClick={() => {
               if (!isDesktop) setDrawer(true);
               void game.askQuestion(
                 'Please give me a gentle strategic nudge for my next move without spoiling a single coordinate right away.',
@@ -1055,8 +1086,9 @@ export function MatchView(props: MatchViewProps) {
             </button>
           </div>
           {showMoreMenu && (
-            <div ref={moreRef} className="inline-flex">
+            <div ref={moreRef} className="relative inline-flex">
               <button
+                ref={moreTriggerRef}
                 type="button"
                 className={control}
                 aria-expanded={moreOpen}
@@ -1066,6 +1098,96 @@ export function MatchView(props: MatchViewProps) {
               >
                 More ▾
               </button>
+              {moreOpen && (
+                <div
+                  id="match-more-menu"
+                  ref={moreMenuRef}
+                  role="menu"
+                  aria-label={showLearningAids ? 'Tutor and match actions' : 'Match actions'}
+                  onKeyDown={(event) => {
+                    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+                    const menu = moreMenuRef.current;
+                    if (!menu) return;
+                    const items = Array.from(
+                      menu.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not([disabled])'),
+                    ).filter(el => el.getBoundingClientRect().width > 0);
+                    if (items.length === 0) return;
+                    event.preventDefault();
+                    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+                    if (event.key === 'Home') { items[0]?.focus(); return; }
+                    if (event.key === 'End') { items[items.length - 1]?.focus(); return; }
+                    const nextIdx = event.key === 'ArrowDown'
+                      ? (idx + 1) % items.length
+                      : (idx <= 0 ? items.length - 1 : idx - 1);
+                    items[nextIdx]?.focus();
+                  }}
+                  className={panel + ' absolute left-0 bottom-full mb-2 z-40 grid w-60 max-w-[calc(100vw-1rem)] max-h-[min(65vh,calc(100dvh-9rem))] overflow-y-auto gap-1 rounded-xl border p-1.5 shadow-xl'}
+                >
+                  <button
+                    role="menuitemcheckbox"
+                    aria-checked={remarksEnabled}
+                    className={controlBase + ' flex lg:hidden w-full justify-start'}
+                    disabled={!idle}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      moreTriggerRef.current?.focus();
+                      toggleTurnRemarks();
+                    }}
+                  >
+                    Turn Remarks: {remarksEnabled ? 'On' : 'Off'}
+                  </button>
+                  {showLearningAids && !isScoring && (
+                    <button role="menuitem" className={controlBase + ' flex xl:hidden w-full justify-start'} disabled={!playing || !idle || !live} onClick={() => {
+                      setMoreOpen(false);
+                      if (!isDesktop) setDrawer(true);
+                      void game.askQuestion(
+                        'Please give me a gentle strategic nudge for my next move without spoiling a single coordinate right away.',
+                        { recommendationsActive: getAskRecommendationsActive() },
+                      );
+                    }}>{isHumanLocal || theme === 'classic' ? 'Hint' : 'Consult Elder'}</button>
+                  )}
+                  {showLearningAids && lastTurn && (
+                    <button role="menuitem" className={control + ' w-full justify-start'} disabled={!idle || !live} onClick={() => {
+                      setMoreOpen(false);
+                      if (!isDesktop) setDrawer(true);
+                      void game.askQuestion(
+                        `Please explain the tactical reason behind the assessment for Move ${lastTurn.playerMoveNumber} (${lastTurn.playerMoveGtp}).`,
+                        { recommendationsActive: getAskRecommendationsActive() },
+                      );
+                    }}>Ask Why (Move {lastTurn.playerMoveNumber} · {lastTurn.playerMoveGtp})</button>
+                  )}
+                  {showLearningAids && (
+                    <button role="menuitem" className={control + ' w-full justify-start'} disabled={!idle || !live} onClick={() => {
+                      setMoreOpen(false);
+                      requestCoachingTip();
+                    }}>Coaching Tip</button>
+                  )}
+                  {canReview && (
+                    <button role="menuitem" className={control + ' w-full justify-start'} disabled={!idle || !live} onClick={() => {
+                      setMoreOpen(false);
+                      requestGameReview();
+                    }}>Review Game</button>
+                  )}
+                  {showLearningAids && props.onOpenCodex && (
+                    <button role="menuitem" className={control + ' w-full justify-start'} onClick={() => {
+                      setMoreOpen(false);
+                      props.onOpenCodex?.({ section: 'lessons', lessonId: recommended.lessonId, themeMode: theme });
+                    }}>Learn: {recommended.label}</button>
+                  )}
+                  {!isScoring && (
+                    <>
+                      <button role="menuitem" className={controlBase + ' flex lg:hidden w-full justify-start'} disabled={!playing || !idle} onClick={async () => {
+                        setMoreOpen(false);
+                        if (await game.passTurn(null, getTurnTelemetry())) setGhost(null);
+                      }}>Pass Turn</button>
+                      <button role="menuitem" className={controlBase + ' flex lg:hidden w-full justify-start'} disabled={!playing || !idle || snapshot.moves.length <= minUndoMoves} onClick={async () => {
+                        setMoreOpen(false);
+                        if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); }
+                      }}>Undo Last Turn</button>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1073,8 +1195,9 @@ export function MatchView(props: MatchViewProps) {
           <span
             role="status"
             aria-live="polite"
+            title={footerStatusText}
             className={
-              'mr-auto shrink-0 whitespace-nowrap text-xs sm:text-sm font-medium md:mr-1.5 ' +
+              'mr-auto min-w-[4.25rem] max-w-[9.5rem] truncate whitespace-nowrap text-xs sm:text-sm font-medium md:mr-1 xl:max-w-none ' +
               (footerStatusTone === 'illegal'
                 ? 'text-[var(--accent-rose)]'
                 : footerStatusTone === 'legal'
@@ -1091,7 +1214,7 @@ export function MatchView(props: MatchViewProps) {
           )}
           {!isScoring && directions.map(([arrow, dx, dy, direction]) => <button key={direction} aria-label={'Nudge ' + direction} className={control + ' size-11 px-0'} disabled={!playing || !idle}
             onClick={() => nudge(dx, dy)}>{arrow}</button>)}
-          {!isScoring && <button className={controlBase + ' hidden md:inline-flex'} disabled={!playing || !idle} onClick={async () => { if (await game.passTurn(null, getTurnTelemetry())) setGhost(null); }}>Pass</button>}
+          {!isScoring && <button className={controlBase + ' hidden lg:inline-flex'} disabled={!playing || !idle} onClick={async () => { if (await game.passTurn(null, getTurnTelemetry())) setGhost(null); }}>Pass</button>}
           {!isScoring && <button className={controlBase + ' hidden lg:inline-flex'} disabled={!playing || !idle || snapshot.moves.length <= minUndoMoves} onClick={async () => { if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); } }}>Undo</button>}
         </div>
       </div>
@@ -1101,6 +1224,8 @@ export function MatchView(props: MatchViewProps) {
         ariaLabel={isHumanLocal ? 'Note or question for referee' : 'Message or question for AI'}
         placeholder={isScoring ? 'Ask a question about dead stones or scoring' : 'Optional note with Place, or question for Ask'}
         isScoring={isScoring}
+        hidePlaceButton={useTallPlaceButton}
+        actionHandlersRef={composerActionHandlersRef}
         canAsk={Boolean(trimmed && idle && live)}
         askTitle={!live ? 'Return to the live board to ask a question.' : 'Ask a question mid-turn without placing a stone'}
         canPlace={Boolean(canPlace)}
@@ -1114,26 +1239,34 @@ export function MatchView(props: MatchViewProps) {
           const ok = await game.askQuestion(outgoing, { recommendationsActive: getAskRecommendationsActive() });
           if (!ok) setMessage(current => current || outgoing);
         }}
-        onPlace={async () => {
-          if (!ghostCoord) return;
-          if (!idle || !live) {
-            handleGestureEvent('busy');
-            return;
-          }
-          const coord = ghostCoord;
-          const outgoing = message.trim();
-          const submittedKey = positionKeyRef.current;
-          setGhost(null);
-          setMessage('');
-          const ok = await game.placeMove(coord, outgoing || null, getTurnTelemetry());
-          if (!ok) {
-            if (positionKeyRef.current === submittedKey) {
-              setGhost(current => current ?? coord);
-            }
-            setMessage(current => current || outgoing);
-          }
-        }}
+        onPlace={handlePlace}
       />
+      </div>
+      {useTallPlaceButton && (
+        <button
+          type="button"
+          aria-label={pendingStage === 'submitting' ? 'Placing…' : ('Place' + (ghostCoord ? ' ' + label : ''))}
+          disabled={!canPlace}
+          title="Place the selected stone (and send any typed note together)"
+          onPointerDown={() => composerActionHandlersRef.current?.onPointerDown()}
+          onPointerUp={() => composerActionHandlersRef.current?.onPointerRelease()}
+          onPointerCancel={() => composerActionHandlersRef.current?.onPointerRelease()}
+          onClick={handlePlace}
+          className="inline-flex min-h-[5.75rem] max-h-28 w-20 lg:w-[5.75rem] xl:w-[6.5rem] shrink-0 flex-col items-center justify-center gap-0.5 self-end rounded-xl border border-[var(--accent-azure)] bg-[var(--accent-azure)] px-2 text-sm font-semibold text-[var(--accent-azure-ink)] shadow-sm hover:brightness-110 disabled:opacity-45"
+        >
+          {pendingStage === 'submitting' ? (
+            <span>Placing…</span>
+          ) : (
+            <>
+              <span className="leading-tight">Place</span>
+              {ghostCoord && (
+                <span className="text-base font-bold leading-tight tabular-nums">{label}</span>
+              )}
+            </>
+          )}
+        </button>
+      )}
+      </div>
     </footer>
     </div>
     </div>

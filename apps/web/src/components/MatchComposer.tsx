@@ -2,12 +2,19 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState 
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { PendingTurnStage } from '../hooks/useGameController';
 
+export interface MatchComposerActionHandlers {
+  readonly onPointerDown: () => void;
+  readonly onPointerRelease: () => void;
+}
+
 export interface MatchComposerProps {
   readonly value: string;
   readonly onChange: (next: string) => void;
   readonly placeholder: string;
   readonly ariaLabel: string;
   readonly isScoring: boolean;
+  readonly hidePlaceButton?: boolean;
+  readonly actionHandlersRef?: { current: MatchComposerActionHandlers | null };
   readonly canAsk: boolean;
   readonly askTitle: string;
   readonly canPlace: boolean;
@@ -39,6 +46,8 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
     placeholder,
     ariaLabel,
     isScoring,
+    hidePlaceButton = false,
+    actionHandlersRef,
     canAsk,
     askTitle,
     canPlace,
@@ -201,7 +210,7 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
     if (!focusedRef.current) scheduleBlurCollapse(180);
   }, [clearActionReleaseListeners, scheduleBlurCollapse]);
 
-  const handleActionPointerDown = () => {
+  const handleActionPointerDown = useCallback(() => {
     actionPointerDownRef.current = true;
     cancelBlurCollapse();
     clearActionReleaseListeners();
@@ -212,7 +221,18 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
       window.removeEventListener('pointerup', onWindowRelease, true);
       window.removeEventListener('pointercancel', onWindowRelease, true);
     };
-  };
+  }, [cancelBlurCollapse, clearActionReleaseListeners, handleActionPointerRelease]);
+
+  useLayoutEffect(() => {
+    if (!actionHandlersRef) return;
+    actionHandlersRef.current = {
+      onPointerDown: handleActionPointerDown,
+      onPointerRelease: handleActionPointerRelease,
+    };
+    return () => {
+      actionHandlersRef.current = null;
+    };
+  }, [actionHandlersRef, handleActionPointerDown, handleActionPointerRelease]);
 
   const handleFocus = () => {
     cancelBlurCollapse();
@@ -366,7 +386,7 @@ export const MatchComposer = memo(function MatchComposer(props: MatchComposerPro
         >
           {pendingStage === 'asking' ? 'Asking…' : 'Ask'}
         </button>
-        {!isScoring && (
+        {!isScoring && !hidePlaceButton && (
           <button
             type="button"
             className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-azure)] bg-[var(--accent-azure)] px-3 text-sm font-semibold text-[var(--accent-azure-ink)] hover:brightness-110 disabled:opacity-45"

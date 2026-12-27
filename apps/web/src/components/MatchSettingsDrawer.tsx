@@ -797,11 +797,14 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
               options={[
                 { value: 'standard', label: 'Standard' },
                 { value: 'short_subtext', label: 'Short & Witty' },
+                { value: 'off', label: 'Off' },
               ]}
               onChange={value => update({ remarkStyle: value })}
             />
             <p style={noteStyle}>
-              Short &amp; Witty keeps turn remarks to 1–2 punchy sentences with subtle subtext instead of full commentary.
+              {draft.remarkStyle === 'off'
+                ? 'Automatic turn commentary is Off (overrides Coaching Frequency) — moves still run engine analysis and save any note attached to Place without waiting for an AI reply. Ask, Hint, and Review Game remain available on demand.'
+                : 'Short & Witty keeps turn remarks to 1–2 punchy sentences with subtle subtext; Off skips automatic turn commentary so you never wait on the LLM between moves.'}
             </p>
             <label style={fieldStyle}>
               Recommended Moves

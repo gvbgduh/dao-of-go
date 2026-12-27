@@ -1497,6 +1497,259 @@ describe('Backend HTTP & Resumable SSE API', () => {
     expect(sgfText).toContain('PW[White]');
   });
 
+  it('skips LLM turn calls completely when remarkStyle is off across AI and human_local modes while keeping on-demand Ask active', async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-remarks-off-'));
+    const dbPath = path.join(tmpRoot, 'dao-of-go.sqlite');
+    const repo = new SqliteGameRepository(dbPath);
+    await repo.init();
+
+    const llmCalls: Array<{ readonly kind: string }> = [];
+    const spyProvider: AiProvider = {
+      providerId: 'openai_api',
+      getStatus: () => ({
+        providerId: 'openai_api',
+        tier: 'byok_api',
+        enabled: true,
+        status: 'ready',
+        reason: null,
+        supportsThinkingLevel: false,
+        defaultModel: 'spy-model',
+        lastProbedAt: null,
+      }),
+      async execute(req) {
+        llmCalls.push({ kind: req.kind });
+        return {
+          selectedCandidateId: req.kind === 'turn' ? req.candidateShortlist[0]!.candidateId : null,
+          mood: 'calm',
+          message: 'On-demand answer delivered.',
+          coaching: null,
+        };
+      },
+    };
+
+    const catalog = await loadCuratedRosterFromDisk();
+    const orchestrator = new AiOrchestrator({ catalog, customProviders: [spyProvider] });
+    const sseHub = new SseHub({ keepaliveIntervalMs: 10_000 });
+    const gameService = new GameService({ repo, orchestrator, catalog, sseHub });
+    const app = createAppServer({ gameService, sseHub, storage: 'sqlite', dbIntegrityOk: true });
+    const bound = await app.listen(0, '127.0.0.1');
+    const baseUrl = `http://127.0.0.1:${bound.port}`;
+    cleanups.push(async () => {
+      await app.close();
+      await repo.close();
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    });
+
+    // 1. AI match with playerColor='W' and remarkStyle='off': AI plays opening Black stone with zero banter & zero LLM calls.
+    const aiCreate = await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gameId: 'ai-remarks-off',
+        boardSize: 9,
+        opponentMode: 'ai',
+        playerColor: 'W',
+        coachingFrequency: 'active',
+        remarkStyle: 'off',
+        aiConfig: { providerId: 'openai_api', model: 'spy-model', thinkingLevel: null },
+      }),
+    });
+    expect(aiCreate.status).toBe(201);
+    const aiSnap0 = ((await aiCreate.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(aiSnap0.settings.remarkStyle).toBe('off');
+    expect(aiSnap0.moves).toHaveLength(1);
+    expect(aiSnap0.eligibleBanterHistory).toHaveLength(0);
+    expect(llmCalls).toHaveLength(0);
+
+    // White plays move 2 -> AI replies immediately with move 3, aiMessage=null, 0 LLM calls, and clean SSE sequence (no narration_delta).
+    const firstOpenCoord = aiSnap0.moves[0]?.gtpCoord === 'E5' ? 'D4' : 'E5';
+    const ssePromise = readSseFrames(
+      `${baseUrl}/api/games/ai-remarks-off/events?afterEventId=${aiSnap0.latestEventId}`,
+      { stopAfterCount: 4, timeoutMs: 2_500 },
+    );
+    const aiTurn1Resp = await fetch(`${baseUrl}/api/games/ai-remarks-off/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: aiSnap0.gameRevision,
+        requestId: 'ai_off_t1',
+        move: firstOpenCoord,
+        playerMessage: 'Quick blitz move',
+      }),
+    });
+    expect(aiTurn1Resp.status).toBe(200);
+    const aiTurn1 = (await aiTurn1Resp.json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    const sseFrames = await ssePromise;
+    expect(sseFrames.map((f) => f.event)).toEqual([
+      'turn_started',
+      'move_committed',
+      'move_committed',
+      'turn_completed',
+    ]);
+    expect(llmCalls).toHaveLength(0);
+    expect(aiTurn1.turn.phase).toBe('complete');
+    expect(aiTurn1.turn.aiMoveGtp).toBeTruthy();
+    expect(aiTurn1.turn.aiMessage).toBeNull();
+    expect(aiTurn1.turn.aiMood).toBeNull();
+    expect(aiTurn1.snapshot.moves).toHaveLength(3);
+    expect(aiTurn1.snapshot.eligibleBanterHistory.filter((e) => e.speakerRole === 'ai')).toHaveLength(0);
+    expect(aiTurn1.snapshot.eligibleBanterHistory.filter((e) => e.speakerRole === 'player')).toHaveLength(1);
+
+    // Simulate a crashed turn stuck in narration_pending, then resume while remarkStyle === 'off' -> completes with 0 LLM calls.
+    const { GoGameSession } = await import('@dao-of-go/go-core');
+    const recSession = GoGameSession.replayFromPrefix(aiTurn1.snapshot.rules, aiTurn1.snapshot.moves);
+    const occupied = new Set(aiTurn1.snapshot.moves.map((m) => m.gtpCoord));
+    const freePair = ['A1', 'J9', 'A9', 'J1', 'B1', 'H9'].filter((c) => !occupied.has(c));
+    const recW = recSession.playGtp('W', freePair[0]!);
+    if (!recW.ok) throw new Error(recW.message);
+    const recB = recSession.playGtp('B', freePair[1]!);
+    if (!recB.ok) throw new Error(recB.message);
+    const beginPending = await repo.createOrResumeTurn({
+      gameId: 'ai-remarks-off',
+      expectedGameRevision: aiTurn1.snapshot.gameRevision,
+      requestId: 'ai_off_recover',
+      attemptId: 'att_recover_1',
+      playerColor: 'W',
+      playerMove: recW.move,
+      nextPhaseAfterPlayer: 'playing',
+      playerMessage: null,
+    });
+    const enginePending = await repo.commitEngineTurnResult({
+      gameId: 'ai-remarks-off',
+      turnId: beginPending.turn.turnId,
+      attemptId: 'att_recover_1',
+      expectedGameRevision: beginPending.game.gameRevision,
+      playerAssessment: null,
+      aiColor: 'B',
+      aiMove: recB.move,
+      nextPhaseAfterAi: 'playing',
+      aiAssessment: null,
+      candidateShortlist: [],
+    });
+    expect(enginePending.turns.at(-1)?.phase).toBe('narration_pending');
+    const resumeResp = await fetch(`${baseUrl}/api/games/ai-remarks-off/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: beginPending.turn.preTurnGameRevision,
+        requestId: 'ai_off_recover',
+        move: recW.move.gtpCoord,
+        resume: true,
+      }),
+    });
+    expect(resumeResp.status).toBe(200);
+    const resumed = (await resumeResp.json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    expect(resumed.turn.phase).toBe('complete');
+    expect(resumed.turn.aiMessage).toBeNull();
+    expect(llmCalls).toHaveLength(0);
+    // Rewind the synthetic recovery turn back to move 3 before testing normal Undo avoidance.
+    const rewindRecover = await fetch(`${baseUrl}/api/games/ai-remarks-off/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedGameRevision: resumed.snapshot.gameRevision, targetMoveCount: 3 }),
+    });
+    expect(rewindRecover.status).toBe(200);
+    const afterRewindRecover = ((await rewindRecover.json()) as { snapshot: GameSnapshot }).snapshot;
+
+    // Undo and replay same move while remarks are off -> deterministic candidate menu avoids the just-undone AI move with 0 LLM calls.
+    const firstAiReply = aiTurn1.turn.aiMoveGtp!;
+    const undoAi = await fetch(`${baseUrl}/api/games/ai-remarks-off/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedGameRevision: afterRewindRecover.gameRevision, targetMoveCount: 1 }),
+    });
+    expect(undoAi.status).toBe(200);
+    const afterUndoSnap = ((await undoAi.json()) as { snapshot: GameSnapshot }).snapshot;
+    const aiTurn2Resp = await fetch(`${baseUrl}/api/games/ai-remarks-off/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: afterUndoSnap.gameRevision,
+        requestId: 'ai_off_t2',
+        move: firstOpenCoord,
+      }),
+    });
+    expect(aiTurn2Resp.status).toBe(200);
+    const aiTurn2 = (await aiTurn2Resp.json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    expect(llmCalls).toHaveLength(0);
+    if ((aiTurn2.turn.candidateShortlist?.length ?? 0) > 1) {
+      expect(aiTurn2.turn.aiMoveGtp).not.toBe(firstAiReply);
+      expect(aiTurn2.turn.candidateSelectionTelemetry?.avoidedRecentlyUndone).toBe(true);
+    }
+
+    // On-demand Ask still invokes the LLM cleanly while remarkStyle === 'off'.
+    const askWhileOff = await fetch(`${baseUrl}/api/games/ai-remarks-off/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: aiTurn2.snapshot.gameRevision,
+        requestId: 'ai_off_ask1',
+        question: 'What is the main priority on the board right now?',
+      }),
+    });
+    expect(askWhileOff.status).toBe(200);
+    const askRes = (await askWhileOff.json()) as { snapshot: GameSnapshot; result: { output: { message: string } } };
+    expect(llmCalls).toEqual([{ kind: 'ask' }]);
+    expect(askRes.result.output.message).toContain('On-demand answer delivered.');
+
+    // 2. Local 2P match with coachingFrequency='active' + remarkStyle='off' + playerMessage -> 0 LLM calls on turn!
+    const localCreate = await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gameId: 'local-remarks-off',
+        boardSize: 9,
+        opponentMode: 'human_local',
+        coachingFrequency: 'active',
+        remarkStyle: 'off',
+        aiConfig: { providerId: 'openai_api', model: 'spy-model', thinkingLevel: null },
+      }),
+    });
+    expect(localCreate.status).toBe(201);
+    const localSnap0 = ((await localCreate.json()) as { snapshot: GameSnapshot }).snapshot;
+    const localTurnResp = await fetch(`${baseUrl}/api/games/local-remarks-off/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: localSnap0.gameRevision,
+        requestId: 'local_off_t1',
+        move: 'E5',
+        playerMessage: 'Playing center!',
+      }),
+    });
+    expect(localTurnResp.status).toBe(200);
+    const localTurn = (await localTurnResp.json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    expect(llmCalls).toHaveLength(1); // still only the earlier Ask call
+    expect(localTurn.turn.aiMessage).toBeNull();
+    expect(localTurn.snapshot.moves).toHaveLength(1);
+
+    // Re-enabling remarks via PATCH /settings ('short_subtext') resumes LLM commentary on the next move.
+    const reEnable = await fetch(`${baseUrl}/api/games/local-remarks-off/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: localTurn.snapshot.gameRevision,
+        remarkStyle: 'short_subtext',
+      }),
+    });
+    expect(reEnable.status).toBe(200);
+    const reEnabledSnap = ((await reEnable.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(reEnabledSnap.settings.remarkStyle).toBe('short_subtext');
+    const localTurn2Resp = await fetch(`${baseUrl}/api/games/local-remarks-off/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: reEnabledSnap.gameRevision,
+        requestId: 'local_on_t2',
+        move: 'C3',
+      }),
+    });
+    expect(localTurn2Resp.status).toBe(200);
+    const localTurn2 = (await localTurn2Resp.json()) as { turn: TurnRecord };
+    expect(llmCalls).toEqual([{ kind: 'ask' }, { kind: 'comment' }]);
+    expect(localTurn2.turn.aiMessage).toContain('On-demand answer delivered.');
+  });
+
   it('persists recommendationTelemetry, enforces unassisted prompts when recommendations are off, and exposes SQLite backup routes', async () => {
     const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-sqlite-http-'));
     const bareRemote = path.join(tmpRoot, 'backup-remote.git');

@@ -240,9 +240,10 @@ export function MatchSetup(props: Setup) {
       {formError && <p className="full-field" role="alert">{formError}</p>}
       <label>{humanLocal ? 'Referee commentary' : duel ? 'Coaching cap' : 'Coaching frequency'}<select value={frequency} onChange={e => setFrequency(e.target.value as CoachingFrequency)}>
         <option value="active">Active</option><option value="mistakes_only">Mistakes only</option><option value="on_demand">On demand</option></select></label>
-      <label>Remark style<select value={remarkStyle} onChange={e => setRemarkStyle(e.target.value === 'short_subtext' ? 'short_subtext' : 'standard')}>
+      <label>Remark style<select value={remarkStyle} onChange={e => setRemarkStyle(e.target.value === 'off' ? 'off' : e.target.value === 'short_subtext' ? 'short_subtext' : 'standard')}>
         <option value="standard">Standard — full replies</option>
         <option value="short_subtext">Short &amp; Witty — punchy subtext</option>
+        <option value="off">Off — skip automatic turn commentary</option>
       </select></label>
       <label>Recommended moves<select value={recommendationCount} onChange={e => setRecommendationCount(Number(e.target.value))}>
         {RECOMMENDATION_COUNT_OPTIONS.map(n => (
