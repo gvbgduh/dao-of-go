@@ -51,7 +51,7 @@ async function accessibleFile(value: unknown, mode = fs.constants.R_OK): Promise
 }
 
 export const CPU_DEFAULT_MAX_VISITS = 120;
-export const GPU_DEFAULT_MAX_VISITS = 250;
+export const GPU_DEFAULT_MAX_VISITS = 400;
 
 function parseStringArray(value: unknown): readonly string[] {
   if (!Array.isArray(value)) return [];
