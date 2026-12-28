@@ -29,6 +29,10 @@
 - **Follow-Up Docs, In-App Helper Notes & Community Backlog (`2026-12-28`):**
   - Documented the exact `On demand` vs. `Off` comparison table (AI banter vs. silent `human_local` notes vs. zero-LLM `Off`) and 3-way orthogonality of `Rank Override` / `humanSLProfile` vs. `Recommendation Level` (`Superhuman` prior implicit default) vs. `playerAssessment` across `docs/game-overview.md` and `docs/design-overview.md`, and added concise inline notes beneath both controls in `MatchSettingsDrawer.tsx`.
   - Opened optional backlog issues `#7 (Player Game Guide & tutorials)` (`https://github.com/gvbgduh/dao-of-go/issues/7`) and `#8 (GitHub Pages blog & launch)` (`https://github.com/gvbgduh/dao-of-go/issues/8`).
+- **3-Model Architecture Re-Evaluation & GPU/`brilliant` Audit (`2026-12-28`):**
+  - Audited WSL2 hardware (`NVIDIA GeForce RTX 4070`, `12,282 MiB`, `SM 8.9`, driver `610.88`, `/usr/lib/wsl/lib/libcuda.so.1`; `libcudart`/`libcublas`/`libcudnn` absent from `ldconfig`, no WSL2 OpenCL ICD) and CPU `eigenavx2` cost (`60v` cold `4.89s`/`5.14s`, incremental `+60v` to `120v` warm `4.28s`/`4.57s`, `19×19` `topVisits = 65` — confirming hardcoded `>= 100` `brilliant` gates were unreachable).
+  - Ran independent read-only consultations with **Opus 5.5**, **Astra 6.3**, and **Carbon**; archived synthesis & index under `docs/reports/README.md` and `docs/reports/2026-12-28-architecture-mcp-enriched-analysis-review.md` (linked from `README.md` & `docs/design-overview.md`).
+  - Opened **High-Priority `#9 (GPU auto-discovery, brilliant & Platinum)`** (`https://github.com/gvbgduh/dao-of-go/issues/9`) and scope-alignment **`#10 (Enriched Analysis, KataGo broker & Daoist intent)`** (`https://github.com/gvbgduh/dao-of-go/issues/10`).
 
 ---
 

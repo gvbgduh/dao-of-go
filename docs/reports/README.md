@@ -1,0 +1,17 @@
+# Dao of Go — Architecture & Evaluation Reports
+
+Index of empirical evaluations, multi-model architecture reviews, and hardware/stack analyses for **Dao of Go**. Companion to [Technical Design Overview](../design-overview.md) and [Backend Services](../backend-services.md).
+
+## Reports Index
+
+| Date | Report | Scope & Key Outcome |
+| --- | --- | --- |
+| `2026-12-28` | [Architecture Re-Evaluation: KataGo MCP/Tools, Enriched Analysis, Unassisted Distillation, Fellow Daoist Intent & GPU/Brilliant Audit](./2026-12-28-architecture-mcp-enriched-analysis-review.md) | 3-model review (**Opus 5.5**, **Astra 6.3**, **Carbon**) + measured WSL2 RTX 4070 / CPU `eigenavx2` findings; recommends keeping deterministic push + adding a server-mediated bounded query broker behind one `Enriched Analysis` setting, deterministic conceptual distillation for `Recommend OFF`, `Move Intent Card` for Fellow Daoists, and GPU auto-discovery + scale-invariant `brilliant` calibration (Platinum accent). Tracks `#9 (GPU auto-discovery, brilliant & Platinum)` and `#10 (Enriched Analysis, KataGo broker & Daoist intent)`. |
+| `2026-12-20` | [Multi-Model Mentor Validation & Trust Evaluation](../mentor-validation.md) | `120` live evaluations across **Opus 5.5**, **Neon**, **Carbon**, **Sol 6.2**, and **Astra 6.3** (`M9-1 (Mentor validation & grounded counterfactuals)`); `1.000` grounded factual accuracy and `0` contradicted claims vs. `11–31` blind retractions per model. |
+| `2026-12-19` | [Go Rules & Engine Stack Analysis](../m1-1-go-stack-analysis.md) | Deterministic Go core library evaluation, `KataGo + Human-SL` architecture lock, and cross-model review record (`M1-1 (Go rules & assessor analysis)` / `M1-5 (Cross-model design review)`). |
+
+## Maintenance
+
+- Add every new empirical benchmark, hardware probe report, or multi-model architectural review to this folder with a `YYYY-MM-DD-<slug>.md` filename and add its row to the table above.
+- Keep all reports strictly privacy-safe (synthetic fixtures and aggregate host specs only — zero personal game records, transcripts, or credentials).
+- Always pair task/decision/issue IDs with a concise 2–5 word description outside dedicated table `ID` columns.

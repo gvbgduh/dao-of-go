@@ -1,6 +1,6 @@
 # Dao of Go — Technical Design & Architecture Overview
 
-> **Document Role:** System architecture, latest Node.js (`v26.13.1`+) TypeScript backend, 3D glass frontend, deterministic Go rules (`packages/go-core`), first-class `KataGo + Human-SL` engine/assessor integration, Max-Context-First CLI-first AI orchestration, persistence schema, and Tailscale blueprint. See [backend-services.md](./backend-services.md) for `GameService`, `SseHub`, `BackupService`, and runtime flow diagrams, [sqlite-schema.md](./sqlite-schema.md) for the relational SQLite `v2` ER diagram, and [m1-1-go-stack-analysis.md](./m1-1-go-stack-analysis.md) for the `M1-1 (Go rules & assessor analysis)` pros/cons & `M1-5 (Cross-model design review)` resolution record.
+> **Document Role:** System architecture, latest Node.js (`v26.13.1`+) TypeScript backend, 3D glass frontend, deterministic Go rules (`packages/go-core`), first-class `KataGo + Human-SL` engine/assessor integration, Max-Context-First CLI-first AI orchestration, persistence schema, and Tailscale blueprint. See [reports index](./reports/README.md) for empirical reviews and multi-model architecture evaluations, [backend-services.md](./backend-services.md) for `GameService`, `SseHub`, `BackupService`, and runtime flow diagrams, [sqlite-schema.md](./sqlite-schema.md) for the relational SQLite `v2` ER diagram, and [m1-1-go-stack-analysis.md](./m1-1-go-stack-analysis.md) for the `M1-1 (Go rules & assessor analysis)` pros/cons & `M1-5 (Cross-model design review)` resolution record.
 
 ---
 
