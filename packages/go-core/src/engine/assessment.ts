@@ -1,16 +1,17 @@
-import type {
-  AlternativeMove,
-  AssessorTier,
-  BoardSize,
-  BoardVertex,
-  EngineMode,
-  HumanSLProfile,
-  MoveQuality,
-  RulesConfig,
-  StoneColor,
-  TacticalFacts,
-  TurnAssessment,
-  UnknownAssessmentReason,
+import {
+  getMoveGradeThresholdsForBoardSize,
+  type AlternativeMove,
+  type AssessorTier,
+  type BoardSize,
+  type BoardVertex,
+  type EngineMode,
+  type HumanSLProfile,
+  type MoveQuality,
+  type RulesConfig,
+  type StoneColor,
+  type TacticalFacts,
+  type TurnAssessment,
+  type UnknownAssessmentReason,
 } from '@dao-of-go/shared';
 import { vertexToPolicyIndex } from '../coords.js';
 
@@ -76,18 +77,36 @@ export function extractPolicyForMove(
   return val;
 }
 
+export const BRILLIANT_MIN_ROOT_VISITS = 40;
+export const BRILLIANT_MAX_HUMAN_POLICY = 0.05;
+export const BRILLIANT_MAX_SCORE_LOSS = 0.15;
+export const BRILLIANT_CONTESTED_WINRATE_MIN = 0.04;
+export const BRILLIANT_CONTESTED_WINRATE_MAX = 0.96;
+
 export function getQualityThresholdsForBoardSize(boardSize: BoardSize): {
   readonly good: number;
   readonly inaccuracy: number;
   readonly mistake: number;
 } {
-  if (boardSize === 9) {
-    return { good: 0.8, inaccuracy: 2.0, mistake: 4.0 };
-  }
-  if (boardSize === 13) {
-    return { good: 1.0, inaccuracy: 2.5, mistake: 5.5 };
-  }
-  return { good: 1.2, inaccuracy: 3.0, mistake: 6.5 };
+  const t = getMoveGradeThresholdsForBoardSize(boardSize);
+  return { good: t.strong, inaccuracy: t.playable, mistake: t.mistake };
+}
+
+export function getBrilliantGapThresholdForBoardSize(boardSize: BoardSize): number {
+  if (boardSize === 9) return 2.5;
+  if (boardSize === 13) return 3.0;
+  return 3.5;
+}
+
+export function getBrilliantVisitFloors(rootVisits: number): {
+  readonly topVisits: number;
+  readonly runnerUpVisits: number;
+} {
+  const safeVisits = Number.isFinite(rootVisits) ? Math.max(0, Math.floor(rootVisits)) : 0;
+  return {
+    topVisits: Math.max(30, Math.min(80, Math.floor(safeVisits * 0.40))),
+    runnerUpVisits: Math.max(15, Math.min(40, Math.floor(safeVisits * 0.15))),
+  };
 }
 
 export interface ClassifyMoveQualityInput {
@@ -102,6 +121,8 @@ export interface ClassifyMoveQualityInput {
   readonly isTopBestMove: boolean;
   readonly humanPolicy: number | null;
   readonly isSelfAtari?: boolean;
+  readonly isPass?: boolean;
+  readonly winrateBefore?: number | null;
 }
 
 export function classifyMoveQuality(input: ClassifyMoveQualityInput): {
@@ -113,25 +134,37 @@ export function classifyMoveQuality(input: ClassifyMoveQualityInput): {
   }
 
   if (
-    input.visits < 15 ||
-    input.bestMoveVisits < 15 ||
-    input.playedMoveVisits < 15 ||
+    input.visits < MIN_ASSESSMENT_VISITS ||
+    input.bestMoveVisits < MIN_ASSESSMENT_VISITS ||
+    input.playedMoveVisits < MIN_ASSESSMENT_VISITS ||
     input.scoreLoss === null
   ) {
     return { moveQuality: null, unknownReason: 'low_visits' };
   }
 
-  // Require visits on both top move and runner-up >= 15 (with comparable top-move confidence) for brilliant.
+  const floors = getBrilliantVisitFloors(input.visits);
+  const gapThreshold = getBrilliantGapThresholdForBoardSize(input.boardSize);
+  const contested =
+    input.winrateBefore === null ||
+    input.winrateBefore === undefined ||
+    (input.winrateBefore >= BRILLIANT_CONTESTED_WINRATE_MIN &&
+      input.winrateBefore <= BRILLIANT_CONTESTED_WINRATE_MAX);
+
+  // Scale-invariant brilliant check: non-pass, contested, low human prior, verified top move
+  // (or within tiny search variance), decisive lead over the best distinct runner-up.
   if (
-    input.isTopBestMove &&
-    input.scoreLoss <= 0 &&
-    input.bestMoveVisits >= 100 &&
-    input.playedMoveVisits >= 100 &&
-    input.secondBestVisits >= 15 &&
+    !input.isPass &&
+    contested &&
+    input.visits >= BRILLIANT_MIN_ROOT_VISITS &&
+    (input.isTopBestMove) &&
+    input.scoreLoss <= BRILLIANT_MAX_SCORE_LOSS &&
+    input.bestMoveVisits >= floors.topVisits &&
+    input.playedMoveVisits >= floors.topVisits &&
+    input.secondBestVisits >= floors.runnerUpVisits &&
     input.secondBestGap !== null &&
-    input.secondBestGap >= 2.5 &&
+    input.secondBestGap >= gapThreshold &&
     input.humanPolicy !== null &&
-    input.humanPolicy < 0.05
+    input.humanPolicy < BRILLIANT_MAX_HUMAN_POLICY
   ) {
     return { moveQuality: 'brilliant', unknownReason: null };
   }
@@ -162,6 +195,7 @@ export interface BuildTurnAssessmentInput {
   readonly afterAnalysis: KataGoAnalysisResultRaw;
   readonly dedicatedPlayedMoveInfo?: KataGoMoveInfoRaw | null;
   readonly dedicatedBestMoveInfo?: KataGoMoveInfoRaw | null;
+  readonly dedicatedSecondBestMoveInfo?: KataGoMoveInfoRaw | null;
 }
 
 function toAlternatives(
@@ -203,6 +237,7 @@ export function buildTurnAssessment(input: BuildTurnAssessmentInput): TurnAssess
     afterAnalysis,
     dedicatedPlayedMoveInfo,
     dedicatedBestMoveInfo,
+    dedicatedSecondBestMoveInfo,
   } = input;
 
   const beforeRoot = beforeAnalysis.rootInfo;
@@ -211,49 +246,79 @@ export function buildTurnAssessment(input: BuildTurnAssessmentInput): TurnAssess
 
   const sortedBest = beforeMoveInfos.slice().sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
   const bestMove = sortedBest[0] ?? null;
-  const secondMove = sortedBest[1] ?? null;
 
   const normalizedPlayedGtp = playedMoveGtp.trim().toUpperCase();
+  const isPass = normalizedPlayedGtp === 'PASS' || playedVertex === null;
   const matchedInParent =
     sortedBest.find((m) => m.move.trim().toUpperCase() === normalizedPlayedGtp) ?? null;
 
-  // Prefer dedicated allowMoves measurement only when it matches the played coordinate and meets or beats parent visits.
-  const playedInfo =
-    dedicatedPlayedMoveInfo &&
-    dedicatedPlayedMoveInfo.move.trim().toUpperCase() === normalizedPlayedGtp &&
-    (!matchedInParent || dedicatedPlayedMoveInfo.visits >= matchedInParent.visits)
-      ? dedicatedPlayedMoveInfo
-      : matchedInParent;
+  // Prefer dedicated allowMoves measurement per distinct coordinate (never sum/double-count visits).
+  const pickStrongerMeasurement = (
+    base: KataGoMoveInfoRaw | null,
+    dedicated: KataGoMoveInfoRaw | null | undefined,
+    expectedUpperGtp: string | null,
+  ): KataGoMoveInfoRaw | null => {
+    if (!expectedUpperGtp || !dedicated) return base;
+    if (dedicated.move.trim().toUpperCase() !== expectedUpperGtp) return base;
+    if (!base || dedicated.visits >= base.visits) return dedicated;
+    return base;
+  };
 
+  const playedInfo = pickStrongerMeasurement(matchedInParent, dedicatedPlayedMoveInfo, normalizedPlayedGtp);
   const normalizedBestGtp = bestMove ? bestMove.move.trim().toUpperCase() : null;
-  const isTopBestMove = Boolean(
-    normalizedBestGtp && normalizedBestGtp === normalizedPlayedGtp,
-  );
+  let isTopBestMove = Boolean(normalizedBestGtp && normalizedBestGtp === normalizedPlayedGtp);
 
   // Promote dedicated measurement for bestMove when coordinates match and parent spread visits thinly.
-  const effectiveBestMove =
-    isTopBestMove &&
-    dedicatedPlayedMoveInfo &&
-    dedicatedPlayedMoveInfo.move.trim().toUpperCase() === normalizedBestGtp &&
-    (!bestMove || dedicatedPlayedMoveInfo.visits >= bestMove.visits)
-      ? dedicatedPlayedMoveInfo
-      : dedicatedBestMoveInfo &&
-          normalizedBestGtp &&
-          dedicatedBestMoveInfo.move.trim().toUpperCase() === normalizedBestGtp &&
-          (!bestMove || dedicatedBestMoveInfo.visits >= bestMove.visits)
-        ? dedicatedBestMoveInfo
-        : bestMove;
+  let effectiveBestMove = isTopBestMove
+    ? pickStrongerMeasurement(bestMove, dedicatedPlayedMoveInfo, normalizedBestGtp)
+    : pickStrongerMeasurement(bestMove, dedicatedBestMoveInfo, normalizedBestGtp);
+  if (isTopBestMove && dedicatedBestMoveInfo) {
+    effectiveBestMove = pickStrongerMeasurement(effectiveBestMove, dedicatedBestMoveInfo, normalizedBestGtp);
+  }
+
+  // Pick the strongest distinct alternative (never the played coordinate itself) as runner-up.
+  const otherMoves = sortedBest.filter((m) => m.move.trim().toUpperCase() !== normalizedPlayedGtp);
+  let runnerUpBase: KataGoMoveInfoRaw | null =
+    !isTopBestMove && effectiveBestMove && effectiveBestMove.move.trim().toUpperCase() !== normalizedPlayedGtp
+      ? effectiveBestMove
+      : (otherMoves[0] ?? null);
+  const runnerUpUpperGtp = runnerUpBase ? runnerUpBase.move.trim().toUpperCase() : null;
+  const effectiveRunnerUp = pickStrongerMeasurement(
+    runnerUpBase,
+    dedicatedSecondBestMoveInfo,
+    runnerUpUpperGtp,
+  );
+
+  // If the dedicated probe on a close #2 move strictly beats the prior #1, promote it as top-best
+  // and measure secondBestGap against that true best distinct alternative.
+  const playedScoreRaw = playedInfo
+    ? convertBlackScoreLeadToPerspective(playedInfo.scoreLead, perspective)
+    : null;
+  const bestScoreRaw = effectiveBestMove
+    ? convertBlackScoreLeadToPerspective(effectiveBestMove.scoreLead, perspective)
+    : null;
+  if (
+    !isTopBestMove &&
+    playedInfo &&
+    playedInfo.visits >= MIN_ASSESSMENT_VISITS &&
+    playedScoreRaw !== null &&
+    bestScoreRaw !== null &&
+    playedScoreRaw > bestScoreRaw
+  ) {
+    isTopBestMove = true;
+    effectiveBestMove = playedInfo;
+  }
 
   const bestMoveVisits = effectiveBestMove?.visits ?? 0;
   const playedMoveVisits = playedInfo?.visits ?? 0;
-  const secondBestVisits = secondMove?.visits ?? 0;
+  const secondBestVisits = effectiveRunnerUp?.visits ?? 0;
 
   const bestScorePersp = effectiveBestMove
     ? convertBlackScoreLeadToPerspective(effectiveBestMove.scoreLead, perspective)
     : null;
 
-  const secondScorePersp = secondMove
-    ? convertBlackScoreLeadToPerspective(secondMove.scoreLead, perspective)
+  const secondScorePersp = effectiveRunnerUp
+    ? convertBlackScoreLeadToPerspective(effectiveRunnerUp.scoreLead, perspective)
     : null;
 
   const secondBestGap =
@@ -315,6 +380,8 @@ export function buildTurnAssessment(input: BuildTurnAssessmentInput): TurnAssess
     isTopBestMove,
     humanPolicy,
     isSelfAtari: tacticalFacts.isSelfAtari,
+    isPass,
+    winrateBefore,
   });
 
   return {

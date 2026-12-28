@@ -6,6 +6,7 @@ import {
   convertBlackWinrateToPerspective,
   createRulesConfig,
   extractPolicyForMove,
+  getBrilliantVisitFloors,
 } from '../src/index.js';
 
 const NO_ATARI_FACTS: TacticalFacts = {
@@ -79,7 +80,7 @@ describe('TurnAssessment v1 calibration & perspective checks', () => {
     expect(unmeasured.scoreLoss).toBeNull();
   });
 
-  it('gates brilliant strictly on top-1 identity + >=100 visits + >=2.5 gap + low humanPolicy', () => {
+  it('gates brilliant on top-1 identity + scale-invariant visits + gap + low humanPolicy', () => {
     const policy = new Array<number>(82).fill(0.01);
     // Top move E5 at [4,4] (index 40): humanPolicy 0.02 (<0.05), gap 3.2 (>=2.5), visits 120 (>=100)
     policy[4 * 9 + 4] = 0.02;
@@ -216,5 +217,213 @@ describe('TurnAssessment v1 calibration & perspective checks', () => {
     });
     expect(mismatched.unknownReason).toBe('low_visits');
     expect(mismatched.scoreLoss).toBeNull();
+  });
+
+  it('supports scale-invariant brilliant calibration across 60/120/300 visits and 9x9/13x13/19x19 while blocking false positives', () => {
+    expect(getBrilliantVisitFloors(63)).toEqual({ topVisits: 30, runnerUpVisits: 15 });
+    expect(getBrilliantVisitFloors(123)).toEqual({ topVisits: 49, runnerUpVisits: 18 });
+    expect(getBrilliantVisitFloors(300)).toEqual({ topVisits: 80, runnerUpVisits: 40 });
+
+    const makePolicy = (size: 9 | 13 | 19, col: number, row: number, value: number) => {
+      const p = new Array<number>(size * size + 1).fill(0.01);
+      p[row * size + col] = value;
+      return p;
+    };
+
+    const cpu60 = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_12k',
+      perspective: 'B',
+      playedMoveGtp: 'E5',
+      playedVertex: [4, 4],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 63, winrate: 0.52, scoreLead: 0.4 },
+        moveInfos: [
+          { move: 'E5', visits: 34, winrate: 0.58, scoreLead: 2.2, order: 0 },
+          { move: 'D4', visits: 16, winrate: 0.45, scoreLead: -0.6, order: 1 },
+        ],
+        humanPolicy: makePolicy(9, 4, 4, 0.02),
+      },
+      afterAnalysis: { rootInfo: { visits: 63, winrate: 0.58, scoreLead: 2.1 }, moveInfos: [] },
+    });
+    expect(cpu60.moveQuality).toBe('brilliant');
+
+    const rules19 = createRulesConfig({ boardSize: 19, komi: 7.5 });
+    const cpu120_19 = buildTurnAssessment({
+      rules: rules19,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_8k',
+      perspective: 'B',
+      playedMoveGtp: 'Q16',
+      playedVertex: [15, 3],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 123, winrate: 0.48, scoreLead: -0.5 },
+        moveInfos: [
+          { move: 'Q16', visits: 52, winrate: 0.62, scoreLead: 3.8, order: 0 },
+          { move: 'D4', visits: 20, winrate: 0.46, scoreLead: -0.2, order: 1 },
+        ],
+        humanPolicy: makePolicy(19, 15, 3, 0.015),
+      },
+      afterAnalysis: { rootInfo: { visits: 123, winrate: 0.62, scoreLead: 3.7 }, moveInfos: [] },
+    });
+    expect(cpu120_19.moveQuality).toBe('brilliant');
+
+    const rules13 = createRulesConfig({ boardSize: 13, komi: 7.5 });
+    const gapTooSmall13 = buildTurnAssessment({
+      rules: rules13,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_5k',
+      perspective: 'B',
+      playedMoveGtp: 'G7',
+      playedVertex: [6, 6],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 120, winrate: 0.50, scoreLead: 0.0 },
+        moveInfos: [
+          { move: 'G7', visits: 55, winrate: 0.56, scoreLead: 2.0, order: 0 },
+          { move: 'D4', visits: 22, winrate: 0.46, scoreLead: -0.8, order: 1 },
+        ],
+        humanPolicy: makePolicy(13, 6, 6, 0.02),
+      },
+      afterAnalysis: { rootInfo: { visits: 120, winrate: 0.56, scoreLead: 2.0 }, moveInfos: [] },
+    });
+    expect(gapTooSmall13.moveQuality).toBe('good');
+
+    const garbageTime = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_12k',
+      perspective: 'B',
+      playedMoveGtp: 'E5',
+      playedVertex: [4, 4],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 300, winrate: 0.99, scoreLead: 40.0 },
+        moveInfos: [
+          { move: 'E5', visits: 120, winrate: 0.99, scoreLead: 42.0, order: 0 },
+          { move: 'D4', visits: 50, winrate: 0.97, scoreLead: 35.0, order: 1 },
+        ],
+        humanPolicy: makePolicy(9, 4, 4, 0.01),
+      },
+      afterAnalysis: { rootInfo: { visits: 300, winrate: 0.99, scoreLead: 42.0 }, moveInfos: [] },
+    });
+    expect(garbageTime.moveQuality).toBe('good');
+
+    const passMove = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_12k',
+      perspective: 'B',
+      playedMoveGtp: 'PASS',
+      playedVertex: null,
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 120, winrate: 0.52, scoreLead: 0.5 },
+        moveInfos: [
+          { move: 'PASS', visits: 60, winrate: 0.55, scoreLead: 2.0, order: 0 },
+          { move: 'D4', visits: 25, winrate: 0.45, scoreLead: -2.0, order: 1 },
+        ],
+        humanPolicy: new Array<number>(82).fill(0.01),
+      },
+      afterAnalysis: { rootInfo: { visits: 120, winrate: 0.55, scoreLead: 2.0 }, moveInfos: [] },
+    });
+    expect(passMove.moveQuality).toBe('good');
+
+    const shallowRunner = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_12k',
+      perspective: 'B',
+      playedMoveGtp: 'E5',
+      playedVertex: [4, 4],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 300, winrate: 0.50, scoreLead: 0.0 },
+        moveInfos: [
+          { move: 'E5', visits: 90, winrate: 0.60, scoreLead: 3.0, order: 0 },
+          { move: 'D4', visits: 20, winrate: 0.44, scoreLead: -1.0, order: 1 },
+        ],
+        humanPolicy: makePolicy(9, 4, 4, 0.01),
+      },
+      afterAnalysis: { rootInfo: { visits: 300, winrate: 0.60, scoreLead: 3.0 }, moveInfos: [] },
+    });
+    expect(shallowRunner.moveQuality).toBe('good');
+
+    const standardMode = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_standard',
+      assessorTier: 'katago_standard',
+      humanSLProfile: 'rank_9d',
+      perspective: 'B',
+      playedMoveGtp: 'E5',
+      playedVertex: [4, 4],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 300, winrate: 0.50, scoreLead: 0.0 },
+        moveInfos: [
+          { move: 'E5', visits: 100, winrate: 0.60, scoreLead: 3.0, order: 0 },
+          { move: 'D4', visits: 45, winrate: 0.44, scoreLead: -1.0, order: 1 },
+        ],
+      },
+      afterAnalysis: { rootInfo: { visits: 300, winrate: 0.60, scoreLead: 3.0 }, moveInfos: [] },
+    });
+    expect(standardMode.moveQuality).toBe('good');
+
+    const noDoubleCount = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_12k',
+      perspective: 'B',
+      playedMoveGtp: 'E5',
+      playedVertex: [4, 4],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 300, winrate: 0.50, scoreLead: 0.0 },
+        moveInfos: [
+          { move: 'E5', visits: 45, winrate: 0.60, scoreLead: 3.0, order: 0 },
+          { move: 'D4', visits: 45, winrate: 0.44, scoreLead: -1.0, order: 1 },
+        ],
+        humanPolicy: makePolicy(9, 4, 4, 0.01),
+      },
+      afterAnalysis: { rootInfo: { visits: 300, winrate: 0.60, scoreLead: 3.0 }, moveInfos: [] },
+      dedicatedPlayedMoveInfo: { move: 'E5', visits: 45, winrate: 0.60, scoreLead: 3.0, order: 0 },
+      dedicatedBestMoveInfo: { move: 'E5', visits: 45, winrate: 0.60, scoreLead: 3.0, order: 0 },
+    });
+    expect(noDoubleCount.playedMoveVisits).toBe(45);
+    expect(noDoubleCount.moveQuality).toBe('good');
+
+    const promotedTesuji = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_12k',
+      perspective: 'B',
+      playedMoveGtp: 'E5',
+      playedVertex: [4, 4],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 120, winrate: 0.50, scoreLead: 0.0 },
+        moveInfos: [
+          { move: 'D4', visits: 40, winrate: 0.45, scoreLead: -1.2, order: 0 },
+          { move: 'E5', visits: 12, winrate: 0.44, scoreLead: -1.3, order: 1 },
+        ],
+        humanPolicy: makePolicy(9, 4, 4, 0.01),
+      },
+      afterAnalysis: { rootInfo: { visits: 120, winrate: 0.62, scoreLead: 2.2 }, moveInfos: [] },
+      dedicatedPlayedMoveInfo: { move: 'E5', visits: 55, winrate: 0.62, scoreLead: 2.2, order: 0 },
+      dedicatedSecondBestMoveInfo: { move: 'D4', visits: 40, winrate: 0.45, scoreLead: -1.2, order: 0 },
+    });
+    expect(promotedTesuji.moveQuality).toBe('brilliant');
+    expect(promotedTesuji.scoreLoss).toBe(0);
   });
 });

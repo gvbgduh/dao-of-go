@@ -7,13 +7,17 @@ import {
   DEFAULT_RECOMMENDATION_COUNT,
   filterQualityRecommendedMoves,
   formatDrivingModelLabel,
+  formatMoveGradeRange,
   getCoreOpponents,
   getDefaultMentor,
+  getMoveGradeThresholdsForBoardSize,
   gradeRecommendedMoves,
+  MOVE_GRADE_THRESHOLDS,
   normalizeRecommendationCount,
   parseRosterCatalog,
   projectPublicRosterSummary,
   RECOMMENDATION_COUNT_OPTIONS,
+  resolveMoveQualityVisualTier,
 } from '../src/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -84,13 +88,22 @@ describe('@dao-of-go/shared', () => {
       { gtpCoord: 'J9', winrate: 0.10, scoreLead: -4.0, visits: 1, pv: ['J9'] },  // 14.0 -> blunder
     ];
 
-    // Default count is 5.
+    // Default count is 5 (aligned with unified MOVE_GRADE_THRESHOLDS for 9x9).
+    expect(MOVE_GRADE_THRESHOLDS[9]).toEqual({
+      optimal: 0.3,
+      strong: 0.8,
+      solid: 1.4,
+      playable: 2.0,
+      mistake: 4.0,
+      bad: 8.0,
+    });
+    expect(getMoveGradeThresholdsForBoardSize(13)).toEqual(MOVE_GRADE_THRESHOLDS[13]);
     expect(gradeRecommendedMoves(nineCandidates, 9).map((m) => [m.gtpCoord, m.tier])).toEqual([
       ['D4', 'optimal'],
       ['F5', 'strong'],
-      ['C6', 'solid'],
-      ['G3', 'playable'],
-      ['E2', 'mistake'],
+      ['C6', 'solid'],    // 1.4 <= 1.4
+      ['G3', 'mistake'],  // 2.3 > 2.0
+      ['E2', 'mistake'],  // 4.0 <= 4.0
     ]);
 
     // Presets 3, 7, and 9 cap cleanly while grading all 7 gradient tiers.
@@ -99,7 +112,7 @@ describe('@dao-of-go/shared', () => {
       ['D4', 'optimal'],
       ['F5', 'strong'],
       ['C6', 'solid'],
-      ['G3', 'playable'],
+      ['G3', 'mistake'],
       ['E2', 'mistake'],
       ['H1', 'bad'],
       ['B2', 'blunder'],
@@ -111,9 +124,9 @@ describe('@dao-of-go/shared', () => {
       [
         { gtpCoord: 'Q16', winrate: 0.55, scoreLead: 2.0, visits: 60, pv: ['Q16'] }, // 0.0 -> optimal
         { gtpCoord: 'D16', winrate: 0.53, scoreLead: 0.9, visits: 40, pv: ['D16'] }, // 1.1 -> strong (<=1.2)
-        { gtpCoord: 'Q4', winrate: 0.50, scoreLead: 0.0, visits: 25, pv: ['Q4'] },   // 2.0 -> solid (<=2.2)
-        { gtpCoord: 'D4', winrate: 0.46, scoreLead: -1.5, visits: 12, pv: ['D4'] },  // 3.5 -> playable (<=3.8)
-        { gtpCoord: 'C4', winrate: 0.39, scoreLead: -5.2, visits: 5, pv: ['C4'] },   // 7.2 -> mistake (<=7.5)
+        { gtpCoord: 'Q4', winrate: 0.50, scoreLead: 0.0, visits: 25, pv: ['Q4'] },   // 2.0 -> solid (<=2.1)
+        { gtpCoord: 'D4', winrate: 0.46, scoreLead: -0.9, visits: 12, pv: ['D4'] },  // 2.9 -> playable (<=3.0)
+        { gtpCoord: 'C4', winrate: 0.39, scoreLead: -4.2, visits: 5, pv: ['C4'] },   // 6.2 -> mistake (<=6.5)
         { gtpCoord: 'B2', winrate: 0.29, scoreLead: -10.5, visits: 2, pv: ['B2'] },  // 12.5 -> bad (<=13.0)
         { gtpCoord: 'A1', winrate: 0.10, scoreLead: -12.0, visits: 1, pv: ['A1'] },  // 14.0 -> blunder (>13.0)
       ],
@@ -147,6 +160,23 @@ describe('@dao-of-go/shared', () => {
       ['D4', 'bad'],
       ['J3', 'blunder'],
     ]);
+
+    // Unified visual-tier mapping and legend range formatting.
+    expect(resolveMoveQualityVisualTier('brilliant', 0, 9)).toBe('brilliant');
+    expect(resolveMoveQualityVisualTier('good', 0.2, 9)).toBe('optimal');
+    expect(resolveMoveQualityVisualTier('good', 0.6, 9)).toBe('strong');
+    expect(resolveMoveQualityVisualTier('good', null, 9)).toBe('optimal');
+    expect(resolveMoveQualityVisualTier('inaccuracy', 1.2, 9)).toBe('solid');
+    expect(resolveMoveQualityVisualTier('inaccuracy', 1.8, 9)).toBe('playable');
+    expect(resolveMoveQualityVisualTier('mistake', 3.2, 9)).toBe('mistake');
+    expect(resolveMoveQualityVisualTier('blunder', 5.5, 9)).toBe('bad');
+    expect(resolveMoveQualityVisualTier('blunder', 9.0, 9)).toBe('blunder');
+    expect(resolveMoveQualityVisualTier('blunder', 2.4, 9)).toBe('blunder'); // forced self-atari blunder
+    expect(formatMoveGradeRange('optimal', 9)).toBe('≤0.3 pts');
+    expect(formatMoveGradeRange('strong', 9)).toBe('0.3–0.8 pts');
+    expect(formatMoveGradeRange('solid', 13)).toBe('1.0–1.7 pts');
+    expect(formatMoveGradeRange('mistake', 19)).toBe('3.0–6.5 pts');
+    expect(formatMoveGradeRange('blunder', 19)).toBe('>13.0 pts');
   });
 
   it('formats driving model labels concisely across known models, effort suffixes, and fallbacks', () => {

@@ -577,4 +577,80 @@ describe('KataGo + Human-SL supervisor, policy sampler & OfflineDemoEngineAdapte
       await supervisor.shutdown();
     }
   });
+
+  it('runs Stage 2 brilliant verification probes on played move and shallow runner-up when low humanPolicy move leads', async () => {
+    const probedMoves: Array<{ readonly move: string; readonly maxVisits: unknown }> = [];
+    const supervisor = new KataGoSupervisor({
+      modelPath: '/fake/model.bin.gz',
+      humanModelPath: '/fake/human.bin.gz',
+      queryTimeoutMs: 2_000,
+      warmupTimeoutMs: 2_000,
+      maxVisits: 120,
+      spawnProcess: () =>
+        new MockKataGoChild((msg, child) => {
+          const id = String(msg.id ?? '');
+          const turnNumber = Array.isArray(msg.moves) ? msg.moves.length : 0;
+          if (id.startsWith('warmup_')) {
+            const hpWarm = new Array<number>(82).fill(0);
+            hpWarm[40] = 1;
+            child.emitSplitStdout(JSON.stringify({
+              id, turnNumber, isDuringSearch: false,
+              rootInfo: { visits: 1, winrate: 0.5, scoreLead: 0 },
+              moveInfos: [], humanPolicy: hpWarm,
+            }));
+            return;
+          }
+          if (Array.isArray(msg.allowMoves)) {
+            const target = ((msg.allowMoves[0] as { moves: string[] }).moves[0]) ?? '';
+            probedMoves.push({ move: target, maxVisits: msg.maxVisits });
+            const scoreLead = target === 'E5' ? 3.2 : -0.4;
+            child.emitSplitStdout(JSON.stringify({
+              id, turnNumber, isDuringSearch: false,
+              rootInfo: { visits: Number(msg.maxVisits), winrate: 0.55, scoreLead },
+              moveInfos: [{ move: target, visits: Number(msg.maxVisits), winrate: 0.55, scoreLead, order: 0 }],
+            }));
+            return;
+          }
+          const hp = new Array<number>(82).fill(0.01);
+          hp[4 * 9 + 4] = 0.01;
+          hp[3 * 9 + 3] = 0.5;
+          child.emitSplitStdout(JSON.stringify({
+            id, turnNumber, isDuringSearch: false,
+            rootInfo: { visits: 120, winrate: 0.51, scoreLead: 0.2 },
+            moveInfos: [
+              { move: 'E5', visits: 30, winrate: 0.61, scoreLead: 3.0, order: 0 },
+              { move: 'D4', visits: 10, winrate: 0.48, scoreLead: -0.5, order: 1 },
+            ],
+            humanPolicy: hp,
+          }));
+        }),
+    });
+    try {
+      const rules = createRulesConfig({ boardSize: 9, komi: 7.5 });
+      const parentSession = GoGameSession.create(rules);
+      const childSession = GoGameSession.create(rules);
+      const playRes = childSession.playGtp('B', 'E5');
+      if (!playRes.ok) throw new Error('expected legal E5');
+      const output = await supervisor.analyzeAndSampleTurn({
+        parentSession,
+        session: childSession,
+        playerMover: 'B',
+        playerMove: playRes.move,
+        tacticalFacts: playRes.tacticalFacts,
+        engineMode: 'katago_human_sl',
+        humanSLProfile: 'rank_10k',
+        gameRevision: 2,
+        maxVisits: 120,
+        randomFn: () => 0.1,
+      });
+      expect(probedMoves).toEqual([
+        { move: 'E5', maxVisits: 80 },
+        { move: 'D4', maxVisits: 50 },
+      ]);
+      expect(output.playerAssessment.moveQuality).toBe('brilliant');
+      expect(output.playerAssessment.playedMoveVisits).toBe(80);
+    } finally {
+      await supervisor.shutdown();
+    }
+  });
 });

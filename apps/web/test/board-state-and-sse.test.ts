@@ -268,7 +268,7 @@ describe('browser board adapter', () => {
         { gtpCoord: 'F6', winrate: 0.58, scoreLead: 10.0, visits: 75, pv: ['F6', 'D4'] }, // optimal (0.0)
         { gtpCoord: 'D3', winrate: 0.55, scoreLead: 9.3, visits: 60, pv: ['D3'] },  // strong (0.7)
         { gtpCoord: 'G7', winrate: 0.51, scoreLead: 8.6, visits: 40, pv: ['G7'] },  // solid (1.4)
-        { gtpCoord: 'B4', winrate: 0.45, scoreLead: 7.7, visits: 25, pv: ['B4'] },  // playable (2.3)
+        { gtpCoord: 'B4', winrate: 0.45, scoreLead: 8.1, visits: 25, pv: ['B4'] },  // playable (1.9)
         { gtpCoord: 'H2', winrate: 0.35, scoreLead: 6.0, visits: 12, pv: ['H2'] },  // mistake (4.0)
         { gtpCoord: 'A9', winrate: 0.22, scoreLead: 3.0, visits: 4, pv: ['A9'] },   // bad (7.0)
         { gtpCoord: 'J1', winrate: 0.12, scoreLead: 0.5, visits: 1, pv: ['J1'] },   // blunder (9.5)

@@ -22,8 +22,16 @@ import {
   toKataGoRulesJson,
 } from '../rules.js';
 import {
+  BRILLIANT_CONTESTED_WINRATE_MAX,
+  BRILLIANT_CONTESTED_WINRATE_MIN,
+  BRILLIANT_MAX_HUMAN_POLICY,
+  BRILLIANT_MIN_ROOT_VISITS,
   buildTurnAssessment,
   COMPARABLE_VISIT_RATIO,
+  convertBlackScoreLeadToPerspective,
+  convertBlackWinrateToPerspective,
+  extractPolicyForMove,
+  getBrilliantVisitFloors,
   MIN_ASSESSMENT_VISITS,
   type KataGoAnalysisResultRaw,
   type KataGoMoveInfoRaw,
@@ -1032,6 +1040,119 @@ export class KataGoSupervisor {
       }
     }
 
+    // Step C: Stage 2 verification for rare plausible hidden tesujis so brilliant is reachable
+    // across 60/120/GPU visit budgets without inflating false positives or double-counting visits.
+    let dedicatedSecondBestMoveInfo: KataGoMoveInfoRaw | null = null;
+    const playedHumanPolicy = extractPolicyForMove(
+      beforeAnalysis.humanPolicy,
+      input.playerMove.vertex,
+      input.session.rules.boardSize,
+    );
+    const rootWinratePersp = beforeAnalysis.rootInfo
+      ? convertBlackWinrateToPerspective(beforeAnalysis.rootInfo.winrate, input.playerMover)
+      : null;
+    const isContested =
+      rootWinratePersp === null ||
+      (rootWinratePersp >= BRILLIANT_CONTESTED_WINRATE_MIN &&
+        rootWinratePersp <= BRILLIANT_CONTESTED_WINRATE_MAX);
+    const currentPlayedInfo =
+      dedicatedPlayedMoveInfo && (!matched || dedicatedPlayedMoveInfo.visits >= matched.visits)
+        ? dedicatedPlayedMoveInfo
+        : matched ?? null;
+    const currentBestInfo =
+      isPlayedTopBest && currentPlayedInfo
+        ? currentPlayedInfo
+        : dedicatedBestMoveInfo && (!topBest || dedicatedBestMoveInfo.visits >= topBest.visits)
+          ? dedicatedBestMoveInfo
+          : topBest;
+    const rootBestScore = currentBestInfo
+      ? convertBlackScoreLeadToPerspective(currentBestInfo.scoreLead, input.playerMover)
+      : null;
+    const rootPlayedScore = currentPlayedInfo
+      ? convertBlackScoreLeadToPerspective(currentPlayedInfo.scoreLead, input.playerMover)
+      : null;
+    const closeToBest =
+      isPlayedTopBest ||
+      (rootBestScore !== null && rootPlayedScore !== null && rootBestScore - rootPlayedScore <= 0.3);
+
+    if (
+      !input.playerMove.isPass &&
+      visits >= BRILLIANT_MIN_ROOT_VISITS &&
+      parentVisits >= BRILLIANT_MIN_ROOT_VISITS &&
+      playedHumanPolicy !== null &&
+      playedHumanPolicy < BRILLIANT_MAX_HUMAN_POLICY &&
+      isContested &&
+      closeToBest
+    ) {
+      const floors = getBrilliantVisitFloors(Math.max(parentVisits, visits));
+      const remainingBeforePlayed = probeDeadline - Date.now();
+      if ((currentPlayedInfo?.visits ?? 0) < floors.topVisits && remainingBeforePlayed >= 1_500) {
+        try {
+          const verifyPlayedVisits = Math.min(Math.max(visits, floors.topVisits), 80);
+          const verifyPlayedPayload = this.buildAnalysisPayload(
+            input.parentSession,
+            input.playerMover,
+            input.engineMode,
+            input.humanSLProfile,
+            verifyPlayedVisits,
+            [input.playerMove.gtpCoord],
+            { includePolicy: false, includeOwnership: false },
+          );
+          const verifiedPlayed = await this.sendRawQuery(
+            verifyPlayedPayload,
+            input.parentSession.getMoves().length,
+            remainingBeforePlayed,
+          );
+          const candidatePlayed =
+            (verifiedPlayed.moveInfos ?? []).find(
+              (m) => m.move.trim().toUpperCase() === upperPlayed,
+            ) ?? null;
+          if (candidatePlayed && (!dedicatedPlayedMoveInfo || candidatePlayed.visits >= dedicatedPlayedMoveInfo.visits)) {
+            dedicatedPlayedMoveInfo = candidatePlayed;
+            if (isPlayedTopBest && candidatePlayed.visits >= (dedicatedBestMoveInfo?.visits ?? topBest?.visits ?? 0)) {
+              dedicatedBestMoveInfo = candidatePlayed;
+            }
+          }
+        } catch {
+          // Non-fatal: keep prior measurement if Stage 2 played-move verification fails.
+        }
+      }
+
+      const distinctRunnerUp = isPlayedTopBest
+        ? sortedBeforeInfos.find((m) => m.move.trim().toUpperCase() !== upperPlayed) ?? null
+        : topBest && topBest.move.trim().toUpperCase() !== upperPlayed
+          ? topBest
+          : null;
+      const remainingBeforeRunner = probeDeadline - Date.now();
+      if (distinctRunnerUp && distinctRunnerUp.visits < floors.runnerUpVisits && remainingBeforeRunner >= 1_500) {
+        try {
+          const upperRunner = distinctRunnerUp.move.trim().toUpperCase();
+          const runnerToken = upperRunner === 'PASS' ? 'pass' : distinctRunnerUp.move;
+          const verifyRunnerVisits = Math.min(Math.max(visits, floors.runnerUpVisits), 50);
+          const verifyRunnerPayload = this.buildAnalysisPayload(
+            input.parentSession,
+            input.playerMover,
+            input.engineMode,
+            input.humanSLProfile,
+            verifyRunnerVisits,
+            [runnerToken],
+            { includePolicy: false, includeOwnership: false },
+          );
+          const verifiedRunner = await this.sendRawQuery(
+            verifyRunnerPayload,
+            input.parentSession.getMoves().length,
+            remainingBeforeRunner,
+          );
+          dedicatedSecondBestMoveInfo =
+            (verifiedRunner.moveInfos ?? []).find(
+              (m) => m.move.trim().toUpperCase() === upperRunner,
+            ) ?? null;
+        } catch {
+          // Non-fatal: keep prior runner-up measurement if Stage 2 probe fails.
+        }
+      }
+    }
+
     const playerAssessment = buildTurnAssessment({
       rules: input.session.rules,
       engineMode: input.engineMode,
@@ -1045,6 +1166,7 @@ export class KataGoSupervisor {
       afterAnalysis,
       dedicatedPlayedMoveInfo,
       dedicatedBestMoveInfo,
+      dedicatedSecondBestMoveInfo,
     });
 
     if (input.session.getPhase() !== 'playing') {

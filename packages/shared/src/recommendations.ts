@@ -1,4 +1,4 @@
-import type { AlternativeMove, BoardSize } from './types.js';
+import type { AlternativeMove, BoardSize, MoveQuality } from './types.js';
 
 export type MoveRecommendationTier =
   | 'optimal'
@@ -8,6 +8,17 @@ export type MoveRecommendationTier =
   | 'mistake'
   | 'bad'
   | 'blunder';
+
+export type MoveVisualTier = 'brilliant' | MoveRecommendationTier;
+
+export interface MoveGradeThresholds {
+  readonly optimal: number;
+  readonly strong: number;
+  readonly solid: number;
+  readonly playable: number;
+  readonly mistake: number;
+  readonly bad: number;
+}
 
 export interface GradedRecommendedMove extends AlternativeMove {
   readonly tier: MoveRecommendationTier;
@@ -29,42 +40,98 @@ export function normalizeRecommendationCount(value: unknown): number {
   return DEFAULT_RECOMMENDATION_COUNT;
 }
 
-const OPTIMAL_SCORE_DROP = 0.3 + 1e-6;
-const MAX_RECOMMENDED_SCORE_DROP = 1.8 + 1e-6;
-const MAX_RECOMMENDED_WINRATE_DROP = 0.08 + 1e-6;
+export const OPTIMAL_SCORE_DROP = 0.3;
+const EPS = 1e-6;
+const MAX_RECOMMENDED_SCORE_DROP = 1.8 + EPS;
+const MAX_RECOMMENDED_WINRATE_DROP = 0.08 + EPS;
 
-const RECOMMENDATION_GRADE_THRESHOLDS: Record<
-  BoardSize,
-  {
-    readonly strong: number;
-    readonly solid: number;
-    readonly playable: number;
-    readonly mistake: number;
-    readonly bad: number;
-  }
-> = {
+/**
+ * Single source of truth for board-size point-loss cutoffs shared across
+ * recommendation rings, move-quality badges, TurnAssessment, and the ⓘ legend.
+ * Sub-tiers align cleanly with MoveQuality:
+ *   good       -> optimal (≤0.3) | strong (0.3–strong)
+ *   inaccuracy -> solid (strong–solid) | playable (solid–playable)
+ *   mistake    -> mistake (playable–mistake)
+ *   blunder    -> bad (mistake–bad) | blunder (>bad, or forced 9×9 self-atari)
+ */
+export const MOVE_GRADE_THRESHOLDS: Record<BoardSize, MoveGradeThresholds> = {
   9: {
-    strong: 0.8 + 1e-6,
-    solid: 1.5 + 1e-6,
-    playable: 2.5 + 1e-6,
-    mistake: 4.5 + 1e-6,
-    bad: 8.0 + 1e-6,
+    optimal: OPTIMAL_SCORE_DROP,
+    strong: 0.8,
+    solid: 1.4,
+    playable: 2.0,
+    mistake: 4.0,
+    bad: 8.0,
   },
   13: {
-    strong: 1.0 + 1e-6,
-    solid: 1.8 + 1e-6,
-    playable: 3.0 + 1e-6,
-    mistake: 6.0 + 1e-6,
-    bad: 10.5 + 1e-6,
+    optimal: OPTIMAL_SCORE_DROP,
+    strong: 1.0,
+    solid: 1.7,
+    playable: 2.5,
+    mistake: 5.5,
+    bad: 10.5,
   },
   19: {
-    strong: 1.2 + 1e-6,
-    solid: 2.2 + 1e-6,
-    playable: 3.8 + 1e-6,
-    mistake: 7.5 + 1e-6,
-    bad: 13.0 + 1e-6,
+    optimal: OPTIMAL_SCORE_DROP,
+    strong: 1.2,
+    solid: 2.1,
+    playable: 3.0,
+    mistake: 6.5,
+    bad: 13.0,
   },
 };
+
+export function getMoveGradeThresholdsForBoardSize(boardSize: BoardSize): MoveGradeThresholds {
+  return MOVE_GRADE_THRESHOLDS[boardSize] ?? MOVE_GRADE_THRESHOLDS[9];
+}
+
+export function resolveMoveQualityVisualTier(
+  moveQuality: MoveQuality,
+  scoreLoss: number | null | undefined,
+  boardSize: BoardSize,
+): MoveVisualTier {
+  if (moveQuality === 'brilliant') return 'brilliant';
+  const t = getMoveGradeThresholdsForBoardSize(boardSize);
+  const hasLoss = typeof scoreLoss === 'number' && Number.isFinite(scoreLoss);
+  const loss = hasLoss ? Math.max(0, scoreLoss) : null;
+
+  if (moveQuality === 'good') {
+    if (loss === null) return 'optimal';
+    return loss <= t.optimal + EPS ? 'optimal' : 'strong';
+  }
+  if (moveQuality === 'inaccuracy') {
+    if (loss === null) return 'playable';
+    return loss <= t.solid + EPS ? 'solid' : 'playable';
+  }
+  if (moveQuality === 'mistake') {
+    return 'mistake';
+  }
+  if (loss !== null && loss > t.mistake + EPS && loss <= t.bad + EPS) {
+    return 'bad';
+  }
+  return 'blunder';
+}
+
+export function formatMoveGradeRange(tier: MoveRecommendationTier, boardSize: BoardSize): string {
+  const t = getMoveGradeThresholdsForBoardSize(boardSize);
+  const fmt = (n: number): string => Number.isInteger(n) ? `${n}.0` : n.toFixed(1);
+  switch (tier) {
+    case 'optimal':
+      return `≤${fmt(t.optimal)} pts`;
+    case 'strong':
+      return `${fmt(t.optimal)}–${fmt(t.strong)} pts`;
+    case 'solid':
+      return `${fmt(t.strong)}–${fmt(t.solid)} pts`;
+    case 'playable':
+      return `${fmt(t.solid)}–${fmt(t.playable)} pts`;
+    case 'mistake':
+      return `${fmt(t.playable)}–${fmt(t.mistake)} pts`;
+    case 'bad':
+      return `${fmt(t.mistake)}–${fmt(t.bad)} pts`;
+    case 'blunder':
+      return `>${fmt(t.bad)} pts`;
+  }
+}
 
 function dedupeRecommendedMoves(candidates: readonly AlternativeMove[]): readonly AlternativeMove[] {
   const deduped: AlternativeMove[] = [];
@@ -82,13 +149,13 @@ function classifyRecommendationTier(
   scoreDrop: number,
   boardSize: BoardSize,
 ): MoveRecommendationTier {
-  const thresholds = RECOMMENDATION_GRADE_THRESHOLDS[boardSize] ?? RECOMMENDATION_GRADE_THRESHOLDS[9];
-  if (scoreDrop <= OPTIMAL_SCORE_DROP) return 'optimal';
-  if (scoreDrop <= thresholds.strong) return 'strong';
-  if (scoreDrop <= thresholds.solid) return 'solid';
-  if (scoreDrop <= thresholds.playable) return 'playable';
-  if (scoreDrop <= thresholds.mistake) return 'mistake';
-  if (scoreDrop <= thresholds.bad) return 'bad';
+  const thresholds = getMoveGradeThresholdsForBoardSize(boardSize);
+  if (scoreDrop <= thresholds.optimal + EPS) return 'optimal';
+  if (scoreDrop <= thresholds.strong + EPS) return 'strong';
+  if (scoreDrop <= thresholds.solid + EPS) return 'solid';
+  if (scoreDrop <= thresholds.playable + EPS) return 'playable';
+  if (scoreDrop <= thresholds.mistake + EPS) return 'mistake';
+  if (scoreDrop <= thresholds.bad + EPS) return 'bad';
   return 'blunder';
 }
 
