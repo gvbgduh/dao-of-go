@@ -1,18 +1,22 @@
 import type { CSSProperties } from 'react';
 import {
   formatMoveGradeRange,
+  isForcedSelfAtariBlunder,
   resolveMoveQualityVisualTier,
   type BoardSize,
   type MoveQuality,
   type MoveVisualTier,
+  type ResolveVisualTierOptions,
 } from '@dao-of-go/shared';
 
 export interface VisualTierPaletteEntry {
   readonly tier: MoveVisualTier;
   readonly label: string;
+  readonly shortLabel: string;
   readonly colorVar: string;
+  readonly inkVar: string;
   readonly borderVar: string;
-  readonly bgTintPercent: number;
+  readonly bgVar: string;
   readonly isPlatinum?: boolean;
 }
 
@@ -20,59 +24,75 @@ export const VISUAL_TIER_PALETTE: Record<MoveVisualTier, VisualTierPaletteEntry>
   brilliant: {
     tier: 'brilliant',
     label: 'Brilliant',
+    shortLabel: 'Brilliant',
     colorVar: '--grade-platinum-ink',
+    inkVar: '--grade-platinum-ink',
     borderVar: '--grade-platinum-border',
-    bgTintPercent: 20,
+    bgVar: '--grade-platinum-bg',
     isPlatinum: true,
   },
   optimal: {
     tier: 'optimal',
     label: 'Optimal',
+    shortLabel: 'Optimal',
     colorVar: '--grade-optimal',
+    inkVar: '--grade-optimal-ink',
     borderVar: '--grade-optimal-border',
-    bgTintPercent: 14,
+    bgVar: '--grade-optimal-bg',
   },
   strong: {
     tier: 'strong',
     label: 'Strong',
+    shortLabel: 'Strong',
     colorVar: '--grade-strong',
+    inkVar: '--grade-strong-ink',
     borderVar: '--grade-strong-border',
-    bgTintPercent: 14,
+    bgVar: '--grade-strong-bg',
   },
   solid: {
     tier: 'solid',
     label: 'Solid',
+    shortLabel: 'Solid',
     colorVar: '--grade-solid',
+    inkVar: '--grade-solid-ink',
     borderVar: '--grade-solid-border',
-    bgTintPercent: 13,
+    bgVar: '--grade-solid-bg',
   },
   playable: {
     tier: 'playable',
     label: 'Playable',
+    shortLabel: 'Playable',
     colorVar: '--grade-playable',
+    inkVar: '--grade-playable-ink',
     borderVar: '--grade-playable-border',
-    bgTintPercent: 13,
+    bgVar: '--grade-playable-bg',
   },
   mistake: {
     tier: 'mistake',
     label: 'Mistake',
+    shortLabel: 'Mistake',
     colorVar: '--grade-mistake',
+    inkVar: '--grade-mistake-ink',
     borderVar: '--grade-mistake-border',
-    bgTintPercent: 14,
+    bgVar: '--grade-mistake-bg',
   },
   bad: {
     tier: 'bad',
     label: 'Bad',
+    shortLabel: 'Bad',
     colorVar: '--grade-bad',
+    inkVar: '--grade-bad-ink',
     borderVar: '--grade-bad-border',
-    bgTintPercent: 12,
+    bgVar: '--grade-bad-bg',
   },
   blunder: {
     tier: 'blunder',
     label: 'Severe blunder',
+    shortLabel: 'Blunder',
     colorVar: '--grade-blunder',
+    inkVar: '--grade-blunder-ink',
     borderVar: '--grade-blunder-border',
-    bgTintPercent: 22,
+    bgVar: '--grade-blunder-bg',
   },
 };
 
@@ -82,12 +102,9 @@ export function getVisualTierBadgeStyle(tier: MoveVisualTier): CSSProperties {
   }
   const entry = VISUAL_TIER_PALETTE[tier];
   return {
-    color: `var(${entry.colorVar})`,
+    color: `var(${entry.inkVar})`,
     borderColor: `color-mix(in srgb, var(${entry.borderVar}) ${tier === 'blunder' ? '72%' : '52%'}, transparent)`,
-    background:
-      tier === 'blunder'
-        ? 'var(--grade-blunder-bg)'
-        : `color-mix(in srgb, var(${entry.colorVar}) ${entry.bgTintPercent}%, transparent)`,
+    background: `var(${entry.bgVar})`,
   };
 }
 
@@ -103,19 +120,27 @@ export function getMoveQualityBadgeMeta(
   moveQuality: MoveQuality,
   scoreLoss: number | null | undefined,
   boardSize: BoardSize,
+  options?: ResolveVisualTierOptions,
 ): MoveQualityBadgeMeta {
-  const tier = resolveMoveQualityVisualTier(moveQuality, scoreLoss, boardSize);
+  const tier = resolveMoveQualityVisualTier(moveQuality, scoreLoss, boardSize, options);
   const entry = VISUAL_TIER_PALETTE[tier];
   const isBrilliant = tier === 'brilliant';
-  const rangeText =
-    tier === 'brilliant'
-      ? 'rare hidden best move'
+  const selfAtariPenalty = isForcedSelfAtariBlunder(
+    moveQuality,
+    scoreLoss,
+    boardSize,
+    options?.isSelfAtari,
+  );
+  const rangeText = isBrilliant
+    ? 'rare hidden best move'
+    : selfAtariPenalty
+      ? 'Severe blunder · self-atari penalty'
       : `${entry.label} · ${formatMoveGradeRange(tier, boardSize)} on ${boardSize}×${boardSize}`;
   return {
     tier,
     className: isBrilliant ? 'quality-badge-platinum' : '',
     style: getVisualTierBadgeStyle(tier),
-    displayLabel: isBrilliant ? `✦ ${moveQuality}` : moveQuality,
+    displayLabel: isBrilliant ? '✦ Brilliant' : entry.shortLabel,
     title: `Engine assessment: ${moveQuality} (${rangeText})`,
   };
 }

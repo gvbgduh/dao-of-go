@@ -1208,9 +1208,10 @@ export class KataGoSupervisor {
       ? convertBlackWinrateToPerspective(beforeAnalysis.rootInfo.winrate, input.playerMover)
       : null;
     const isContested =
-      rootWinratePersp === null ||
-      (rootWinratePersp >= BRILLIANT_CONTESTED_WINRATE_MIN &&
-        rootWinratePersp <= BRILLIANT_CONTESTED_WINRATE_MAX);
+      rootWinratePersp !== null &&
+      Number.isFinite(rootWinratePersp) &&
+      rootWinratePersp >= BRILLIANT_CONTESTED_WINRATE_MIN &&
+      rootWinratePersp <= BRILLIANT_CONTESTED_WINRATE_MAX;
     const currentPlayedInfo =
       dedicatedPlayedMoveInfo && (!matched || dedicatedPlayedMoveInfo.visits >= matched.visits)
         ? dedicatedPlayedMoveInfo
@@ -1229,22 +1230,26 @@ export class KataGoSupervisor {
       : null;
     const closeToBest =
       isPlayedTopBest ||
-      (rootBestScore !== null && rootPlayedScore !== null && rootBestScore - rootPlayedScore <= 0.3);
+      (sortedBeforeInfos[1]?.move.trim().toUpperCase() === upperPlayed &&
+        rootBestScore !== null &&
+        rootPlayedScore !== null &&
+        rootBestScore - rootPlayedScore <= 0.3);
 
     if (
+      input.engineMode === 'katago_human_sl' &&
       !input.playerMove.isPass &&
-      visits >= BRILLIANT_MIN_ROOT_VISITS &&
       parentVisits >= BRILLIANT_MIN_ROOT_VISITS &&
       playedHumanPolicy !== null &&
       playedHumanPolicy < BRILLIANT_MAX_HUMAN_POLICY &&
       isContested &&
       closeToBest
     ) {
-      const floors = getBrilliantVisitFloors(Math.max(parentVisits, visits));
+      // Derive floors from observed parentVisits to match classifyMoveQuality exactly.
+      const floors = getBrilliantVisitFloors(parentVisits);
       const remainingBeforePlayed = probeDeadline - Date.now();
       if ((currentPlayedInfo?.visits ?? 0) < floors.topVisits && remainingBeforePlayed >= 1_500) {
         try {
-          const verifyPlayedVisits = Math.min(Math.max(visits, floors.topVisits), 80);
+          const verifyPlayedVisits = Math.min(Math.max(parentVisits, floors.topVisits), 80);
           const verifyPlayedPayload = this.buildAnalysisPayload(
             input.parentSession,
             input.playerMover,
@@ -1284,7 +1289,7 @@ export class KataGoSupervisor {
         try {
           const upperRunner = distinctRunnerUp.move.trim().toUpperCase();
           const runnerToken = upperRunner === 'PASS' ? 'pass' : distinctRunnerUp.move;
-          const verifyRunnerVisits = Math.min(Math.max(visits, floors.runnerUpVisits), 50);
+          const verifyRunnerVisits = Math.min(Math.max(parentVisits, floors.runnerUpVisits), 50);
           const verifyRunnerPayload = this.buildAnalysisPayload(
             input.parentSession,
             input.playerMover,

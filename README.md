@@ -31,7 +31,7 @@ npm start
 
 Open **http://127.0.0.1:8788** in your browser.
 
-The installer creates `.env.local` if needed, installs dependencies, builds the app and checks your setup. On Linux/WSL2 x64 it can also download and verify KataGo + Human-SL, automatically detect NVIDIA GPUs, provision SHA256-verified CUDA 12.8 and cuDNN 9.8 runtime libraries inside `data/katago/lib/` with zero `sudo`, keep CPU `eigenavx2` as fallback, and print backend/GPU/VRAM/throughput details at server startup. Existing configuration is preserved.
+The installer creates `.env.local` if needed, installs dependencies, builds the app and checks your setup. On Linux/WSL2 x64 it can also download and verify KataGo + Human-SL, automatically detect NVIDIA GPUs, provision SHA256-verified CUDA 12.8 and cuDNN 9.8 runtime libraries inside `data/katago/lib/` with zero `sudo`, fall back to CPU `eigenavx2` if GPU setup fails, and print backend/GPU/VRAM/throughput details at server startup. A fresh successful CUDA install does not install a separate CPU binary; upgrading an existing CPU install (`--upgrade-gpu`) preserves the CPU binary as an automatic startup fallback. Existing configuration is preserved.
 
 For a non-interactive installation with KataGo (and automatic GPU setup when an NVIDIA GPU is present):
 
@@ -64,7 +64,7 @@ Keep everything strictly local with zero sudo unless I approve it, keep the chec
 
 Quick checklist the agent follows (details and troubleshooting in [INSTALL_WITH_AGENT.md](INSTALL_WITH_AGENT.md)):
 1. **Preflight:** Check Linux/WSL2 `ext4` (not `/mnt/c`), `node -v >= 26.13.1`, `git`, `curl`, and `unzip` — no `sudo` or system CUDA installs.
-2. **Install:** Run `./install.sh --with-katago --yes` (auto-detects NVIDIA GPUs, extracts verified CUDA 12.8/cuDNN 9.8 libs into `data/katago/lib/`, runs smoke + warm benchmark, keeps CPU fallback) or `./install.sh --skip-katago --yes` for macOS/Offline Demo.
+2. **Install:** Run `./install.sh --with-katago --yes` (auto-detects NVIDIA GPUs, extracts verified CUDA 12.8/cuDNN 9.8 libs into `data/katago/lib/`, runs smoke + warm benchmark, and falls back to CPU `eigenavx2` if GPU setup fails; fresh CUDA-only installs do not add a separate CPU binary, while `--upgrade-gpu` preserves an existing CPU fallback) or `./install.sh --skip-katago --yes` for macOS/Offline Demo.
 3. **Configure (confirm with you first):** Optional `DAO_OF_GO_STORAGE=sqlite` for Chronicle/Journal, plus your preferred AI provider (`Offline Demo`, signed-in `codex`/`agy`, local Ollama, or private BYOK keys in `.env.local`).
 4. **Verify:** Run `npm run doctor`, start with `npm start`, inspect the `[KataGo]` startup log (`backend`, `gpu`, `vram`, `maxVisits`, `warmThroughput`, `fallback`), verify `http://127.0.0.1:8788/api/health`, and report the URL and status.
 
@@ -79,7 +79,7 @@ npm run doctor
 
 **Offline Demo** works without an account, API key or external engine.
 
-For engine-powered play, choose **KataGo Standard** or **KataGo + Human-SL**. Human-SL provides human-like opponents at different playing strengths.
+For engine-powered play, choose **KataGo Standard** or **KataGo + Human-SL**. Human-SL provides human-like opponents at different playing strengths. Default search budgets are **`120` visits on CPU** and **`400` visits on GPU** (override anytime via `KATAGO_MAX_VISITS` in `.env.local`).
 
 For generated dialogue and coaching, sign into a supported local CLI such as `codex` or `agy`, use Ollama, or configure an OpenAI or Anthropic API key in `.env.local`. Additional CLI adapters depend on availability and isolation checks.
 
@@ -164,7 +164,7 @@ KataGo evaluates every move you play, including moves outside its recommendation
 ### Learn at your own pace
 
 - **Liberties** shows where groups can breathe and helps you spot stones in danger.
-- **Recommend** displays 3, 5, 7 or 9 candidate moves on a unified **Platinum (`brilliant`) → Gold → Dark Red** scale shared across board rings, chat quality tags and the `ⓘ` board-size legend (with exact point-loss ranges for `9×9`, `13×13` and `19×19`).
+- **Recommend** displays 3, 5, 7 or 9 candidate moves using seven point-loss tiers from **Gold to Dark Red** shared across board rings, chat quality tags and the `ⓘ` board-size legend (with exact lower-exclusive point-loss ranges for `9×9`, `13×13` and `19×19`). Exceptional played moves can earn a separate glowing **Platinum `Brilliant`** badge.
 - **Ask** lets you question your mentor without committing a move.
 - **Turn Timeline** lets you revisit earlier positions and commentary.
 - **Undo** gives you another chance when an inspired sacrifice turns out to be a mistake.

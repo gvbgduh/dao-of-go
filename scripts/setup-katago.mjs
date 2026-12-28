@@ -199,19 +199,24 @@ async function installWheelLibraries(wheel, localLibDir, stagingParent) {
     await fs.unlink(whlPath);
 
     const copied = [];
+    const libHashes = {};
     const nvidiaRoot = path.join(extractDir, 'nvidia');
     const pkgDirs = await fs.readdir(nvidiaRoot).catch(() => []);
     for (const pkg of pkgDirs) {
       const libSubDir = path.join(nvidiaRoot, pkg, 'lib');
       const files = await fs.readdir(libSubDir).catch(() => []);
       for (const file of files) {
-        if (!file.includes('.so')) continue;
+        if (!file.includes('.so') || path.basename(file) !== file) continue;
         const src = path.join(libSubDir, file);
         const st = await fs.lstat(src);
         if (!st.isFile()) continue;
+        // Stage into a unique sibling temp file and rename atomically (never write through symlinks).
+        const stagedDst = path.join(localLibDir, `.${file}.${process.pid}.tmp`);
         const dst = path.join(localLibDir, file);
-        await fs.copyFile(src, dst);
-        await fs.chmod(dst, 0o755);
+        await fs.copyFile(src, stagedDst);
+        await fs.chmod(stagedDst, 0o755);
+        libHashes[file] = await sha256File(stagedDst);
+        await fs.rename(stagedDst, dst);
         copied.push(file);
       }
     }
@@ -219,25 +224,78 @@ async function installWheelLibraries(wheel, localLibDir, stagingParent) {
       throw new Error(`No shared libraries (*.so*) found inside ${wheel.name}`);
     }
     console.log(`Extracted ${copied.length} shared librar${copied.length === 1 ? 'y' : 'ies'} from ${wheel.name}@${wheel.version}`);
+    return libHashes;
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 }
 
+async function readLibManifest(localLibDir) {
+  try {
+    const raw = JSON.parse(await fs.readFile(path.join(localLibDir, 'lib-manifest.json'), 'utf8'));
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+async function writeLibManifest(localLibDir, hashes) {
+  const manifestFile = path.join(localLibDir, 'lib-manifest.json');
+  const tmpFile = path.join(localLibDir, `.lib-manifest.${process.pid}.tmp`);
+  await fs.writeFile(tmpFile, JSON.stringify(hashes, null, 2) + '\n');
+  await fs.rename(tmpFile, manifestFile);
+}
+
+async function verifyCachedWheelLibs(localLibDir, pattern, recordedHashes) {
+  let entries = [];
+  try {
+    entries = await fs.readdir(localLibDir);
+  } catch {
+    return false;
+  }
+  const matching = entries.filter((entry) => pattern.test(entry));
+  if (matching.length === 0) return false;
+  for (const name of matching) {
+    const fullPath = path.join(localLibDir, name);
+    const st = await fs.lstat(fullPath).catch(() => null);
+    if (!st || !st.isFile()) return false;
+    const expected = recordedHashes[name];
+    if (typeof expected !== 'string' || !expected) return false;
+    const actual = await sha256File(fullPath).catch(() => null);
+    if (actual !== expected) return false;
+  }
+  return true;
+}
+
 async function ensureCudaRuntimeLibs(dir) {
   const localLibDir = path.join(dir, 'lib');
+  const existingStat = await fs.lstat(localLibDir).catch(() => null);
+  if (existingStat && !existingStat.isDirectory()) {
+    throw new Error(`Refusing to use non-directory or symlinked CUDA library path: ${localLibDir}`);
+  }
   await fs.mkdir(localLibDir, { recursive: true });
+  const realLibDir = await fs.realpath(localLibDir);
+  if (path.relative(await fs.realpath(dir), realLibDir).startsWith('..')) {
+    throw new Error(`CUDA library directory escapes install root: ${realLibDir}`);
+  }
+  const recordedHashes = await readLibManifest(localLibDir);
+  const nextHashes = { ...recordedHashes };
+  let updated = false;
+
   for (const wheel of CUDA_RUNTIME_WHEELS) {
     if (await hasSystemLib(wheel.libPattern)) {
       console.log(`Using system ${wheel.name} library (already in ldconfig).`);
       continue;
     }
-    if (await hasLibInDir(localLibDir, wheel.libPattern)) {
-      console.log(`Using cached ${wheel.name} library in ${localLibDir}.`);
+    if (await verifyCachedWheelLibs(localLibDir, wheel.libPattern, nextHashes)) {
+      console.log(`Using SHA256-verified cached ${wheel.name} library in ${localLibDir}.`);
       continue;
     }
-    await installWheelLibraries(wheel, localLibDir, dir);
+    const newHashes = await installWheelLibraries(wheel, localLibDir, dir);
+    Object.assign(nextHashes, newHashes);
+    updated = true;
   }
+  if (updated) await writeLibManifest(localLibDir, nextHashes);
   return localLibDir;
 }
 
@@ -381,6 +439,7 @@ async function smokeTestAndBenchmark(binaryPath, modelPath, humanModelPath, conf
       }
     });
 
+    child.stdin.on('error', (err) => finish(err));
     child.on('error', (err) => finish(err));
     child.on('close', (code, signal) => {
       if (!settled) {
@@ -394,14 +453,17 @@ async function smokeTestAndBenchmark(binaryPath, modelPath, humanModelPath, conf
 
 async function reuseOrDownloadWeight(fileName, expectedSha256, destPath, url, existingCandidates) {
   for (const candidate of existingCandidates) {
-    if (!candidate || !(await fileExists(candidate))) continue;
+    if (!candidate) continue;
+    const st = await fs.lstat(candidate).catch(() => null);
+    if (!st || !st.isFile()) continue;
     const hash = await sha256File(candidate).catch(() => null);
     if (hash === expectedSha256) {
       console.log(`Reusing verified ${fileName} from ${candidate}`);
-      try {
-        await fs.link(candidate, destPath);
-      } catch {
-        await fs.copyFile(candidate, destPath);
+      await fs.copyFile(candidate, destPath);
+      const copiedHash = await sha256File(destPath);
+      if (copiedHash !== expectedSha256) {
+        await fs.unlink(destPath).catch(() => {});
+        throw new Error(`Staged copy verification failed for ${fileName}`);
       }
       return;
     }
@@ -465,13 +527,29 @@ async function installBackend({ backend, dir, manifestPath, configPath, existing
       encoding: 'utf8',
       timeout: 60_000,
     });
-    const innerBinary = path.join(installDir, 'squashfs-root/usr/bin/katago');
-    const innerLibDir = path.join(installDir, 'squashfs-root/usr/lib');
+    const squashRoot = path.join(installDir, 'squashfs-root');
+    const innerBinary = path.join(squashRoot, 'usr/bin/katago');
+    const innerLibDir = path.join(squashRoot, 'usr/lib');
     if (extractRes.status === 0 && (await fileExists(innerBinary))) {
+      const realSquash = await fs.realpath(squashRoot);
+      const realInner = await fs.realpath(innerBinary);
+      const innerStat = await fs.lstat(innerBinary);
+      if (!innerStat.isFile() || path.relative(realSquash, realInner).startsWith('..')) {
+        throw new Error('Extracted KataGo binary is not a regular file inside squashfs-root');
+      }
       await fs.chmod(innerBinary, 0o755);
       binaryPath = innerBinary;
-      if (await fileExists(innerLibDir)) libraryPaths.unshift(innerLibDir);
+      if (await fileExists(innerLibDir)) {
+        const realInnerLib = await fs.realpath(innerLibDir);
+        if (!path.relative(realSquash, realInnerLib).startsWith('..')) {
+          libraryPaths.unshift(innerLibDir);
+        }
+      }
       await fs.unlink(packedBinary).catch(() => {});
+    } else if (isGpu) {
+      throw new Error(
+        `KataGo CUDA AppImage extraction failed (status=${extractRes.status ?? extractRes.signal}): ${(extractRes.stderr || '').trim()}`,
+      );
     }
 
     if (isGpu && cudaCheck?.hasWslDriver && !libraryPaths.includes('/usr/lib/wsl/lib')) {
@@ -482,7 +560,9 @@ async function installBackend({ backend, dir, manifestPath, configPath, existing
       let lddCheck = inspectLddMissing(binaryPath, libraryPaths);
       if (!lddCheck.ok && lddCheck.missing.some((m) => /libnvjitlink\.so\.12/i.test(m))) {
         console.log('Detected missing libnvjitlink.so.12; installing official nvidia-nvjitlink-cu12 wheel...');
-        await installWheelLibraries(OPTIONAL_NVJITLINK_WHEEL, localLibDir, dir);
+        const extraHashes = await installWheelLibraries(OPTIONAL_NVJITLINK_WHEEL, localLibDir, dir);
+        const existingHashes = await readLibManifest(localLibDir);
+        await writeLibManifest(localLibDir, { ...existingHashes, ...extraHashes });
         lddCheck = inspectLddMissing(binaryPath, libraryPaths);
       }
       if (!lddCheck.ok) {
@@ -520,7 +600,9 @@ async function installBackend({ backend, dir, manifestPath, configPath, existing
       [existingManifest?.humanModelPath, existingManifest?.fallback?.humanModelPath],
     );
 
-    await fs.writeFile(stagedConfig, buildAnalysisConfig(backend));
+    // Keep config inside the versioned installDir so manifest rename is the single atomic publish step.
+    const manifestConfigPath = stagedConfig;
+    await fs.writeFile(manifestConfigPath, buildAnalysisConfig(backend));
 
     let benchmark = null;
     if (!skipSmoke) {
@@ -528,16 +610,16 @@ async function installBackend({ backend, dir, manifestPath, configPath, existing
         binaryPath,
         modelPath,
         humanModelPath,
-        stagedConfig,
+        manifestConfigPath,
         libraryPaths,
       );
       if (isGpu && benchmark.vramTotalMiB && benchmark.vramUsedMiB !== null) {
         const freeAfterMiB = benchmark.vramTotalMiB - benchmark.vramUsedMiB;
-        console.log(`GPU VRAM check: ${benchmark.vramUsedMiB}/${benchmark.vramTotalMiB} MiB in use (${freeAfterMiB} MiB free).`);
+        console.log(`GPU VRAM check (sampled device usage): ${benchmark.vramUsedMiB}/${benchmark.vramTotalMiB} MiB in use (${freeAfterMiB} MiB free).`);
       }
     }
 
-    // Preserve previous CPU binary metadata as automatic startup fallback when upgrading to GPU.
+    // Preserve previous CPU binary metadata (with its own immutable versioned config) as startup fallback.
     let fallback = existingManifest?.fallback ?? null;
     if (
       isGpu &&
@@ -545,7 +627,7 @@ async function installBackend({ backend, dir, manifestPath, configPath, existing
       (existingManifest.backend === 'eigenavx2' || existingManifest.backend === 'eigen') &&
       (await fileExists(existingManifest.binaryPath))
     ) {
-      const cpuFallbackCfg = path.join(dir, 'analysis.cpu.cfg');
+      const cpuFallbackCfg = path.join(installDir, 'analysis.cpu-fallback.cfg');
       await fs.writeFile(cpuFallbackCfg, buildAnalysisConfig(existingManifest.backend));
       fallback = {
         backend: existingManifest.backend,
@@ -562,7 +644,7 @@ async function installBackend({ backend, dir, manifestPath, configPath, existing
       binaryPath,
       modelPath,
       humanModelPath,
-      configPath,
+      configPath: manifestConfigPath,
       libraryPaths,
       ...(cudaCheck?.gpu
         ? {
@@ -581,7 +663,6 @@ async function installBackend({ backend, dir, manifestPath, configPath, existing
 
     const stagedManifest = path.join(installDir, 'install.json');
     await fs.writeFile(stagedManifest, JSON.stringify(manifest, null, 2) + '\n');
-    await fs.rename(stagedConfig, configPath);
     await fs.rename(stagedManifest, manifestPath);
     committed = true;
     console.log(`Installed KataGo + Human-SL (${backend}) at ${manifestPath}`);
@@ -637,6 +718,15 @@ async function main() {
   const configPath = path.join(dir, 'analysis.cfg');
   await fs.mkdir(dir, { recursive: true });
 
+  const lockPath = path.join(dir, '.install.lock');
+  const lockHandle = await fs.open(lockPath, 'wx').catch((err) => {
+    if (err?.code === 'EEXIST') {
+      throw new Error(`Another KataGo setup is already running (${lockPath}). Remove it only if no installer is active.`);
+    }
+    throw err;
+  });
+
+  try {
   const existingManifest = await readManifestSafe(manifestPath);
 
   if (values['upgrade-gpu']) {
@@ -697,6 +787,10 @@ async function main() {
     skipSmoke: Boolean(values['skip-smoke']),
     allowFallbackToCpu,
   });
+  } finally {
+    await lockHandle.close().catch(() => {});
+    await fs.unlink(lockPath).catch(() => {});
+  }
 }
 
 main().catch((error) => {

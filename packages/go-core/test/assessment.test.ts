@@ -425,5 +425,96 @@ describe('TurnAssessment v1 calibration & perspective checks', () => {
     });
     expect(promotedTesuji.moveQuality).toBe('brilliant');
     expect(promotedTesuji.scoreLoss).toBe(0);
+
+    // katago_standard must never emit brilliant even if humanPolicy is attached.
+    const standardWithPolicy = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_standard',
+      assessorTier: 'katago_standard',
+      humanSLProfile: 'rank_12k',
+      perspective: 'B',
+      playedMoveGtp: 'E5',
+      playedVertex: [4, 4],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 150, winrate: 0.50, scoreLead: 0.0 },
+        moveInfos: [
+          { move: 'E5', visits: 100, winrate: 0.60, scoreLead: 3.0, order: 0 },
+          { move: 'D4', visits: 40, winrate: 0.44, scoreLead: -1.0, order: 1 },
+        ],
+        humanPolicy: makePolicy(9, 4, 4, 0.01),
+      },
+      afterAnalysis: { rootInfo: { visits: 150, winrate: 0.60, scoreLead: 3.0 }, moveInfos: [] },
+    });
+    expect(standardWithPolicy.moveQuality).toBe('good');
+
+    // Missing / non-finite winrateBefore must not default to contested for brilliant.
+    const nonFiniteWinrate = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_12k',
+      perspective: 'B',
+      playedMoveGtp: 'E5',
+      playedVertex: [4, 4],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 150, winrate: Number.NaN, scoreLead: 0.0 },
+        moveInfos: [
+          { move: 'E5', visits: 100, winrate: 0.60, scoreLead: 3.0, order: 0 },
+          { move: 'D4', visits: 40, winrate: 0.44, scoreLead: -1.0, order: 1 },
+        ],
+        humanPolicy: makePolicy(9, 4, 4, 0.01),
+      },
+      afterAnalysis: { rootInfo: { visits: 150, winrate: 0.60, scoreLead: 3.0 }, moveInfos: [] },
+    });
+    expect(nonFiniteWinrate.moveQuality).toBe('good');
+
+    // Close #2 promotion must require an explicit dedicated probe meeting topVisits floor
+    // and must compare against the strongest distinct sibling alternative.
+    const noDedicatedProbe = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_12k',
+      perspective: 'B',
+      playedMoveGtp: 'E5',
+      playedVertex: [4, 4],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 120, winrate: 0.50, scoreLead: 0.0 },
+        moveInfos: [
+          { move: 'D4', visits: 40, winrate: 0.45, scoreLead: -1.2, order: 0 },
+          { move: 'E5', visits: 55, winrate: 0.52, scoreLead: -1.1, order: 1 },
+        ],
+        humanPolicy: makePolicy(9, 4, 4, 0.01),
+      },
+      afterAnalysis: { rootInfo: { visits: 120, winrate: 0.52, scoreLead: -1.1 }, moveInfos: [] },
+    });
+    expect(noDedicatedProbe.moveQuality).toBe('good');
+
+    const strongerSiblingBlocksBrilliant = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_12k',
+      perspective: 'B',
+      playedMoveGtp: 'E5',
+      playedVertex: [4, 4],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 120, winrate: 0.50, scoreLead: 0.0 },
+        moveInfos: [
+          { move: 'D4', visits: 40, winrate: 0.45, scoreLead: -1.2, order: 0 },
+          { move: 'E5', visits: 12, winrate: 0.44, scoreLead: -1.3, order: 1 },
+          { move: 'F6', visits: 30, winrate: 0.58, scoreLead: 1.5, order: 2 },
+        ],
+        humanPolicy: makePolicy(9, 4, 4, 0.01),
+      },
+      afterAnalysis: { rootInfo: { visits: 120, winrate: 0.62, scoreLead: 2.2 }, moveInfos: [] },
+      dedicatedPlayedMoveInfo: { move: 'E5', visits: 55, winrate: 0.62, scoreLead: 2.2, order: 0 },
+      dedicatedSecondBestMoveInfo: { move: 'D4', visits: 40, winrate: 0.45, scoreLead: -1.2, order: 0 },
+    });
+    expect(strongerSiblingBlocksBrilliant.moveQuality).toBe('good');
   });
 });

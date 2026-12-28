@@ -118,6 +118,9 @@ async function main() {
   if (values['with-katago'] && values['skip-katago']) {
     throw new Error('Cannot combine --with-katago and --skip-katago.');
   }
+  if (values['upgrade-gpu'] && (values['skip-katago'] || values['skip-gpu'])) {
+    throw new Error('Cannot combine --upgrade-gpu with --skip-katago or --skip-gpu.');
+  }
 
   checkNodeVersion();
   console.log(`Dao of Go setup (Node ${process.version})`);
@@ -160,7 +163,11 @@ async function main() {
   let kataGoArgs = null;
   let kataGoLabel = 'Installing KataGo + Human-SL';
 
-  if (values['upgrade-gpu'] && !values['skip-katago'] && !values['skip-gpu']) {
+  const hasExplicitBackend = values['with-katago'] && values.backend !== 'auto';
+  if (hasExplicitBackend) {
+    kataGoArgs = ['--backend', values.backend, '--force'];
+    kataGoLabel = `Installing KataGo + Human-SL (${values.backend})`;
+  } else if (values['upgrade-gpu']) {
     kataGoArgs = ['--upgrade-gpu'];
     kataGoLabel = 'Upgrading KataGo + Human-SL to CUDA GPU';
   } else if (isCpuInstall && detectedGpu && !values['skip-katago'] && !values['skip-gpu']) {

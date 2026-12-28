@@ -73,45 +73,42 @@ function resolveConfiguredMaxVisits(backend: string | null): number {
 async function resolveOptionalKataGoSupervisor(options?: {
   readonly verifyStartup?: boolean;
 }): Promise<KataGoSupervisor | null> {
-  const explicitModel = process.env.KATAGO_MODEL_PATH?.trim();
-  let manifest: Record<string, unknown> = {};
   const manifestPath = process.env.KATAGO_INSTALL_MANIFEST ||
     path.resolve(process.cwd(), 'data/katago/install.json');
-  if (!explicitModel) {
-    try {
-      manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8')) ?? {};
-    } catch {
-      if (options?.verifyStartup) {
-        const probe = await detectKataGoEnvironment();
-        const gpuLabel = probe.gpuName ?? 'none';
-        process.stdout.write(
-          `[KataGo] backend=offline_demo gpu=${JSON.stringify(gpuLabel)} reason="KataGo manifest not found (run ./install.sh --with-katago)"\n`,
-        );
-      }
-      return null;
-    }
+  let manifest: Record<string, unknown> = {};
+  let manifestLoaded = false;
+  try {
+    manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8')) ?? {};
+    manifestLoaded = true;
+  } catch {
+    manifest = {};
   }
 
-  const localLibDir = path.join(path.dirname(path.resolve(manifestPath)), 'lib');
-  const envProbe = await detectKataGoEnvironment({ localLibDir });
+  const explicitModel = process.env.KATAGO_MODEL_PATH?.trim();
+  const explicitHumanModel = process.env.KATAGO_HUMAN_MODEL_PATH?.trim();
   const explicitBinary = process.env.KATAGO_BIN?.trim();
-  const binary = explicitBinary && !explicitBinary.includes(path.sep)
-    ? await resolveBinaryPath([explicitBinary])
-    : explicitBinary || (explicitModel ? envProbe.binaryPath : manifest.binaryPath);
-  const [binaryPath, modelPath, humanModelPath, configPath] = await Promise.all([
-    accessibleFile(binary, fs.constants.X_OK),
-    accessibleFile(explicitModel || manifest.modelPath),
-    accessibleFile(process.env.KATAGO_HUMAN_MODEL_PATH?.trim() || manifest.humanModelPath),
-    accessibleFile(manifest.configPath),
-  ]);
-  if (!binaryPath || !modelPath) {
+
+  if (!manifestLoaded && !explicitModel) {
     if (options?.verifyStartup) {
+      const probe = await detectKataGoEnvironment();
       process.stdout.write(
-        `[KataGo] backend=offline_demo gpu=${JSON.stringify(envProbe.gpuName ?? 'none')} reason="KataGo binary or model missing/inaccessible"\n`,
+        `[KataGo] backend=offline_demo gpu=${JSON.stringify(probe.gpuName ?? 'none')} reason="KataGo manifest not found (run ./install.sh --with-katago)"\n`,
       );
     }
     return null;
   }
+
+  const localLibDir = path.join(path.dirname(path.resolve(manifestPath)), 'lib');
+  const envProbe = await detectKataGoEnvironment({ localLibDir });
+  const binaryCandidate = explicitBinary && !explicitBinary.includes(path.sep)
+    ? await resolveBinaryPath([explicitBinary])
+    : explicitBinary || manifest.binaryPath || (explicitModel ? envProbe.binaryPath : null);
+  const [binaryPath, modelPath, humanModelPath, configPath] = await Promise.all([
+    accessibleFile(binaryCandidate, fs.constants.X_OK),
+    accessibleFile(explicitModel || manifest.modelPath),
+    accessibleFile(explicitHumanModel || manifest.humanModelPath),
+    accessibleFile(manifest.configPath),
+  ]);
 
   const manifestBackend = typeof manifest.backend === 'string' && manifest.backend.trim()
     ? manifest.backend.trim()
@@ -119,22 +116,60 @@ async function resolveOptionalKataGoSupervisor(options?: {
   const manifestLibraryPaths = parseStringArray(manifest.libraryPaths);
   const primaryMaxVisits = resolveConfiguredMaxVisits(manifestBackend);
 
-  const primary = new KataGoSupervisor({
-    backend: manifestBackend,
-    libraryPaths: manifestLibraryPaths,
-    katagoPath: binaryPath,
-    modelPath,
-    humanModelPath,
-    configPath: configPath ?? undefined,
-    maxVisits: primaryMaxVisits,
-    warmupTimeoutMs: 60_000,
-    nnMaxBatchSize: envProbe.recommendedConfig.nnMaxBatchSize,
-    nnCacheSizePowerOfTwo: envProbe.recommendedConfig.nnCacheSizePowerOfTwo,
-    numSearchThreads: envProbe.recommendedConfig.numSearchThreads,
-  });
+  const fb = manifest.fallback && typeof manifest.fallback === 'object'
+    ? (manifest.fallback as Record<string, unknown>)
+    : null;
+  const resolveFallbackSupervisor = async (): Promise<{
+    readonly supervisor: KataGoSupervisor;
+    readonly backend: string;
+    readonly maxVisits: number;
+  } | null> => {
+    if (!fb) return null;
+    const [fbBinary, fbModel, fbHuman, fbConfig] = await Promise.all([
+      accessibleFile(fb.binaryPath, fs.constants.X_OK),
+      accessibleFile(explicitModel || fb.modelPath || manifest.modelPath),
+      accessibleFile(explicitHumanModel || fb.humanModelPath || manifest.humanModelPath),
+      accessibleFile(fb.configPath),
+    ]);
+    const fbBackend = typeof fb.backend === 'string' && fb.backend.trim() ? fb.backend.trim() : null;
+    if (!fbBinary || !fbModel || !fbBackend) return null;
+    const fbMaxVisits = resolveConfiguredMaxVisits(fbBackend);
+    return {
+      backend: fbBackend,
+      maxVisits: fbMaxVisits,
+      supervisor: new KataGoSupervisor({
+        backend: fbBackend,
+        libraryPaths: parseStringArray(fb.libraryPaths),
+        katagoPath: fbBinary,
+        modelPath: fbModel,
+        humanModelPath: fbHuman,
+        configPath: fbConfig ?? undefined,
+        maxVisits: fbMaxVisits,
+        warmupTimeoutMs: 60_000,
+        nnMaxBatchSize: 8,
+        nnCacheSizePowerOfTwo: 16,
+        numSearchThreads: 4,
+      }),
+    };
+  };
 
   if (!options?.verifyStartup) {
-    return primary;
+    if (binaryPath && modelPath) {
+      return new KataGoSupervisor({
+        backend: manifestBackend,
+        libraryPaths: manifestLibraryPaths,
+        katagoPath: binaryPath,
+        modelPath,
+        humanModelPath,
+        configPath: configPath ?? undefined,
+        maxVisits: primaryMaxVisits,
+        warmupTimeoutMs: 60_000,
+        nnMaxBatchSize: envProbe.recommendedConfig.nnMaxBatchSize,
+        nnCacheSizePowerOfTwo: envProbe.recommendedConfig.nnCacheSizePowerOfTwo,
+        numSearchThreads: envProbe.recommendedConfig.numSearchThreads,
+      });
+    }
+    return (await resolveFallbackSupervisor())?.supervisor ?? null;
   }
 
   const gpuName = envProbe.gpuName ?? 'none';
@@ -144,66 +179,65 @@ async function resolveOptionalKataGoSupervisor(options?: {
     ? (manifest.benchmark as Record<string, unknown>)
     : null;
 
-  let active = primary;
+  let active: KataGoSupervisor | null = null;
   let activeBackend = manifestBackend;
   let activeMaxVisits = primaryMaxVisits;
   let fallbackReason = 'none';
 
-  try {
-    await primary.start();
-  } catch (err) {
-    await primary.shutdown().catch(() => {});
-    const primaryErrMsg = err instanceof Error ? err.message : String(err);
-    const fb = manifest.fallback && typeof manifest.fallback === 'object'
-      ? (manifest.fallback as Record<string, unknown>)
-      : null;
-    const fbBinary = fb ? await accessibleFile(fb.binaryPath, fs.constants.X_OK) : null;
-    const fbBackend = fb && typeof fb.backend === 'string' && fb.backend.trim() ? fb.backend.trim() : null;
-    const fbLibs = fb ? parseStringArray(fb.libraryPaths) : [];
-    const fbModel = (fb ? await accessibleFile(fb.modelPath) : null) ?? modelPath;
-    const fbHuman = (fb ? await accessibleFile(fb.humanModelPath) : null) ?? humanModelPath;
-    if (fbBinary && fbBackend) {
-      fallbackReason = `${manifestBackend} failed (${primaryErrMsg}); fell back to ${fbBackend}`;
-      activeBackend = fbBackend;
-      activeMaxVisits = resolveConfiguredMaxVisits(fbBackend);
-      active = new KataGoSupervisor({
-        backend: fbBackend,
-        libraryPaths: fbLibs,
-        katagoPath: fbBinary,
-        modelPath: fbModel,
-        humanModelPath: fbHuman,
-        configPath: (fb && await accessibleFile(fb.configPath)) ?? undefined,
-        maxVisits: activeMaxVisits,
-        warmupTimeoutMs: 60_000,
-        nnMaxBatchSize: 8,
-        nnCacheSizePowerOfTwo: 16,
-        numSearchThreads: 4,
-      });
-      await active.start().catch((fbErr: unknown) => {
-        fallbackReason = `${fallbackReason}; fallback also failed (${fbErr instanceof Error ? fbErr.message : String(fbErr)})`;
-      });
+  if (binaryPath && modelPath) {
+    const primary = new KataGoSupervisor({
+      backend: manifestBackend,
+      libraryPaths: manifestLibraryPaths,
+      katagoPath: binaryPath,
+      modelPath,
+      humanModelPath,
+      configPath: configPath ?? undefined,
+      maxVisits: primaryMaxVisits,
+      warmupTimeoutMs: 60_000,
+      nnMaxBatchSize: envProbe.recommendedConfig.nnMaxBatchSize,
+      nnCacheSizePowerOfTwo: envProbe.recommendedConfig.nnCacheSizePowerOfTwo,
+      numSearchThreads: envProbe.recommendedConfig.numSearchThreads,
+    });
+    try {
+      await primary.start();
+      active = primary;
+    } catch (err) {
+      await primary.shutdown().catch(() => {});
+      fallbackReason = `${manifestBackend} failed (${err instanceof Error ? err.message : String(err)})`;
+    }
+  } else {
+    fallbackReason = `${manifestBackend} binary or model missing/inaccessible`;
+  }
+
+  if (!active) {
+    const fbResolved = await resolveFallbackSupervisor();
+    if (fbResolved) {
+      try {
+        await fbResolved.supervisor.start();
+        active = fbResolved.supervisor;
+        activeBackend = fbResolved.backend;
+        activeMaxVisits = fbResolved.maxVisits;
+        fallbackReason = `${fallbackReason}; fell back to ${fbResolved.backend}`;
+      } catch (fbErr) {
+        await fbResolved.supervisor.shutdown().catch(() => {});
+        fallbackReason = `${fallbackReason}; fallback ${fbResolved.backend} also failed (${fbErr instanceof Error ? fbErr.message : String(fbErr)})`;
+      }
     } else {
-      fallbackReason = `${manifestBackend} failed (${primaryErrMsg}); no fallback configured`;
+      fallbackReason = `${fallbackReason}; no usable fallback configured`;
     }
   }
 
   let throughputLabel = 'n/a';
-  if (active.isReady()) {
+  if (active) {
     const isGpu = activeBackend === 'cuda' || activeBackend === 'tensorrt';
-    if (isGpu) {
-      try {
-        const bench = await active.measureWarmThroughput(60);
-        throughputLabel = `${bench.visitsPerSec} visits/s`;
-      } catch {
-        throughputLabel = 'n/a';
-      }
-    } else if (typeof manifestBench?.warmVisitsPerSec9x9 === 'number') {
+    if (!isGpu && typeof manifestBench?.warmVisitsPerSec9x9 === 'number') {
       throughputLabel = `${manifestBench.warmVisitsPerSec9x9} visits/s (cached)`;
     } else {
       try {
         const bench = await active.measureWarmThroughput(60);
         throughputLabel = `${bench.visitsPerSec} visits/s`;
       } catch {
+        // Optional startup benchmark never disables a healthy engine.
         throughputLabel = 'n/a';
       }
     }
@@ -217,10 +251,10 @@ async function resolveOptionalKataGoSupervisor(options?: {
         : 'none';
 
   process.stdout.write(
-    `[KataGo] backend=${activeBackend} gpu=${JSON.stringify(gpuName)} vram=${vramLabel} driver=${driverLabel} maxVisits=${activeMaxVisits} warmThroughput=${JSON.stringify(throughputLabel)} fallback=${JSON.stringify(effectiveFallback)}\n`,
+    `[KataGo] backend=${active ? activeBackend : 'offline_demo'} gpu=${JSON.stringify(gpuName)} vram=${vramLabel} driver=${driverLabel} maxVisits=${active ? activeMaxVisits : 0} warmThroughput=${JSON.stringify(throughputLabel)} fallback=${JSON.stringify(effectiveFallback)}\n`,
   );
 
-  return active.isReady() ? active : null;
+  return active;
 }
 
 export async function createConfiguredServer(

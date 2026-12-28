@@ -72,20 +72,24 @@ const headerStyle: CSSProperties = {
   borderBottom: '1px solid var(--border-glass)',
 };
 
-const pillBase: CSSProperties = {
+const pillStruct: CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
   gap: '.25rem',
-  padding: '.12rem .42rem',
+  padding: '.12rem .48rem',
   borderRadius: '999px',
-  fontSize: '.68rem',
-  fontWeight: 600,
+  fontSize: '.75rem',
   lineHeight: 1.25,
+  whiteSpace: 'nowrap',
+  flex: '0 0 auto',
+};
+
+const pillBase: CSSProperties = {
+  ...pillStruct,
+  fontWeight: 600,
   border: '1px solid var(--border-glass)',
   color: 'var(--text-secondary)',
   background: 'transparent',
-  whiteSpace: 'nowrap',
-  flex: '0 0 auto',
 };
 
 const buttonBase: CSSProperties = {
@@ -246,15 +250,18 @@ function QualityBadge({ assessment }: { readonly assessment: TurnAssessment | nu
   if (!assessment || !assessment.moveQuality) return null;
   const quality = assessment.moveQuality;
   const loss = assessment.scoreLoss;
-  const meta = getMoveQualityBadgeMeta(quality, loss, assessment.rules.boardSize);
+  const meta = getMoveQualityBadgeMeta(quality, loss, assessment.rules.boardSize, {
+    isSelfAtari: assessment.tacticalFacts?.isSelfAtari,
+  });
   const lossText = typeof loss === 'number' && Number.isFinite(loss)
     ? ` · ${loss > 0 ? '−' : ''}${Math.abs(loss).toFixed(1)} pts`
     : '';
   return (
     <span
       className={meta.className || undefined}
-      style={{ ...pillBase, ...meta.style }}
+      style={meta.tier === 'brilliant' ? pillStruct : { ...pillBase, ...meta.style }}
       title={meta.title}
+      aria-label={`${meta.title}${lossText}`}
     >
       {meta.displayLabel}{lossText}
     </span>

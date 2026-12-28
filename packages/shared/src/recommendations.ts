@@ -85,10 +85,15 @@ export function getMoveGradeThresholdsForBoardSize(boardSize: BoardSize): MoveGr
   return MOVE_GRADE_THRESHOLDS[boardSize] ?? MOVE_GRADE_THRESHOLDS[9];
 }
 
+export interface ResolveVisualTierOptions {
+  readonly isSelfAtari?: boolean;
+}
+
 export function resolveMoveQualityVisualTier(
   moveQuality: MoveQuality,
   scoreLoss: number | null | undefined,
   boardSize: BoardSize,
+  options?: ResolveVisualTierOptions,
 ): MoveVisualTier {
   if (moveQuality === 'brilliant') return 'brilliant';
   const t = getMoveGradeThresholdsForBoardSize(boardSize);
@@ -106,10 +111,26 @@ export function resolveMoveQualityVisualTier(
   if (moveQuality === 'mistake') {
     return 'mistake';
   }
+  // Forced 9x9 self-atari blunders always render as Dark Red severe blunder.
+  if (boardSize === 9 && options?.isSelfAtari && loss !== null && loss > t.playable + EPS) {
+    return 'blunder';
+  }
   if (loss !== null && loss > t.mistake + EPS && loss <= t.bad + EPS) {
     return 'bad';
   }
   return 'blunder';
+}
+
+export function isForcedSelfAtariBlunder(
+  moveQuality: MoveQuality,
+  scoreLoss: number | null | undefined,
+  boardSize: BoardSize,
+  isSelfAtari?: boolean,
+): boolean {
+  if (moveQuality !== 'blunder' || boardSize !== 9 || !isSelfAtari) return false;
+  if (typeof scoreLoss !== 'number' || !Number.isFinite(scoreLoss)) return false;
+  const t = getMoveGradeThresholdsForBoardSize(boardSize);
+  return scoreLoss > t.playable + EPS && scoreLoss <= t.bad + EPS;
 }
 
 export function formatMoveGradeRange(tier: MoveRecommendationTier, boardSize: BoardSize): string {
@@ -119,15 +140,15 @@ export function formatMoveGradeRange(tier: MoveRecommendationTier, boardSize: Bo
     case 'optimal':
       return `≤${fmt(t.optimal)} pts`;
     case 'strong':
-      return `${fmt(t.optimal)}–${fmt(t.strong)} pts`;
+      return `>${fmt(t.optimal)}–${fmt(t.strong)} pts`;
     case 'solid':
-      return `${fmt(t.strong)}–${fmt(t.solid)} pts`;
+      return `>${fmt(t.strong)}–${fmt(t.solid)} pts`;
     case 'playable':
-      return `${fmt(t.solid)}–${fmt(t.playable)} pts`;
+      return `>${fmt(t.solid)}–${fmt(t.playable)} pts`;
     case 'mistake':
-      return `${fmt(t.playable)}–${fmt(t.mistake)} pts`;
+      return `>${fmt(t.playable)}–${fmt(t.mistake)} pts`;
     case 'bad':
-      return `${fmt(t.mistake)}–${fmt(t.bad)} pts`;
+      return `>${fmt(t.mistake)}–${fmt(t.bad)} pts`;
     case 'blunder':
       return `>${fmt(t.bad)} pts`;
   }

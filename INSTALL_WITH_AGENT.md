@@ -51,8 +51,8 @@ Choose the right non-interactive command:
   What this does automatically:
   - Copies `.env.example` to `.env.local` if missing (preserving any existing `.env.local`).
   - Installs locked npm dependencies (`npm ci`), builds all TypeScript workspaces, and builds `apps/web/dist`.
-  - Detects an NVIDIA GPU (`nvidia-smi` / `/usr/lib/wsl/lib/nvidia-smi` + `libcuda.so.1`), downloads SHA256-verified CUDA 12.8 + cuDNN 9.8.0 PyPI runtime wheels into `data/katago/lib/` (skipping anything already present in `ldconfig` or cache), extracts the KataGo `v1.18.1` AppImage, verifies zero missing libraries via `ldd`, runs a real dual-net Human-SL smoke test + warm `9×9` benchmark, and falls back cleanly to CPU `eigenavx2` if GPU setup fails.
-  - **Existing CPU installs:** Re-running `./install.sh --upgrade-gpu --yes` upgrades an existing `eigenavx2`/`eigen` manifest to `cuda` while reusing verified neural-net weights and preserving the CPU binary as automatic startup fallback.
+  - Detects an NVIDIA GPU (`nvidia-smi` / `/usr/lib/wsl/lib/nvidia-smi` + `libcuda.so.1`), downloads SHA256-verified CUDA 12.8 + cuDNN 9.8.0 PyPI runtime wheels into `data/katago/lib/` (skipping anything already present in `ldconfig` or verified cache), extracts the KataGo `v1.18.1` AppImage, verifies zero missing libraries via `ldd`, runs a real dual-net Human-SL smoke test + warm `9×9` benchmark, and falls back cleanly to CPU `eigenavx2` if GPU setup fails (a fresh successful CUDA install does not install a separate CPU binary).
+  - **Existing CPU installs:** Re-running `./install.sh --upgrade-gpu --yes` upgrades an existing `eigenavx2`/`eigen` manifest to `cuda` while reusing verified neural-net weights and preserving the existing CPU binary as automatic startup fallback.
 
 - **macOS, ARM64, or instant Offline Demo (no KataGo download):**
   ```sh
@@ -105,7 +105,7 @@ Verify the health endpoint (without changing the default port unless `8788` is a
 curl -fsS http://127.0.0.1:8788/api/health
 ```
 
-Confirm `"ok": true` (and `"kataGoAvailable": true` / `"kataGoBackend": "cuda"` when KataGo GPU is installed).
+Confirm `"ok": true`. When KataGo is installed, expect `"kataGoAvailable": true` (with `"kataGoBackend": "cuda"` and default `"kataGoMaxVisits": 400` on GPU, or `"eigenavx2"` / `120` on CPU; override via `KATAGO_MAX_VISITS` in `.env.local`). For Offline Demo (`--skip-katago`), `"kataGoAvailable": false` is expected.
 
 ### 5. Report Back to the User
 
@@ -125,7 +125,7 @@ Give the user a concise summary containing:
 | `Node.js >= 26.13.1 is required` | Older system Node | Run `nvm install 26 && nvm use 26`, then re-run `./install.sh` |
 | Slow I/O or SQLite errors on WSL2 | Checkout lives under `/mnt/c/` | Move/re-clone under Linux ext4 (e.g., `~/dao-of-go`) |
 | `GPU Acceleration` shown as `OPTIONAL` in `npm run doctor` | Host has NVIDIA GPU, but KataGo uses CPU | Run `./install.sh --upgrade-gpu --yes` (zero sudo, keeps CPU fallback) |
-| `[KataGo]` logs `fallback=...` with `eigenavx2` | Missing driver `libcuda.so.1`, low VRAM, or failed CUDA init | Check `nvidia-smi` (or `/usr/lib/wsl/lib/nvidia-smi`), confirm Windows/Linux NVIDIA driver is current, and retry `./install.sh --upgrade-gpu --yes` |
+| `[KataGo]` logs `fallback=...` with `eigenavx2` or `offline_demo` | Missing driver `libcuda.so.1`, low VRAM, or failed CUDA init | Check `nvidia-smi` (or `/usr/lib/wsl/lib/nvidia-smi`), confirm Windows/Linux NVIDIA driver is current, and retry `./install.sh --upgrade-gpu --yes` (`eigenavx2` startup fallback requires an existing CPU binary, e.g., from `--upgrade-gpu`; otherwise the server falls back to `offline_demo`) |
 | `curl` or `unzip` not found | Missing minimal OS utility | Tell the user to install `curl` and `unzip` (e.g., via their OS package manager) |
 | `codex` / `agy` shows `auth required` or `not installed` | CLI missing or unauthenticated | Play immediately on Offline Demo, or sign into the CLI and click **Probe CLIs** in Settings |
 | Port `8788` already in use | Another local app holds `8788` | Do **not** kill unknown processes; ask the user for a free loopback `PORT` (e.g., `5179` or `8790`) in `.env.local` |

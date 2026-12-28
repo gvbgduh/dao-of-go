@@ -295,7 +295,33 @@ export function MatchView(props: MatchViewProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [viewOpen, setViewOpen] = useState(false);
   const legendRef = useRef<HTMLDivElement>(null);
+  const legendTriggerRef = useRef<HTMLButtonElement>(null);
   const legendPopoverRef = useRef<HTMLDivElement>(null);
+  const legendCloseTimerRef = useRef<number | null>(null);
+  const legendFocusOnOpenRef = useRef(false);
+  const openLegendHover = useCallback(() => {
+    if (legendCloseTimerRef.current !== null) {
+      window.clearTimeout(legendCloseTimerRef.current);
+      legendCloseTimerRef.current = null;
+    }
+    setLegendHover(true);
+  }, []);
+  const scheduleLegendHoverClose = useCallback(() => {
+    if (legendCloseTimerRef.current !== null) window.clearTimeout(legendCloseTimerRef.current);
+    legendCloseTimerRef.current = window.setTimeout(() => {
+      legendCloseTimerRef.current = null;
+      setLegendHover(false);
+    }, 160);
+  }, []);
+  useEffect(() => () => {
+    if (legendCloseTimerRef.current !== null) window.clearTimeout(legendCloseTimerRef.current);
+  }, []);
+  useEffect(() => {
+    if (!legendOpen || !legendFocusOnOpenRef.current) return;
+    legendFocusOnOpenRef.current = false;
+    const raf = requestAnimationFrame(() => legendPopoverRef.current?.focus());
+    return () => cancelAnimationFrame(raf);
+  }, [legendOpen, legendPinned]);
   const moreRef = useRef<HTMLDivElement>(null);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -352,7 +378,15 @@ export function MatchView(props: MatchViewProps) {
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (legendOpen) { setLegendPinned(false); setLegendHover(false); }
+      if (legendOpen) {
+        if (legendCloseTimerRef.current !== null) {
+          window.clearTimeout(legendCloseTimerRef.current);
+          legendCloseTimerRef.current = null;
+        }
+        setLegendPinned(false);
+        setLegendHover(false);
+        legendTriggerRef.current?.focus();
+      }
       if (moreOpen) {
         setMoreOpen(false);
         moreTriggerRef.current?.focus();
@@ -981,11 +1015,12 @@ export function MatchView(props: MatchViewProps) {
         <div
           id="board-legend-popover"
           ref={legendPopoverRef}
+          tabIndex={-1}
           role="region"
           aria-label="Board marker legend"
-          onMouseEnter={() => setLegendHover(true)}
-          onMouseLeave={() => setLegendHover(false)}
-          className={panel + ' absolute left-2 sm:left-3 bottom-full mb-2 z-40 w-80 max-w-[calc(100vw-1rem)] max-h-[68vh] overflow-y-auto rounded-xl border p-3 text-xs shadow-xl space-y-2.5'}
+          onMouseEnter={openLegendHover}
+          onMouseLeave={scheduleLegendHoverClose}
+          className={panel + ' absolute left-2 sm:left-3 bottom-full mb-2 z-40 w-80 max-w-[calc(100vw-1rem)] max-h-[68dvh] overflow-y-auto rounded-xl border p-3 text-xs shadow-xl space-y-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-cyan)]'}
         >
           <div>
             <div className="mb-1.5 font-semibold text-[var(--text-primary)]">Board Markers</div>
@@ -1017,12 +1052,12 @@ export function MatchView(props: MatchViewProps) {
             <div className="mb-1 font-semibold text-[var(--text-primary)]">
               Move Quality &amp; Recommendations ({size}×{size})
             </div>
-            <p className="mb-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
-              Board rings and chat tags share the same color scale based on estimated point loss vs. the best move.
+            <p className="mb-1.5 text-xs leading-snug text-[var(--text-muted)]">
+              Recommendation rings use seven point-loss tiers from Gold to Dark Red and compare displayed board candidates (or pass if Pass ★ shows). Chat tags grade played moves by estimated point loss vs. the best move; exceptional played moves can earn a separate Platinum Brilliant badge.
             </p>
             <ul className="space-y-1.5 text-[var(--text-secondary)]">
               <li className="flex items-center gap-2">
-                <span aria-hidden="true" className="quality-badge-platinum inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] leading-none">
+                <span aria-hidden="true" className="quality-badge-platinum inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] leading-none">
                   ✦
                 </span>
                 <span><strong>Brilliant</strong> <span className="text-[var(--text-muted)]">(Platinum tag)</span> · rare hidden best move</span>
@@ -1074,7 +1109,7 @@ export function MatchView(props: MatchViewProps) {
                   <circle cx="10" cy="10" r="9" fill="#0c1017" />
                   <circle cx="10" cy="10" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.blunder} strokeWidth="2.5" strokeDasharray="3 2" />
                 </svg>
-                <span><strong>Dark red · Severe blunder</strong> · {formatMoveGradeRange('blunder', size)}</span>
+                <span><strong>Dark red · Severe blunder</strong> · {formatMoveGradeRange('blunder', size)} <span className="text-[var(--text-muted)]">(or 9×9 self-atari penalty)</span></span>
               </li>
             </ul>
           </div>
@@ -1113,14 +1148,22 @@ export function MatchView(props: MatchViewProps) {
               );
             }}>{isHumanLocal || theme === 'classic' ? 'Hint' : 'Elder'}</button>
           )}
-          <div ref={legendRef} className="inline-flex" onMouseEnter={() => setLegendHover(true)} onMouseLeave={() => setLegendHover(false)}>
+          <div ref={legendRef} className="inline-flex" onMouseEnter={openLegendHover} onMouseLeave={scheduleLegendHoverClose}>
             <button
+              ref={legendTriggerRef}
               type="button"
               className={control + ' size-11 px-0'}
               aria-label="Board overlay legend"
               aria-expanded={legendOpen}
               aria-controls="board-legend-popover"
-              onClick={() => setLegendPinned(v => !v)}
+              onClick={() => {
+                if (legendPinned) {
+                  setLegendPinned(false);
+                } else {
+                  legendFocusOnOpenRef.current = true;
+                  setLegendPinned(true);
+                }
+              }}
             >
               ⓘ
             </button>

@@ -161,6 +161,20 @@ async function runBenchmarkSuite(label, target, visitBudgets, positions) {
     }
   });
 
+  const rejectAllPending = (err) => {
+    for (const [id, entry] of pending.entries()) {
+      pending.delete(id);
+      entry.reject(err);
+    }
+  };
+  child.stdin.on('error', (err) => rejectAllPending(err));
+  child.on('error', (err) => rejectAllPending(err));
+  child.on('close', (code, signal) => {
+    if (pending.size > 0) {
+      rejectAllPending(new Error(`KataGo exited unexpectedly (code=${code}, signal=${signal})\n${stderrTail}`));
+    }
+  });
+
   const sendQuery = (payload, timeoutMs = 120_000) =>
     new Promise((resolve, reject) => {
       const id = `bench_${++seq}`;
@@ -242,7 +256,8 @@ async function runBenchmarkSuite(label, target, visitBudgets, positions) {
         medianMs: Math.round(median(latencies)),
         p95Ms: Math.round(percentile95(latencies)),
         avgVisitsPerSec: Number(((totalVisits * 1000) / totalMs).toFixed(1)),
-        peakVramMiB,
+        coldStartupMs,
+        sampledDeviceVramMiB: peakVramMiB,
         vramDeltaMiB:
           peakVramMiB !== null && vramBefore?.usedMiB !== undefined
             ? peakVramMiB - vramBefore.usedMiB
@@ -262,19 +277,18 @@ async function main() {
   const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
   const results = [];
 
+  const useAllPositions = process.argv.includes('--all-positions');
+  const sharedPositions = useAllPositions ? POSITIONS : [POSITIONS[0], POSITIONS[1], POSITIONS[4]];
   if (manifest.backend === 'cuda' || manifest.backend === 'tensorrt') {
-    // Run each budget in a fresh daemon or separate budget list — fresh per budget avoids tree-cache bias!
     const gpuBudgetRows = [];
-    let gpuStartup = null;
     for (const budget of [120, 200, 300, 400]) {
-      const res = await runBenchmarkSuite(`gpu-${budget}`, manifest, [budget], POSITIONS);
-      gpuStartup = res.coldStartupMs;
+      const res = await runBenchmarkSuite(`gpu-${budget}`, manifest, [budget], sharedPositions);
       gpuBudgetRows.push(...res.rows);
       console.log(
-        `GPU ${budget}v -> median=${res.rows[0].medianMs}ms p95=${res.rows[0].p95Ms}ms throughput=${res.rows[0].avgVisitsPerSec}v/s vramDelta=${res.rows[0].vramDeltaMiB ?? '?'}MiB`,
+        `GPU ${budget}v (n=${sharedPositions.length}) -> median=${res.rows[0].medianMs}ms max=${res.rows[0].p95Ms}ms throughput=${res.rows[0].avgVisitsPerSec}v/s sampledVram=${res.rows[0].sampledDeviceVramMiB ?? '?'}MiB`,
       );
     }
-    results.push({ backend: manifest.backend, coldStartupMs: gpuStartup, rows: gpuBudgetRows });
+    results.push({ backend: manifest.backend, rows: gpuBudgetRows });
   }
 
   const cpuTarget =
@@ -284,16 +298,14 @@ async function main() {
 
   if (cpuTarget) {
     const cpuBudgetRows = [];
-    let cpuStartup = null;
     for (const budget of [60, 120]) {
-      const res = await runBenchmarkSuite(`cpu-${budget}`, cpuTarget, [budget], POSITIONS.slice(0, 2).concat([POSITIONS[4]]));
-      cpuStartup = res.coldStartupMs;
+      const res = await runBenchmarkSuite(`cpu-${budget}`, cpuTarget, [budget], sharedPositions);
       cpuBudgetRows.push(...res.rows);
       console.log(
-        `CPU ${budget}v -> median=${res.rows[0].medianMs}ms p95=${res.rows[0].p95Ms}ms throughput=${res.rows[0].avgVisitsPerSec}v/s`,
+        `CPU ${budget}v (n=${sharedPositions.length}) -> median=${res.rows[0].medianMs}ms max=${res.rows[0].p95Ms}ms throughput=${res.rows[0].avgVisitsPerSec}v/s`,
       );
     }
-    results.push({ backend: cpuTarget.backend, coldStartupMs: cpuStartup, rows: cpuBudgetRows });
+    results.push({ backend: cpuTarget.backend, rows: cpuBudgetRows });
   }
 
   console.log('\n=== JSON SUMMARY ===');

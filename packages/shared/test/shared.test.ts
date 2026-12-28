@@ -12,6 +12,7 @@ import {
   getDefaultMentor,
   getMoveGradeThresholdsForBoardSize,
   gradeRecommendedMoves,
+  isForcedSelfAtariBlunder,
   MOVE_GRADE_THRESHOLDS,
   normalizeRecommendationCount,
   parseRosterCatalog,
@@ -170,12 +171,17 @@ describe('@dao-of-go/shared', () => {
     expect(resolveMoveQualityVisualTier('inaccuracy', 1.8, 9)).toBe('playable');
     expect(resolveMoveQualityVisualTier('mistake', 3.2, 9)).toBe('mistake');
     expect(resolveMoveQualityVisualTier('blunder', 5.5, 9)).toBe('bad');
+    expect(resolveMoveQualityVisualTier('blunder', 5.5, 9, { isSelfAtari: true })).toBe('blunder');
     expect(resolveMoveQualityVisualTier('blunder', 9.0, 9)).toBe('blunder');
-    expect(resolveMoveQualityVisualTier('blunder', 2.4, 9)).toBe('blunder'); // forced self-atari blunder
+    expect(resolveMoveQualityVisualTier('blunder', 2.4, 9, { isSelfAtari: true })).toBe('blunder'); // forced self-atari blunder
+    expect(isForcedSelfAtariBlunder('blunder', 5.5, 9, true)).toBe(true);
+    expect(isForcedSelfAtariBlunder('blunder', 5.5, 9, false)).toBe(false);
+    expect(isForcedSelfAtariBlunder('blunder', 9.0, 9, true)).toBe(false);
+    expect(isForcedSelfAtariBlunder('blunder', 5.5, 19, true)).toBe(false);
     expect(formatMoveGradeRange('optimal', 9)).toBe('≤0.3 pts');
-    expect(formatMoveGradeRange('strong', 9)).toBe('0.3–0.8 pts');
-    expect(formatMoveGradeRange('solid', 13)).toBe('1.0–1.7 pts');
-    expect(formatMoveGradeRange('mistake', 19)).toBe('3.0–6.5 pts');
+    expect(formatMoveGradeRange('strong', 9)).toBe('>0.3–0.8 pts');
+    expect(formatMoveGradeRange('solid', 13)).toBe('>1.0–1.7 pts');
+    expect(formatMoveGradeRange('mistake', 19)).toBe('>3.0–6.5 pts');
     expect(formatMoveGradeRange('blunder', 19)).toBe('>13.0 pts');
   });
 

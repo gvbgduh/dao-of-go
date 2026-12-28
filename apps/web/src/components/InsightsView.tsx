@@ -1427,6 +1427,7 @@ function ReviewsTabPanel({
                               className={`inline-flex min-h-[26px] items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold leading-snug ${qm.className}`}
                               style={qm.style}
                               title={qm.title}
+                              aria-label={qm.title}
                             >
                               {qm.displayLabel}
                             </span>
@@ -1504,6 +1505,7 @@ function ReviewsTabPanel({
                             className={`inline-flex min-h-[26px] items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold leading-snug ${qm.className}`}
                             style={qm.style}
                             title={qm.title}
+                            aria-label={qm.title}
                           >
                             {qm.displayLabel}
                           </span>

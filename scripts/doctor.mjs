@@ -80,13 +80,16 @@ try {
   ]);
 
   let lddMissing = [];
+  let lddError = null;
   if (binary) {
     const env = { ...process.env };
     if (libPaths.length > 0) {
       env.LD_LIBRARY_PATH = env.LD_LIBRARY_PATH ? `${libPaths.join(':')}:${env.LD_LIBRARY_PATH}` : libPaths.join(':');
     }
     const lddRes = spawnSync('ldd', [local(manifest.binaryPath)], { encoding: 'utf8', timeout: 10_000, env });
-    if (lddRes.status === 0 && lddRes.stdout && !/not a dynamic executable/i.test(lddRes.stdout)) {
+    if (lddRes.error || lddRes.status !== 0) {
+      lddError = lddRes.error?.message ?? (lddRes.stderr || `exit ${lddRes.status ?? lddRes.signal}`).trim();
+    } else if (lddRes.stdout && !/not a dynamic executable/i.test(lddRes.stdout)) {
       lddMissing = lddRes.stdout
         .split(/\r?\n/)
         .filter((line) => line.includes('=> not found'))
@@ -95,16 +98,18 @@ try {
     }
   }
 
-  const allOk = binary && model && human && config && libDirsOk && lddMissing.length === 0;
+  const allOk = binary && model && human && config && libDirsOk && !lddError && lddMissing.length === 0;
   const gpuTag =
     (manifest.backend === 'cuda' || manifest.backend === 'tensorrt') && (manifest.gpu?.name || gpu?.name)
       ? ` · ${manifest.gpu?.name ?? gpu?.name} · ${manifest.gpu?.vramTotalMiB ?? gpu?.vram ?? '?'} MiB`
       : '';
   const detail = allOk
     ? `Installed (${manifest.backend}${gpuTag})`
-    : lddMissing.length > 0
-      ? `Missing shared libraries for ${manifest.backend}: ${lddMissing.join(', ')}. Run ./install.sh --upgrade-gpu or npm run setup:katago -- --force`
-      : 'Manifest points to missing or inaccessible files. Run npm run setup:katago -- --force';
+    : lddError
+      ? `Shared library check (ldd) failed for ${manifest.backend}: ${lddError}`
+      : lddMissing.length > 0
+        ? `Missing shared libraries for ${manifest.backend}: ${lddMissing.join(', ')}. Run ./install.sh --upgrade-gpu or npm run setup:katago -- --force`
+        : 'Manifest points to missing or inaccessible files. Run npm run setup:katago -- --force';
   check('KataGo + Human-SL', allOk, detail, false);
 
   if (gpu && (manifest.backend === 'eigenavx2' || manifest.backend === 'eigen')) {

@@ -1086,16 +1086,30 @@ function GobanBoardAndStones({
         const tierColor = RECOMMENDATION_TIER_COLORS[tier];
         const isTop = tier === 'optimal';
         const ringOpacity = isTop ? .96 : tier === 'blunder' ? .94 : .88;
+        const dashCount = 8;
+        const dashStep = (Math.PI * 2) / dashCount;
+        const dashArc = dashStep * 0.62;
         return (
           <group key={coordKey(point)} position={[x, BOARD_TOP_Y + .012, z]}>
             <mesh rotation={[-Math.PI / 2, 0, 0]}>
               <ringGeometry args={[cellStep * (isTop ? .345 : .36), cellStep * (isTop ? .485 : .47), ringSegs]} />
               <meshBasicMaterial color="#080b10" transparent opacity={.78} toneMapped={false} />
             </mesh>
-            <mesh position={[0, 0.001, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-              <ringGeometry args={[cellStep * (isTop ? .365 : .38), cellStep * (isTop ? .465 : .45), ringSegs]} />
-              <meshBasicMaterial color={tierColor} transparent opacity={ringOpacity} toneMapped={false} />
-            </mesh>
+            {isTop ? (
+              <mesh position={[0, 0.001, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[cellStep * .365, cellStep * .465, ringSegs]} />
+                <meshBasicMaterial color={tierColor} transparent opacity={ringOpacity} toneMapped={false} />
+              </mesh>
+            ) : (
+              <group position={[0, 0.001, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                {Array.from({ length: dashCount }, (_, segIdx) => (
+                  <mesh key={segIdx} rotation={[0, 0, segIdx * dashStep]}>
+                    <ringGeometry args={[cellStep * .38, cellStep * .45, 6, 1, 0, dashArc]} />
+                    <meshBasicMaterial color={tierColor} transparent opacity={ringOpacity} toneMapped={false} />
+                  </mesh>
+                ))}
+              </group>
+            )}
           </group>
         );
       })}

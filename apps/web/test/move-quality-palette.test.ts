@@ -7,7 +7,8 @@ describe('unified move quality palette', () => {
     const brilliant = getMoveQualityBadgeMeta('brilliant', 0, 9);
     expect(brilliant.tier).toBe('brilliant');
     expect(brilliant.className).toBe('quality-badge-platinum');
-    expect(brilliant.displayLabel).toContain('✦');
+    expect(brilliant.style).toEqual({});
+    expect(brilliant.displayLabel).toBe('✦ Brilliant');
     expect(brilliant.title).toContain('rare hidden best move');
 
     const optimal = getMoveQualityBadgeMeta('good', 0.1, 9);
@@ -27,10 +28,27 @@ describe('unified move quality palette', () => {
       'bad',
       'blunder',
     ]);
+    expect([
+      optimal.displayLabel,
+      strong.displayLabel,
+      solid.displayLabel,
+      playable.displayLabel,
+      mistake.displayLabel,
+      bad.displayLabel,
+      blunder.displayLabel,
+    ]).toEqual(['Optimal', 'Strong', 'Solid', 'Playable', 'Mistake', 'Bad', 'Blunder']);
     expect(mistake.style.color).not.toBe(bad.style.color);
     expect(bad.style.color).not.toBe(blunder.style.color);
     expect(mistake.style.color).not.toBe(blunder.style.color);
-    expect(optimal.style.color).toBe(`var(${VISUAL_TIER_PALETTE.optimal.colorVar})`);
+    expect(optimal.style.color).toBe(`var(${VISUAL_TIER_PALETTE.optimal.inkVar})`);
+  });
+
+  it('reports self-atari penalty accurately on 9x9 forced blunders', () => {
+    const selfAtari = getMoveQualityBadgeMeta('blunder', 5.5, 9, { isSelfAtari: true });
+    expect(selfAtari.tier).toBe('blunder');
+    expect(selfAtari.displayLabel).toBe('Blunder');
+    expect(selfAtari.title).toContain('self-atari penalty');
+    expect(selfAtari.title).not.toContain('>8.0 pts');
   });
 
   it('includes dynamic board-size point-loss ranges in tooltip metadata', () => {
