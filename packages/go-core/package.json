@@ -25,8 +25,8 @@
   },
   "dependencies": {
     "@dao-of-go/shared": "*",
-    "@sabaki/go-board": "^1.4.3",
-    "@sabaki/sgf": "^3.5.0"
+    "@sabaki/go-board": "^1.5.0",
+    "@sabaki/sgf": "^3.6.0"
   },
   "devDependencies": {
     "goban": "^8.3.226"
