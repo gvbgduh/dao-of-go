@@ -31,12 +31,18 @@ npm start
 
 Open **http://127.0.0.1:8788** in your browser.
 
-The installer creates `.env.local` if needed, installs dependencies, builds the app and checks your setup. It can also download and verify KataGo and the Human-SL weights. Existing configuration is preserved.
+The installer creates `.env.local` if needed, installs dependencies, builds the app and checks your setup. On Linux/WSL2 x64 it can also download and verify KataGo + Human-SL, automatically detect NVIDIA GPUs, provision SHA256-verified CUDA 12.8 and cuDNN 9.8 runtime libraries inside `data/katago/lib/` with zero `sudo`, keep CPU `eigenavx2` as fallback, and print backend/GPU/VRAM/throughput details at server startup. Existing configuration is preserved.
 
-For a non-interactive installation with KataGo:
+For a non-interactive installation with KataGo (and automatic GPU setup when an NVIDIA GPU is present):
 
 ```sh
 ./install.sh --with-katago --yes
+```
+
+Already installed on CPU and later added or unlocked an NVIDIA GPU? Upgrade in place while reusing verified model weights and keeping the CPU fallback:
+
+```sh
+./install.sh --upgrade-gpu --yes
 ```
 
 Or jump straight into Offline Demo:
@@ -45,7 +51,22 @@ Or jump straight into Offline Demo:
 ./install.sh --skip-katago --yes
 ```
 
-You can install KataGo later with `npm run setup:katago`.
+You can install KataGo later with `npm run setup:katago` (or run `npm run setup:katago -- --upgrade-gpu`).
+
+### Install with your AI coding agent
+
+Using `codex`, `claude`, `agy`, Cursor, or another coding agent? Paste this prompt in the parent folder where you want the project cloned (full playbook: [INSTALL_WITH_AGENT.md](INSTALL_WITH_AGENT.md)):
+
+```text
+Install and start Dao of Go (https://github.com/gvbgduh/dao-of-go.git) locally for me by following INSTALL_WITH_AGENT.md in the repo.
+Keep everything strictly local with zero sudo unless I approve it, keep the checkout on a Linux ext4 path if we are on WSL2 (never /mnt/c), run ./install.sh --with-katago --yes on Linux/WSL x64 (or --skip-katago --yes on macOS/CPU-only demo), check whether I want SQLite enabled for Chronicle/Journal before editing .env.local, verify with npm run doctor and /api/health, inspect the [KataGo] startup log line to confirm backend/GPU/maxVisits/throughput, and share the local URL and summary.
+```
+
+Quick checklist the agent follows (details and troubleshooting in [INSTALL_WITH_AGENT.md](INSTALL_WITH_AGENT.md)):
+1. **Preflight:** Check Linux/WSL2 `ext4` (not `/mnt/c`), `node -v >= 26.13.1`, `git`, `curl`, and `unzip` — no `sudo` or system CUDA installs.
+2. **Install:** Run `./install.sh --with-katago --yes` (auto-detects NVIDIA GPUs, extracts verified CUDA 12.8/cuDNN 9.8 libs into `data/katago/lib/`, runs smoke + warm benchmark, keeps CPU fallback) or `./install.sh --skip-katago --yes` for macOS/Offline Demo.
+3. **Configure (confirm with you first):** Optional `DAO_OF_GO_STORAGE=sqlite` for Chronicle/Journal, plus your preferred AI provider (`Offline Demo`, signed-in `codex`/`agy`, local Ollama, or private BYOK keys in `.env.local`).
+4. **Verify:** Run `npm run doctor`, start with `npm start`, inspect the `[KataGo]` startup log (`backend`, `gpu`, `vram`, `maxVisits`, `warmThroughput`, `fallback`), verify `http://127.0.0.1:8788/api/health`, and report the URL and status.
 
 To run the test suite and check your installation:
 
@@ -119,7 +140,7 @@ Start in **Sanctuary Hall**. If you're completely new to Go, try the Interactive
 
 | Mode | What to expect |
 | --- | --- |
-| **Interactive Codex** | Learn the rules through 19 interactive lessons or browse the Scriptures Pavilion. |
+| **Interactive Codex** | Learn the rules through 22 interactive lessons or browse the Scriptures Pavilion. |
 | **Guided Cultivation** | Practice with a mentor, ask why a move works, inspect liberties and explore graded recommendations. |
 | **Daoist Duel** | Challenge a fellow Daoist. Choose your opponent, difficulty and preferred amount of banter. |
 | **Pass & Play (2P)** | Share a board with another human, with optional AI referee commentary. |
@@ -143,7 +164,7 @@ KataGo evaluates every move you play, including moves outside its recommendation
 ### Learn at your own pace
 
 - **Liberties** shows where groups can breathe and helps you spot stones in danger.
-- **Recommend** displays 3, 5, 7 or 9 candidate moves using a seven-tier color scale from gold to dark red.
+- **Recommend** displays 3, 5, 7 or 9 candidate moves on a unified **Platinum (`brilliant`) → Gold → Dark Red** scale shared across board rings, chat quality tags and the `ⓘ` board-size legend (with exact point-loss ranges for `9×9`, `13×13` and `19×19`).
 - **Ask** lets you question your mentor without committing a move.
 - **Turn Timeline** lets you revisit earlier positions and commentary.
 - **Undo** gives you another chance when an inspired sacrifice turns out to be a mistake.
@@ -278,6 +299,7 @@ Always verify that your destination repository is private. Never use this public
 
 | Document | What's inside |
 | --- | --- |
+| [Install with an AI agent](INSTALL_WITH_AGENT.md) | Copy-paste prompt, zero-sudo GPU/KataGo install playbook and troubleshooting for CLI/IDE agents |
 | [Requirements](docs/requirements.md) | Product goals, requirements and scope |
 | [Game overview](docs/game-overview.md) | Play modes, rules, turn loop and themes |
 | [Technical design](docs/design-overview.md) | Rendering, Go engine, AI orchestration and deployment |

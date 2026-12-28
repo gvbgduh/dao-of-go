@@ -1,0 +1,131 @@
+# Install Dao of Go with an AI Coding Agent
+
+This guide gives AI coding agents (`codex`, `claude`, `agy`, Cursor, and similar CLI/IDE harnesses) a safe, deterministic playbook to install, verify, and start **Dao of Go** locally with zero `sudo` and automatic NVIDIA GPU detection.
+
+It pairs with the human-readable instructions in [README.md](README.md) and the contributor guide in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+---
+
+## Copy-Paste Prompt for Your Agent
+
+Paste this into your coding agent after opening an empty folder where you want the repository cloned:
+
+```text
+Install and start Dao of Go (https://github.com/gvbgduh/dao-of-go.git) locally for me by following INSTALL_WITH_AGENT.md in the repo.
+Keep everything strictly local with zero sudo unless I approve it, keep the checkout on a Linux ext4 path if we are on WSL2 (never /mnt/c), run ./install.sh --with-katago --yes on Linux/WSL x64 (or --skip-katago --yes on macOS/CPU-only demo), check whether I want SQLite enabled for Chronicle/Journal before editing .env.local, verify with npm run doctor and /api/health, inspect the [KataGo] startup log line to confirm backend/GPU/maxVisits/throughput, and share the local URL and summary.
+```
+
+---
+
+## Agent Execution Playbook
+
+Follow these steps in order. Do **not** run `sudo`, do **not** modify unrelated system services or ports, and do **not** store secrets or personal data in Git.
+
+### 1. Preflight Environment Checks
+
+1. **Operating system & filesystem:**
+   - Supported: Linux x64, WSL2 x64, or macOS.
+   - **WSL2 rule:** Confirm the target path is on the Linux filesystem (e.g., `~/dao-of-go`), **not** under `/mnt/c/...` (Windows-mounted NTFS breaks SQLite durability, slows builds, and slows KataGo I/O).
+2. **Required tools:**
+   - Verify `node -v` is **`>= 26.13.1`** and `npm` is available.
+     - If Node is older or missing, ask the user before installing, or suggest `nvm install 26 && nvm use 26`.
+   - Verify `git` is installed.
+   - On Linux/WSL x64 with KataGo, verify `curl` and `unzip` are available (required for KataGo downloads and zero-sudo NVIDIA runtime wheel extraction).
+3. **Optional GPU check (Linux/WSL x64):**
+   - Check `nvidia-smi` (or `/usr/lib/wsl/lib/nvidia-smi` on WSL2) and `/usr/lib/wsl/lib/libcuda.so.1` (or `libcuda.so.1` in `ldconfig -p`).
+   - Do **not** install system CUDA/cuDNN packages via `apt` or `sudo` — `./install.sh` provisions SHA256-verified CUDA 12.8 + cuDNN 9.8.0 shared libraries strictly inside `data/katago/lib/` and passes a process-scoped `LD_LIBRARY_PATH` only to KataGo.
+
+### 2. Clone and Run the Seamless Installer
+
+```sh
+git clone https://github.com/gvbgduh/dao-of-go.git
+cd dao-of-go
+```
+
+Choose the right non-interactive command:
+
+- **Linux / WSL2 x64 (recommended — KataGo + Human-SL with automatic GPU setup):**
+  ```sh
+  ./install.sh --with-katago --yes
+  ```
+  What this does automatically:
+  - Copies `.env.example` to `.env.local` if missing (preserving any existing `.env.local`).
+  - Installs locked npm dependencies (`npm ci`), builds all TypeScript workspaces, and builds `apps/web/dist`.
+  - Detects an NVIDIA GPU (`nvidia-smi` / `/usr/lib/wsl/lib/nvidia-smi` + `libcuda.so.1`), downloads SHA256-verified CUDA 12.8 + cuDNN 9.8.0 PyPI runtime wheels into `data/katago/lib/` (skipping anything already present in `ldconfig` or cache), extracts the KataGo `v1.18.1` AppImage, verifies zero missing libraries via `ldd`, runs a real dual-net Human-SL smoke test + warm `9×9` benchmark, and falls back cleanly to CPU `eigenavx2` if GPU setup fails.
+  - **Existing CPU installs:** Re-running `./install.sh --upgrade-gpu --yes` upgrades an existing `eigenavx2`/`eigen` manifest to `cuda` while reusing verified neural-net weights and preserving the CPU binary as automatic startup fallback.
+
+- **macOS, ARM64, or instant Offline Demo (no KataGo download):**
+  ```sh
+  ./install.sh --skip-katago --yes
+  ```
+
+### 3. Configure Storage and AI Providers (Ask User First)
+
+Before modifying `.env.local` beyond defaults, confirm the user's preferences:
+
+- **Storage (`DAO_OF_GO_STORAGE`):**
+  - Default `json` stores games atomically under `data/games/` — sufficient for normal play.
+  - Set `DAO_OF_GO_STORAGE=sqlite` (optionally `DAO_OF_GO_SQLITE_PATH=data/dao-of-go.sqlite`) to enable the full **Chronicle & Comprehension Journal** (background reviews, FTS5 search, Fellow Daoist memories, and journal notes).
+- **AI dialogue provider:**
+  - **Offline Demo** works immediately with zero accounts or keys.
+  - **Local CLI harnesses** (`codex`, `agy`, or opt-in `claude` via `DAO_OF_GO_AUTO_PROBE_CLAUDE=true`): the user must sign in directly; the server runs fail-closed isolation probes on startup and exposes **Probe CLIs** in Settings.
+  - **Ollama** (local loopback) or **BYOK API keys** (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`): let the user supply credentials privately inside `.env.local` — never print, log, or commit them.
+- **Privacy defaults (do not weaken without explicit approval):**
+  - Keep `DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM` unset/`false` unless the user explicitly opts in.
+  - Keep `DAO_OF_GO_BACKUP_REPO` unset unless the user configures a separate **private** repository.
+  - Never commit `.env.local`, `data/`, `*.sqlite*`, `*.db`, or `*.sgf`.
+  - Keep **Spoiler Mode** OFF by default.
+
+### 4. Verify Installation, Engine Backend, and Health
+
+Run checks from the repository root:
+
+```sh
+npm run doctor
+```
+
+Confirm all required lines report `OK`, and verify `KataGo + Human-SL` shows `cuda · <GPU> · <VRAM> MiB` on GPU hosts (or `eigenavx2` on CPU hosts).
+
+Start the server (in a background terminal or foreground session approved by the user):
+
+```sh
+npm start
+```
+
+Wait until the server prints both startup lines:
+
+```text
+[KataGo] backend=<cuda|eigenavx2|eigen|offline_demo> gpu="..." vram=... driver=... maxVisits=... warmThroughput="..." fallback="..."
+dao-of-go server listening on http://127.0.0.1:8788
+```
+
+Verify the health endpoint (without changing the default port unless `8788` is already occupied):
+
+```sh
+curl -fsS http://127.0.0.1:8788/api/health
+```
+
+Confirm `"ok": true` (and `"kataGoAvailable": true` / `"kataGoBackend": "cuda"` when KataGo GPU is installed).
+
+### 5. Report Back to the User
+
+Give the user a concise summary containing:
+- Checkout path and URL (`http://127.0.0.1:8788`)
+- Node.js version and storage mode (`json` or `sqlite`)
+- Exact `[KataGo]` line details (`backend`, `gpu`/`vram`, `maxVisits`, `warmThroughput`, and `fallback` reason if CPU was used)
+- Which AI providers are ready (e.g., `Offline Demo`, `codex`, `agy`, `ollama`, BYOK) — remind them to click **Probe CLIs** in Settings after signing into a CLI harness
+- Reminder that `npm test` runs the full offline regression suite anytime.
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause | Safe Fix |
+| --- | --- | --- |
+| `Node.js >= 26.13.1 is required` | Older system Node | Run `nvm install 26 && nvm use 26`, then re-run `./install.sh` |
+| Slow I/O or SQLite errors on WSL2 | Checkout lives under `/mnt/c/` | Move/re-clone under Linux ext4 (e.g., `~/dao-of-go`) |
+| `GPU Acceleration` shown as `OPTIONAL` in `npm run doctor` | Host has NVIDIA GPU, but KataGo uses CPU | Run `./install.sh --upgrade-gpu --yes` (zero sudo, keeps CPU fallback) |
+| `[KataGo]` logs `fallback=...` with `eigenavx2` | Missing driver `libcuda.so.1`, low VRAM, or failed CUDA init | Check `nvidia-smi` (or `/usr/lib/wsl/lib/nvidia-smi`), confirm Windows/Linux NVIDIA driver is current, and retry `./install.sh --upgrade-gpu --yes` |
+| `curl` or `unzip` not found | Missing minimal OS utility | Tell the user to install `curl` and `unzip` (e.g., via their OS package manager) |
+| `codex` / `agy` shows `auth required` or `not installed` | CLI missing or unauthenticated | Play immediately on Offline Demo, or sign into the CLI and click **Probe CLIs** in Settings |
+| Port `8788` already in use | Another local app holds `8788` | Do **not** kill unknown processes; ask the user for a free loopback `PORT` (e.g., `5179` or `8790`) in `.env.local` |
