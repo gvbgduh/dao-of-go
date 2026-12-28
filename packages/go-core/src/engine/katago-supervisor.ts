@@ -51,9 +51,17 @@ export interface KataGoProcessTransport extends EventEmitter {
 export interface KataGoEnvironmentProbe {
   readonly binaryPath: string | null;
   readonly hasNvidiaGpu: boolean;
+  readonly gpuName: string | null;
+  readonly gpuVramMiB: number | null;
+  readonly gpuComputeCap: string | null;
+  readonly gpuDriverVersion: string | null;
+  readonly hasWslCudaDriver: boolean;
   readonly hasCudaLibs: boolean;
   readonly hasCudnnLibs: boolean;
+  readonly hasNvrtcLibs: boolean;
+  readonly localLibraryDir: string | null;
   readonly recommendedBackend: 'cuda' | 'eigenavx2' | 'unavailable';
+  readonly skipReason: string | null;
   readonly recommendedConfig: {
     readonly nnMaxBatchSize: number;
     readonly nnCacheSizePowerOfTwo: number;
@@ -61,7 +69,62 @@ export interface KataGoEnvironmentProbe {
   };
 }
 
-export async function detectKataGoEnvironment(): Promise<KataGoEnvironmentProbe> {
+const NVIDIA_SMI_CANDIDATES = [
+  'nvidia-smi',
+  '/usr/lib/wsl/lib/nvidia-smi',
+  '/usr/bin/nvidia-smi',
+] as const;
+
+async function fileExistsReadable(filePath: string): Promise<boolean> {
+  try {
+    await fs.access(filePath, fs.constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function queryNvidiaGpu(): Promise<{
+  readonly hasNvidiaGpu: boolean;
+  readonly gpuName: string | null;
+  readonly gpuVramMiB: number | null;
+  readonly gpuComputeCap: string | null;
+  readonly gpuDriverVersion: string | null;
+}> {
+  for (const bin of NVIDIA_SMI_CANDIDATES) {
+    try {
+      const { stdout } = await execFileAsync(
+        bin,
+        ['--query-gpu=name,memory.total,compute_cap,driver_version', '--format=csv,noheader,nounits'],
+        { timeout: 5_000 },
+      );
+      const firstLine = stdout.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+      if (!firstLine) continue;
+      const [nameRaw, vramRaw, capRaw, driverRaw] = firstLine.split(',').map((s) => s.trim());
+      const vramParsed = vramRaw ? Number.parseInt(vramRaw, 10) : NaN;
+      return {
+        hasNvidiaGpu: Boolean(nameRaw),
+        gpuName: nameRaw || null,
+        gpuVramMiB: Number.isFinite(vramParsed) && vramParsed > 0 ? vramParsed : null,
+        gpuComputeCap: capRaw || null,
+        gpuDriverVersion: driverRaw || null,
+      };
+    } catch {
+      // Try next candidate.
+    }
+  }
+  return {
+    hasNvidiaGpu: false,
+    gpuName: null,
+    gpuVramMiB: null,
+    gpuComputeCap: null,
+    gpuDriverVersion: null,
+  };
+}
+
+export async function detectKataGoEnvironment(options?: {
+  readonly localLibDir?: string;
+}): Promise<KataGoEnvironmentProbe> {
   let binaryPath: string | null = null;
   try {
     const { stdout } = await execFileAsync('which', ['katago']);
@@ -70,40 +133,73 @@ export async function detectKataGoEnvironment(): Promise<KataGoEnvironmentProbe>
     binaryPath = null;
   }
 
-  let hasNvidiaGpu = false;
+  const gpu = await queryNvidiaGpu();
+  const hasWslCudaDriver = await fileExistsReadable('/usr/lib/wsl/lib/libcuda.so.1');
+
+  let ldconfigOut = '';
   try {
-    await execFileAsync('nvidia-smi', ['--query-gpu=name', '--format=csv,noheader']);
-    hasNvidiaGpu = true;
+    const { stdout } = await execFileAsync('ldconfig', ['-p'], { timeout: 5_000 });
+    ldconfigOut = stdout;
   } catch {
-    hasNvidiaGpu = false;
+    ldconfigOut = '';
   }
 
-  let hasCudaLibs = false;
-  let hasCudnnLibs = false;
+  let localLibs: string[] = [];
+  let localLibraryDir: string | null = null;
+  const candidateLibDir = options?.localLibDir ?? path.resolve(process.cwd(), 'data/katago/lib');
   try {
-    const { stdout } = await execFileAsync('ldconfig', ['-p']);
-    hasCudaLibs = /libcudart\.so|libcublas\.so/i.test(stdout);
-    hasCudnnLibs = /libcudnn\.so/i.test(stdout);
+    const entries = await fs.readdir(candidateLibDir);
+    localLibs = entries;
+    if (entries.length > 0) localLibraryDir = candidateLibDir;
   } catch {
-    hasCudaLibs = false;
-    hasCudnnLibs = false;
+    localLibs = [];
+    localLibraryDir = null;
   }
 
-  const canUseCuda = hasNvidiaGpu && hasCudaLibs && hasCudnnLibs;
-  const recommendedBackend: KataGoEnvironmentProbe['recommendedBackend'] = !binaryPath
-    ? 'unavailable'
+  const hasLib = (pattern: RegExp): boolean =>
+    pattern.test(ldconfigOut) || localLibs.some((name) => pattern.test(name));
+
+  const hasDriverLib = hasWslCudaDriver || hasLib(/libcuda\.so\.1/i);
+  const hasCudaLibs = hasLib(/libcublas\.so\.12/i);
+  const hasCudnnLibs = hasLib(/libcudnn\.so\.9/i);
+  const hasNvrtcLibs = hasLib(/libnvrtc\.so\.12/i);
+  const canUseCuda = gpu.hasNvidiaGpu && hasDriverLib && hasCudaLibs && hasCudnnLibs && hasNvrtcLibs;
+
+  let skipReason: string | null = null;
+  if (!gpu.hasNvidiaGpu) {
+    skipReason = 'No NVIDIA GPU detected via nvidia-smi';
+  } else if (!hasDriverLib) {
+    skipReason = 'Missing NVIDIA CUDA driver library (libcuda.so.1)';
+  } else if (!canUseCuda) {
+    const missing: string[] = [];
+    if (!hasCudaLibs) missing.push('libcublas.so.12');
+    if (!hasCudnnLibs) missing.push('libcudnn.so.9');
+    if (!hasNvrtcLibs) missing.push('libnvrtc.so.12');
+    skipReason = `Missing CUDA runtime libs: ${missing.join(', ')} (run ./install.sh --upgrade-gpu)`;
+  }
+
+  const recommendedBackend: KataGoEnvironmentProbe['recommendedBackend'] = !binaryPath && !localLibraryDir
+    ? (canUseCuda ? 'cuda' : 'unavailable')
     : canUseCuda
       ? 'cuda'
       : 'eigenavx2';
 
   return {
     binaryPath,
-    hasNvidiaGpu,
+    hasNvidiaGpu: gpu.hasNvidiaGpu,
+    gpuName: gpu.gpuName,
+    gpuVramMiB: gpu.gpuVramMiB,
+    gpuComputeCap: gpu.gpuComputeCap,
+    gpuDriverVersion: gpu.gpuDriverVersion,
+    hasWslCudaDriver,
     hasCudaLibs,
     hasCudnnLibs,
+    hasNvrtcLibs,
+    localLibraryDir,
     recommendedBackend,
+    skipReason,
     recommendedConfig: canUseCuda
-      ? { nnMaxBatchSize: 16, nnCacheSizePowerOfTwo: 18, numSearchThreads: 4 }
+      ? { nnMaxBatchSize: 16, nnCacheSizePowerOfTwo: 18, numSearchThreads: 8 }
       : { nnMaxBatchSize: 8, nnCacheSizePowerOfTwo: 16, numSearchThreads: 4 },
   };
 }
@@ -146,7 +242,18 @@ export class KataGoQueryCancelledError extends KataGoSupervisorError {
   }
 }
 
+export interface KataGoRuntimeInfo {
+  readonly backend: string | null;
+  readonly binaryPath: string | null;
+  readonly maxVisits: number;
+  readonly libraryPaths: readonly string[];
+  readonly ready: boolean;
+  readonly warmupDurationMs: number | null;
+}
+
 export interface KataGoSupervisorOptions {
+  readonly backend?: string;
+  readonly libraryPaths?: readonly string[];
   readonly katagoPath?: string;
   readonly modelPath?: string;
   readonly humanModelPath?: string | null;
@@ -281,6 +388,7 @@ export class KataGoSupervisor {
   private readonly maxPonderCacheEntries: number;
   private readonly queryTimeoutMs: number;
   private readonly warmupTimeoutMs: number;
+  private warmupDurationMs: number | null = null;
 
   constructor(options: KataGoSupervisorOptions) {
     this.options = options;
@@ -297,6 +405,39 @@ export class KataGoSupervisor {
 
   isReady(): boolean {
     return this.ready && this.proc !== null;
+  }
+
+  getRuntimeInfo(): KataGoRuntimeInfo {
+    return {
+      backend: this.options.backend ?? null,
+      binaryPath: this.options.katagoPath ?? null,
+      maxVisits: this.options.maxVisits ?? 120,
+      libraryPaths: this.options.libraryPaths ?? [],
+      ready: this.isReady(),
+      warmupDurationMs: this.warmupDurationMs,
+    };
+  }
+
+  async measureWarmThroughput(visits = 60): Promise<{
+    readonly visitsPerSec: number;
+    readonly elapsedMs: number;
+    readonly rootVisits: number;
+  }> {
+    await this.start();
+    const rules = createRulesConfig({ boardSize: 9, komi: 7.5 });
+    const session = GoGameSession.create(rules);
+    const engineMode: Exclude<EngineMode, 'offline_demo'> = this.options.humanModelPath
+      ? 'katago_human_sl'
+      : 'katago_standard';
+    const startMs = Date.now();
+    const res = await this.analyzePosition(session, 'B', engineMode, 'rank_10k', visits);
+    const elapsedMs = Math.max(1, Date.now() - startMs);
+    const rootVisits = res.rootInfo?.visits ?? visits;
+    return {
+      visitsPerSec: Number(((rootVisits * 1000) / elapsedMs).toFixed(1)),
+      elapsedMs,
+      rootVisits,
+    };
   }
 
   getRecentStderr(): readonly string[] {
@@ -371,9 +512,22 @@ export class KataGoSupervisor {
       configFingerprint = this.computeConfigFingerprint(contents);
       const katagoPath = this.options.katagoPath ?? 'katago';
       const args = this.buildArgs(cfgPath);
+      const childEnv: NodeJS.ProcessEnv = { ...process.env };
+      const ldParts: string[] = [];
+      for (const dir of this.options.libraryPaths ?? []) {
+        if (typeof dir === 'string' && dir.trim()) ldParts.push(dir.trim());
+      }
+      if (this.options.backend === 'cuda' && (await fileExistsReadable('/usr/lib/wsl/lib/libcuda.so.1'))) {
+        if (!ldParts.includes('/usr/lib/wsl/lib')) ldParts.push('/usr/lib/wsl/lib');
+      }
+      if (ldParts.length > 0) {
+        const existingLd = childEnv.LD_LIBRARY_PATH?.trim();
+        childEnv.LD_LIBRARY_PATH = existingLd ? `${ldParts.join(':')}:${existingLd}` : ldParts.join(':');
+      }
       const child: ChildProcess = spawn(katagoPath, args, {
         detached: true,
         stdio: ['pipe', 'pipe', 'pipe'],
+        env: childEnv,
       });
       proc = child;
       if (child.pid && child.pid > 0) {
@@ -476,7 +630,9 @@ export class KataGoSupervisor {
         ...(hasHumanModel ? { humanSLProfile: 'rank_10k', ignorePreRootHistory: false } : {}),
       },
     };
+    const startedWarmupAt = Date.now();
     const res = await this.sendRawQuery(warmupQuery, 0, this.warmupTimeoutMs);
+    this.warmupDurationMs = Date.now() - startedWarmupAt;
     assertNoIncompatibleKataGoWarnings(res.warning ?? res.warnings);
     if (hasHumanModel && (!Array.isArray(res.humanPolicy) || res.humanPolicy.length === 0)) {
       throw new KataGoSupervisorError(

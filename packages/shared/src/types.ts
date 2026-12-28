@@ -766,6 +766,8 @@ export interface HealthResponse {
   readonly runtime: 'node';
   readonly nodeVersion: string;
   readonly kataGoAvailable: boolean;
+  readonly kataGoBackend?: string | null;
+  readonly kataGoMaxVisits?: number | null;
   readonly storage?: 'json' | 'sqlite';
   readonly dbIntegrityOk?: boolean;
   readonly backupWarning?: string | null;

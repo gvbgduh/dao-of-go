@@ -10,6 +10,9 @@ export DAO_OF_GO_STATIC_DIR="${DAO_OF_GO_STATIC_DIR:-$REPOSITORY_ROOT/apps/web/d
 export DAO_OF_GO_DATA_DIR="${DAO_OF_GO_DATA_DIR:-$REPOSITORY_ROOT/data/games}"
 export DAO_OF_GO_AUTO_PROBE_CLIS="${DAO_OF_GO_AUTO_PROBE_CLIS:-true}"
 export PATH="/home/gvbgduh/.local/bin:/usr/local/bin:/usr/bin:/bin"
+if [ -d /usr/lib/wsl/lib ]; then
+  export PATH="$PATH:/usr/lib/wsl/lib"
+fi
 
 cd "$REPOSITORY_ROOT"
 exec "$NODE_BIN" "$REPOSITORY_ROOT/apps/server/dist/index.js"

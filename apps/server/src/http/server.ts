@@ -293,11 +293,13 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
               backupWarning = null;
             }
           }
+          const runtimeInfo = gameService.kataGo?.getRuntimeInfo?.();
           sendJson(res, 200, {
             ok: true,
             runtime: 'node',
             nodeVersion: process.version,
             kataGoAvailable: gameService.kataGo !== null,
+            ...(runtimeInfo ? { kataGoBackend: runtimeInfo.backend, kataGoMaxVisits: runtimeInfo.maxVisits } : {}),
             ...(options.storage !== undefined ? { storage: options.storage } : {}),
             ...(options.dbIntegrityOk !== undefined ? { dbIntegrityOk: options.dbIntegrityOk } : {}),
             ...(backupService ? { backupWarning } : {}),

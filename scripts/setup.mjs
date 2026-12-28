@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+const NVIDIA_SMI_CANDIDATES = ['nvidia-smi', '/usr/lib/wsl/lib/nvidia-smi', '/usr/bin/nvidia-smi'];
 
 function checkNodeVersion() {
   const [major = 0, minor = 0, patch = 0] = process.versions.node.split('.').map(Number);
@@ -40,11 +41,55 @@ async function fileExists(relPath) {
   }
 }
 
+async function detectNvidiaGpuForSetup() {
+  if (process.platform !== 'linux' || process.arch !== 'x64') return null;
+  const hasWslDriver = await fs.access('/usr/lib/wsl/lib/libcuda.so.1').then(() => true, () => false);
+  const hasSysDriver =
+    hasWslDriver ||
+    (() => {
+      const ld = spawnSync('ldconfig', ['-p'], { encoding: 'utf8', timeout: 5_000 });
+      return ld.status === 0 && /libcuda\.so\.1/i.test(ld.stdout || '');
+    })();
+  if (!hasSysDriver) return null;
+
+  for (const bin of NVIDIA_SMI_CANDIDATES) {
+    const res = spawnSync(
+      bin,
+      ['--query-gpu=name,memory.total,compute_cap,driver_version', '--format=csv,noheader,nounits'],
+      { encoding: 'utf8', timeout: 5_000 },
+    );
+    if (res.status !== 0 || !res.stdout) continue;
+    const line = res.stdout.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+    if (!line) continue;
+    const [name, totalRaw, capRaw, driverVersion] = line.split(',').map((s) => s.trim());
+    if (!name) continue;
+    const vramTotalMiB = Number.parseInt(totalRaw ?? '', 10);
+    return {
+      name,
+      vramTotalMiB: Number.isFinite(vramTotalMiB) ? vramTotalMiB : null,
+      computeCap: capRaw || null,
+      driverVersion: driverVersion || null,
+    };
+  }
+  return null;
+}
+
+async function readKataGoManifest() {
+  try {
+    return JSON.parse(await fs.readFile(path.join(root, 'data/katago/install.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
       'with-katago': { type: 'boolean', default: false },
       'skip-katago': { type: 'boolean', default: false },
+      'upgrade-gpu': { type: 'boolean', default: false },
+      'skip-gpu': { type: 'boolean', default: false },
+      backend: { type: 'string', default: 'auto' },
       'skip-install': { type: 'boolean', default: false },
       yes: { type: 'boolean', short: 'y', default: false },
       help: { type: 'boolean', short: 'h', default: false },
@@ -56,12 +101,15 @@ async function main() {
       [
         'Dao of Go — One-Command Setup',
         '',
-        'Usage: npm run setup -- [options]',
-        '  --with-katago   Download and verify local KataGo + Human-SL (~150 MB, Linux/WSL x64)',
-        '  --skip-katago   Skip optional KataGo installation (Offline Demo still works immediately)',
-        '  --skip-install  Skip npm dependency installation and build with current node_modules',
-        '  -y, --yes       Non-interactive mode (defaults to skipping KataGo unless --with-katago)',
-        '  -h, --help      Show this help output',
+        'Usage: ./install.sh [options]  (or npm run setup -- [options])',
+        '  --with-katago          Download and verify local KataGo + Human-SL (Linux/WSL x64; auto-uses CUDA if NVIDIA GPU found)',
+        '  --skip-katago          Skip optional KataGo installation (Offline Demo still works immediately)',
+        '  --upgrade-gpu          Upgrade an existing CPU KataGo install to CUDA when an NVIDIA GPU is detected',
+        '  --skip-gpu             Do not auto-upgrade an existing CPU KataGo install to CUDA',
+        '  --backend <name>       KataGo backend: auto (default), cuda, eigenavx2, eigen, opencl',
+        '  --skip-install         Skip npm dependency installation and build with current node_modules',
+        '  -y, --yes              Non-interactive mode',
+        '  -h, --help             Show this help output',
       ].join('\n'),
     );
     return;
@@ -85,7 +133,11 @@ async function main() {
 
   if (!values['skip-install']) {
     const hasLock = await fileExists('package-lock.json');
-    runCommand(npmBin, [hasLock ? 'ci' : 'install'], hasLock ? 'Installing dependencies (npm ci)' : 'Installing dependencies (npm install)');
+    runCommand(
+      npmBin,
+      [hasLock ? 'ci' : 'install'],
+      hasLock ? 'Installing dependencies (npm ci)' : 'Installing dependencies (npm install)',
+    );
   } else {
     console.log('Skipping dependency installation (--skip-install)');
   }
@@ -93,31 +145,72 @@ async function main() {
   runCommand(npmBin, ['run', 'build'], 'Building shared & server packages');
   runCommand(npmBin, ['--workspace=@dao-of-go/web', 'run', 'build'], 'Building web UI bundle');
 
-  const katagoManifestExists = await fileExists('data/katago/install.json');
-  let shouldInstallKataGo = values['with-katago'];
+  const detectedGpu = await detectNvidiaGpuForSetup();
+  if (detectedGpu) {
+    console.log(
+      `\nDetected NVIDIA GPU: ${detectedGpu.name} (${detectedGpu.vramTotalMiB ?? '?'} MiB VRAM, driver ${detectedGpu.driverVersion ?? 'unknown'})`,
+    );
+  }
 
-  if (!shouldInstallKataGo && !values['skip-katago']) {
-    if (katagoManifestExists) {
-      console.log('\nKataGo + Human-SL already installed (data/katago/install.json found).');
-    } else if (!values.yes && process.stdin.isTTY && process.platform === 'linux' && process.arch === 'x64') {
+  const katagoManifest = await readKataGoManifest();
+  const isCpuInstall =
+    katagoManifest &&
+    (katagoManifest.backend === 'eigenavx2' || katagoManifest.backend === 'eigen');
+
+  let kataGoArgs = null;
+  let kataGoLabel = 'Installing KataGo + Human-SL';
+
+  if (values['upgrade-gpu'] && !values['skip-katago'] && !values['skip-gpu']) {
+    kataGoArgs = ['--upgrade-gpu'];
+    kataGoLabel = 'Upgrading KataGo + Human-SL to CUDA GPU';
+  } else if (isCpuInstall && detectedGpu && !values['skip-katago'] && !values['skip-gpu']) {
+    let shouldUpgrade = values['with-katago'] || values.yes;
+    if (!shouldUpgrade && process.stdin.isTTY) {
       const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
       try {
         const answer = await rl.question(
-          '\nInstall local KataGo + Human-SL engine & weights (~150 MB, optional)? [y/N] ',
+          `\nExisting KataGo install uses CPU (${katagoManifest.backend}), but ${detectedGpu.name} was detected.\nUpgrade KataGo to CUDA GPU acceleration (zero sudo; keeps CPU fallback)? [Y/n] `,
         );
-        shouldInstallKataGo = /^(y|yes)$/i.test(answer.trim());
+        shouldUpgrade = !/^(n|no)$/i.test(answer.trim());
+      } finally {
+        rl.close();
+      }
+    }
+    if (shouldUpgrade) {
+      kataGoArgs = ['--upgrade-gpu'];
+      kataGoLabel = 'Upgrading KataGo + Human-SL to CUDA GPU';
+    } else {
+      console.log(`\nKeeping existing CPU KataGo install (${katagoManifest.backend}). Run "./install.sh --upgrade-gpu" anytime.`);
+    }
+  } else if (values['with-katago']) {
+    kataGoArgs = ['--backend', values.backend];
+  } else if (!values['skip-katago']) {
+    if (katagoManifest) {
+      console.log(`\nKataGo + Human-SL already installed (${katagoManifest.backend}).`);
+    } else if (!values.yes && process.stdin.isTTY && process.platform === 'linux' && process.arch === 'x64') {
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        const gpuNote = detectedGpu
+          ? ` — will auto-enable CUDA on ${detectedGpu.name} (zero sudo, CPU fallback)`
+          : ' (~150 MB, optional)';
+        const answer = await rl.question(
+          `\nInstall local KataGo + Human-SL engine & weights${gpuNote}? [Y/n] `,
+        );
+        if (!/^(n|no)$/i.test(answer.trim())) {
+          kataGoArgs = ['--backend', values.backend];
+        }
       } finally {
         rl.close();
       }
     } else {
       console.log(
-        '\nSkipping optional KataGo installation (Offline Demo works immediately; run "npm run setup:katago" anytime).',
+        '\nSkipping optional KataGo installation (Offline Demo works immediately; run "./install.sh --with-katago" or "npm run setup:katago" anytime).',
       );
     }
   }
 
-  if (shouldInstallKataGo) {
-    runCommand(process.execPath, [path.join(root, 'scripts/setup-katago.mjs')], 'Installing KataGo + Human-SL');
+  if (kataGoArgs) {
+    runCommand(process.execPath, [path.join(root, 'scripts/setup-katago.mjs'), ...kataGoArgs], kataGoLabel);
   }
 
   runCommand(process.execPath, [path.join(root, 'scripts/doctor.mjs')], 'Running environment doctor');
