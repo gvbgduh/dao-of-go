@@ -26,6 +26,9 @@
 - **Independent Sol 6.2 Review & Verification:**
   - Read-only **Sol 6.2** (`codex exec -m gpt-6.2-sol -s read-only`) diff review surfaced `9` findings (`1` High, `6` Medium, `2` Low: `v1 -> v2` migration normalization, `afterHumanSLProfile` assessment separation, no invented policy-only scores, preserving `#1` board move on co-optimal `PASS`, atomic `PATCH /settings` clear/refresh incl. `narration_pending`/`offline_demo`/error, `human_local` ponder cache alignment, explicit `'PASS'` telemetry, mobile `More ▾` accessible label, and live pagination range announcement); all `9` resolved and tested.
   - Verified `npm run build`, `npm --workspace=@dao-of-go/web run typecheck`, `npm --workspace=@dao-of-go/web run build` (`vite v8.4.1`, `1,631.50 kB` JS / `47.01 kB` CSS), `npm run verify:roster`, `npm run doctor`, `cmp -s AGENTS.md CLAUDE.md`, `npm test` (`22/22` files, `195/195` tests), and `8`-run Playwright Chromium E2E (`desktop-1440`, `ipad-zoomed-1180`, `ipad-portrait-820`, `iphone-430` × `xianxia` & `classic`: `0` overflow, `0` small controls, `0` errors).
+- **Follow-Up Docs, In-App Helper Notes & Community Backlog (`2026-12-28`):**
+  - Documented the exact `On demand` vs. `Off` comparison table (AI banter vs. silent `human_local` notes vs. zero-LLM `Off`) and 3-way orthogonality of `Rank Override` / `humanSLProfile` vs. `Recommendation Level` (`Superhuman` prior implicit default) vs. `playerAssessment` across `docs/game-overview.md` and `docs/design-overview.md`, and added concise inline notes beneath both controls in `MatchSettingsDrawer.tsx`.
+  - Opened optional backlog issues `#7 (Player Game Guide & tutorials)` (`https://github.com/gvbgduh/dao-of-go/issues/7`) and `#8 (GitHub Pages blog & launch)` (`https://github.com/gvbgduh/dao-of-go/issues/8`).
 
 ---
 

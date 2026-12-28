@@ -798,6 +798,11 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
                 ))}
               </select>
             </label>
+            <p style={noteStyle}>
+              {isHumanLocal
+                ? 'On demand stays silent unless you attach a note to Place; Off skips all automatic turn calls. Explicit Ask, Hint, and Review always work.'
+                : 'On demand keeps opponent turn banter without unsolicited coaching; Off skips all automatic turn LLM calls for instant AI moves. Explicit Ask, Hint, and Review always work.'}
+            </p>
             <Segmented<RemarkStyle>
               label="Remark Style"
               value={draft.remarkStyle}
@@ -826,6 +831,9 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
                 ))}
               </select>
             </label>
+            <p style={noteStyle}>
+              Independent of mentor/opponent rank — e.g., play an 18k mentor while viewing 9d or Superhuman board hints (default: Superhuman).
+            </p>
             {draft.engineMode !== 'katago_human_sl' && draft.recommendationProfile !== 'superhuman' && (
               <p style={{ ...noteStyle, color: 'var(--accent-amber)' }}>
                 Human-SL rank recommendations require Engine Mode set to KataGo + Human-SL.

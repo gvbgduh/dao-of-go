@@ -74,9 +74,23 @@ Play face-to-face or pass-and-play on a single shared device across `9×9`, `13�
   - **`Mistakes only`:** Comment on inaccuracies, mistakes, blunders, self-atari, big captures, or turns with an attached player note.
   - **`On demand`:** In **2P Local**, stays silent on regular moves and only replies when a player attaches a note to `Place` or invokes `Ask` / `Hint` / `Coaching Tip` / `Ask Why` / `Review Game`. In **AI matches (`tutor`/`duel`)**, disables unsolicited coaching tips while the opponent still delivers in-character turn banter.
   - **`Off` (`off`):** Skips ALL automatic turn LLM calls across AI and 2-Player modes (even when a note is attached to `Place`) so moves never wait on the LLM. Deterministic engine analysis, Undo candidate variation, double-pass scoring notices, and on-demand `Ask`, `Hint` / `Consult Elder`, `Ask Why`, `Coaching Tip`, `Review Game`, and post-game reviews remain active. Toggleable in pre-game Setup, `MatchSettingsDrawer`, the 1-tap `Remarks` pill (`>= 1024px`), or `More ▾ → Turn Remarks` (`< 1024px`, remembering the last active frequency in `localStorage`).
+
+| Situation | `On demand` | `Off` |
+| --- | --- | --- |
+| **vs. AI — normal turn (no note)** | Calls the LLM every turn for in-character banter/reactions, with no unsolicited coaching | Zero LLM calls — AI plays its KataGo move immediately with no banter and no wait |
+| **2P Local — normal move / mistake / blunder (no note)** | Silent (zero LLM calls) | Silent (zero LLM calls) |
+| **2P Local — placing a stone with a typed note attached** | Calls the LLM so the referee replies to your note | Silent (your note is still saved to the timeline, zero LLM calls) |
+| **Explicit `Ask`, `Hint` / `Elder`, `Ask Why`, `Coaching Tip`, `Review Game`** | Works normally | Works normally |
+
 - **Remark Style (Orthogonal):**
   - **`Standard`:** Full in-character replies and tactical explanation woven into one natural message.
   - **`Short & Witty` (`short_subtext`):** 1–2 crisp, punchy sentences carrying subtle hidden meaning or dry subtext tailored to the active persona (and keeps non-review `Ask` replies concise at 2–4 sentences) while strictly honoring `Xianxia`/`Classic` isolation and default-OFF `D8 (Spoiler Mode toggle)`.
+
+### Opponent / Mentor Rank vs. Board Recommendation Level *(Orthogonal)*
+Three distinct controls stay intentionally independent during live play:
+1. **Opponent / Mentor Strength (`Rank Override` / `humanSLProfile`):** Controls the rank the AI actually plays at (`20k`–`9d` via `KataGo + Human-SL` policy sampling).
+2. **Board `Recommendation Level` (`recommendationProfile`):** Controls the grade-colored rings and `Pass ★` suggestions shown to **you** (`Superhuman` default, or any `20k`–`9d` Human-SL rank). For example, you can play an **`18k` mentor/opponent** while viewing **`9d` or `Superhuman` board recommendations** (or vice versa). *(Prior to adding this selector, board recommendations were implicitly always `Superhuman` and independent of the mentor/opponent rank.)* When **Recommend** is ON in Tutor, 2P Local, or `Ask`, the mentor LLM sees those same configured board hints so explanations match the colored rings on your board; when **Recommend** is OFF, exact coordinates are omitted under `Unassisted Play Mode`.
+3. **Move Quality Assessment (`playerAssessment`):** Always runs KataGo's objective evaluation anchored to the match's rank so changing `Recommendation Level` never shifts move grades (`brilliant` / `good` / `mistake` / `blunder`).
 
 ---
 
