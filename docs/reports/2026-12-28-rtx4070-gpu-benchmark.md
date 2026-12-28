@@ -40,7 +40,7 @@ Reproduce against a dual-backend `data/katago/install.json` (both `cuda` and `ei
 | `13×13` opening | `179 ms` | `539 ms` | `407 / 175 / 175` | `755.1 visits/s` | *(omitted)* |
 | `13×13` midgame | `192 ms` | `498 ms` | `407 / 63 / 85` | `817.3 visits/s` | *(omitted)* |
 | `19×19` opening | `189 ms` | `491 ms` | `407 / 140 / 140` | `828.9 visits/s` | `9,814 ms` |
-| `19×19` midgame | *(not printed in summary)* | `522 ms` | `407 / 101 / 40` | `779.7 visits/s` | *(omitted)* |
+| `19×19` midgame | `157 ms` | `522 ms` | `407 / 101 / 40` | `779.7 visits/s` | *(omitted)* |
 
 ---
 
