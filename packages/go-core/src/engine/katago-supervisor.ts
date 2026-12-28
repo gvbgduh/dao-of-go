@@ -173,10 +173,12 @@ export interface AnalyzeAndSampleTurnInput {
   readonly parentSession: GoGameSession;
   readonly engineMode: Exclude<EngineMode, 'offline_demo'>;
   readonly humanSLProfile: HumanSLProfile;
+  readonly afterHumanSLProfile?: HumanSLProfile;
   readonly gameRevision: number;
   readonly tacticalFacts: TacticalFacts;
   readonly maxVisits?: number;
   readonly randomFn?: () => number;
+  readonly humanSLRootExploreProbWeightless?: number;
 }
 
 export interface AnalyzeAndSampleTurnOutput {
@@ -712,7 +714,16 @@ export class KataGoSupervisor {
     engineMode: Exclude<EngineMode, 'offline_demo'>,
     humanSLProfile: HumanSLProfile,
     maxVisits: number,
+    humanSLRootExploreProbWeightless?: number,
   ): string {
+    const explore =
+      engineMode === 'katago_human_sl' &&
+      Boolean(this.options.humanModelPath) &&
+      typeof humanSLRootExploreProbWeightless === 'number' &&
+      Number.isFinite(humanSLRootExploreProbWeightless) &&
+      humanSLRootExploreProbWeightless > 0
+        ? humanSLRootExploreProbWeightless
+        : 0;
     return [
       this.lastConfigFingerprint,
       session.getHistoryHash(), // Includes the rules, komi, setup, and moves.
@@ -720,6 +731,7 @@ export class KataGoSupervisor {
       engineMode,
       engineMode === 'katago_human_sl' ? humanSLProfile : 'std',
       maxVisits,
+      `explore=${explore}`,
     ].join('|');
   }
 
@@ -743,10 +755,22 @@ export class KataGoSupervisor {
     humanSLProfile: HumanSLProfile,
     maxVisits: number,
     allowMoves?: readonly string[],
-    options?: { readonly includePolicy?: boolean; readonly includeOwnership?: boolean },
+    options?: {
+      readonly includePolicy?: boolean;
+      readonly includeOwnership?: boolean;
+      readonly humanSLRootExploreProbWeightless?: number;
+    },
   ): Record<string, unknown> & { readonly id: string } {
     const moves = session.getMoves();
     const id = `q_g${this.daemonGeneration}_t${moves.length}_${this.nextQuerySeq++}`;
+    const exploreProb =
+      engineMode === 'katago_human_sl' &&
+      Boolean(this.options.humanModelPath) &&
+      typeof options?.humanSLRootExploreProbWeightless === 'number' &&
+      Number.isFinite(options.humanSLRootExploreProbWeightless) &&
+      options.humanSLRootExploreProbWeightless > 0
+        ? Math.min(1, options.humanSLRootExploreProbWeightless)
+        : undefined;
     const payload: Record<string, unknown> & { readonly id: string } = {
       id,
       initialStones: toKataGoInitialStones(session.rules),
@@ -762,7 +786,11 @@ export class KataGoSupervisor {
       overrideSettings: {
         reportAnalysisWinratesAs: 'BLACK',
         ...(engineMode === 'katago_human_sl'
-          ? { humanSLProfile, ignorePreRootHistory: false }
+          ? {
+              humanSLProfile,
+              ignorePreRootHistory: false,
+              ...(exploreProb !== undefined ? { humanSLRootExploreProbWeightless: exploreProb } : {}),
+            }
           : {}),
       },
     };
@@ -779,9 +807,11 @@ export class KataGoSupervisor {
     humanSLProfile: HumanSLProfile,
     maxVisits = this.options.maxVisits ?? 150,
     timeoutMs?: number,
+    options?: { readonly humanSLRootExploreProbWeightless?: number },
   ): Promise<KataGoAnalysisResultRaw> {
     await this.start();
-    const key = this.buildPonderKey(session, mover, engineMode, humanSLProfile, maxVisits);
+    const exploreProb = options?.humanSLRootExploreProbWeightless;
+    const key = this.buildPonderKey(session, mover, engineMode, humanSLProfile, maxVisits, exploreProb);
     const cached = this.ponderCache.get(key);
     if (cached) {
       return cached;
@@ -808,7 +838,15 @@ export class KataGoSupervisor {
       return existing;
     }
 
-    const payload = this.buildAnalysisPayload(session, mover, engineMode, humanSLProfile, maxVisits);
+    const payload = this.buildAnalysisPayload(
+      session,
+      mover,
+      engineMode,
+      humanSLProfile,
+      maxVisits,
+      undefined,
+      { humanSLRootExploreProbWeightless: exploreProb },
+    );
     const rawPromise = this.sendRawQuery(payload, session.getMoves().length, timeoutMs)
       .then((result) => {
         this.putPonderCache(key, result);
@@ -829,9 +867,10 @@ export class KataGoSupervisor {
     engineMode: Exclude<EngineMode, 'offline_demo'>,
     humanSLProfile: HumanSLProfile,
     maxVisits = this.options.maxVisits ?? 150,
+    options?: { readonly humanSLRootExploreProbWeightless?: number },
   ): Promise<void> {
     try {
-      await this.analyzePosition(session, mover, engineMode, humanSLProfile, maxVisits);
+      await this.analyzePosition(session, mover, engineMode, humanSLProfile, maxVisits, undefined, options);
     } catch {
       // Speculative ponder failures are non-fatal.
     }
@@ -889,8 +928,10 @@ export class KataGoSupervisor {
       input.session,
       nextMover,
       input.engineMode,
-      input.humanSLProfile,
+      input.afterHumanSLProfile ?? input.humanSLProfile,
       visits,
+      undefined,
+      { humanSLRootExploreProbWeightless: input.humanSLRootExploreProbWeightless },
     );
 
     // Explicitly query bestMove and/or playedMove if absent or undersampled relative to thresholds.

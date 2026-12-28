@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import {
   formatDrivingModelLabel,
   type FlowId,
@@ -237,10 +237,84 @@ function LedgerRow({
   );
 }
 
+type GameGroupFilter = 'all' | 'tutor' | 'duel' | 'human_local';
+const PAGE_SIZE_OPTIONS = [5, 10, 20, 50, 100] as const;
+type LedgerPageSize = (typeof PAGE_SIZE_OPTIONS)[number];
+const LEDGER_PAGE_SIZE_KEY = 'dao-of-go:ledger-page-size';
+
+function readSavedPageSize(): LedgerPageSize {
+  try {
+    const raw = Number(window.localStorage.getItem(LEDGER_PAGE_SIZE_KEY));
+    if ((PAGE_SIZE_OPTIONS as readonly number[]).includes(raw)) {
+      return raw as LedgerPageSize;
+    }
+  } catch {
+    // Ignore storage access failures.
+  }
+  return 10;
+}
+
+function matchesGameGroup(game: GameListSummary, group: GameGroupFilter): boolean {
+  if (group === 'all') return true;
+  if (group === 'human_local') return game.opponentMode === 'human_local';
+  if (group === 'duel') return game.opponentMode !== 'human_local' && game.flow === 'duel';
+  return game.opponentMode !== 'human_local' && game.flow === 'tutor';
+}
+
 export function SavedGamesLedger({
   games, loading, error, roster, themeMode, onRefresh, onContinueGame, onReviewGame, onOpenInsights, onDeleteGame,
 }: SavedGamesLedgerProps) {
   const xianxia = themeMode === 'xianxia';
+  const [activeGroup, setActiveGroup] = useState<GameGroupFilter>('all');
+  const [pageSize, setPageSize] = useState<LedgerPageSize>(readSavedPageSize);
+  const [page, setPage] = useState(1);
+
+  const groupCounts = useMemo(() => {
+    let tutor = 0;
+    let duel = 0;
+    let humanLocal = 0;
+    for (const g of games) {
+      if (g.opponentMode === 'human_local') humanLocal += 1;
+      else if (g.flow === 'duel') duel += 1;
+      else if (g.flow === 'tutor') tutor += 1;
+    }
+    return { all: games.length, tutor, duel, human_local: humanLocal };
+  }, [games]);
+
+  const groups: ReadonlyArray<{ readonly id: GameGroupFilter; readonly label: string; readonly count: number }> = [
+    { id: 'all', label: 'All', count: groupCounts.all },
+    { id: 'tutor', label: xianxia ? 'Guided Cultivation' : 'Guided Tutor', count: groupCounts.tutor },
+    { id: 'duel', label: xianxia ? 'Daoist Duel' : 'Focused Sparring', count: groupCounts.duel },
+    { id: 'human_local', label: xianxia ? 'Pass & Play (2P)' : 'Local 2-Player', count: groupCounts.human_local },
+  ];
+
+  const filteredGames = useMemo(
+    () => games.filter((g) => matchesGameGroup(g, activeGroup)),
+    [games, activeGroup],
+  );
+  const totalPages = Math.max(1, Math.ceil(filteredGames.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const startIdx = (safePage - 1) * pageSize;
+  const pagedGames = filteredGames.slice(startIdx, startIdx + pageSize);
+  const rangeStart = filteredGames.length === 0 ? 0 : startIdx + 1;
+  const rangeEnd = Math.min(filteredGames.length, startIdx + pageSize);
+
+  function handleSelectGroup(group: GameGroupFilter) {
+    setActiveGroup(group);
+    setPage(1);
+  }
+
+  function handlePageSizeChange(nextSize: number) {
+    if (!(PAGE_SIZE_OPTIONS as readonly number[]).includes(nextSize)) return;
+    const typed = nextSize as LedgerPageSize;
+    setPageSize(typed);
+    setPage(1);
+    try {
+      window.localStorage.setItem(LEDGER_PAGE_SIZE_KEY, String(typed));
+    } catch {
+      // Ignore storage quota/access failures.
+    }
+  }
 
   let body;
   if (error) {
@@ -276,22 +350,59 @@ export function SavedGamesLedger({
         No saved matches yet. Start a Guided Cultivation or Daoist Duel above.
       </p>
     );
+  } else if (filteredGames.length === 0) {
+    body = (
+      <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-[color:var(--border-strong)] p-6 text-center text-sm text-[color:var(--text-secondary)]">
+        <p>No saved games in this category yet.</p>
+        <button type="button" onClick={() => handleSelectGroup('all')} className={secondaryButton}>
+          Show All
+        </button>
+      </div>
+    );
   } else {
     body = (
-      <ul className="flex flex-col gap-3" aria-busy={loading}>
-        {games.map((g) => (
-          <LedgerRow
-            key={g.gameId}
-            game={g}
-            roster={roster}
-            themeMode={themeMode}
-            onContinueGame={onContinueGame}
-            onReviewGame={onReviewGame}
-            onOpenInsights={onOpenInsights}
-            onDeleteGame={onDeleteGame}
-          />
-        ))}
-      </ul>
+      <>
+        <ul className="flex flex-col gap-3" aria-busy={loading}>
+          {pagedGames.map((g) => (
+            <LedgerRow
+              key={g.gameId}
+              game={g}
+              roster={roster}
+              themeMode={themeMode}
+              onContinueGame={onContinueGame}
+              onReviewGame={onReviewGame}
+              onOpenInsights={onOpenInsights}
+              onDeleteGame={onDeleteGame}
+            />
+          ))}
+        </ul>
+        {totalPages > 1 && (
+          <nav
+            aria-label="Saved games pagination"
+            className="flex flex-wrap items-center justify-between gap-2 pt-1"
+          >
+            <button
+              type="button"
+              onClick={() => setPage(Math.max(1, safePage - 1))}
+              disabled={safePage <= 1}
+              className={secondaryButton}
+            >
+              ← Prev
+            </button>
+            <span className="text-sm font-medium text-[color:var(--text-secondary)] tabular-nums">
+              Page {safePage} of {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage(Math.min(totalPages, safePage + 1))}
+              disabled={safePage >= totalPages}
+              className={secondaryButton}
+            >
+              Next →
+            </button>
+          </nav>
+        )}
+      </>
     );
   }
 
@@ -305,7 +416,9 @@ export function SavedGamesLedger({
           <h3 id="saved-games-title" className="text-lg font-bold text-[color:var(--text-primary)]">
             {xianxia ? 'Records of Past Duels' : 'Your Match History'}
             {games.length > 0 && (
-              <span className="ml-2 text-sm font-medium text-[color:var(--text-muted)]">({games.length})</span>
+              <span className="ml-2 text-sm font-medium text-[color:var(--text-muted)]">
+                ({activeGroup === 'all' ? games.length : `${filteredGames.length} / ${games.length}`})
+              </span>
             )}
           </h3>
         </div>
@@ -320,6 +433,55 @@ export function SavedGamesLedger({
           {loading ? 'Refreshing…' : 'Refresh'}
         </button>
       </header>
+      {games.length > 0 && (
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div role="group" aria-label="Filter saved games by mode" className="flex flex-wrap gap-2">
+            {groups.map((group) => {
+              const active = activeGroup === group.id;
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleSelectGroup(group.id)}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-xl border px-3 text-sm font-semibold transition hover:border-[color:var(--border-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--accent-cyan)]"
+                  style={
+                    active
+                      ? toneStyle('--accent-azure', 20)
+                      : {
+                          borderColor: 'var(--border-glass)',
+                          background: 'var(--bg-surface-strong)',
+                          color: 'var(--text-secondary)',
+                        }
+                  }
+                >
+                  {group.label} ({group.count})
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm text-[color:var(--text-secondary)]">
+            <span role="status" aria-live="polite" aria-atomic="true" className="tabular-nums">
+              {filteredGames.length === 0
+                ? 'Showing 0 of 0'
+                : `Showing ${rangeStart}–${rangeEnd} of ${filteredGames.length}`}
+            </span>
+            <label className="inline-flex items-center gap-2">
+              <span className="text-xs font-medium text-[color:var(--text-muted)]">Per page</span>
+              <select
+                aria-label="Games per page"
+                value={pageSize}
+                onChange={(e) => handlePageSizeChange(Number(e.target.value))}
+                className="min-h-[44px] rounded-xl border border-[color:var(--border-glass)] bg-[color:var(--bg-surface-strong)] px-3 text-sm font-semibold text-[color:var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--accent-cyan)]"
+              >
+                {PAGE_SIZE_OPTIONS.map((size) => (
+                  <option key={size} value={size}>{size}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
+      )}
       {body}
     </section>
   );

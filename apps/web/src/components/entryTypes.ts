@@ -10,6 +10,7 @@ import type {
   ProceduralPersona,
   ProvidersListResponse,
   PublicRosterSummary,
+  RecommendationProfile,
   RemarkStyle,
   RulesetPreset,
   StoneColor,
@@ -66,6 +67,7 @@ interface MatchSetupProps {
     readonly coachingFrequency: CoachingFrequency;
     readonly remarkStyle?: RemarkStyle;
     readonly recommendationCount?: number;
+    readonly recommendationProfile?: RecommendationProfile;
     readonly aiConfig: AiProviderConfig;
   }) => void;
 }

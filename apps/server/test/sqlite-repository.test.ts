@@ -1144,3 +1144,47 @@ it('exposes aiProviderId, aiModel, and aiThinkingLevel in listGames with non-fal
     aiThinkingLevel: 'high',
   });
 });
+
+it('upgrades legacy v1 SQLite rows with remarkStyle="off" without failing verification', async () => {
+  const { dbPath, open } = await fixture();
+  const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'chinese' });
+  const legacyGame = {
+    schemaVersion: 1 as const,
+    gameId: 'legacy-v1-remark-off',
+    gameRevision: 1,
+    phase: 'playing' as const,
+    rules,
+    moves: [],
+    settings: {
+      ...settings,
+      coachingFrequency: 'mistakes_only' as const,
+      remarkStyle: 'off' as unknown as GameSettings['remarkStyle'],
+    },
+    turns: [],
+    banterHistory: [],
+    deadStoneVertices: [],
+    finalScore: null,
+    revisionCheckpoints: [{ gameRevision: 1, moveCount: 0, phase: 'playing' as const }],
+    latestEventId: 0,
+    createdAt: '2026-12-19T00:00:00.000Z',
+    updatedAt: '2026-12-19T00:00:00.000Z',
+  };
+
+  const legacyDb = new DatabaseSync(dbPath);
+  legacyDb.exec(`
+    CREATE TABLE games (
+      game_id TEXT PRIMARY KEY,
+      payload TEXT NOT NULL
+    ) STRICT;
+  `);
+  legacyDb
+    .prepare('INSERT INTO games (game_id, payload) VALUES (?, ?)')
+    .run(legacyGame.gameId, JSON.stringify(legacyGame));
+  legacyDb.close();
+
+  const repo = open();
+  await repo.init();
+  const loaded = await repo.loadGame(legacyGame.gameId);
+  expect(loaded.settings.coachingFrequency).toBe('off');
+  expect(loaded.settings.remarkStyle).toBe('standard');
+});

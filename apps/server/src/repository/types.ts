@@ -176,6 +176,7 @@ export interface UpdateSettingsInput {
   readonly expectedGameRevision: number;
   readonly patch: Partial<GameSettings>;
   readonly rules?: RulesConfig;
+  readonly latestTurnRecommendedNextMoves?: readonly AlternativeMove[] | null;
 }
 
 export interface UpdateScoringInput {

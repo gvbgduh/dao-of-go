@@ -203,4 +203,41 @@ describe('recommendation telemetry exposure tracking', () => {
       }),
     ).toBe(false);
   });
+
+  it('latches PASS-only recommendation exposure even if hidden before passing', () => {
+    const turnKey = makeTurnExposureKey('game-pass', 42, 'playing');
+    const seenPass = syncTurnExposure(null, {
+      turnKey,
+      active: true,
+      shownCoords: ['PASS'],
+    });
+    expect(seenPass).toEqual({
+      turnKey,
+      revealedDuringTurn: true,
+      maxCountShown: 1,
+      shownCoords: ['PASS'],
+    });
+
+    const hiddenLater = syncTurnExposure(seenPass, {
+      turnKey,
+      active: false,
+      shownCoords: [],
+    });
+    expect(
+      buildTurnRecommendationTelemetry({
+        available: true,
+        showLearningAids: true,
+        showRecommended: false,
+        exposure: hiddenLater,
+      }),
+    ).toEqual({
+      available: true,
+      shownAtCommit: false,
+      revealedDuringTurn: true,
+      countShown: 1,
+      shownCoords: ['PASS'],
+      moveSource: 'board',
+      source: 'live_client',
+    });
+  });
 });

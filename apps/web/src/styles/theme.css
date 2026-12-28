@@ -132,6 +132,20 @@
   box-shadow: 0 0 10px rgba(13, 148, 136, 0.28), inset 0 0 6px rgba(13, 148, 136, 0.10);
 }
 
+.pass-recommended {
+  border-color: #f5c542;
+  background: color-mix(in srgb, #f5c542 18%, var(--bg-elevated));
+  color: #fde68a;
+  font-weight: 700;
+  box-shadow: 0 0 12px rgba(245, 197, 66, 0.42), inset 0 0 8px rgba(245, 197, 66, 0.16);
+}
+[data-appearance="azure-light"] .pass-recommended {
+  border-color: #b45309;
+  background: color-mix(in srgb, #f59e0b 20%, var(--bg-elevated));
+  color: #92400e;
+  box-shadow: 0 0 10px rgba(217, 119, 6, 0.26), inset 0 0 6px rgba(217, 119, 6, 0.12);
+}
+
 .match-composer {
   display: flex;
   align-items: flex-end;

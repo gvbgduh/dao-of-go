@@ -14,6 +14,7 @@ import type {
   GameSettings,
   HumanSLProfile,
   PublicRosterSummary,
+  RecommendationProfile,
   RemarkStyle,
   ThemeMode,
   UpdateSettingsRequest,
@@ -35,6 +36,7 @@ interface SettingsDraft {
   readonly coachingFrequency: CoachingFrequency;
   readonly remarkStyle: RemarkStyle;
   readonly recommendationCount: number;
+  readonly recommendationProfile: RecommendationProfile;
   readonly theme: ThemeMode;
   readonly spoilersEnabled: boolean;
 }
@@ -50,7 +52,8 @@ const ENGINE_OPTIONS: readonly { readonly value: EngineMode; readonly label: str
 const COACHING_OPTIONS: readonly { readonly value: CoachingFrequency; readonly label: string }[] = [
   { value: 'active', label: 'Active — comment every turn' },
   { value: 'mistakes_only', label: 'Mistakes only' },
-  { value: 'on_demand', label: 'On demand (Ask)' },
+  { value: 'on_demand', label: 'On demand (Ask / notes)' },
+  { value: 'off', label: 'Off — no automatic turn remarks' },
 ];
 
 const STATUS_LABELS: Record<AiProviderStatus['status'], string> = {
@@ -82,7 +85,7 @@ function isEngineMode(value: string): value is EngineMode {
 }
 
 function isCoaching(value: string): value is CoachingFrequency {
-  return value === 'active' || value === 'mistakes_only' || value === 'on_demand';
+  return value === 'active' || value === 'mistakes_only' || value === 'on_demand' || value === 'off';
 }
 
 function isBackdrop(value: string): value is BackdropId {
@@ -100,6 +103,7 @@ function draftFromSettings(settings: GameSettings): SettingsDraft {
     coachingFrequency: settings.coachingFrequency,
     remarkStyle: settings.remarkStyle ?? 'standard',
     recommendationCount: normalizeRecommendationCount(settings.recommendationCount),
+    recommendationProfile: settings.recommendationProfile ?? 'superhuman',
     theme: settings.theme,
     spoilersEnabled: settings.spoilerSettings.spoilersEnabled,
   };
@@ -430,6 +434,9 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
     if (dirtyFields.has('remarkStyle') && draft.remarkStyle !== (settings.remarkStyle ?? 'standard')) next.remarkStyle = draft.remarkStyle;
     if (dirtyFields.has('recommendationCount') && draft.recommendationCount !== normalizeRecommendationCount(settings.recommendationCount)) {
       next.recommendationCount = draft.recommendationCount;
+    }
+    if (dirtyFields.has('recommendationProfile') && draft.recommendationProfile !== (settings.recommendationProfile ?? 'superhuman')) {
+      next.recommendationProfile = draft.recommendationProfile;
     }
     if (dirtyFields.has('theme') && draft.theme !== settings.theme) next.theme = draft.theme;
     if (dirtyFields.has('spoilersEnabled') && draft.spoilersEnabled !== settings.spoilerSettings.spoilersEnabled) {
@@ -797,15 +804,33 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
               options={[
                 { value: 'standard', label: 'Standard' },
                 { value: 'short_subtext', label: 'Short & Witty' },
-                { value: 'off', label: 'Off' },
               ]}
               onChange={value => update({ remarkStyle: value })}
             />
             <p style={noteStyle}>
-              {draft.remarkStyle === 'off'
-                ? 'Automatic turn commentary is Off (overrides Coaching Frequency) — moves still run engine analysis and save any note attached to Place without waiting for an AI reply. Ask, Hint, and Review Game remain available on demand.'
-                : 'Short & Witty keeps turn remarks to 1–2 punchy sentences with subtle subtext; Off skips automatic turn commentary so you never wait on the LLM between moves.'}
+              Orthogonal to commentary frequency — Short &amp; Witty keeps turn remarks and explicit Ask answers crisp and punchy with subtle subtext (even when automatic commentary is Off).
             </p>
+            <label style={fieldStyle}>
+              Recommendation Level
+              <select
+                value={draft.recommendationProfile}
+                onChange={event => {
+                  const val = event.target.value;
+                  update({ recommendationProfile: val === 'superhuman' ? 'superhuman' : (isRank(val) ? val : 'superhuman') });
+                }}
+                style={controlStyle}
+              >
+                <option value="superhuman">Superhuman (KataGo default)</option>
+                {HUMAN_SL_PROFILES.map(profile => (
+                  <option key={profile} value={profile}>{rankLabel(profile)} (Human-SL)</option>
+                ))}
+              </select>
+            </label>
+            {draft.engineMode !== 'katago_human_sl' && draft.recommendationProfile !== 'superhuman' && (
+              <p style={{ ...noteStyle, color: 'var(--accent-amber)' }}>
+                Human-SL rank recommendations require Engine Mode set to KataGo + Human-SL.
+              </p>
+            )}
             <label style={fieldStyle}>
               Recommended Moves
               <select

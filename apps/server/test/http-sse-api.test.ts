@@ -1497,13 +1497,13 @@ describe('Backend HTTP & Resumable SSE API', () => {
     expect(sgfText).toContain('PW[White]');
   });
 
-  it('skips LLM turn calls completely when remarkStyle is off across AI and human_local modes while keeping on-demand Ask active', async () => {
+  it('skips LLM turn calls completely when coachingFrequency is off while keeping remarkStyle orthogonal on Ask', async () => {
     const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-remarks-off-'));
     const dbPath = path.join(tmpRoot, 'dao-of-go.sqlite');
     const repo = new SqliteGameRepository(dbPath);
     await repo.init();
 
-    const llmCalls: Array<{ readonly kind: string }> = [];
+    const llmCalls: Array<{ readonly kind: string; readonly prompt: string }> = [];
     const spyProvider: AiProvider = {
       providerId: 'openai_api',
       getStatus: () => ({
@@ -1517,7 +1517,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
         lastProbedAt: null,
       }),
       async execute(req) {
-        llmCalls.push({ kind: req.kind });
+        llmCalls.push({ kind: req.kind, prompt: req.prompt });
         return {
           selectedCandidateId: req.kind === 'turn' ? req.candidateShortlist[0]!.candidateId : null,
           mood: 'calm',
@@ -1540,7 +1540,8 @@ describe('Backend HTTP & Resumable SSE API', () => {
       await fs.rm(tmpRoot, { recursive: true, force: true });
     });
 
-    // 1. AI match with playerColor='W' and remarkStyle='off': AI plays opening Black stone with zero banter & zero LLM calls.
+    // 1. AI match with playerColor='W', coachingFrequency='off', AND orthogonal remarkStyle='short_subtext':
+    //    AI plays opening Black stone with zero banter & zero LLM calls.
     const aiCreate = await fetch(`${baseUrl}/api/games`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1549,17 +1550,26 @@ describe('Backend HTTP & Resumable SSE API', () => {
         boardSize: 9,
         opponentMode: 'ai',
         playerColor: 'W',
-        coachingFrequency: 'active',
-        remarkStyle: 'off',
+        coachingFrequency: 'off',
+        remarkStyle: 'short_subtext',
         aiConfig: { providerId: 'openai_api', model: 'spy-model', thinkingLevel: null },
       }),
     });
     expect(aiCreate.status).toBe(201);
     const aiSnap0 = ((await aiCreate.json()) as { snapshot: GameSnapshot }).snapshot;
-    expect(aiSnap0.settings.remarkStyle).toBe('off');
+    expect(aiSnap0.settings.coachingFrequency).toBe('off');
+    expect(aiSnap0.settings.remarkStyle).toBe('short_subtext');
     expect(aiSnap0.moves).toHaveLength(1);
     expect(aiSnap0.eligibleBanterHistory).toHaveLength(0);
     expect(llmCalls).toHaveLength(0);
+
+    // Reject legacy remarkStyle='off' on new writes.
+    const badRemarkStyle = await fetch(`${baseUrl}/api/games/ai-remarks-off/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedGameRevision: aiSnap0.gameRevision, remarkStyle: 'off' }),
+    });
+    expect(badRemarkStyle.status).toBe(400);
 
     // White plays move 2 -> AI replies immediately with move 3, aiMessage=null, 0 LLM calls, and clean SSE sequence (no narration_delta).
     const firstOpenCoord = aiSnap0.moves[0]?.gtpCoord === 'E5' ? 'D4' : 'E5';
@@ -1595,7 +1605,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
     expect(aiTurn1.snapshot.eligibleBanterHistory.filter((e) => e.speakerRole === 'ai')).toHaveLength(0);
     expect(aiTurn1.snapshot.eligibleBanterHistory.filter((e) => e.speakerRole === 'player')).toHaveLength(1);
 
-    // Simulate a crashed turn stuck in narration_pending, then resume while remarkStyle === 'off' -> completes with 0 LLM calls.
+    // Simulate a crashed turn stuck in narration_pending, then resume while coachingFrequency === 'off' -> completes with 0 LLM calls.
     const { GoGameSession } = await import('@dao-of-go/go-core');
     const recSession = GoGameSession.replayFromPrefix(aiTurn1.snapshot.rules, aiTurn1.snapshot.moves);
     const occupied = new Set(aiTurn1.snapshot.moves.map((m) => m.gtpCoord));
@@ -1642,6 +1652,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
     expect(resumed.turn.phase).toBe('complete');
     expect(resumed.turn.aiMessage).toBeNull();
     expect(llmCalls).toHaveLength(0);
+
     // Rewind the synthetic recovery turn back to move 3 before testing normal Undo avoidance.
     const rewindRecover = await fetch(`${baseUrl}/api/games/ai-remarks-off/undo`, {
       method: 'POST',
@@ -1651,7 +1662,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
     expect(rewindRecover.status).toBe(200);
     const afterRewindRecover = ((await rewindRecover.json()) as { snapshot: GameSnapshot }).snapshot;
 
-    // Undo and replay same move while remarks are off -> deterministic candidate menu avoids the just-undone AI move with 0 LLM calls.
+    // Undo and replay same move while commentary is off -> deterministic candidate menu avoids the just-undone AI move with 0 LLM calls.
     const firstAiReply = aiTurn1.turn.aiMoveGtp!;
     const undoAi = await fetch(`${baseUrl}/api/games/ai-remarks-off/undo`, {
       method: 'POST',
@@ -1677,7 +1688,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
       expect(aiTurn2.turn.candidateSelectionTelemetry?.avoidedRecentlyUndone).toBe(true);
     }
 
-    // On-demand Ask still invokes the LLM cleanly while remarkStyle === 'off'.
+    // On-demand Ask still invokes the LLM cleanly while coachingFrequency === 'off' AND honors short_subtext.
     const askWhileOff = await fetch(`${baseUrl}/api/games/ai-remarks-off/ask`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1689,10 +1700,11 @@ describe('Backend HTTP & Resumable SSE API', () => {
     });
     expect(askWhileOff.status).toBe(200);
     const askRes = (await askWhileOff.json()) as { snapshot: GameSnapshot; result: { output: { message: string } } };
-    expect(llmCalls).toEqual([{ kind: 'ask' }]);
+    expect(llmCalls.map((c) => c.kind)).toEqual(['ask']);
+    expect(llmCalls[0]!.prompt).toContain('Remark Style (Short & Witty):');
     expect(askRes.result.output.message).toContain('On-demand answer delivered.');
 
-    // 2. Local 2P match with coachingFrequency='active' + remarkStyle='off' + playerMessage -> 0 LLM calls on turn!
+    // 2. Local 2P match with coachingFrequency='off' + playerMessage -> 0 LLM calls on turn!
     const localCreate = await fetch(`${baseUrl}/api/games`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1700,8 +1712,8 @@ describe('Backend HTTP & Resumable SSE API', () => {
         gameId: 'local-remarks-off',
         boardSize: 9,
         opponentMode: 'human_local',
-        coachingFrequency: 'active',
-        remarkStyle: 'off',
+        coachingFrequency: 'off',
+        remarkStyle: 'short_subtext',
         aiConfig: { providerId: 'openai_api', model: 'spy-model', thinkingLevel: null },
       }),
     });
@@ -1723,17 +1735,18 @@ describe('Backend HTTP & Resumable SSE API', () => {
     expect(localTurn.turn.aiMessage).toBeNull();
     expect(localTurn.snapshot.moves).toHaveLength(1);
 
-    // Re-enabling remarks via PATCH /settings ('short_subtext') resumes LLM commentary on the next move.
+    // Re-enabling commentary via PATCH /settings ('active') resumes LLM remarks while preserving remarkStyle='short_subtext'.
     const reEnable = await fetch(`${baseUrl}/api/games/local-remarks-off/settings`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         expectedGameRevision: localTurn.snapshot.gameRevision,
-        remarkStyle: 'short_subtext',
+        coachingFrequency: 'active',
       }),
     });
     expect(reEnable.status).toBe(200);
     const reEnabledSnap = ((await reEnable.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(reEnabledSnap.settings.coachingFrequency).toBe('active');
     expect(reEnabledSnap.settings.remarkStyle).toBe('short_subtext');
     const localTurn2Resp = await fetch(`${baseUrl}/api/games/local-remarks-off/turns`, {
       method: 'POST',
@@ -1746,8 +1759,347 @@ describe('Backend HTTP & Resumable SSE API', () => {
     });
     expect(localTurn2Resp.status).toBe(200);
     const localTurn2 = (await localTurn2Resp.json()) as { turn: TurnRecord };
-    expect(llmCalls).toEqual([{ kind: 'ask' }, { kind: 'comment' }]);
+    expect(llmCalls.map((c) => c.kind)).toEqual(['ask', 'comment']);
     expect(localTurn2.turn.aiMessage).toContain('On-demand answer delivered.');
+  });
+
+  it('normalizes legacy remarkStyle="off" games on load in both SQLite and JSON repositories', async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-legacy-off-'));
+    const dbPath = path.join(tmpRoot, 'legacy.sqlite');
+    const jsonDir = path.join(tmpRoot, 'json-games');
+    const sqliteRepo = new SqliteGameRepository(dbPath);
+    const jsonRepo = new JsonFileGameRepository(jsonDir);
+    await sqliteRepo.init();
+    await jsonRepo.init();
+    cleanups.push(async () => {
+      await sqliteRepo.close();
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    });
+
+    const { createRulesConfig } = await import('@dao-of-go/go-core');
+    const rules = createRulesConfig({ boardSize: 9, komi: 7.5 });
+    const legacySettings = {
+      flow: 'duel' as const,
+      opponentMode: 'human_local' as const,
+      engineMode: 'offline_demo' as const,
+      personaId: 'seventh-peak-dry-master',
+      humanSLProfile: 'rank_10k' as const,
+      explicitRankOverride: null,
+      theme: 'xianxia' as const,
+      spoilerSettings: { spoilersEnabled: false },
+      aiConfig: { providerId: 'offline_demo', model: null, thinkingLevel: null },
+      coachingFrequency: 'mistakes_only' as const,
+      remarkStyle: 'standard' as const,
+    };
+    const createdSql = await sqliteRepo.createGame({ gameId: 'legacy-sql', rules, settings: legacySettings });
+    const { DatabaseSync } = await import('node:sqlite');
+    const rawDb = new DatabaseSync(dbPath);
+    rawDb.prepare("UPDATE games SET remark_style = 'off' WHERE game_id = ?").run(createdSql.gameId);
+    rawDb.close();
+    const loadedSql = await sqliteRepo.loadGame(createdSql.gameId);
+    expect(loadedSql.settings.coachingFrequency).toBe('off');
+    expect(loadedSql.settings.remarkStyle).toBe('standard');
+
+    const createdJson = await jsonRepo.createGame({ gameId: 'legacy-json', rules, settings: legacySettings });
+    const rawJsonPath = path.join(jsonDir, `${createdJson.gameId}.json`);
+    const rawJson = JSON.parse(await fs.readFile(rawJsonPath, 'utf8'));
+    rawJson.settings.remarkStyle = 'off';
+    await fs.writeFile(rawJsonPath, JSON.stringify(rawJson, null, 2));
+    const loadedJson = await jsonRepo.loadGame(createdJson.gameId);
+    expect(loadedJson.settings.coachingFrequency).toBe('off');
+    expect(loadedJson.settings.remarkStyle).toBe('standard');
+  });
+
+  it('persists recommendationProfile, recomputes latest recommendations on live PATCH, and recommends PASS instead of settled self-atari noise', async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-rec-profile-'));
+    const dbPath = path.join(tmpRoot, 'rec.sqlite');
+    const repo = new SqliteGameRepository(dbPath);
+    await repo.init();
+
+    const { GoGameSession } = await import('@dao-of-go/go-core');
+    const seenAnalyzeCalls: Array<{
+      readonly humanSLProfile: string;
+      readonly afterHumanSLProfile?: string;
+      readonly explore?: number;
+    }> = [];
+    let nextAnalyzeBehavior: 'default' | 'unsearched_policy' | 'co_optimal_pass' | 'throw' = 'default';
+    const fakeKataGo = {
+      async analyzeAndSampleTurn(input: {
+        readonly session: InstanceType<typeof GoGameSession>;
+        readonly humanSLProfile: string;
+        readonly afterHumanSLProfile?: string;
+        readonly humanSLRootExploreProbWeightless?: number;
+      }) {
+        seenAnalyzeCalls.push({
+          humanSLProfile: input.humanSLProfile,
+          ...(input.afterHumanSLProfile ? { afterHumanSLProfile: input.afterHumanSLProfile } : {}),
+          explore: input.humanSLRootExploreProbWeightless,
+        });
+        // Simulate settled endgame: PASS is top move, J9 is 3-visit self-atari noise (0.0 pt change), H2 is a weak move.
+        const hp = new Array<number>(82).fill(0);
+        hp[81] = 0.52; // PASS
+        hp[0 * 9 + 8] = 0.25; // J9
+        hp[7 * 9 + 7] = 0.15; // H2
+        return {
+          playerAssessment: {
+            schemaVersion: 1 as const,
+            assessorTier: 'katago_dual' as const,
+            engineMode: 'katago_human_sl' as const,
+            humanSLProfile: input.humanSLProfile as 'rank_10k',
+            rules: input.session.rules,
+            komi: input.session.rules.komi,
+            perspective: 'B' as const,
+            visits: 60,
+            playedMoveVisits: 20,
+            winrateBefore: 0.01,
+            winrateAfter: 0.01,
+            scoreLeadBefore: -60,
+            scoreLeadAfter: -60,
+            scoreLoss: 0,
+            rootScoreSwing: 0,
+            humanPolicy: 0.3,
+            moveQuality: 'good' as const,
+            unknownReason: null,
+            topPlayerAlternatives: [],
+            tacticalFacts: {
+              capturedStones: 0,
+              placedGroupLiberties: 3,
+              isSelfAtari: false,
+              adjacentAtariCount: 0,
+              isKoCapture: false,
+              summary: '3 liberties',
+            },
+          },
+          aiSelection: null,
+          aiMoveAssessmentSnapshot: {
+            rootInfo: { visits: 60, winrate: 0.99, scoreLead: 60.0 },
+            moveInfos: [
+              { move: 'PASS', visits: 30, winrate: 0.99, scoreLead: 60.0, order: 0 },
+              { move: 'J9', visits: 3, winrate: 0.99, scoreLead: 60.1, order: 1 },
+              { move: 'H2', visits: 4, winrate: 0.99, scoreLead: 60.3, order: 2 },
+            ],
+            humanPolicy: hp,
+          },
+        };
+      },
+      async analyzePosition(
+        _session: unknown,
+        _mover: unknown,
+        _mode: unknown,
+        humanSLProfile: string,
+        _visits?: number,
+        _timeout?: number,
+        options?: { readonly humanSLRootExploreProbWeightless?: number },
+      ) {
+        seenAnalyzeCalls.push({
+          humanSLProfile,
+          explore: options?.humanSLRootExploreProbWeightless,
+        });
+        if (nextAnalyzeBehavior === 'throw') {
+          throw new Error('Synthetic KataGo failure');
+        }
+        if (nextAnalyzeBehavior === 'unsearched_policy') {
+          const hp = new Array<number>(82).fill(0);
+          hp[2 * 9 + 2] = 0.7; // C7 — unsearched blunder absent from moveInfos!
+          hp[3 * 9 + 3] = 0.2; // D6 — actually searched
+          return {
+            rootInfo: { visits: 60, winrate: 0.5, scoreLead: 0 },
+            moveInfos: [
+              { move: 'D6', visits: 35, winrate: 0.49, scoreLead: -0.4, order: 0 },
+            ],
+            humanPolicy: hp,
+          };
+        }
+        if (nextAnalyzeBehavior === 'co_optimal_pass') {
+          return {
+            rootInfo: { visits: 60, winrate: 0.2, scoreLead: -5.0 },
+            moveInfos: [
+              // After B E5 it is White's turn; Black-perspective -5.0 => White +5.0, -4.8 => White +4.8.
+              { move: 'D4', visits: 40, winrate: 0.2, scoreLead: -5.0, order: 0 },
+              { move: 'PASS', visits: 20, winrate: 0.2, scoreLead: -4.8, order: 1 },
+              { move: 'H2', visits: 2, winrate: 0.2, scoreLead: -4.6, order: 2 },
+            ],
+          };
+        }
+        const hp = new Array<number>(82).fill(0);
+        hp[3 * 9 + 3] = 0.6; // D6
+        hp[5 * 9 + 5] = 0.3; // F4
+        return {
+          rootInfo: { visits: 60, winrate: 0.5, scoreLead: 0 },
+          moveInfos: [
+            // After B E5 it is White's turn; KataGo returns Black-perspective scoreLead.
+            { move: 'D6', visits: 35, winrate: 0.49, scoreLead: -0.4, order: 0 },
+            { move: 'F4', visits: 20, winrate: 0.51, scoreLead: 0.2, order: 1 },
+          ],
+          humanPolicy: hp,
+        };
+      },
+      async ponderPosition() {},
+      async invalidateActiveWork() {},
+    };
+
+    const catalog = await loadCuratedRosterFromDisk();
+    const orchestrator = new AiOrchestrator({ catalog });
+    const sseHub = new SseHub({ keepaliveIntervalMs: 10_000 });
+    const gameService = new GameService({
+      repo,
+      orchestrator,
+      catalog,
+      sseHub,
+      kataGo: fakeKataGo as unknown as import('@dao-of-go/go-core/katago').KataGoSupervisor,
+    });
+    const app = createAppServer({ gameService, sseHub, storage: 'sqlite', dbIntegrityOk: true });
+    const bound = await app.listen(0, '127.0.0.1');
+    const baseUrl = `http://127.0.0.1:${bound.port}`;
+    cleanups.push(async () => {
+      await app.close();
+      await repo.close();
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    });
+
+    const badCreate = await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gameId: 'bad-rec', recommendationProfile: 'grandmaster' }),
+    });
+    expect(badCreate.status).toBe(400);
+
+    const createResp = await fetch(`${baseUrl}/api/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gameId: 'rec-profile-game',
+        boardSize: 9,
+        opponentMode: 'human_local',
+        engineMode: 'katago_human_sl',
+        coachingFrequency: 'off',
+        recommendationProfile: 'rank_18k',
+      }),
+    });
+    expect(createResp.status).toBe(201);
+    const snap0 = ((await createResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(snap0.settings.recommendationProfile).toBe('rank_18k');
+
+    const t1Resp = await fetch(`${baseUrl}/api/games/rec-profile-game/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedGameRevision: snap0.gameRevision, requestId: 'rec_t1', move: 'E5' }),
+    });
+    expect(t1Resp.status).toBe(200);
+    const t1 = (await t1Resp.json()) as { snapshot: GameSnapshot; turn: TurnRecord };
+    expect(seenAnalyzeCalls[0]).toEqual({
+      humanSLProfile: 'rank_10k',
+      afterHumanSLProfile: 'rank_18k',
+      explore: 0.5,
+    });
+    // PASS is recommended at index 0, and low-visit noise moves (J9, H2) are dropped!
+    expect(t1.turn.recommendedNextMoves?.map((m) => m.gtpCoord)).toEqual(['PASS']);
+
+    // Live PATCH recommendationProfile -> 'rank_9d' recomputes latest turn's recommendedNextMoves cleanly.
+    const patchResp = await fetch(`${baseUrl}/api/games/rec-profile-game/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: t1.snapshot.gameRevision,
+        recommendationProfile: 'rank_9d',
+      }),
+    });
+    expect(patchResp.status).toBe(200);
+    const patched = ((await patchResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(patched.settings.recommendationProfile).toBe('rank_9d');
+    expect(patched.turns.at(-1)?.recommendedNextMoves?.map((m) => m.gtpCoord)).toEqual(['D6', 'F4']);
+    expect(seenAnalyzeCalls.at(-1)).toEqual({ humanSLProfile: 'rank_9d', explore: 0.5 });
+
+    // Unsearched high-policy Human-SL move (C7) must NOT receive fabricated scores or outrank searched moves.
+    nextAnalyzeBehavior = 'unsearched_policy';
+    const unsearchedResp = await fetch(`${baseUrl}/api/games/rec-profile-game/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: patched.gameRevision,
+        recommendationProfile: 'rank_15k',
+      }),
+    });
+    expect(unsearchedResp.status).toBe(200);
+    const unsearchedSnap = ((await unsearchedResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(unsearchedSnap.turns.at(-1)?.recommendedNextMoves?.map((m) => m.gtpCoord)).toEqual(['D6']);
+
+    // Co-optimal PASS (+4.8, 20 visits) alongside #1 board move (+5.0, 40 visits) keeps both while dropping low-visit filler.
+    nextAnalyzeBehavior = 'co_optimal_pass';
+    const coPassResp = await fetch(`${baseUrl}/api/games/rec-profile-game/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: unsearchedSnap.gameRevision,
+        recommendationProfile: 'superhuman',
+      }),
+    });
+    expect(coPassResp.status).toBe(200);
+    const coPassSnap = ((await coPassResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(coPassSnap.turns.at(-1)?.recommendedNextMoves?.map((m) => m.gtpCoord)).toEqual(['PASS', 'D4']);
+
+    // KataGo lookup error on PATCH clears stale incompatible recommendations atomically.
+    nextAnalyzeBehavior = 'throw';
+    const errPatchResp = await fetch(`${baseUrl}/api/games/rec-profile-game/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: coPassSnap.gameRevision,
+        recommendationProfile: 'rank_5k',
+      }),
+    });
+    expect(errPatchResp.status).toBe(200);
+    const errPatchSnap = ((await errPatchResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(errPatchSnap.turns.at(-1)?.recommendedNextMoves).toBeUndefined();
+
+    // Switching back to a valid analysis populates recs, then switching to offline_demo clears them atomically.
+    nextAnalyzeBehavior = 'default';
+    const restoreResp = await fetch(`${baseUrl}/api/games/rec-profile-game/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: errPatchSnap.gameRevision,
+        recommendationProfile: 'rank_9d',
+      }),
+    });
+    const restoredSnap = ((await restoreResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(restoredSnap.turns.at(-1)?.recommendedNextMoves?.map((m) => m.gtpCoord)).toEqual(['D6', 'F4']);
+
+    const offlineResp = await fetch(`${baseUrl}/api/games/rec-profile-game/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: restoredSnap.gameRevision,
+        engineMode: 'offline_demo',
+      }),
+    });
+    expect(offlineResp.status).toBe(200);
+    const offlineSnap = ((await offlineResp.json()) as { snapshot: GameSnapshot }).snapshot;
+    expect(offlineSnap.turns.at(-1)?.recommendedNextMoves).toBeUndefined();
+
+    // PASS-only telemetry is accepted and credits following PASS.
+    const passTurnResp = await fetch(`${baseUrl}/api/games/rec-profile-game/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedGameRevision: offlineSnap.gameRevision,
+        requestId: 'rec_t2_pass',
+        move: 'PASS',
+        recommendationTelemetry: {
+          available: true,
+          shownAtCommit: false,
+          revealedDuringTurn: true,
+          countShown: 1,
+          shownCoords: ['PASS'],
+          moveSource: 'board',
+          source: 'live_client',
+        },
+      }),
+    });
+    expect(passTurnResp.status).toBe(200);
+    const passTurn = (await passTurnResp.json()) as { turn: TurnRecord };
+    expect(passTurn.turn.recommendationTelemetry?.shownCoords).toEqual(['PASS']);
+    expect(passTurn.turn.recommendationTelemetry?.matchedShownCoord).toBe(true);
   });
 
   it('persists recommendationTelemetry, enforces unassisted prompts when recommendations are off, and exposes SQLite backup routes', async () => {

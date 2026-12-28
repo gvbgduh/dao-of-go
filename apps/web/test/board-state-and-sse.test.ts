@@ -8,7 +8,7 @@ import {
   boardCoordToGtp, computeBoardTacticalOverlays, computeToastDurationMs, countUnreadAiMessages,
   deadVerticesToCoordSet, deriveBoardView, extractHighlightCoords, extractRecommendedNextMoves,
   getGtpColumns, getHoshiPoints, getVisibleMovesForDisplay, gtpCoordToBoardCoord,
-  mapAiMoodToVisualMood, recommendCodexLessonId, toggleDeadGroup, validateLocalMove,
+  isPassRecommended, mapAiMoodToVisualMood, recommendCodexLessonId, toggleDeadGroup, validateLocalMove,
 } from '../src/go/boardState';
 import type { VisualMoodId } from '../src/go/boardState';
 
@@ -296,6 +296,21 @@ describe('browser board adapter', () => {
       { col: 7, row: 7, tier: 'mistake' },
       { col: 0, row: 0, tier: 'bad' },
       { col: 8, row: 8, tier: 'blunder' },
+    ]);
+
+    const passTurn = {
+      ...legacyTurn,
+      recommendedNextMoves: [
+        { gtpCoord: 'PASS', winrate: 0.01, scoreLead: -58.5, visits: 30, pv: ['PASS'] },
+        { gtpCoord: 'F6', winrate: 0.01, scoreLead: -57.0, visits: 10, pv: ['F6'] },
+      ],
+    } as unknown as TurnRecord;
+    expect(isPassRecommended(passTurn)).toBe(true);
+    expect(isPassRecommended(postAiTurn)).toBe(false);
+    expect(isPassRecommended(null)).toBe(false);
+    // Board rings never try to plot PASS on an intersection while keeping real board moves intact.
+    expect(extractRecommendedNextMoves(passTurn, emptyRules, moves)).toEqual([
+      { col: 5, row: 3, tier: 'optimal' },
     ]);
   });
 

@@ -110,16 +110,17 @@ function inferConceptTagsLocal(text: string): readonly GoConceptId[] {
 }
 
 const CAMERA_ANGLE_STORAGE_KEY = 'dao-of-go:camera-angle';
-const LAST_ACTIVE_REMARK_STYLE_KEY = 'dao-of-go:last-active-remark-style';
+const LAST_ACTIVE_COACHING_FREQ_KEY_PREFIX = 'dao-of-go:last-active-coaching-freq:';
+type ActiveCoachingFrequency = 'active' | 'mistakes_only' | 'on_demand';
 
-function readSavedActiveRemarkStyle(): 'standard' | 'short_subtext' {
+function readSavedActiveCoachingFreq(modeKey: string, fallback: ActiveCoachingFrequency): ActiveCoachingFrequency {
   try {
-    const saved = window.localStorage.getItem(LAST_ACTIVE_REMARK_STYLE_KEY);
-    if (saved === 'short_subtext' || saved === 'standard') return saved;
+    const saved = window.localStorage.getItem(LAST_ACTIVE_COACHING_FREQ_KEY_PREFIX + modeKey);
+    if (saved === 'active' || saved === 'mistakes_only' || saved === 'on_demand') return saved;
   } catch {
     // Ignore storage access failures.
   }
-  return 'standard';
+  return fallback;
 }
 
 function readSavedAngle(): ThreeDAnglePreset {
@@ -302,18 +303,23 @@ export function MatchView(props: MatchViewProps) {
   const drawerTriggerRef = useRef<HTMLButtonElement>(null);
   const previousDrawerFocus = useRef<HTMLElement | null>(null);
   const composerActionHandlersRef = useRef<MatchComposerActionHandlers | null>(null);
-  const lastActiveRemarkStyleRef = useRef<'standard' | 'short_subtext'>(readSavedActiveRemarkStyle());
+  const commentaryModeKey = isHumanLocal ? 'human_local' : (snapshot?.settings.flow ?? 'tutor');
+  const defaultActiveFreq: ActiveCoachingFrequency = tutorMode ? 'active' : 'mistakes_only';
+  const lastActiveCoachingFreqRef = useRef<ActiveCoachingFrequency>(defaultActiveFreq);
   useEffect(() => {
-    const style = snapshot?.settings.remarkStyle;
-    if (style === 'standard' || style === 'short_subtext') {
-      lastActiveRemarkStyleRef.current = style;
+    lastActiveCoachingFreqRef.current = readSavedActiveCoachingFreq(commentaryModeKey, defaultActiveFreq);
+  }, [commentaryModeKey, defaultActiveFreq]);
+  useEffect(() => {
+    const freq = snapshot?.settings.coachingFrequency;
+    if (freq === 'active' || freq === 'mistakes_only' || freq === 'on_demand') {
+      lastActiveCoachingFreqRef.current = freq;
       try {
-        window.localStorage.setItem(LAST_ACTIVE_REMARK_STYLE_KEY, style);
+        window.localStorage.setItem(LAST_ACTIVE_COACHING_FREQ_KEY_PREFIX + commentaryModeKey, freq);
       } catch {
         // Ignore storage quota/access failures.
       }
     }
-  }, [snapshot?.settings.remarkStyle]);
+  }, [snapshot?.settings.coachingFrequency, commentaryModeKey]);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -531,9 +537,11 @@ export function MatchView(props: MatchViewProps) {
     : '';
   const isTurnAidActive = Boolean(showLearningAids && showRecommended && playing);
   const currentRecommendedGtps = useMemo(() => {
-    if (!snapshot || !isTurnAidActive || game.recommendedCoords.length === 0) return [];
-    return game.recommendedCoords.map((rec) => boardCoordToGtp(rec, snapshot.rules.boardSize));
-  }, [snapshot, isTurnAidActive, game.recommendedCoords]);
+    if (!snapshot || !isTurnAidActive) return [];
+    const gtps = game.recommendedCoords.map((rec) => boardCoordToGtp(rec, snapshot.rules.boardSize));
+    if (game.passRecommended) return ['PASS', ...gtps];
+    return gtps;
+  }, [snapshot, isTurnAidActive, game.recommendedCoords, game.passRecommended]);
   const [rawTurnExposure, setTurnExposure] = useState<TurnRecommendationExposureState | null>(null);
   const turnExposure = useMemo(
     () => syncTurnExposure(rawTurnExposure, {
@@ -637,7 +645,7 @@ export function MatchView(props: MatchViewProps) {
   }
   function getTurnTelemetry() {
     return buildTurnRecommendationTelemetry({
-      available: game.recommendedCoords.length > 0,
+      available: game.recommendedCoords.length > 0 || game.passRecommended,
       showLearningAids,
       showRecommended,
       exposure: turnExposure,
@@ -647,7 +655,7 @@ export function MatchView(props: MatchViewProps) {
     return areRecommendationsActiveForAsk({
       showLearningAids,
       showRecommended,
-      available: game.recommendedCoords.length > 0,
+      available: game.recommendedCoords.length > 0 || game.passRecommended,
     });
   }
   function requestGameReview() {
@@ -676,12 +684,13 @@ export function MatchView(props: MatchViewProps) {
     : [];
   const isScoring = snapshot.phase === 'scoring';
   const useTallPlaceButton = isTabletOrUp && !isScoring;
-  const currentRemarkStyle = snapshot.settings.remarkStyle ?? 'standard';
-  const remarksEnabled = currentRemarkStyle !== 'off';
+  const showPassRecommendation = Boolean(showLearningAids && showRecommended && playing && game.passRecommended);
+  const currentCoachingFreq = snapshot.settings.coachingFrequency;
+  const remarksEnabled = currentCoachingFreq !== 'off';
   function toggleTurnRemarks() {
     if (!idle) return;
-    const nextStyle = remarksEnabled ? 'off' : lastActiveRemarkStyleRef.current;
-    void saveSettings({ remarkStyle: nextStyle });
+    const nextFreq = remarksEnabled ? 'off' : lastActiveCoachingFreqRef.current;
+    void saveSettings({ coachingFrequency: nextFreq });
   }
   async function handlePlace() {
     if (!ghostCoord) return;
@@ -745,6 +754,9 @@ export function MatchView(props: MatchViewProps) {
     const occupied = board[hover.row * size + hover.col] !== 0;
     footerStatusText = occupied ? `${hoverLabel} · Occupied` : hoverLabel;
     footerStatusTone = occupied ? 'illegal' : 'muted';
+  } else if (showPassRecommendation) {
+    footerStatusText = 'Pass recommended';
+    footerStatusTone = 'active';
   }
   const sgfUrl = getSgfDownloadUrl(props.gameId);
   const boardProps = { boardRevision: size, board, size, lastMove: boardView.lastMove, ghostCoord,
@@ -1090,13 +1102,21 @@ export function MatchView(props: MatchViewProps) {
               <button
                 ref={moreTriggerRef}
                 type="button"
-                className={control}
+                className={control + ' gap-1.5'}
+                aria-label={showPassRecommendation && !isDesktop ? 'More actions, pass recommended' : undefined}
                 aria-expanded={moreOpen}
                 aria-haspopup="menu"
                 aria-controls="match-more-menu"
                 onClick={() => setMoreOpen(v => !v)}
               >
-                More ▾
+                <span aria-hidden={showPassRecommendation && !isDesktop ? true : undefined}>More ▾</span>
+                {showPassRecommendation && !isDesktop && (
+                  <span
+                    aria-hidden="true"
+                    className="size-2 shrink-0 rounded-full bg-[#f5c542]"
+                    title="Pass is recommended"
+                  />
+                )}
               </button>
               {moreOpen && (
                 <div
@@ -1176,10 +1196,17 @@ export function MatchView(props: MatchViewProps) {
                   )}
                   {!isScoring && (
                     <>
-                      <button role="menuitem" className={controlBase + ' flex lg:hidden w-full justify-start'} disabled={!playing || !idle} onClick={async () => {
-                        setMoreOpen(false);
-                        if (await game.passTurn(null, getTurnTelemetry())) setGhost(null);
-                      }}>Pass Turn</button>
+                      <button
+                        role="menuitem"
+                        className={controlBase + ' flex lg:hidden w-full justify-start' + (showPassRecommendation ? ' pass-recommended' : '')}
+                        disabled={!playing || !idle}
+                        onClick={async () => {
+                          setMoreOpen(false);
+                          if (await game.passTurn(null, getTurnTelemetry())) setGhost(null);
+                        }}
+                      >
+                        {showPassRecommendation ? 'Pass Turn ★ (Recommended)' : 'Pass Turn'}
+                      </button>
                       <button role="menuitem" className={controlBase + ' flex lg:hidden w-full justify-start'} disabled={!playing || !idle || snapshot.moves.length <= minUndoMoves} onClick={async () => {
                         setMoreOpen(false);
                         if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); }
@@ -1214,7 +1241,17 @@ export function MatchView(props: MatchViewProps) {
           )}
           {!isScoring && directions.map(([arrow, dx, dy, direction]) => <button key={direction} aria-label={'Nudge ' + direction} className={control + ' size-11 px-0'} disabled={!playing || !idle}
             onClick={() => nudge(dx, dy)}>{arrow}</button>)}
-          {!isScoring && <button className={controlBase + ' hidden lg:inline-flex'} disabled={!playing || !idle} onClick={async () => { if (await game.passTurn(null, getTurnTelemetry())) setGhost(null); }}>Pass</button>}
+          {!isScoring && (
+            <button
+              className={controlBase + ' hidden lg:inline-flex' + (showPassRecommendation ? ' pass-recommended' : '')}
+              disabled={!playing || !idle}
+              aria-label={showPassRecommendation ? 'Pass (recommended)' : undefined}
+              title={showPassRecommendation ? 'Board looks settled — engine recommends passing' : undefined}
+              onClick={async () => { if (await game.passTurn(null, getTurnTelemetry())) setGhost(null); }}
+            >
+              {showPassRecommendation ? 'Pass ★' : 'Pass'}
+            </button>
+          )}
           {!isScoring && <button className={controlBase + ' hidden lg:inline-flex'} disabled={!playing || !idle || snapshot.moves.length <= minUndoMoves} onClick={async () => { if (await update(game.undoLastTurn)) { setGhost(null); setHover(null); } }}>Undo</button>}
         </div>
       </div>

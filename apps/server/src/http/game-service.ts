@@ -26,6 +26,7 @@ import {
   type PlayTurnResponse,
   type ProceduralPersona,
   type ProvidersListResponse,
+  type RecommendationProfile,
   type RemarkStyle,
   type ScoringRequest,
   type ScoringResponse,
@@ -60,6 +61,7 @@ import {
   type KataGoAnalysisResultRaw,
   OfflineDemoEngineAdapter,
   oppositeColor,
+  policyIndexToVertex,
   proposeDeadGroupsFromOwnership,
   sampleHumanSLMove,
   vertexToGtp,
@@ -124,9 +126,23 @@ const VALID_ENGINE_MODES: readonly EngineMode[] = [
   'katago_standard',
   'offline_demo',
 ];
-const VALID_COACHING_FREQ: readonly CoachingFrequency[] = ['active', 'mistakes_only', 'on_demand'];
+const VALID_COACHING_FREQ: readonly CoachingFrequency[] = ['active', 'mistakes_only', 'on_demand', 'off'];
 const VALID_OPPONENT_MODES: readonly OpponentMode[] = ['ai', 'human_local'];
-const VALID_REMARK_STYLES: readonly RemarkStyle[] = ['standard', 'short_subtext', 'off'];
+const VALID_REMARK_STYLES: readonly RemarkStyle[] = ['standard', 'short_subtext'];
+
+function assertRecommendationProfile(value: unknown): RecommendationProfile {
+  if (value === 'superhuman') return 'superhuman';
+  if (typeof value === 'string' && (HUMAN_SL_PROFILES as readonly string[]).includes(value)) {
+    return value as HumanSLProfile;
+  }
+  throw new HttpValidationError(
+    `recommendationProfile must be "superhuman" or a valid Human-SL rank (e.g. "rank_18k", "rank_9d")`,
+  );
+}
+
+function resolveEffectiveRecommendationProfile(settings: GameSettings): RecommendationProfile {
+  return settings.recommendationProfile ?? 'superhuman';
+}
 
 function assertRecommendationCount(value: unknown): number {
   if (
@@ -193,18 +209,21 @@ function normalizeRecommendationTelemetry(
       if (typeof rawCoord !== 'string' || !rawCoord.trim()) {
         throw new HttpValidationError('recommendationTelemetry.shownCoords entries must be non-empty strings');
       }
-      let vertex: BoardVertex | null;
-      try {
-        vertex = gtpToVertex(rawCoord, boardSize);
-      } catch (err) {
-        throw new HttpValidationError(
-          err instanceof Error ? err.message : `Invalid shownCoord "${rawCoord}"`,
-        );
+      const trimmedUpper = rawCoord.trim().toUpperCase();
+      let canonical: string;
+      if (trimmedUpper === 'PASS') {
+        canonical = 'PASS';
+      } else {
+        let vertex: BoardVertex | null;
+        try {
+          vertex = gtpToVertex(rawCoord, boardSize);
+        } catch (err) {
+          throw new HttpValidationError(
+            err instanceof Error ? err.message : `Invalid shownCoord "${rawCoord}"`,
+          );
+        }
+        canonical = vertex === null ? 'PASS' : vertexToGtp(vertex, boardSize);
       }
-      if (vertex === null) {
-        throw new HttpValidationError('recommendationTelemetry.shownCoords cannot include PASS');
-      }
-      const canonical = vertexToGtp(vertex, boardSize);
       if (!seen.has(canonical)) {
         seen.add(canonical);
         normalizedCoords.push(canonical);
@@ -563,6 +582,10 @@ export class GameService {
       body.recommendationCount !== undefined
         ? assertRecommendationCount(body.recommendationCount)
         : DEFAULT_RECOMMENDATION_COUNT;
+    const recommendationProfile: RecommendationProfile =
+      body.recommendationProfile !== undefined
+        ? assertRecommendationProfile(body.recommendationProfile)
+        : 'superhuman';
 
     const theme = body.theme ?? 'xianxia';
     if (!VALID_THEMES.includes(theme)) {
@@ -669,7 +692,7 @@ export class GameService {
         proceduralPersona,
       );
       initialMoves = [openingPlay.move];
-      if (remarkStyle !== 'off') {
+      if (coachingFrequency !== 'off') {
         initialBanterHistory = [
           {
             entryId: `banter_${crypto.randomUUID()}`,
@@ -713,6 +736,7 @@ export class GameService {
         coachingFrequency,
         remarkStyle,
         recommendationCount,
+        recommendationProfile,
       },
     });
     this.backupService?.catchUpIfNeeded('game_start_catchup');
@@ -723,39 +747,194 @@ export class GameService {
   private extractLegalRecommendedMoves(
     session: GoGameSession,
     nextMover: StoneColor,
-    moveInfos: ReadonlyArray<{
-      readonly move: string;
-      readonly winrate: number;
-      readonly scoreLead: number;
-      readonly visits: number;
-      readonly order?: number;
-      readonly pv?: readonly string[];
-    }> | undefined,
+    analysis: Pick<KataGoAnalysisResultRaw, 'moveInfos' | 'humanPolicy' | 'rootInfo'> | undefined,
+    recommendationProfile: RecommendationProfile = 'superhuman',
   ): readonly AlternativeMove[] | undefined {
-    if (!moveInfos || moveInfos.length === 0) return undefined;
-    const legalTop: AlternativeMove[] = [];
-    const seenCoords = new Set<string>();
-    const sorted = moveInfos.slice().sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
-    for (const info of sorted) {
-      const gtp = info.move.trim().toUpperCase();
-      if (!gtp || gtp === 'PASS' || seenCoords.has(gtp)) continue;
-      const checkSession = GoGameSession.replayFromPrefix(
-        session.rules,
-        session.getMoves(),
-        { targetPhase: 'playing' },
-      );
-      if (!checkSession.playGtp(nextMover, gtp).ok) continue;
-      seenCoords.add(gtp);
-      legalTop.push({
-        gtpCoord: gtp,
-        winrate: convertBlackWinrateToPerspective(info.winrate, nextMover),
-        scoreLead: convertBlackScoreLeadToPerspective(info.scoreLead, nextMover),
-        visits: info.visits,
-        pv: info.pv ? info.pv.slice(0, 8) : [],
-      });
-      if (legalTop.length >= MAX_RECOMMENDATION_COUNT) break;
+    const isHumanProfile = recommendationProfile !== 'superhuman';
+    const moveInfos = analysis?.moveInfos ?? [];
+    const humanPolicy = analysis?.humanPolicy;
+    if (!analysis || (moveInfos.length === 0 && (!isHumanProfile || !humanPolicy?.length))) {
+      return undefined;
     }
-    return legalTop.length > 0 ? legalTop : undefined;
+
+    const size = session.rules.boardSize;
+    const sortedInfos = moveInfos.slice().sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+    const infoMap = new Map(sortedInfos.map((m) => [m.move.trim().toUpperCase(), m]));
+    const passInfo = infoMap.get('PASS') ?? null;
+    const passScoreLead =
+      passInfo && Number.isFinite(passInfo.scoreLead)
+        ? convertBlackScoreLeadToPerspective(passInfo.scoreLead, nextMover)
+        : null;
+    const topOrderMove = sortedInfos[0] ?? null;
+    const topIsPass = topOrderMove?.move.trim().toUpperCase() === 'PASS';
+    const topBoardInfo = sortedInfos.find((m) => m.move.trim().toUpperCase() !== 'PASS') ?? null;
+    const topBoardScoreLead =
+      topBoardInfo && Number.isFinite(topBoardInfo.scoreLead)
+        ? convertBlackScoreLeadToPerspective(topBoardInfo.scoreLead, nextMover)
+        : null;
+
+    let humanPassProb = 0;
+    const humanCandidates: Array<{ readonly gtp: string; readonly prob: number }> = [];
+    if (isHumanProfile && humanPolicy && humanPolicy.length > 0) {
+      const passIdx = size * size;
+      const rawPass = humanPolicy[passIdx];
+      if (typeof rawPass === 'number' && Number.isFinite(rawPass) && rawPass > 0) {
+        humanPassProb = rawPass;
+      }
+      for (let idx = 0; idx < passIdx && idx < humanPolicy.length; idx++) {
+        const prob = humanPolicy[idx];
+        if (typeof prob !== 'number' || !Number.isFinite(prob) || prob <= 0) continue;
+        const vertex = policyIndexToVertex(idx, size);
+        if (!vertex) continue;
+        const gtp = vertexToGtp(vertex, size);
+        humanCandidates.push({ gtp, prob });
+      }
+      humanCandidates.sort((a, b) => b.prob - a.prob);
+    }
+    const maxHumanNonPassProb = humanCandidates[0]?.prob ?? 0;
+
+    const passIsRecommended = Boolean(
+      passInfo &&
+        passScoreLead !== null &&
+        (topIsPass ||
+          (topBoardInfo &&
+            topBoardScoreLead !== null &&
+            passInfo.visits >= Math.max(6, Math.ceil(topBoardInfo.visits * 0.5)) &&
+            passScoreLead >= topBoardScoreLead - 0.3) ||
+          (isHumanProfile &&
+            topBoardScoreLead !== null &&
+            humanPassProb >= 0.35 &&
+            humanPassProb >= maxHumanNonPassProb &&
+            passScoreLead >= topBoardScoreLead - 0.5)),
+    );
+
+    const shouldDropMove = (scoreLead: number, visits: number, isPointlessSelfAtari: boolean): boolean => {
+      if (passIsRecommended && passScoreLead !== null) {
+        if (isPointlessSelfAtari && scoreLead < passScoreLead + 1.5) return true;
+        if (topIsPass) {
+          if (scoreLead <= passScoreLead + 1.0) return true;
+          if (visits < 8) return true;
+        } else {
+          if (scoreLead < passScoreLead - 0.05) return true;
+          if (passInfo && passInfo.visits >= 10 && visits < 6 && scoreLead <= passScoreLead + 0.3) {
+            return true;
+          }
+        }
+      } else {
+        if (passScoreLead !== null && isPointlessSelfAtari && scoreLead <= passScoreLead + 0.5) {
+          return true;
+        }
+        if (
+          topBoardInfo &&
+          topBoardInfo.visits >= 10 &&
+          topBoardScoreLead !== null &&
+          isPointlessSelfAtari &&
+          visits <= 2 &&
+          topBoardScoreLead - scoreLead >= 2.0
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const maxBoardCount = passIsRecommended ? MAX_RECOMMENDATION_COUNT - 1 : MAX_RECOMMENDATION_COUNT;
+    const legalBoardMoves: AlternativeMove[] = [];
+    const seenCoords = new Set<string>();
+
+    if (isHumanProfile && humanCandidates.length > 0) {
+      const scoredHuman: Array<{ readonly move: AlternativeMove; readonly humanProb: number }> = [];
+
+      for (const { gtp, prob } of humanCandidates.slice(0, 24)) {
+        if (seenCoords.has(gtp)) continue;
+        const info = infoMap.get(gtp);
+        if (
+          !info ||
+          info.visits <= 0 ||
+          !Number.isFinite(info.scoreLead) ||
+          !Number.isFinite(info.winrate)
+        ) {
+          continue;
+        }
+        const checkSession = GoGameSession.replayFromPrefix(
+          session.rules,
+          session.getMoves(),
+          { targetPhase: 'playing' },
+        );
+        const playRes = checkSession.playGtp(nextMover, gtp);
+        if (!playRes.ok) continue;
+        const scoreLead = convertBlackScoreLeadToPerspective(info.scoreLead, nextMover);
+        const winrate = convertBlackWinrateToPerspective(info.winrate, nextMover);
+        const visits = info.visits;
+        const isPointlessSelfAtari =
+          playRes.tacticalFacts.isSelfAtari && playRes.tacticalFacts.capturedStones === 0;
+        if (isPointlessSelfAtari && topBoardScoreLead !== null && scoreLead <= topBoardScoreLead - 2.0) {
+          continue;
+        }
+        if (shouldDropMove(scoreLead, visits, isPointlessSelfAtari)) continue;
+        seenCoords.add(gtp);
+        scoredHuman.push({
+          move: {
+            gtpCoord: gtp,
+            winrate,
+            scoreLead,
+            visits,
+            pv: info.pv ? info.pv.slice(0, 8) : [],
+          },
+          humanProb: prob,
+        });
+      }
+      scoredHuman.sort((a, b) => {
+        if (Math.abs(a.move.scoreLead - b.move.scoreLead) <= 0.15) {
+          return b.humanProb - a.humanProb;
+        }
+        return b.move.scoreLead - a.move.scoreLead;
+      });
+      for (const entry of scoredHuman.slice(0, maxBoardCount)) {
+        legalBoardMoves.push(entry.move);
+      }
+    }
+
+    if (legalBoardMoves.length === 0 && !(isHumanProfile && humanCandidates.length > 0 && passIsRecommended)) {
+      for (const info of sortedInfos) {
+        const gtp = info.move.trim().toUpperCase();
+        if (!gtp || gtp === 'PASS' || seenCoords.has(gtp)) continue;
+        if (!Number.isFinite(info.scoreLead) || !Number.isFinite(info.winrate)) continue;
+        const checkSession = GoGameSession.replayFromPrefix(
+          session.rules,
+          session.getMoves(),
+          { targetPhase: 'playing' },
+        );
+        const playRes = checkSession.playGtp(nextMover, gtp);
+        if (!playRes.ok) continue;
+        const scoreLead = convertBlackScoreLeadToPerspective(info.scoreLead, nextMover);
+        const isPointlessSelfAtari =
+          playRes.tacticalFacts.isSelfAtari && playRes.tacticalFacts.capturedStones === 0;
+        if (shouldDropMove(scoreLead, info.visits, isPointlessSelfAtari)) continue;
+        seenCoords.add(gtp);
+        legalBoardMoves.push({
+          gtpCoord: gtp,
+          winrate: convertBlackWinrateToPerspective(info.winrate, nextMover),
+          scoreLead,
+          visits: info.visits,
+          pv: info.pv ? info.pv.slice(0, 8) : [],
+        });
+        if (legalBoardMoves.length >= maxBoardCount) break;
+      }
+    }
+
+    const result: AlternativeMove[] = [];
+    if (passIsRecommended && passInfo && passScoreLead !== null) {
+      result.push({
+        gtpCoord: 'PASS',
+        winrate: convertBlackWinrateToPerspective(passInfo.winrate, nextMover),
+        scoreLead: passScoreLead,
+        visits: passInfo.visits,
+        pv: passInfo.pv ? passInfo.pv.slice(0, 8) : [],
+      });
+    }
+    result.push(...legalBoardMoves);
+    return result.length > 0 ? result : undefined;
   }
 
   private async evaluatePlayerAndSelectAiMove(input: {
@@ -778,6 +957,7 @@ export class GameService {
       const count = (this.activeEngineGames.get(input.gameId) ?? 0) + 1;
       this.activeEngineGames.set(input.gameId, count);
       try {
+        const recProfile = resolveEffectiveRecommendationProfile(input.game.settings);
         const res = await this.kataGo.analyzeAndSampleTurn({
           parentSession: input.parentSession,
           session: input.afterPlayerSession,
@@ -787,13 +967,20 @@ export class GameService {
           engineMode: input.game.settings.engineMode,
           humanSLProfile: input.game.settings.humanSLProfile,
           gameRevision: input.game.gameRevision,
+          ...(isHumanLocal && recProfile !== 'superhuman'
+            ? {
+                afterHumanSLProfile: recProfile,
+                humanSLRootExploreProbWeightless: 0.5,
+              }
+            : {}),
         });
         if (isHumanLocal) {
           const recommendedNextMoves = input.afterPlayerSession.getPhase() === 'playing'
             ? this.extractLegalRecommendedMoves(
                 input.afterPlayerSession,
                 input.afterPlayerSession.getCurrentTurn(),
-                res.aiMoveAssessmentSnapshot?.moveInfos,
+                res.aiMoveAssessmentSnapshot ?? undefined,
+                recProfile,
               )
             : undefined;
           return {
@@ -1112,15 +1299,12 @@ export class GameService {
       );
 
       if (isHumanLocalTurn) {
-        const remarksOff = (gameInNarrationPending.settings.remarkStyle ?? 'standard') === 'off';
-        const wantsComment =
-          !remarksOff &&
-          shouldCommentTurn(
-            gameInNarrationPending.settings.coachingFrequency,
-            committedTurn.playerAssessment,
-            playerMessage,
-            committedTurn.playerCapturedCount,
-          );
+        const wantsComment = shouldCommentTurn(
+          gameInNarrationPending.settings.coachingFrequency,
+          committedTurn.playerAssessment,
+          playerMessage,
+          committedTurn.playerCapturedCount,
+        );
         if (!wantsComment) {
           const narrationCommit = await this.repo.completeTurnNarration({
             gameId,
@@ -1333,7 +1517,7 @@ export class GameService {
             },
           ];
 
-      if ((gameInNarrationPending.settings.remarkStyle ?? 'standard') === 'off') {
+      if (gameInNarrationPending.settings.coachingFrequency === 'off') {
         const silentScoringMsg =
           gameInNarrationPending.phase === 'scoring'
             ? 'Both players passed. Enter scoring to confirm dead stones.'
@@ -1623,7 +1807,7 @@ export class GameService {
 
     // Stage 2b (AI turn): present full generic candidate menu (defaulting to cand_1) so the LLM can
     // intentionally pick another legal candidate when steered in chat, Ask, or undone branches —
-    // or commit immediately with zero LLM wait when turn remarks are turned off (`remarkStyle === 'off'`).
+    // or commit immediately with zero LLM wait when commentary is turned off (`coachingFrequency === 'off'`).
     const menuShortlist: readonly CandidateMove[] = (
       candidateShortlist.length > 0 ? candidateShortlist : [chosenMove]
     ).map((c) => ({ ...c, gameRevision: begin.game.gameRevision }));
@@ -1636,7 +1820,7 @@ export class GameService {
     const recentlyUndoneCoords = Array.from(recentlyUndoneSet);
     const defaultCand = menuShortlist[0]!;
     const defaultUpper = defaultCand.gtpCoord.trim().toUpperCase();
-    const remarksOff = (begin.game.settings.remarkStyle ?? 'standard') === 'off';
+    const remarksOff = begin.game.settings.coachingFrequency === 'off';
 
     let aiResult: AiProviderExecutionResult | null = null;
     let pickedIndex = 0;
@@ -1734,16 +1918,21 @@ export class GameService {
       this.activeEngineGames.set(gameId, count);
       try {
         const nextPlayer = afterPlayerSession.getCurrentTurn();
+        const recProfile = resolveEffectiveRecommendationProfile(begin.game.settings);
         const postAiAnalysis = await this.kataGo.analyzePosition(
           afterPlayerSession,
           nextPlayer,
           begin.game.settings.engineMode,
-          begin.game.settings.humanSLProfile,
+          recProfile === 'superhuman' ? begin.game.settings.humanSLProfile : recProfile,
+          undefined,
+          undefined,
+          recProfile === 'superhuman' ? undefined : { humanSLRootExploreProbWeightless: 0.5 },
         );
         recommendedNextMoves = this.extractLegalRecommendedMoves(
           afterPlayerSession,
           nextPlayer,
-          postAiAnalysis.moveInfos,
+          postAiAnalysis,
+          recProfile,
         );
       } catch {
         // Non-fatal: never block turn commit if post-AI recommendation lookup fails
@@ -2048,6 +2237,7 @@ export class GameService {
       return {};
     }
     const mover = session.getCurrentTurn();
+    const recProfile = resolveEffectiveRecommendationProfile(game.settings);
     const askDeadlineMs = Date.now() + 10_000;
     const remainingAskMs = () => Math.max(0, askDeadlineMs - Date.now());
     let baseline: KataGoAnalysisResultRaw | null = null;
@@ -2059,17 +2249,18 @@ export class GameService {
           session,
           mover,
           game.settings.engineMode,
-          game.settings.humanSLProfile,
+          recProfile === 'superhuman' ? game.settings.humanSLProfile : recProfile,
           undefined,
           Math.min(6_000, remainingAskMs()),
+          recProfile === 'superhuman' ? undefined : { humanSLRootExploreProbWeightless: 0.5 },
         );
       } catch {
         baseline = null;
       }
     }
 
-    const liveRecommendedNextMoves = baseline?.moveInfos
-      ? this.extractLegalRecommendedMoves(session, mover, baseline.moveInfos)
+    const liveRecommendedNextMoves = baseline
+      ? this.extractLegalRecommendedMoves(session, mover, baseline, recProfile)
       : undefined;
 
     const guideLines: string[] = [];
@@ -2942,6 +3133,10 @@ export class GameService {
         body.recommendationCount,
       );
     }
+    if (body.recommendationProfile !== undefined) {
+      (patch as { recommendationProfile?: RecommendationProfile }).recommendationProfile =
+        assertRecommendationProfile(body.recommendationProfile);
+    }
     if (body.aiConfig !== undefined) {
       if (
         typeof body.aiConfig !== 'object' ||
@@ -2958,12 +3153,65 @@ export class GameService {
       };
     }
 
+    const nextEngineMode = patch.engineMode ?? current.settings.engineMode;
+    const prevRecProfile = resolveEffectiveRecommendationProfile(current.settings);
+    const nextRecProfile = patch.recommendationProfile ?? prevRecProfile;
+    const recProfileChanged =
+      body.recommendationProfile !== undefined && nextRecProfile !== prevRecProfile;
+    const engineModeChanged =
+      body.engineMode !== undefined && nextEngineMode !== current.settings.engineMode;
+    const lastTurn = current.turns.at(-1);
+    const canUpdateLastRecs = Boolean(
+      (recProfileChanged || engineModeChanged) &&
+        current.phase === 'playing' &&
+        lastTurn &&
+        (lastTurn.phase === 'complete' || lastTurn.phase === 'narration_pending'),
+    );
+    let latestTurnRecommendedNextMoves: readonly AlternativeMove[] | null | undefined;
+    if (canUpdateLastRecs) {
+      if (!this.kataGo || nextEngineMode === 'offline_demo') {
+        latestTurnRecommendedNextMoves = null;
+      } else {
+        const count = (this.activeEngineGames.get(gameId) ?? 0) + 1;
+        this.activeEngineGames.set(gameId, count);
+        try {
+          const session = GoGameSession.replayFromPrefix(current.rules, current.moves, {
+            targetPhase: 'playing',
+          });
+          const mover = session.getCurrentTurn();
+          const analysis = await this.kataGo.analyzePosition(
+            session,
+            mover,
+            nextEngineMode,
+            nextRecProfile === 'superhuman'
+              ? (patch.humanSLProfile ?? current.settings.humanSLProfile)
+              : nextRecProfile,
+            undefined,
+            undefined,
+            nextRecProfile === 'superhuman' ? undefined : { humanSLRootExploreProbWeightless: 0.5 },
+          );
+          latestTurnRecommendedNextMoves =
+            this.extractLegalRecommendedMoves(session, mover, analysis, nextRecProfile) ?? null;
+        } catch {
+          // Clear incompatible recommendations rather than publishing new settings with stale hints.
+          latestTurnRecommendedNextMoves = null;
+        } finally {
+          const remaining = (this.activeEngineGames.get(gameId) ?? 1) - 1;
+          if (remaining <= 0) this.activeEngineGames.delete(gameId);
+          else this.activeEngineGames.set(gameId, remaining);
+        }
+      }
+    }
+
     const evId = this.sseHub.reserveEventId(gameId, current.latestEventId);
     const updated = await this.repo.updateSettings({
       gameId,
       expectedGameRevision,
       patch,
       rules,
+      ...(latestTurnRecommendedNextMoves !== undefined
+        ? { latestTurnRecommendedNextMoves }
+        : {}),
     });
     await this.commitAndPublishEvents(gameId, [
       {

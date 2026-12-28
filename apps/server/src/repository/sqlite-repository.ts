@@ -136,6 +136,20 @@ function serializeSettingsExtra(settings: GameSettings, hasEmptyUndoneBranches =
   return JSON.stringify(payload);
 }
 
+function normalizeLegacyStoredGame(game: StoredGame): StoredGame {
+  if ((game.settings?.remarkStyle as string | undefined) === 'off') {
+    return {
+      ...game,
+      settings: {
+        ...game.settings,
+        coachingFrequency: 'off',
+        remarkStyle: 'standard',
+      },
+    };
+  }
+  return game;
+}
+
 function serializeAssessmentDetail(
   assessment: TurnAssessment | null,
   gameRules: RulesConfig,
@@ -480,7 +494,9 @@ export class SqliteGameRepository extends GameRepositoryBase {
             .prepare('SELECT game_id, payload FROM games_legacy_v1 ORDER BY game_id')
             .all() as Array<{ game_id: unknown; payload: unknown }>;
           for (const legacyRow of legacyRows) {
-            const game = JSON.parse(String(legacyRow.payload)) as StoredGame;
+            const game = normalizeLegacyStoredGame(
+              JSON.parse(String(legacyRow.payload)) as StoredGame,
+            );
             this.writeGameWithDb(database, game);
             const verified = this.readGameWithDb(database, game.gameId);
             if (!isDeepStrictEqual(verified, game)) {
@@ -770,8 +786,16 @@ export class SqliteGameRepository extends GameRepositoryBase {
     if (presentOptionalKeys.has('playerColor')) {
       settings.playerColor = String(gameRow.player_color) as StoneColor;
     }
-    if (presentOptionalKeys.has('remarkStyle')) {
-      settings.remarkStyle = String(gameRow.remark_style) as RemarkStyle;
+    const rawRemarkStyle = gameRow.remark_style !== null && gameRow.remark_style !== undefined
+      ? String(gameRow.remark_style)
+      : '';
+    if (rawRemarkStyle === 'off') {
+      settings.coachingFrequency = 'off';
+      if (presentOptionalKeys.has('remarkStyle')) {
+        settings.remarkStyle = 'standard';
+      }
+    } else if (presentOptionalKeys.has('remarkStyle')) {
+      settings.remarkStyle = rawRemarkStyle as RemarkStyle;
     }
     if (presentOptionalKeys.has('recommendationCount')) {
       settings.recommendationCount = Number(gameRow.recommendation_count);

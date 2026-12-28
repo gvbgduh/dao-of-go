@@ -15,11 +15,12 @@ export type BoardSize = (typeof BOARD_SIZES)[number];
 export type StoneColor = 'B' | 'W';
 export type FlowId = 'codex' | 'tutor' | 'duel';
 export type OpponentMode = 'ai' | 'human_local';
-export type RemarkStyle = 'standard' | 'short_subtext' | 'off';
+export type RemarkStyle = 'standard' | 'short_subtext';
 export type EngineMode = 'katago_human_sl' | 'katago_standard' | 'offline_demo';
 export type AssessorTier = 'katago_dual' | 'katago_standard' | 'offline_demo';
 export type ThemeMode = 'xianxia' | 'classic';
-export type CoachingFrequency = 'active' | 'mistakes_only' | 'on_demand';
+export type CoachingFrequency = 'active' | 'mistakes_only' | 'on_demand' | 'off';
+export type RecommendationProfile = 'superhuman' | HumanSLProfile;
 export type MoveQuality = 'brilliant' | 'good' | 'inaccuracy' | 'mistake' | 'blunder';
 export type UnknownAssessmentReason = 'low_visits' | 'offline_demo' | 'no_katago' | 'query_failed';
 export type GamePhase = 'playing' | 'scoring' | 'finished';
@@ -350,6 +351,7 @@ export interface GameSettings {
   readonly coachingFrequency: CoachingFrequency;
   readonly remarkStyle?: RemarkStyle;
   readonly recommendationCount?: number;
+  readonly recommendationProfile?: RecommendationProfile;
 }
 
 export interface RevisionCheckpoint {
@@ -529,6 +531,7 @@ export interface CreateGameRequest {
   readonly coachingFrequency?: CoachingFrequency;
   readonly remarkStyle?: RemarkStyle;
   readonly recommendationCount?: number;
+  readonly recommendationProfile?: RecommendationProfile;
 }
 
 export interface PlayTurnRequest {
@@ -578,6 +581,7 @@ export interface UpdateSettingsRequest {
   readonly coachingFrequency?: CoachingFrequency;
   readonly remarkStyle?: RemarkStyle;
   readonly recommendationCount?: number;
+  readonly recommendationProfile?: RecommendationProfile;
 }
 
 export interface PlayTurnResponse {

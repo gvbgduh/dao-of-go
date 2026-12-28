@@ -323,7 +323,7 @@ describe('KataGo + Human-SL supervisor, policy sampler & OfflineDemoEngineAdapte
             return;
           }
           const hp = new Array<number>(82).fill(0);
-          hp[40] = 1;
+          hp[30] = 1; // D6 (unoccupied after B E5)
           c.emitSplitStdout(JSON.stringify({
             id, turnNumber, isDuringSearch: false,
             rootInfo: { visits: 25, winrate: 0.6, scoreLead: 3.2 },
@@ -469,6 +469,110 @@ describe('KataGo + Human-SL supervisor, policy sampler & OfflineDemoEngineAdapte
       ]);
       expect(queryCount).toBe(1);
       expect(a).toEqual(b);
+    } finally {
+      await supervisor.shutdown();
+    }
+  });
+
+  it('forwards humanSLRootExploreProbWeightless only for human-SL mode and isolates ponderCache keys', async () => {
+    const received: Array<Record<string, unknown>> = [];
+    const supervisor = new KataGoSupervisor({
+      modelPath: '/fake/model.bin.gz',
+      humanModelPath: '/fake/human.bin.gz',
+      queryTimeoutMs: 2_000,
+      warmupTimeoutMs: 2_000,
+      spawnProcess: () =>
+        new MockKataGoChild((msg, child) => {
+          const id = String(msg.id ?? '');
+          if (!id.startsWith('warmup_')) {
+            received.push(msg);
+          }
+          const hp = new Array<number>(82).fill(0);
+          hp[30] = 1; // D6 (unoccupied after B E5)
+          child.emitSplitStdout(
+            JSON.stringify({
+              id,
+              turnNumber: Array.isArray(msg.moves) ? msg.moves.length : 0,
+              isDuringSearch: false,
+              rootInfo: { visits: 20, winrate: 0.5, scoreLead: 0 },
+              moveInfos: [{ move: 'E5', visits: 20, winrate: 0.5, scoreLead: 0, order: 0 }],
+              humanPolicy: hp,
+            }),
+          );
+        }),
+    });
+    try {
+      const rules = createRulesConfig({ boardSize: 9, komi: 6.5 });
+      const session = GoGameSession.create(rules);
+      await supervisor.analyzePosition(session, 'B', 'katago_human_sl', 'rank_18k', 20);
+      await supervisor.analyzePosition(session, 'B', 'katago_human_sl', 'rank_18k', 20, undefined, {
+        humanSLRootExploreProbWeightless: 0.5,
+      });
+      await supervisor.analyzePosition(session, 'B', 'katago_standard', 'rank_18k', 20, undefined, {
+        humanSLRootExploreProbWeightless: 0.5,
+      });
+      expect(received).toHaveLength(3);
+      expect((received[0]!.overrideSettings as Record<string, unknown>).humanSLRootExploreProbWeightless).toBeUndefined();
+      expect((received[1]!.overrideSettings as Record<string, unknown>).humanSLRootExploreProbWeightless).toBe(0.5);
+      expect((received[2]!.overrideSettings as Record<string, unknown>).humanSLRootExploreProbWeightless).toBeUndefined();
+    } finally {
+      await supervisor.shutdown();
+    }
+  });
+
+  it('keeps beforeAnalysis on match humanSLProfile while applying afterHumanSLProfile and explore only to afterAnalysis', async () => {
+    const received: Array<{ readonly profile: unknown; readonly explore: unknown }> = [];
+    const supervisor = new KataGoSupervisor({
+      modelPath: '/fake/model.bin.gz',
+      humanModelPath: '/fake/human.bin.gz',
+      queryTimeoutMs: 2_000,
+      warmupTimeoutMs: 2_000,
+      spawnProcess: () =>
+        new MockKataGoChild((msg, child) => {
+          const id = String(msg.id ?? '');
+          if (!id.startsWith('warmup_')) {
+            const ov = (msg.overrideSettings ?? {}) as Record<string, unknown>;
+            received.push({
+              profile: ov.humanSLProfile,
+              explore: ov.humanSLRootExploreProbWeightless,
+            });
+          }
+          const hp = new Array<number>(82).fill(0);
+          hp[30] = 1; // D6 (unoccupied after B E5)
+          child.emitSplitStdout(
+            JSON.stringify({
+              id,
+              turnNumber: Array.isArray(msg.moves) ? msg.moves.length : 0,
+              isDuringSearch: false,
+              rootInfo: { visits: 20, winrate: 0.5, scoreLead: 0 },
+              moveInfos: [{ move: 'E5', visits: 20, winrate: 0.5, scoreLead: 0, order: 0 }],
+              humanPolicy: hp,
+            }),
+          );
+        }),
+    });
+    try {
+      const rules = createRulesConfig({ boardSize: 9, komi: 6.5 });
+      const parentSession = GoGameSession.create(rules);
+      const afterSession = GoGameSession.create(rules);
+      const playRes = afterSession.playGtp('B', 'E5');
+      if (!playRes.ok) throw new Error('Expected legal E5');
+      const output = await supervisor.analyzeAndSampleTurn({
+        parentSession,
+        session: afterSession,
+        playerMover: 'B',
+        playerMove: playRes.move,
+        tacticalFacts: playRes.tacticalFacts,
+        engineMode: 'katago_human_sl',
+        humanSLProfile: 'rank_10k',
+        afterHumanSLProfile: 'rank_18k',
+        humanSLRootExploreProbWeightless: 0.5,
+        gameRevision: 2,
+        maxVisits: 20,
+      });
+      expect(output.playerAssessment.humanSLProfile).toBe('rank_10k');
+      expect(received[0]).toEqual({ profile: 'rank_10k', explore: undefined });
+      expect(received[1]).toEqual({ profile: 'rank_18k', explore: 0.5 });
     } finally {
       await supervisor.shutdown();
     }

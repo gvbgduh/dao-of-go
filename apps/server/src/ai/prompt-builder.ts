@@ -34,7 +34,7 @@ export function shouldCoach(
 ): boolean {
   if (mode === 'ask') return false;
   if (frequency === 'active') return true;
-  if (frequency === 'on_demand') return false;
+  if (frequency === 'on_demand' || frequency === 'off') return false;
   const quality = assessment?.moveQuality;
   return quality === 'inaccuracy' || quality === 'mistake' || quality === 'blunder' ||
     assessment?.tacticalFacts.isSelfAtari === true;
@@ -46,6 +46,7 @@ export function shouldCommentTurn(
   playerMessage: string | null,
   capturedCount: number,
 ): boolean {
+  if (frequency === 'off') return false;
   if (frequency === 'active') return true;
   if (playerMessage && playerMessage.trim().length > 0) return true;
   if (frequency === 'on_demand') return false;
@@ -339,6 +340,11 @@ function buildStaticPrefix(input: {
     } else {
       lines.push(
         'Direct Question: Answer the player’s question directly and naturally in character inside "message". Do NOT attach an unrequested multi-paragraph lecture or duplicate coaching note. Set "coaching": null.',
+      );
+    }
+    if (!input.isGameReviewAsk && remarkStyle === 'short_subtext') {
+      lines.push(
+        'Remark Style (Short & Witty): Keep your answer crisp, punchy, and direct (2–4 concise sentences unless the player asks for a detailed breakdown).',
       );
     }
   } else if (unassistedMode) {

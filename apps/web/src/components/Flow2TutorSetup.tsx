@@ -11,6 +11,7 @@ import type {
   EngineMode,
   HumanSLProfile,
   ProceduralPersona,
+  RecommendationProfile,
   RemarkStyle,
   RulesetPreset,
   StoneColor,
@@ -83,6 +84,7 @@ export function MatchSetup(props: Setup) {
   const [frequency, setFrequency] = useState<CoachingFrequency>(tutor ? 'active' : 'mistakes_only');
   const [remarkStyle, setRemarkStyle] = useState<RemarkStyle>('standard');
   const [recommendationCount, setRecommendationCount] = useState<number>(DEFAULT_RECOMMENDATION_COUNT);
+  const [recommendationProfile, setRecommendationProfile] = useState<RecommendationProfile>('superhuman');
   const [engine, setEngine] = useState<EngineMode | null>(null);
   const [providerId, setProvider] = useState('');
   const [model, setModel] = useState('');
@@ -147,6 +149,7 @@ export function MatchSetup(props: Setup) {
       coachingFrequency: frequency,
       remarkStyle,
       recommendationCount,
+      recommendationProfile,
       aiConfig: {
         providerId: provider.providerId,
         model: model.trim() || null,
@@ -239,11 +242,17 @@ export function MatchSetup(props: Setup) {
       )}
       {formError && <p className="full-field" role="alert">{formError}</p>}
       <label>{humanLocal ? 'Referee commentary' : duel ? 'Coaching cap' : 'Coaching frequency'}<select value={frequency} onChange={e => setFrequency(e.target.value as CoachingFrequency)}>
-        <option value="active">Active</option><option value="mistakes_only">Mistakes only</option><option value="on_demand">On demand</option></select></label>
-      <label>Remark style<select value={remarkStyle} onChange={e => setRemarkStyle(e.target.value === 'off' ? 'off' : e.target.value === 'short_subtext' ? 'short_subtext' : 'standard')}>
+        <option value="active">Active</option><option value="mistakes_only">Mistakes only</option><option value="on_demand">On demand</option><option value="off">Off — no automatic turn remarks</option></select></label>
+      <label>Remark style<select value={remarkStyle} onChange={e => setRemarkStyle(e.target.value === 'short_subtext' ? 'short_subtext' : 'standard')}>
         <option value="standard">Standard — full replies</option>
         <option value="short_subtext">Short &amp; Witty — punchy subtext</option>
-        <option value="off">Off — skip automatic turn commentary</option>
+      </select></label>
+      <label>Recommendation level<select value={recommendationProfile} onChange={e => {
+        const val = e.target.value;
+        setRecommendationProfile(val === 'superhuman' ? 'superhuman' : val as HumanSLProfile);
+      }}>
+        <option value="superhuman">Superhuman (KataGo default)</option>
+        {HUMAN_SL_PROFILES.map(r => <option key={r} value={r}>{rank(r)} (Human-SL)</option>)}
       </select></label>
       <label>Recommended moves<select value={recommendationCount} onChange={e => setRecommendationCount(Number(e.target.value))}>
         {RECOMMENDATION_COUNT_OPTIONS.map(n => (

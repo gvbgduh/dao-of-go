@@ -173,6 +173,12 @@ export function extractHighlightCoords(
     });
 }
 
+export function isPassRecommended(turn: TurnRecord | null | undefined): boolean {
+  return Boolean(
+    turn?.recommendedNextMoves?.some((m) => m.gtpCoord.trim().toUpperCase() === 'PASS'),
+  );
+}
+
 /**
  * Extracts up to `maxCount` (default 5; presets 3/5/7/9) legal intersections for the next
  * player's move on the post-AI board, graded across all 7 score-drop tiers.

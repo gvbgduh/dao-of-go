@@ -792,11 +792,32 @@ export abstract class GameRepositoryBase implements GameRepository {
         throw new RevisionConflictError(input.expectedGameRevision, game.gameRevision);
       }
       const nextRevision = game.gameRevision + 1;
+      let turns = game.turns;
+      if (input.latestTurnRecommendedNextMoves !== undefined && game.turns.length > 0) {
+        const lastIdx = game.turns.length - 1;
+        const lastTurn = game.turns[lastIdx]!;
+        if (lastTurn.phase === 'complete' || lastTurn.phase === 'narration_pending') {
+          let nextLast: TurnRecord;
+          if (input.latestTurnRecommendedNextMoves === null) {
+            const { recommendedNextMoves: _removed, ...rest } = lastTurn;
+            nextLast = rest;
+          } else {
+            nextLast = {
+              ...lastTurn,
+              recommendedNextMoves: input.latestTurnRecommendedNextMoves,
+            };
+          }
+          const nextTurns = game.turns.slice();
+          nextTurns[lastIdx] = nextLast;
+          turns = nextTurns;
+        }
+      }
       const updated: StoredGame = {
         ...game,
         gameRevision: nextRevision,
         rules: input.rules ?? game.rules,
         settings: { ...game.settings, ...input.patch },
+        turns,
         revisionCheckpoints: appendCheckpoint(
           game.revisionCheckpoints,
           nextRevision,
@@ -1060,6 +1081,16 @@ export class JsonFileGameRepository extends GameRepositoryBase {
     const parsed = JSON.parse(raw) as StoredGame;
     if (parsed.gameId !== gameId) {
       throw new Error(`Embedded gameId "${parsed.gameId}" does not match filename "${gameId}"`);
+    }
+    if ((parsed.settings?.remarkStyle as string | undefined) === 'off') {
+      return {
+        ...parsed,
+        settings: {
+          ...parsed.settings,
+          coachingFrequency: 'off',
+          remarkStyle: 'standard',
+        },
+      };
     }
     return parsed;
   }

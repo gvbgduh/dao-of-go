@@ -8,7 +8,7 @@ import { subscribeGameEvents } from '../api/sse';
 import type { SseStatus } from '../api/sse';
 import {
   deadVerticesToCoordSet, deriveBoardView, extractHighlightCoords, extractRecommendedNextMoves,
-  getVisibleMovesForDisplay, mapAiMoodToVisualMood, toggleDeadGroup, validateLocalMove,
+  getVisibleMovesForDisplay, isPassRecommended, mapAiMoodToVisualMood, toggleDeadGroup, validateLocalMove,
 } from '../go/boardState';
 import type { BoardCoord } from '../go/boardState';
 
@@ -470,7 +470,7 @@ export function useGameController(gameId: string | null) {
     previewMoveCount, optimisticMove,
   }), [snapshot, visibleMoves, previewMoveCount, optimisticMove]);
 
-  const { deadStoneKeys, highlightCoords, recommendedCoords, latestVisualMood } = useMemo(() => {
+  const { deadStoneKeys, highlightCoords, recommendedCoords, passRecommended, latestVisualMood } = useMemo(() => {
     const pending = pendingTurnPhase(snapshot) !== null;
     const turn = snapshot?.turns.findLast((entry) => previewMoveCount === null ||
       (entry.aiMoveNumber ?? entry.playerMoveNumber) <= previewMoveCount);
@@ -487,12 +487,20 @@ export function useGameController(gameId: string | null) {
           snapshot.settings.recommendationCount,
         )
       : [];
+    const recommendPass = Boolean(
+      snapshot &&
+      previewMoveCount === null &&
+      snapshot.phase === 'playing' &&
+      !pending &&
+      isPassRecommended(snapshot.turns.at(-1)),
+    );
     return {
       deadStoneKeys: deadVerticesToCoordSet(previewMoveCount === null ? snapshot?.deadStoneVertices ?? [] : []),
       highlightCoords: snapshot
         ? extractHighlightCoords(turn, snapshot.rules.boardSize, snapshot.settings.recommendationCount)
         : [],
       recommendedCoords: recommended,
+      passRecommended: recommendPass,
       latestVisualMood: mapAiMoodToVisualMood(liveMood ?? turn?.aiMood),
     };
   }, [snapshot, visibleMoves, previewMoveCount, streamingNarration]);
@@ -501,7 +509,7 @@ export function useGameController(gameId: string | null) {
 
   return {
     snapshot, visibleMoves, loading, error, notice, sseStatus, pendingStage, localStage, mutationBusy, streamingNarration, optimisticMove,
-    proposal, previewMoveCount, setPreviewMoveCount, boardView, deadStoneKeys, highlightCoords, recommendedCoords,
+    proposal, previewMoveCount, setPreviewMoveCount, boardView, deadStoneKeys, highlightCoords, recommendedCoords, passRecommended,
     latestVisualMood, refreshSnapshot,
     placeMove: (
       coord: BoardCoord,
