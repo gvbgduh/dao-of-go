@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatDrivingModelLabel,
+  formatMoveGradeRange,
   GO_CONCEPT_RUBRIC,
   type GoConceptId,
   type ProvidersListResponse,
@@ -984,72 +985,99 @@ export function MatchView(props: MatchViewProps) {
           aria-label="Board marker legend"
           onMouseEnter={() => setLegendHover(true)}
           onMouseLeave={() => setLegendHover(false)}
-          className={panel + ' absolute left-2 sm:left-3 bottom-full mb-2 z-40 w-72 max-w-[calc(100vw-1rem)] max-h-[65vh] overflow-y-auto rounded-xl border p-2.5 text-xs shadow-xl'}
+          className={panel + ' absolute left-2 sm:left-3 bottom-full mb-2 z-40 w-80 max-w-[calc(100vw-1rem)] max-h-[68vh] overflow-y-auto rounded-xl border p-3 text-xs shadow-xl space-y-2.5'}
         >
-          <div className="mb-1.5 font-semibold text-[var(--text-primary)]">Board Markings</div>
-          <ul className="space-y-1.5 text-[var(--text-secondary)]">
-            <li className="flex items-center gap-2">
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-                <circle cx="9" cy="9" r="4.5" fill="#67ffda" stroke="#081820" strokeWidth="2.5" />
-              </svg>
-              <span><strong>Teal dots:</strong> liberties (open intersections)</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-                <circle cx="9" cy="9" r="6" fill="none" stroke="#0f172a" strokeWidth="4" />
-                <circle cx="9" cy="9" r="6" fill="none" stroke="#ff936d" strokeWidth="2.2" />
-              </svg>
-              <span><strong>Orange rings:</strong> atari (1 liberty left)</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.optimal} strokeWidth="2.6" />
-              </svg>
-              <span><strong>Gold ring:</strong> optimal move (best / ≤0.3 pts)</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.strong} strokeWidth="2.2" strokeDasharray="3 2" />
-              </svg>
-              <span><strong>Purple ring:</strong> strong alternative (good)</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.solid} strokeWidth="2.2" strokeDasharray="3 2" />
-              </svg>
-              <span><strong>Blue ring:</strong> solid alternative</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.playable} strokeWidth="2.2" strokeDasharray="3 2" />
-              </svg>
-              <span><strong>Green ring:</strong> playable (small inaccuracy)</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.mistake} strokeWidth="2.2" strokeDasharray="3 2" />
-              </svg>
-              <span><strong>Grey ring:</strong> risky move (mistake)</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.bad} strokeWidth="2.2" strokeDasharray="3 2" />
-              </svg>
-              <span><strong>Light red ring:</strong> bad move (large drop)</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-                <circle cx="9" cy="9" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.blunder} strokeWidth="2.4" strokeDasharray="3 2" />
-              </svg>
-              <span><strong>Dark red ring:</strong> severe blunder</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-                <path d="M4.5 4.5 L13.5 13.5 M4.5 13.5 L13.5 4.5" stroke="#fb7185" strokeWidth="2.4" strokeLinecap="round" />
-              </svg>
-              <span><strong>Rose cross:</strong> dead stones (scoring)</span>
-            </li>
-          </ul>
+          <div>
+            <div className="mb-1.5 font-semibold text-[var(--text-primary)]">Board Markers</div>
+            <ul className="space-y-1.5 text-[var(--text-secondary)]">
+              <li className="flex items-center gap-2">
+                <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" className="shrink-0">
+                  <circle cx="10" cy="10" r="9" fill="#0c1017" />
+                  <circle cx="10" cy="10" r="4.2" fill="#67ffda" stroke="#081820" strokeWidth="1.5" />
+                </svg>
+                <span><strong>Liberties</strong> — open points adjacent to a group</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" className="shrink-0">
+                  <circle cx="10" cy="10" r="9" fill="#0c1017" />
+                  <circle cx="10" cy="10" r="6" fill="none" stroke="#ff936d" strokeWidth="2.4" />
+                </svg>
+                <span><strong>Atari</strong> — group with only 1 liberty left</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" className="shrink-0">
+                  <circle cx="10" cy="10" r="9" fill="#0c1017" />
+                  <path d="M6 6 L14 14 M6 14 L14 6" stroke="#fb7185" strokeWidth="2.4" strokeLinecap="round" />
+                </svg>
+                <span><strong>Dead stones</strong> — marked dead during scoring</span>
+              </li>
+            </ul>
+          </div>
+          <div className="border-t border-[var(--border-glass)] pt-2">
+            <div className="mb-1 font-semibold text-[var(--text-primary)]">
+              Move Quality &amp; Recommendations ({size}×{size})
+            </div>
+            <p className="mb-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
+              Board rings and chat tags share the same color scale based on estimated point loss vs. the best move.
+            </p>
+            <ul className="space-y-1.5 text-[var(--text-secondary)]">
+              <li className="flex items-center gap-2">
+                <span aria-hidden="true" className="quality-badge-platinum inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] leading-none">
+                  ✦
+                </span>
+                <span><strong>Brilliant</strong> <span className="text-[var(--text-muted)]">(Platinum tag)</span> · rare hidden best move</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" className="shrink-0">
+                  <circle cx="10" cy="10" r="9" fill="#0c1017" />
+                  <circle cx="10" cy="10" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.optimal} strokeWidth="2.6" />
+                </svg>
+                <span><strong>Gold · Optimal</strong> <span className="text-[var(--text-muted)]">(good)</span> · {formatMoveGradeRange('optimal', size)}</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" className="shrink-0">
+                  <circle cx="10" cy="10" r="9" fill="#0c1017" />
+                  <circle cx="10" cy="10" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.strong} strokeWidth="2.2" strokeDasharray="3 2" />
+                </svg>
+                <span><strong>Purple · Strong</strong> <span className="text-[var(--text-muted)]">(good)</span> · {formatMoveGradeRange('strong', size)}</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" className="shrink-0">
+                  <circle cx="10" cy="10" r="9" fill="#0c1017" />
+                  <circle cx="10" cy="10" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.solid} strokeWidth="2.2" strokeDasharray="3 2" />
+                </svg>
+                <span><strong>Blue · Solid</strong> <span className="text-[var(--text-muted)]">(inaccuracy)</span> · {formatMoveGradeRange('solid', size)}</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" className="shrink-0">
+                  <circle cx="10" cy="10" r="9" fill="#0c1017" />
+                  <circle cx="10" cy="10" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.playable} strokeWidth="2.2" strokeDasharray="3 2" />
+                </svg>
+                <span><strong>Green · Playable</strong> <span className="text-[var(--text-muted)]">(inaccuracy)</span> · {formatMoveGradeRange('playable', size)}</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" className="shrink-0">
+                  <circle cx="10" cy="10" r="9" fill="#0c1017" />
+                  <circle cx="10" cy="10" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.mistake} strokeWidth="2.2" strokeDasharray="3 2" />
+                </svg>
+                <span><strong>Grey · Mistake</strong> · {formatMoveGradeRange('mistake', size)}</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" className="shrink-0">
+                  <circle cx="10" cy="10" r="9" fill="#0c1017" />
+                  <circle cx="10" cy="10" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.bad} strokeWidth="2.2" strokeDasharray="3 2" />
+                </svg>
+                <span><strong>Light red · Bad</strong> <span className="text-[var(--text-muted)]">(blunder)</span> · {formatMoveGradeRange('bad', size)}</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" className="shrink-0">
+                  <circle cx="10" cy="10" r="9" fill="#0c1017" />
+                  <circle cx="10" cy="10" r="6" fill="none" stroke={RECOMMENDATION_TIER_COLORS.blunder} strokeWidth="2.5" strokeDasharray="3 2" />
+                </svg>
+                <span><strong>Dark red · Severe blunder</strong> · {formatMoveGradeRange('blunder', size)}</span>
+              </li>
+            </ul>
+          </div>
         </div>
       )}
       <div className={useTallPlaceButton ? 'flex items-stretch gap-2' : ''}>

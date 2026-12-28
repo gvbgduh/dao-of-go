@@ -23,6 +23,7 @@ import {
   type ThemeMode,
 } from '@dao-of-go/shared';
 import { fetchGames, fetchRoster } from '../api/client';
+import { getMoveQualityBadgeMeta } from './moveQualityPalette';
 import {
   createJournalEntry,
   deleteJournalEntry,
@@ -1419,7 +1420,18 @@ function ReviewsTabPanel({
                         <span className="text-sm font-semibold">
                           Move #{tp.moveNumber} · {tp.color} {tp.coord}
                         </span>
-                        {tp.moveQuality && <Badge tone="--accent-amber">{tp.moveQuality}</Badge>}
+                        {tp.moveQuality && (() => {
+                          const qm = getMoveQualityBadgeMeta(tp.moveQuality, tp.scoreLoss, review.boardSize);
+                          return (
+                            <span
+                              className={`inline-flex min-h-[26px] items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold leading-snug ${qm.className}`}
+                              style={qm.style}
+                              title={qm.title}
+                            >
+                              {qm.displayLabel}
+                            </span>
+                          );
+                        })()}
                         <Badge tone={tp.assisted === false ? '--accent-emerald' : tp.assisted === true ? '--accent-cyan' : '--text-muted'}>
                           {tp.assisted === false ? 'Unassisted' : tp.assisted === true ? 'Assisted' : 'Unknown Rec'}
                         </Badge>
@@ -1485,7 +1497,18 @@ function ReviewsTabPanel({
                       <span className="text-sm font-semibold">
                         Move #{sm.moveNumber} · {sm.color} {sm.coord}
                       </span>
-                      {sm.moveQuality && <Badge tone="--accent-emerald">{sm.moveQuality}</Badge>}
+                      {sm.moveQuality && (() => {
+                        const qm = getMoveQualityBadgeMeta(sm.moveQuality, sm.scoreLoss, review.boardSize);
+                        return (
+                          <span
+                            className={`inline-flex min-h-[26px] items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold leading-snug ${qm.className}`}
+                            style={qm.style}
+                            title={qm.title}
+                          >
+                            {qm.displayLabel}
+                          </span>
+                        );
+                      })()}
                       <Badge tone={sm.assisted === false ? '--accent-emerald' : '--text-muted'}>
                         {sm.assisted === false ? 'Unassisted' : sm.assisted === true ? 'Assisted' : 'Unknown Rec'}
                       </Badge>

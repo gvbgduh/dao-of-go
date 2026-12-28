@@ -4,7 +4,6 @@ import {
   formatDrivingModelLabel,
   type BanterEntry,
   type FlowId,
-  type MoveQuality,
   type StoneColor,
   type TurnAssessment,
   type TurnRecord,
@@ -13,6 +12,7 @@ import type { SseStatus } from '../api/sse';
 import { getVisibleMovesForDisplay, type VisualMoodId } from '../go/boardState';
 import type { PendingTurnStage } from '../hooks/useGameController';
 import { getMatchPersonaName, type JournalSaveTarget, type TurnTimelinePanelProps } from './matchTypes';
+import { getMoveQualityBadgeMeta } from './moveQualityPalette';
 
 // ---------------------------------------------------------------------------
 // Labels & palettes (theme-token driven so Azure Dark & Azure Light both work)
@@ -36,14 +36,6 @@ const MOOD_LABELS: Record<VisualMoodId, string> = {
   amused: 'Amused',
   startled: 'Startled',
   deadpan: 'Deadpan',
-};
-
-const QUALITY_COLORS: Record<MoveQuality, string> = {
-  brilliant: 'var(--accent-cyan)',
-  good: 'var(--accent-emerald)',
-  inaccuracy: 'var(--accent-amber)',
-  mistake: 'var(--accent-rose)',
-  blunder: 'var(--accent-rose)',
 };
 
 const STAGE_LABELS: Record<Exclude<PendingTurnStage, 'idle'>, string> = {
@@ -254,12 +246,17 @@ function QualityBadge({ assessment }: { readonly assessment: TurnAssessment | nu
   if (!assessment || !assessment.moveQuality) return null;
   const quality = assessment.moveQuality;
   const loss = assessment.scoreLoss;
+  const meta = getMoveQualityBadgeMeta(quality, loss, assessment.rules.boardSize);
   const lossText = typeof loss === 'number' && Number.isFinite(loss)
     ? ` · ${loss > 0 ? '−' : ''}${Math.abs(loss).toFixed(1)} pts`
     : '';
   return (
-    <span style={pill(QUALITY_COLORS[quality])} title="Engine assessment of your move">
-      {quality}{lossText}
+    <span
+      className={meta.className || undefined}
+      style={{ ...pillBase, ...meta.style }}
+      title={meta.title}
+    >
+      {meta.displayLabel}{lossText}
     </span>
   );
 }
@@ -739,13 +736,21 @@ function TurnCard(props: {
   const isPreviewed = previewMoveCount !== null && (previewMoveCount === targetMove || previewMoveCount === turn.playerMoveNumber);
   const failed = turn.phase === 'failed';
   const pending = turn.phase === 'engine_pending' || turn.phase === 'narration_pending';
+  const isBrilliant = turn.playerAssessment?.moveQuality === 'brilliant';
   const playerWho = isHumanLocal ? colorName(turn.playerColor) : 'You';
 
   return (
     <article
+      className={isBrilliant ? 'turn-card-brilliant' : undefined}
       style={{
         ...cardBase,
-        borderColor: isPreviewed ? 'var(--accent-amber)' : failed ? tint('var(--accent-rose)', 50) : 'var(--border-glass)',
+        borderColor: isPreviewed
+          ? 'var(--accent-amber)'
+          : isBrilliant
+            ? 'var(--grade-platinum-border)'
+            : failed
+              ? tint('var(--accent-rose)', 50)
+              : 'var(--border-glass)',
         background: isPreviewed ? tint('var(--accent-amber)', 8) : 'transparent',
       }}
     >
