@@ -112,7 +112,11 @@ function Bootstrap-PortableNode {
       }
     } catch {
       if (Test-Path -LiteralPath $currentDir) {
-        Remove-Item -LiteralPath $currentDir -Recurse -Force -ErrorAction SilentlyContinue
+        try {
+          [System.IO.Directory]::Delete($currentDir, $false)
+        } catch {
+          Remove-Item -LiteralPath $currentDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
       }
       if ($movedCurrent -and (Test-Path -LiteralPath $backupCurrentDir)) {
         Move-Item -LiteralPath $backupCurrentDir -Destination $currentDir -Force -ErrorAction SilentlyContinue

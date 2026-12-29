@@ -66,6 +66,51 @@ jobs:
       - name: Benchmark historical retrieval parity
         run: npm run benchmark:intelligence
 
+  native-install-smoke:
+    name: Native Install & Smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run native installer (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          sh -n install.sh
+          ./install.sh --skip-katago --yes
+          if [ -x "$PWD/data/node/current/bin/node" ]; then
+            echo "$PWD/data/node/current/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Run native installer (Windows PowerShell)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          .\install.ps1 -SkipKataGo -Yes
+          if (Test-Path -LiteralPath "$PWD\data\node\current\node.exe") {
+            Add-Content -Path $env:GITHUB_PATH -Value "$PWD\data\node\current"
+          }
+
+      - name: Verify active Node 26 runtime & environment
+        run: |
+          node -e "const m=process.versions.node.match(/^(\d+)\.(\d+)\.(\d+)$/); if(!m||!(+m[1]>26||(+m[1]===26&&(+m[2]>13||(+m[2]===13&&+m[3]>=1))))) process.exit(1); console.log('Active Node:', process.version, process.execPath);"
+          npm run verify:roster
+          npm run doctor
+
+      - name: Run live HTTP/SSE/SQLite smoke integration test
+        run: npm run test:smoke
+
+      - name: Run targeted native OS unit tests
+        run: npx vitest run apps/server/test/node-freshness.test.ts apps/server/test/sqlite-repository.test.ts apps/server/test/http-sse-api.test.ts apps/server/test/ai-orchestrator.test.ts packages/go-core/test/assessment.test.ts
+
   security-audit:
     name: Security & Privacy Audit
     runs-on: ubuntu-latest

@@ -69,7 +69,7 @@ Trackers (`trackers/status.md`, `trackers/tasks.md`, `trackers/issues.md`, and `
 4. Update `docs/requirements.md`, `docs/game-overview.md`, `docs/design-overview.md`, `docs/historical-intelligence-design.md`, or `docs/m1-1-go-stack-analysis.md` whenever scope, flows, schemas, or architecture change.
 5. Verify `cmp -s AGENTS.md CLAUDE.md` if either governance file was touched.
 6. Verify `git status` contains zero local personal data, secrets, or logs before committing.
-7. **Commit Often:** Make small, focused, verified commits at each logical checkpoint (and push cleanly) rather than letting huge un-committed diffs accumulate.
+7. **PR-First & Commit Often:** Work on focused feature, fix, CI, or docs branches (`feat/...`, `fix/...`, `ci/...`, `docs/...`), make small verified commits at each logical checkpoint, open a Pull Request targeting `main`, and verify multi-OS GitHub Actions CI (`build-and-test`, `native-install-smoke` across Linux/macOS/Windows, and `security-audit`) passes before merging — never push directly to `main`.
 
 ---
 
