@@ -15,21 +15,21 @@
 ## 2. Target Devices & Network Surface
 
 - **Supported Form Factors:** Desktop PC, laptop, iPad (portrait & landscape), and iPhone Max (portrait & landscape).
-- **Serving Model:** Hosted inside WSL (`~/dao-of-go`) and exposed privately over **Tailscale Serve HTTPS** (reserved port `:8445` on `https://<your-machine>.<your-tailnet>.ts.net:8445` in `M6 (Tailscale & OSS launch)`) so personal devices on the tailnet can connect immediately.
+- **Native hosts.** Support Linux/WSL2 x64, macOS arm64/x64 and Windows x64 with stable Node 26.13.1+ or verified portable Node 26. Default to loopback. Reserve private Tailscale HTTPS port `8445` for the WSL deployment.
 - **No Unintended Public Exposure:** Private tailnet serving for personal play; public GitHub repository contains source code and documentation only (zero personal game logs, credentials, or host secrets).
 
 ---
 
 ## 3. Functional Requirements
 
-### FR-1: All Official Board Sizes Across All Flows (Day 1)
+### FR-1 (Board sizes across flows)
 - Support all three official Go board sizes from Day 1:
   - **`9×9`** — Fast beginner skirmishes, rules mastery, and quick tactical lessons (recommended default for Flows 1 & 2).
   - **`13×13`** — Transitional size introducing multi-front strategy, territory vs. influence, and mid-game fighting.
   - **`19×19`** — Full classical Go board for authentic long-form duels and endgame depth.
 - All three board sizes MUST be selectable across **Flow 1**, **Flow 2**, and **Flow 3** (Flow 1 lessons may additionally render compact illustrative sub-diagrams where helpful for teaching an isolated shape).
 
-### FR-2: Three Learning & Play Flows & Beginner Ergonomics
+### FR-2 (Learning and play flows)
 1. **Flow 1 — Interactive Codex (Rules, Strategies & Advanced Concepts):**
    - Optional reference and interactive curriculum for absolute beginners through intermediate concepts.
    - Visual, tap-to-explore lessons covering core rules (liberties, capture, atari, suicide/ko, scoring), foundational tactics & shapes (ladders, nets, snapbacks, two eyes, cutting/connecting, bamboo joints), and higher-level strategic concepts (corners-sides-center, joseki principles, influence vs. territory, endgame/yose).
@@ -41,7 +41,7 @@
      - Explains *why* a move works or fails, highlights tactical errors and missed opportunities directly on the 3D glass board (visual highlights, threat indicators, alternative coordinates), and explains how to avoid repeating the mistake.
      - Supports **Flow 2 Takebacks / Undo** (cleanly recomputing superko history and assessment) plus **beginner handicap stones / reverse komi** so absolute newcomers stay engaged rather than getting crushed 0–80.
      - Supports player prompts/questions attached directly to a move (e.g., asking why a cut works, questioning a shape, or joking mid-lesson).
-     - **Enriched Analysis (`#10 (Enriched Analysis, KataGo broker & Daoist intent)`):** Enabled by default for both new and existing games (toggleable mid-game in Settings, zero extra engine/LLM calls on ordinary turns). Supports on-demand grounded study queries (`explainRecommendation`, `compareAlternatives`, `explainPlayedMove`, `evaluateVariation`) through a bounded server-mediated KataGo broker, retrospective `MoveIntentBrief` explanations for played AI moves, contextual ghost-preserving `More ▾` study actions, and distilled conceptual coaching with coordinate-leak guards whenever board recommendations are hidden during active play (including mid-game `Review Game`).
+     - **Enriched Analysis (`#10 (Enriched analysis and Daoist intent)`):** Enabled by default for both new and existing games (toggleable mid-game in Settings, zero extra engine/LLM calls on ordinary turns). Supports on-demand grounded study queries (`explainRecommendation`, `compareAlternatives`, `explainPlayedMove`, `evaluateVariation`) through a bounded server-mediated KataGo broker, retrospective `MoveIntentBrief` explanations for played AI moves, contextual ghost-preserving `More ▾` study actions, and distilled conceptual coaching with coordinate-leak guards whenever board recommendations are hidden during active play (including mid-game `Review Game`).
 3. **Flow 3 — Daoist Duel (Free Play & Turn-Aware Banter):**
    - Play full games against colorful AI opponents where **every turn is framed by dialogue**:
      - The player can attach a message bubble alongside their move (commentary, game question, philosophical musing, or cracking a joke).
@@ -49,14 +49,14 @@
    - **Turn-Quality Awareness:** Deterministic move evaluation (blunder, mistake, inaccuracy, solid, brilliant, decisive capture, ko fight) visibly influences the opponent's mood, emotional tone, and dialogue style.
    - **Curated Roster & Generator:** Includes a curated roster of notable Xianxia personas (original archetypes plus carefully curated, strictly spoiler-free-by-default novel-inspired characters) **and** a procedural cultivator generator (*Old Monster of the Nine Serenities*, *Apothecary Scholar*, *Scheming Sect Master*, *Outer-Sect Junior*, etc.).
 
-### FR-3: Cultivation Theme Priority, Classic Toggle & Settings Spoiler Toggle
+### FR-3 (Themes and spoiler controls)
 - **Xianxia / Cultivation Mode (Default):** Prioritized across UI copy, opponent bios, mood states, backdrop names, and AI prompt templates.
 - **Classic / Generic Mode Toggle:** One-click toggle that switches terminology, persona archetypes (e.g., *Patient Club Teacher*, *Stoic Pro*), and backdrop labels cleanly to traditional/minimalist Go without losing any gameplay, tutoring, or chat features.
 - **Settings → Spoiler / Novel Lore Toggle (OFF by Default):**
   - By default (**OFF**), every persona, prompt, and UI string stays **100% spoiler-free** for *Beyond the Timescape* and all other cultivation novels.
   - One explicit Settings toggle lets the player turn **Spoiler / Reminiscence Mode ON** directly, without reading-history checks, completion acknowledgements, or a second per-series lock, enabling nostalgic lore callbacks, late-series banter, and reminiscent humor without endangering unspoiled defaults.
 
-### FR-4: Glossy 3D Glass Visuals, Backdrops & Precision Mobile Controls
+### FR-4 (Glass board and touch controls)
 - **3D Glass Board & Stones:** Glossy black and white glass board slab with recessed glowing grid lines and star points (hoshi), paired with glossy black and white biconvex glass stones rendered in 3D perspective.
 - **Opponent Presence:** Stylistic visual presence of the opponent seated/positioned on the far side of the board that reflects active persona and mood.
 - **Selectable Backdrops:** Dark Void, Starry Sky, Nine Serenities Abyss, Moonlit Jade Pavilion, and Classic Obsidian Zen.
@@ -66,25 +66,26 @@
   - Dedicated **Flip to Top-Down Surface** button for crisp, parallax-free move placement on touchscreens (`iPhone Max`, `iPad`) and dense `19×19` grids, with optional Auto-Flip-Back after confirming a turn.
   - **Touch-Safe `19×19` Placement:** Ghost-stone preview + explicit confirm step, **zoom / offset-drag loupe / directional nudge controls** for `~21px` `19×19` touch cells on `iPhone Max`, plus an optional **2D Clarity Board** mode for battery/accessibility.
 
-### FR-5: Deterministic Go Rules & Pre-Game Selectable Engine (`KataGo + Human-SL` First-Class)
+### FR-5 (Rules and engine selection)
 - Do **NOT** build a custom Go AI engine from scratch.
 - Do **NOT** rely on LLMs to enforce Go rules, invent coordinates unchecked, or judge turn quality.
-- Integrate `@sabaki/go-board` + `@sabaki/sgf` (`packages/go-core`) starting with **Chinese Area + Positional Superko + Suicide Disallowed + `7.5` komi** for v0 (with 1-tap dead-stone confirmation and "play it out" dispute fallback; additional rulesets such as AGA and Japanese territory tracked under `M6-4 (Additional Go rulesets: AGA & Japanese)`).
+- Use `@sabaki/go-board` and `@sabaki/sgf` in `packages/go-core`. Default to Chinese area, positional superko, suicide disallowed and 7.5 komi. Support AGA, Japanese territory, New Zealand and Tromp-Taylor. Allow dead-group confirmation and resumption of disputed games.
 - Provide a **Pre-Game Engine & Challenge Selector** behind a generic `GoEngineAdapter` interface that preserves KataGo's **full native telemetry** without lowest-common-denominator truncation:
   1. **`KataGo + Human-SL` (Default Primary):** Dual-model KataGo providing rank-calibrated human-like opponent moves (`20k` → `9d`), `humanPolicy` plausibility, `winrate`, `scoreLead`, top-K candidate PVs, and `ownership` territory maps.
-  2. **`KataGo Standard`:** Full-strength or candidate-shortlisted sparring & objective evaluation (`-cuda` on GPU or `-eigenavx2` CPU preset).
+  2. **`KataGo Standard`:** Full-strength or candidate-shortlisted sparring & objective evaluation.
   3. **`Offline / Rules-Only Demo`:** Zero-binary deterministic heuristic play so any fresh clone runs immediately.
+- **Settled closing passes.** Replay must show that passing actually enters scoring, including the AGA requirement that White pass last. `evaluateSettledClosingPassScore` requires finite ownership, unambiguous chains, clear ownership throughout single-color empty territory after dead stones are removed, and no seki tax ambiguity. Mixed-border neutral regions do not count as territory. For a settled double-pass, `TurnAssessment` uses the better of the searched pass value and the agreed dead-stone score from the mover’s perspective. This avoids a phantom Tromp-Taylor penalty for leaving dead stones on the board. The settled score can supply missing pass evidence when the best move has sufficient visits. Recommendations include `PASS` when the agreed lead is within half a point of the best board move or better, or when no board score is available. Ambiguous positions retain ordinary engine evaluation.
 
-### FR-6: Pluggable AI Layer (CLI-First + Max-Context-First)
+### FR-6 (Pluggable AI providers)
 - Support swapping AI **Provider**, **Model**, and **Thinking / Reasoning Level** (per game and mid-game where supported).
-- **Target Local CLI Harnesses First:** Wrap locally authenticated CLI harnesses starting with **`claude`**, **`codex`**, **`agy`**, **`kimi` CLI**, and optionally **`pi`**, designed behind an extensible open-harness adapter interface so users avoid pasting raw API keys.
-- **Open-Source Accessibility:** Also support zero-key local open-weights models (e.g., `Ollama`), optional BYOK HTTP APIs (Gemini, OpenAI, Anthropic, Moonshot/Kimi, OpenRouter), and a built-in **Offline Demo Mode**.
+- **CLI providers.** Require verified isolation for `codex` and `agy`. Keep `claude` and `kimi` disabled.
+- Support Offline Demo, local Ollama and optional OpenAI and Anthropic HTTP providers.
 - **Max-Context-First Enrichment:** Prioritize rich conversational memory over premature token thrift (~1 game/day play pace). Feed **full verbatim turn-by-turn banter history**, **full ordered engine turn annotations** (`TurnAssessment` + game arc), and **current labeled board + recent grid transitions** so the AI can recall specific jokes, themes, and blunders from dozens of turns earlier.
 - **Session vs. Replay Verification (`M1-2 (CLI harnesses & context strategy)`):** Benchmark **Stateless Canonical Replay** (universal baseline supporting mid-game model switches) vs. optional **Native Stateful CLI Sessions**.
 
-### FR-7: Game, Move & Message Persistence
+### FR-7 (Game and dialogue persistence)
 - Record every played game locally: board size, flow, engine mode & rank, rules config, opponent persona, theme/spoiler settings, model/provider choices, ordered moves/passes, timestamps, compact engine annotations (`TurnAssessment`), player messages, and AI responses.
-- **Storage Implementations (`D5 (Persistence backend)`):** `JsonFileGameRepository` persists atomic JSON files under `.gitignore`d `data/games/` by default, and `SqliteGameRepository` (`node:sqlite`, `SQLITE_SCHEMA_VERSION = 2` via `DAO_OF_GO_STORAGE=sqlite`) provides normalized relational persistence, `.sgf` export, migration (`npm run migrate:sqlite`), and integrity verification (`npm run db:check`). See [sqlite-schema.md](./sqlite-schema.md) and [backend-services.md](./backend-services.md).
+- **D5 (Persistence backend)** The sole game store is `SqliteGameRepository` (`node:sqlite`, `SQLITE_SCHEMA_VERSION = 2`). It opens `data/dao-of-go.sqlite` by default. Individual games can still be exported as `.sgf`. Verify with `npm run db:check`. See [SQLite schema](sqlite-schema.md).
 - **Strict Public-Repo Hygiene:** Personal game logs and databases MUST never be committed or pushed to GitHub.
 
 ---
@@ -104,13 +105,12 @@ To keep delivery focused and avoid premature complexity, v0 explicitly excludes:
 - Personal user accounts, authentication profiles, or cloud multi-user sync.
 - Real-time human-vs-human online matchmaking.
 - Training or authoring a custom Go neural network or Monte Carlo engine from scratch.
-- Additional regional rulesets such as AGA and full Japanese territory scoring (deferred past v0 to `M6-4 (Additional Go rulesets: AGA & Japanese)`; Chinese Area starter ruleset is locked for v0).
 - Production GNU Go runtime integration (superseded by `KataGo + Human-SL` + `Offline Demo`).
 - Native iOS/Android App Store packaging (responsive web + Tailscale HTTPS covers iPhone Max and iPad cleanly).
 
 
-## Planned historical intelligence and review requirements (`M9 (Historical intelligence pipeline)`)
+## Historical intelligence and review requirements
 
-Once implemented on top of the shipped relational SQLite `v2` schema (`M8-2 (Relational SQLite migration)`), every completed scored game is designed to enqueue an automatic non-blocking post-game review and incremental processing across applicable memory categories and levels, while keeping reading optional and preserving versioned evidence and bounded game-start catch-up.
+Finalizing a scored game queues a background review. Preserve versioned evidence and bounded catch-up. Reading reviews remains optional.
 
-As already implemented in `M8-3 (Private backup verification)`, SQLite installations can optionally back up the entire database (raw games, dialogue, and any stored artifacts/journal entries) to a separate private GitHub repository using plain unencrypted Git LFS snapshots (required for the owner's deployment, opt-in and disabled by default for others). See [historical intelligence design](historical-intelligence-design.md), [backend services](backend-services.md), and [SQLite schema](sqlite-schema.md) for details and planned acceptance criteria.
+Setting `DAO_OF_GO_BACKUP_REPO` enables manual and automatic unencrypted snapshots to a separate private repository. See [historical intelligence](historical-intelligence-design.md) and [backend services](backend-services.md).

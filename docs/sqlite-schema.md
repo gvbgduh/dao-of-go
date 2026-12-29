@@ -1,14 +1,14 @@
 # Dao of Go — Relational SQLite Schema (`SQLITE_SCHEMA_VERSION = 2`)
 
-> **Document Role:** Durable data-model specification for the optional single-file relational SQLite database (`data/dao-of-go.sqlite`, `SQLITE_SCHEMA_VERSION = 2`), covering connection PRAGMAs, concurrency/transaction guarantees, entity-relationship schema, indexes, lossless round-trip serialization, legacy migration (`npm run migrate:sqlite`), and integrity verification (`npm run db:check`). Companion to [backend-services.md](./backend-services.md), [design-overview.md](./design-overview.md), and [historical-intelligence-design.md](./historical-intelligence-design.md).
+> **Document Role:** Durable data-model specification for the single-file relational SQLite database (`data/dao-of-go.sqlite`, `SQLITE_SCHEMA_VERSION = 2`), covering connection PRAGMAs, concurrency/transaction guarantees, entity-relationship schema, indexes, lossless round-trip serialization, automatic SQLite schema upgrades, and integrity verification (`npm run db:check`). Companion to [backend-services.md](./backend-services.md), [design-overview.md](./design-overview.md), and [historical-intelligence-design.md](./historical-intelligence-design.md).
 >
-> **Storage Mode Note (`D5 (Persistence backend)`):** Atomic local JSON under `.gitignore`d `data/games/` (`JsonFileGameRepository`) remains the default zero-config backend. Setting `DAO_OF_GO_STORAGE=sqlite` enables `SqliteGameRepository` (`apps/server/src/repository/sqlite-repository.ts`, schema in `apps/server/src/repository/sqlite-schema.ts`). Core game, telemetry, backup, and post-game intelligence tables (`artifacts`, `artifact_heads`, `artifact_dependencies`, `artifacts_fts`, `journal_entries`, `jobs`) are all live in `SQLITE_SCHEMA_VERSION = 2` (`M8-2 (Relational SQLite migration)` + `M9 (Historical intelligence pipeline)`).
+> **D5 (Persistence backend)** The sole game store is `SqliteGameRepository` (`node:sqlite`, `SQLITE_SCHEMA_VERSION = 2`). It opens `data/dao-of-go.sqlite` by default. Individual games can still be exported as `.sgf`.
 
 ---
 
 ## 1. Engine, File Permissions, PRAGMAs & Transaction Concurrency
 
-When `DAO_OF_GO_STORAGE=sqlite`, `SqliteGameRepository` opens `DAO_OF_GO_SQLITE_PATH` (defaulting to `<dataDir>/../dao-of-go.sqlite`) via Node 26 built-in **`node:sqlite`** (`DatabaseSync`). Before opening the file, `openDatabase()` creates the file (when not `:memory:`) with private `0o600` POSIX permissions so SQLite and its WAL/SHM sidecars start restricted to the local OS user, then applies `SQLITE_CONNECTION_PRAGMAS`:
+`SqliteGameRepository` opens `DAO_OF_GO_SQLITE_PATH` (defaulting to `data/dao-of-go.sqlite`) via Node 26 built-in **`node:sqlite`** (`DatabaseSync`). Before opening the file, `openDatabase()` creates the file (when not `:memory:`) with private `0o600` POSIX permissions so SQLite and its WAL/SHM sidecars start restricted to the local OS user, then applies `SQLITE_CONNECTION_PRAGMAS`:
 
 ```sql
 PRAGMA busy_timeout = 5000;
@@ -21,7 +21,7 @@ PRAGMA foreign_keys = ON;
 - **Transaction Boundaries:**
   - Mutations run inside `BEGIN IMMEDIATE ... COMMIT` transactions with automatic `ROLLBACK` on error.
   - `loadGame` runs inside an atomic `BEGIN ... COMMIT` snapshot across `games`, `game_moves`, `game_turns`, and `banter_entries`.
-- **Migration Safety (`v1 -> v2`):** When opening a legacy `v1` database whose `games` table lacks `revision`, `openDatabase()` executes an atomic `BEGIN IMMEDIATE` migration renaming `games` to `games_legacy_v1`, creating the `v2` schema, writing each normalized game via `writeGameWithDb`, re-reading via `readGameWithDb` and asserting `isDeepStrictEqual(verified, game)` before running `DROP TABLE games_legacy_v1`. Legacy JSON-to-SQLite migration (`npm run migrate:sqlite`) reads `data/games/*.json` non-destructively, leaving original JSON files untouched.
+- **Migration Safety (`v1 -> v2`):** When opening a legacy `v1` database whose `games` table lacks `revision`, `openDatabase()` executes an atomic `BEGIN IMMEDIATE` migration renaming `games` to `games_legacy_v1`, creating the `v2` schema, writing each normalized game via `writeGameWithDb`, re-reading via `readGameWithDb` and asserting `isDeepStrictEqual(verified, game)` before running `DROP TABLE games_legacy_v1`.
 
 ---
 
@@ -321,7 +321,6 @@ All `13` relational tables are `STRICT`, accompanied by `1` virtual FTS5 table (
 - **Optional Property & Explicit `null` Parity (`settings_extra_json`, `null_fields_json`):**
   - `settings_extra_json` preserves `presentOptionalKeys`, `proceduralPersona`, unexpected nested fields (`extraFields`), `__aiConfigExtra`, `__spoilerExtra`, and `__hasEmptyUndoneBranches` (so explicit `undoneBranches: []` round-trips losslessly distinct from omitted `undefined`) so `StoredGame` objects round-trip identically without fabricating missing optional keys.
   - `null_fields_json` on `game_turns` and `banter_entries` distinguishes explicit JSON `null` values (e.g., `fallbackReason: null`, `recMatchedShownCoord: null`, `coaching: null`, `model: null`) from omitted (`undefined`) fields.
-- **Telemetry Backfill Boundary:** For historical pre-telemetry JSON records, `migrate.ts` supports an opt-in transform (`applyOwnerLegacyRecommendationBackfill`, enabled via `npm run migrate:sqlite -- --owner-legacy-backfill`) without overwriting existing `live_client` telemetry or mutating source JSON files.
 - **Integrity Checking & Online Snapshots (`npm run db:check`, `BackupService`):**
   - `checkIntegrity('quick' | 'full')` executes `PRAGMA quick_check` or `PRAGMA integrity_check`, runs `PRAGMA foreign_key_check`, checks `schemaVersion >= SQLITE_SCHEMA_VERSION`, and reports live table row counts plus `dbBytes` (`scripts/db-check.mjs` opens the database read-only when inspecting a live database).
   - `createOnlineSnapshot(destPath)` uses `node:sqlite` `backup(database, destPath)` to produce a self-contained, consistent snapshot safe to verify with read-only `PRAGMA integrity_check` and push via [BackupService](./backend-services.md#5-flow-4-private-github-backup-integrity-verification--recovery-readiness).

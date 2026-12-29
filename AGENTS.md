@@ -6,7 +6,9 @@
 
 Build **Dao of Go** (`dao-of-go`), an open-source, visually striking 3D glass Go (Weiqi) learning and sparring platform hosted from WSL (`~/dao-of-go`) and designed to make learning Go genuinely joyful, sustainable, and hilarious for an absolute beginner across desktop, laptop, iPad, and iPhone Max.
 
-The platform runs on the **latest Node.js (`v26.13.1`+) + TypeScript** and latest stable dependencies, sitting on top of pluggable AI models—targeting local CLI harnesses first (`claude`, `codex`, `agy`, `kimi`, and optionally `pi`, plus extensible open harnesses, local models, and APIs)—paired with deterministic open-source Go rules and first-class **KataGo + Human-SL** position assessment & difficulty calibration from Day 1. The default atmosphere celebrates humorous Xianxia cultivation lore (with a first-class toggle to switch to a clean Classic/Minimalist Go theme).
+Use stable Node.js 26.13.1+ and TypeScript. Follow [native installation](README.md#native-engine-support) for Linux/WSL2, macOS and Windows, including verified portable Node 26 under `data/node/current/`. Use `codex` or `agy` after isolation checks. Keep `claude` and `kimi` disabled. Preserve deterministic Go rules, KataGo + Human-SL, the Xianxia theme and Classic mode.
+
+The sole game store is `SqliteGameRepository` (`node:sqlite`, `SQLITE_SCHEMA_VERSION = 2`). It opens `data/dao-of-go.sqlite` by default. Individual games can still be exported as `.sgf`. Keep the twelve settings in [.env.example](.env.example) authoritative. Setting `DAO_OF_GO_BACKUP_REPO` enables both manual and automatic backups to a dedicated private Git remote.
 
 ---
 
@@ -27,6 +29,7 @@ Keep durable product/architecture documentation strictly separate from living op
   - `trackers/status.md` — Current milestone phase, roadmap (`M0 (Foundation & design)` through `M6 (Tailscale & OSS launch)`), open architectural decisions, risk register
   - `trackers/tasks.md` — Actionable task backlog, model/subagent routing, statuses, acceptance criteria
   - `trackers/prompt.md` — Living continuation prompt / session handoff
+  - `trackers/issues.md` — living GitHub issue index
 
 **Rule:** Never place living status/task/handoff trackers inside `docs/` or at repo root, and never bury durable requirements or architecture specs inside `trackers/`.
 
@@ -34,11 +37,10 @@ Keep durable product/architecture documentation strictly separate from living op
 
 ## Task & Decision ID Disclosure Rule
 
-**Rule:** NEVER write a bare milestone ID, task ID, or decision ID (such as `M1`, `M1-1`, or `D2` alone) in prose, headings, lists, table descriptions, commit messages, or user replies.
+**Rule:** Never leave a milestone, issue, decision, requirement, slice or task ID without a title.
 
 - ALWAYS pair every ID with a concise 2–5 word parenthetical disclosure stating what it refers to:
   - **Correct:** `M1-1 (Go rules & assessor analysis)`, `D2 (Go rules & assessor choice)`, `M6 (Tailscale & OSS launch)`
-  - **Incorrect:** `See M1-1`, `Blocked by D2`, `Finish M0-M6`
 - Only a dedicated single-cell `ID` column in a markdown table whose adjacent column immediately states the item's title/topic may show the bare ID itself.
 
 ---
@@ -101,12 +103,14 @@ To balance engineering craft, throughput, quota efficiency, and cross-model obje
 - Verify `git check-ignore` and inspect `git status` / `git diff --cached` before every commit.
 
 ### 2. Spoiler-Free Default & Opt-In Spoiler Mode Toggle
-- **Default (`Spoiler Mode = OFF`):** ALL repository docs, UI copy, default character bios, and default AI prompt templates MUST remain **100% spoiler-free** for *Beyond the Timescape* (including Master Seventh and any plot twists) and all other Xianxia/cultivation novels. Draw strictly on surface tone, archetypes, dry humor, and general cultivation tropes.
+- **D8 (Spoiler Mode toggle) defaults to OFF.** ALL repository docs, UI copy, default character bios, and default AI prompt templates MUST remain **100% spoiler-free** for *Beyond the Timescape* (including Master Seventh and any plot twists) and all other Xianxia/cultivation novels. Draw strictly on surface tone, archetypes, dry humor, and general cultivation tropes.
 - **Opt-In (`Spoiler Mode = ON` in Settings):** A player may explicitly enable the single **Spoiler / Reminiscence Mode** toggle in Settings without reading-log checks, completion acknowledgements, or a second per-series lock to unlock opt-in lore callbacks and reminiscent banter in local play. Any spoiler-tagged lore pack MUST stay strictly gated behind that setting and never leak into default flows or documentation.
 
 ### 3. Deterministic Go Correctness & Engine-Driven Play
 - Never rely on an LLM alone to track board state, captures, ko, suicide rules, liberties, or judge turn quality.
 - Always decouple **move selection & assessment** (deterministic `packages/go-core` + first-class **KataGo + Human-SL** / `KataGo Standard` / `Offline Demo` adapter) from **LLM narration & coaching**.
+
+For settled closing passes, preserve the [agreed dead-stone assessment](docs/backend-services.md) and AGA final-pass replay checks.
 
 ### 4. Device, Responsiveness & 3D Ergonomics
 - Every UI and 3D board milestone MUST be verified across **Desktop**, **iPad**, and **iPhone Max** viewports (touch and pointer).

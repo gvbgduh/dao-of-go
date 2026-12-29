@@ -14,71 +14,42 @@ You don't need to know Go to get started. You don't need to become good at it on
 
 ## Getting started
 
-> [!TIP]
-> **Best way to install or troubleshoot:** **Dao of Go** is designed to work smoothly alongside local AI coding agents and CLI harnesses (`codex`, `claude`, `agy`, Cursor, etc.). Paste the prompt below into your coding agent (or point it at [INSTALL_WITH_AGENT.md](INSTALL_WITH_AGENT.md)) so it can handle **setup, verification, and diagnosing any issues** for you.
->
-> Optional portable Node.js 26 bootstrap (zero `sudo`, with freshness/security update checks), native macOS (Homebrew Metal), and native Windows support are tracked in [`#13 (Portable Node & native macOS/Windows)`](https://github.com/gvbgduh/dao-of-go/issues/13). No separate Docker image is planned for now — agents running in an isolated Linux environment can run the server locally and forward port `8788` to your host browser.
-
-### Requirements
-
-- Node.js **26.13.1 or newer**, with npm (see [`.nvmrc`](.nvmrc)).
-- Linux, macOS or WSL2. On WSL, keep the checkout on the Linux filesystem.
-- `curl` and `unzip` for automatic KataGo installation on Linux/WSL x64 (model weights are downloaded and SHA256-verified at install time, never committed in Git).
-
-### Install and run
+Clone the repository with Git and run the installer from its root. On WSL2 use the Linux filesystem. Choose the command for your host.
 
 ```sh
-git clone https://github.com/gvbgduh/dao-of-go.git
-cd dao-of-go
-./install.sh
+# Linux, WSL2 or macOS
+./install.sh --with-katago
+```
+
+```powershell
+# Windows x64
+.\install.ps1 -WithKataGo
+```
+
+For a smaller Offline Demo install, substitute `--skip-katago` or `-SkipKataGo`. Setup installs dependencies and builds the server and web client. You can add the engine later with `npm run setup:katago`.
+
+The installers prefer stable Node.js **26.13.1 or newer** with npm from your system or version manager. Otherwise they reuse or install portable Node 26 under `data/node/` without sudo or administrator rights. Downloads are checked against SHA-256 before activation, with rollback protection for `data/node/current/`. If using portable Node, follow the [shell instructions](INSTALL_WITH_AGENT.md#activate-portable-node) before running npm in a new terminal.
+
+```sh
+npm run doctor
 npm start
 ```
 
-Open **http://127.0.0.1:8788** in your browser.
+Open [Dao of Go](http://127.0.0.1:8788). See [agent-assisted setup and troubleshooting](INSTALL_WITH_AGENT.md) for verification and upgrades.
 
-The installer creates `.env.local` if needed, installs dependencies, builds the app and checks your setup. On Linux/WSL2 x64 it can also download and verify KataGo + Human-SL, automatically detect NVIDIA GPUs, provision SHA256-verified CUDA 12.8 and cuDNN 9.8 runtime libraries inside `data/katago/lib/` with zero `sudo`, fall back to CPU `eigenavx2` if GPU setup fails, and print backend/GPU/VRAM/throughput details at server startup. A fresh successful CUDA install does not install a separate CPU binary; upgrading an existing CPU install (`--upgrade-gpu`) preserves the CPU binary as an automatic startup fallback. Existing configuration is preserved.
+### Native engine support
 
-For a non-interactive installation with KataGo (and automatic GPU setup when an NVIDIA GPU is present):
+Setup verifies model weights with SHA-256 at install time. The server reads `data/katago/install.json`.
 
-```sh
-./install.sh --with-katago --yes
-```
-
-Already installed on CPU and later added or unlocked an NVIDIA GPU? Upgrade in place while reusing verified model weights and keeping the CPU fallback:
-
-```sh
-./install.sh --upgrade-gpu --yes
-```
-
-Or jump straight into Offline Demo:
-
-```sh
-./install.sh --skip-katago --yes
-```
-
-You can install KataGo later with `npm run setup:katago` (or run `npm run setup:katago -- --upgrade-gpu`).
+| Host | KataGo installation and fallback |
+| --- | --- |
+| Linux or WSL2 x64 | Install curl and unzip. With a compatible NVIDIA driver, setup provisions CUDA 12.8 and cuDNN 9.8 runtime libraries under `data/katago/lib/` without sudo. CPU options are `eigenavx2` and `eigen`. |
+| macOS arm64 or x64 | Setup uses Homebrew KataGo with Apple Metal GPU acceleration and verifies that the reported backend matches the requested backend. Install Homebrew first. |
+| Windows x64 | Setup downloads the official KataGo ZIP. Auto mode tries `opencl` GPU, then CPU `eigenavx2` and `eigen`. Select `-Backend cuda` explicitly for CUDA. |
 
 ### Install with your AI coding agent
 
-Using `codex`, `claude`, `agy`, Cursor, or another coding agent? Paste this prompt in the parent folder where you want the project cloned (full playbook: [INSTALL_WITH_AGENT.md](INSTALL_WITH_AGENT.md)):
-
-```text
-Install and start Dao of Go (https://github.com/gvbgduh/dao-of-go.git) locally for me by following INSTALL_WITH_AGENT.md in the repo.
-Keep everything strictly local with zero sudo unless I approve it, keep the checkout on a Linux ext4 path if we are on WSL2 (never /mnt/c), run ./install.sh --with-katago --yes on Linux/WSL x64 (or --skip-katago --yes on macOS/CPU-only demo), check whether I want SQLite enabled for Chronicle/Journal before editing .env.local, verify with npm run doctor and /api/health, inspect the [KataGo] startup log line to confirm backend/GPU/maxVisits/throughput, diagnose and fix any setup issues you hit using INSTALL_WITH_AGENT.md, and share the local URL (forwarding port 8788 to my host browser if you run inside an isolated environment) and summary.
-```
-
-Quick checklist the agent follows (details and troubleshooting in [INSTALL_WITH_AGENT.md](INSTALL_WITH_AGENT.md)):
-1. **Preflight:** Check Linux/WSL2 `ext4` (not `/mnt/c`), `node -v >= 26.13.1`, `git`, `curl`, and `unzip` — no `sudo` or system CUDA installs.
-2. **Install:** Run `./install.sh --with-katago --yes` (auto-detects NVIDIA GPUs, extracts verified CUDA 12.8/cuDNN 9.8 libs into `data/katago/lib/`, runs smoke + warm benchmark, and falls back to CPU `eigenavx2` if GPU setup fails; fresh CUDA-only installs do not add a separate CPU binary, while `--upgrade-gpu` preserves an existing CPU fallback) or `./install.sh --skip-katago --yes` for macOS/Offline Demo.
-3. **Configure (confirm with you first):** Optional `DAO_OF_GO_STORAGE=sqlite` for Chronicle/Journal, plus your preferred AI provider (`Offline Demo`, signed-in `codex`/`agy`, local Ollama, or private BYOK keys in `.env.local`).
-4. **Verify:** Run `npm run doctor`, start with `npm start`, inspect the `[KataGo]` startup log (`backend`, `gpu`, `vram`, `maxVisits`, `warmThroughput`, `fallback`), verify `http://127.0.0.1:8788/api/health`, and report the URL and status.
-
-To run the test suite and check your installation:
-
-```sh
-npm test
-npm run doctor
-```
+> Read INSTALL_WITH_AGENT.md, install Dao of Go for this host, then verify the build, SQLite and engine status. Preserve existing configuration and keep access local.
 
 ### Choose your AI
 
@@ -86,7 +57,7 @@ npm run doctor
 
 For engine-powered play, choose **KataGo Standard** or **KataGo + Human-SL**. Human-SL provides human-like opponents at different playing strengths. Default search budgets are **`120` visits on CPU** and **`400` visits on GPU** (override anytime via `KATAGO_MAX_VISITS` in `.env.local`).
 
-For generated dialogue and coaching, sign into a supported local CLI such as `codex` or `agy`, use Ollama, or configure an OpenAI or Anthropic API key in `.env.local`. Additional CLI adapters depend on availability and isolation checks.
+For generated dialogue and coaching, sign into a supported local CLI such as `codex` or `agy`, use Ollama, or configure an OpenAI or Anthropic API key in `.env.local`. The `claude` and `kimi` harnesses are disabled.
 
 The Go rules engine keeps track of the board. KataGo assesses positions and selects moves. Your language model gives the characters their voices.
 
@@ -100,7 +71,7 @@ Your desktop does the thinking. Your phone gets the credit.
 
 Tailscale's [Personal plan is free](https://tailscale.com/pricing). [Install Tailscale](https://tailscale.com/download) on your devices and sign into the same tailnet.
 
-1. Start Dao of Go on the host machine with `HOST=127.0.0.1 PORT=8788 npm start`.
+1. Start Dao of Go on the host machine with `npm start`.
 2. Enable MagicDNS and [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) in your Tailscale admin settings.
 3. Check `tailscale serve status`, then use [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) to give the app a private HTTPS address:
 
@@ -196,6 +167,8 @@ KataGo + Human-SL offers difficulty settings from **20 kyu to 9 dan**.
 
 KataGo evaluates every move you play, including moves outside its recommendations and even a pass. Opponents choose from engine-verified candidates for more natural play and take recent undos into account.
 
+A settled closing pass can earn **Pass ★**. Leave agreed dead stones in place and confirm them during scoring. Under AGA rules White must pass last.
+
 ### Learn at your own pace
 
 - **Liberties** shows where groups can breathe and helps you spot stones in danger.
@@ -213,6 +186,8 @@ The app records recommendation exposure for each turn, including whether hints w
 
 ### Make yourself comfortable
 
+**D8 (Spoiler Mode toggle)** is off by default. Enable it in Settings only if you want lore callbacks.
+
 The crystal-glass board and stones stay crisp on desktop, tablet and phone. Move the 3D camera, switch to Top-Down, or use **2D Clarity** when you want a simpler view.
 
 Preview a stone before placing it. On smaller screens, use the directional controls to adjust the selected intersection before confirming.
@@ -227,7 +202,7 @@ Choose **Xianxia** for cultivation humor or **Classic** for a quieter game. Sele
 
 ## Chronicle & Comprehension Journal
 
-With [SQLite enabled](#local-storage), open **Sanctuary Hall → Chronicle & Journal** or choose **Insights** beside a game in the **Saved Games Ledger**. In Classic, look for **Study Insights & Journal**.
+Open **Sanctuary Hall → Chronicle & Journal** or choose **Insights** beside a game in the **Saved Games Ledger**. In Classic, look for **Study Insights & Journal**.
 
 **Your Path** (**At a Glance** in Classic) opens with a quick snapshot and three cards. **What You've Discovered** brings back ideas you've picked up. **Your Latest Game** celebrates the highlights and lets you revisit your own post-game words. **One Idea for Your Next Game** gives you something to try when you feel like playing again.
 
@@ -267,28 +242,23 @@ Dao of Go stores games, moves, dialogue, engine assessments and recommendation e
 
 ### Local storage
 
-The default installation uses atomic JSON files under `data/games/`.
+The sole game store is `SqliteGameRepository` (`node:sqlite`, `SQLITE_SCHEMA_VERSION = 2`). It opens `data/dao-of-go.sqlite` by default. Individual games can still be exported as `.sgf`. Chronicle, journal and background reviews use the same database. Run `npm run db:check` after the first server start to verify integrity.
 
-Set `DAO_OF_GO_STORAGE=sqlite` in `.env.local` to enable the full local Chronicle, background reviews, FTS5 full-text retrieval, character memories and your journal.
+### Configuration
 
-```dotenv
-DAO_OF_GO_STORAGE=sqlite
-DAO_OF_GO_SQLITE_PATH=data/dao-of-go.sqlite
-```
+All twelve settings are optional. Use [.env.example](.env.example) as a reference for local overrides in `.env.local`. Restart after changes.
 
-SQLite uses Node's built-in `node:sqlite` module and relational schema version 2. No separate database server is required.
-
-If you already have JSON games, stop the running server before migrating. Keep a copy of your existing data until you have checked the migration.
-
-```sh
-npm run migrate:sqlite
-npm run db:check
-npm start
-```
-
-The migration imports your existing games into SQLite and performs integrity checks. You can run `npm run db:check` again whenever you want to check the database.
-
-SGF export is available for individual games.
+| Setting | Default or effect |
+| --- | --- |
+| `HOST`, `PORT` | Loopback on `127.0.0.1:8788` |
+| `DAO_OF_GO_STATIC_DIR` | `npm start` serves `apps/web/dist` by default |
+| `DAO_OF_GO_SQLITE_PATH` | Database file, default `data/dao-of-go.sqlite` |
+| `KATAGO_MAX_VISITS` | Positive integer override for the engine budget |
+| `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | `http://127.0.0.1:11434` and `qwen2.5:14b` |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | Optional credentials for the respective HTTP providers |
+| `TAILSCALE_ALLOWED_USERS` | Comma-separated login allowlist, unset by default |
+| `DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM` | External history sharing defaults to false |
+| `DAO_OF_GO_BACKUP_REPO` | A dedicated private remote enables both manual and automatic SQLite Git backups |
 
 ### What your AI provider can see
 
@@ -300,7 +270,7 @@ If you switch providers mid-game, earlier replies from local Ollama may still co
 
 ### Optional private backup
 
-SQLite installations can back up the database to a separate private GitHub repository.
+You can back up the database to a separate private GitHub repository.
 
 **Backup is disabled by default.** You can use the entire application without configuring a backup remote.
 
@@ -309,9 +279,7 @@ To enable it, create a dedicated private repository, confirm its visibility, con
 Add the following to `.env.local`, replacing the example repository with your own:
 
 ```dotenv
-DAO_OF_GO_STORAGE=sqlite
 DAO_OF_GO_BACKUP_REPO=https://github.com/YOUR_USERNAME/YOUR_PRIVATE_BACKUP_REPO.git
-DAO_OF_GO_BACKUP_AUTO=true
 ```
 
 Run a manual backup and verify it:
@@ -323,7 +291,7 @@ npm run backup:verify
 
 The backup service creates a consistent SQLite snapshot, checks database integrity and records a SHA-256 checksum. Verification clones the backup and validates the recovered snapshot against its manifest in temporary storage without replacing your active database.
 
-With `DAO_OF_GO_BACKUP_AUTO=true`, the application schedules backups after game finalization and journal updates. It checks for pending changes at startup and when creating a game.
+With the remote configured, the application schedules backups after game finalization and journal updates. It checks for pending changes at startup and when creating a game.
 
 **Privacy matters.** Backup snapshots are unencrypted and can contain your complete game history and conversations. Git LFS is recommended. Ordinary Git storage may be used when LFS is unavailable.
 
@@ -358,11 +326,11 @@ All five core Chronicle features shipped, passed verification, and their issues 
 
 | Feature | Implementation |
 | --- | --- |
-| [#1 Mentor explanations and alternative moves](https://github.com/gvbgduh/dao-of-go/issues/1) | Engine-grounded coaching · [5-model validation](docs/mentor-validation.md) |
-| [#2 Comprehension and progress](https://github.com/gvbgduh/dao-of-go/issues/2) | Independent learning and transfer across ranks |
-| [#3 Game reviews and retrieval](https://github.com/gvbgduh/dao-of-go/issues/3) | Background reviews and context tailored to each mode |
-| [#4 Fellow Daoists](https://github.com/gvbgduh/dao-of-go/issues/4) | Shared memories and relationship milestones |
-| [#5 Comprehension journal](https://github.com/gvbgduh/dao-of-go/issues/5) | Player notes, suggested drafts and board replay |
+| [#1 (Mentor explanations and alternative moves)](https://github.com/gvbgduh/dao-of-go/issues/1) | Engine-grounded coaching · [5-model validation](docs/mentor-validation.md) |
+| [#2 (Comprehension and progress)](https://github.com/gvbgduh/dao-of-go/issues/2) | Independent learning and transfer across ranks |
+| [#3 (Game reviews and retrieval)](https://github.com/gvbgduh/dao-of-go/issues/3) | Background reviews and context tailored to each mode |
+| [#4 (Fellow Daoists)](https://github.com/gvbgduh/dao-of-go/issues/4) | Shared memories and relationship milestones |
+| [#5 (Comprehension journal)](https://github.com/gvbgduh/dao-of-go/issues/5) | Player notes, suggested drafts and board replay |
 
 ## Contributing
 

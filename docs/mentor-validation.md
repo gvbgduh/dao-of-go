@@ -1,6 +1,6 @@
 # Multi-Model Mentor Validation & Trust Evaluation
 
-> Empirical evaluation of live LLM mentors across grounded vs. blind conditions (`M9-1 (Mentor validation & grounded counterfactuals)` / [GitHub Issue #1](https://github.com/gvbgduh/dao-of-go/issues/1)). All measurements below use the public 8-position synthetic `9×9` corpus (`apps/server/test/fixtures/mentor-validation-corpus.json`) — zero personal game records are included. Companion to [historical intelligence design](historical-intelligence-design.md) and [backend services](backend-services.md).
+> Empirical evaluation of live LLM mentors across grounded vs. blind conditions (`M9-1 (Mentor validation & grounded counterfactuals)` / [GitHub Issue #1 (Grounded mentor validation)](https://github.com/gvbgduh/dao-of-go/issues/1)). All measurements below use the public 8-position synthetic `9×9` corpus (`apps/server/test/fixtures/mentor-validation-corpus.json`) — zero personal game records are included. Companion to [historical intelligence design](historical-intelligence-design.md) and [backend services](backend-services.md).
 
 ---
 
@@ -128,7 +128,7 @@ node scripts/validate-mentor.mjs --provider agy --model gemini-4-carbon-medium -
 
 ---
 
-## Study Evaluation Corpus & Unassisted Leak Gates (`#10 (Enriched Analysis, KataGo broker & Daoist intent)`)
+## Study Evaluation Corpus & Unassisted Leak Gates (`#10 (Enriched analysis and Daoist intent)`)
 
 The validator also supports the expanded **12-position synthetic study corpus** (`apps/server/test/fixtures/study-eval-corpus.json`, adding `opening_direction_9x9`, `shape_ponnuki_kosumi`, `opening_13x13_direction`, and `variation_trap_9x9`) and three study-specific modes: `unassisted_omission`, `unassisted_distilled`, and `broker_enriched`.
 

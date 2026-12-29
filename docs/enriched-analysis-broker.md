@@ -18,7 +18,7 @@ All three use the same deterministic Go foundation and respect the player's curr
 
 ## Document Role & Implementation Commitments
 
-This document describes the shipped architecture, implementation boundaries, evidence contracts, and extension points of **`#10 (Enriched Analysis, KataGo broker & Daoist intent)`**.
+This document describes the shipped architecture, implementation boundaries, evidence contracts, and extension points of **`#10 (Enriched analysis and Daoist intent)`**.
 
 | Property | Implementation commitment |
 | --- | --- |
@@ -47,8 +47,7 @@ The ordinary-turn call-count guarantee concerns enrichment itself. A provider th
 | `apps/server/src/ai/orchestrator.ts` | Structured planner execution, provider orchestration, output validation, retry, and fallback. |
 | `apps/server/src/ai/isolation-probe.ts` | CLI isolation contracts and permitted invocation settings. |
 | `apps/server/src/http/game-service.ts` | Ask coordination, live board context, freshness checks, persistence, and ordinary-turn integration. |
-| `apps/server/src/repository/json-file-repository.ts` | Atomic Ask deduplication and commit ownership. |
-| `apps/server/src/repository/sqlite-repository.ts` | Lossless settings persistence through existing extra fields. |
+| `apps/server/src/repository/sqlite-repository.ts` | Atomic Ask deduplication, commit ownership and lossless settings persistence. |
 | `apps/web/src/go/studyPrompts.ts` | Context-sensitive quick-study questions. |
 | `apps/web/src/components/MatchView.tsx` | Study actions, disclosure selection, and the in-flight Recommend lock. |
 | `apps/web/src/components/MatchSettingsDrawer.tsx` | Mid-game Enriched Analysis setting. |
@@ -874,7 +873,7 @@ The deterministic rules engine remains responsible for:
 | Empty variation | `unavailable` |
 | Illegal first move | `rejected` |
 | Illegal later move | Keep the legal prefix, include the rejection reason, and return `partial`. |
-| Two consecutive passes | Stop at scoring and return `ok`. |
+| Closing passes under the selected rules, White last for AGA | Stop at scoring and return `ok`. |
 | Legal sequence reaches its supplied end | Return `ok`. |
 | Additional assessment unavailable | Retain the legal replay and verified facts. |
 
@@ -1732,7 +1731,7 @@ The final repository commit provides another revision fence after the potentiall
 }
 ```
 
-The repository implementation in `json-file-repository.ts` runs the operation under `withGameLock()`.
+The repository implementation in `sqlite-repository.ts` runs the operation under `withGameLock()`.
 
 Inside the lock, it:
 

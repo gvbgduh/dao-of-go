@@ -1,14 +1,13 @@
 # Contributing to Dao of Go
 
-Use Linux or WSL with Node.js 26.13.1 or newer, npm, and Git. On WSL, keep the checkout on the Linux filesystem. The optional KataGo installer also needs `curl` and `unzip` on Linux x64.
+Use Git and a [supported native host](README.md#native-engine-support). Prefer stable Node.js 26.13.1+ with npm. The installers can bootstrap portable Node 26 without elevated privileges.
 
 ## Build and run locally
 
-Run `./install.sh` (or `npm run setup`) from the repository root for guided one-command onboarding, or run the manual steps below:
+Run `./install.sh` or Windows `.\install.ps1`. See [agent setup](INSTALL_WITH_AGENT.md) for portable shell activation and updates. With a supported runtime already active, the manual build is:
 
 ```sh
 npm ci
-cp -n .env.example .env.local
 npm run build
 npm --workspace=@dao-of-go/web run build
 npm run doctor
@@ -21,9 +20,13 @@ For `M6-1 (Tailscale Serve deployment)`, point Tailscale Serve at the loopback l
 
 ## Choose an engine and provider
 
-Offline Demo works immediately with deterministic Go rules and requires no models, CLI logins, or API keys. To enable KataGo + Human-SL, run `./install.sh --with-katago` (or `npm run setup:katago`). On Linux/WSL2 x64 hosts with an NVIDIA GPU (`nvidia-smi` / `/usr/lib/wsl/lib/nvidia-smi` + `libcuda.so.1`), the installer automatically provisions SHA256-verified CUDA 12.8 + cuDNN 9.8.0 runtime libraries into `data/katago/lib/` with zero `sudo`, extracts the AppImage for `ldd` verification, runs a dual-net Human-SL smoke test + warm benchmark, and falls back to CPU `eigenavx2` if GPU setup fails (a fresh successful CUDA install does not install a separate CPU binary). Existing CPU installs can upgrade cleanly via `./install.sh --upgrade-gpu` or `npm run setup:katago -- --upgrade-gpu`, reusing verified weights and preserving the existing CPU binary as automatic startup fallback. Default server search budgets are `120` visits on CPU and `400` visits on GPU (override via `KATAGO_MAX_VISITS` in `.env.local`). Use `npm run setup:katago -- --help` for backend, install directory, and reinstall options. For a custom directory, point `KATAGO_INSTALL_MANIFEST` to its manifest. For agent-assisted onboarding, see [INSTALL_WITH_AGENT.md](INSTALL_WITH_AGENT.md).
+Offline Demo works immediately with deterministic Go rules and requires no models, CLI logins, or API keys. To enable KataGo + Human-SL, run `./install.sh --with-katago` (Windows `.\install.ps1 -WithKataGo`, or `npm run setup:katago`). On Linux/WSL2 x64 hosts with an NVIDIA GPU (`nvidia-smi` / `/usr/lib/wsl/lib/nvidia-smi` + `libcuda.so.1`), the installer automatically provisions SHA256-verified CUDA 12.8 + cuDNN 9.8.0 runtime libraries into `data/katago/lib/` with zero `sudo`, extracts the AppImage for `ldd` verification, runs a dual-net Human-SL smoke test + warm benchmark, and falls back to CPU `eigenavx2` if GPU setup fails (a fresh successful CUDA install does not install a separate CPU binary). Existing CPU installs can upgrade cleanly via `./install.sh --upgrade-gpu` or `npm run setup:katago -- --upgrade-gpu`, reusing verified weights and preserving the existing CPU binary as automatic startup fallback. Default server search budgets are `120` visits on CPU and `400` visits on GPU (override via `KATAGO_MAX_VISITS` in `.env.local`). Use `npm run setup:katago -- --help` for backend, install directory, and reinstall options. The server reads `data/katago/install.json`. For agent-assisted onboarding, see [INSTALL_WITH_AGENT.md](INSTALL_WITH_AGENT.md).
 
-CLI providers require a local installation and an authenticated account. A CLI must pass the isolation probe for its binary and model before it can receive game prompts. Keep prompts on stdin, run in an empty temporary working directory with a minimal environment, and disable tools and shell or filesystem access through the harness's verified flags. When verification fails, the provider stays disabled. Startup probes installed, verified harnesses in the background and caches results under `data/` for up to 24 hours. Claude is opt-in via `DAO_OF_GO_AUTO_PROBE_CLAUDE=true`. Set `DAO_OF_GO_AUTO_PROBE_CLIS=false` to disable startup probing and cache use.
+CLI providers require a local installation and an authenticated account. A CLI must pass the isolation probe for its binary and model before it can receive game prompts. Keep prompts on stdin, run in an empty temporary working directory with a minimal environment, and disable tools and shell or filesystem access through the harness's verified flags. When verification fails, the provider stays disabled. Startup probes installed, verified harnesses in the background and caches results under `data/` for up to 24 hours. Startup excludes `claude`, `kimi` and `pi`.
+
+## Storage and privacy
+
+The sole game store is `SqliteGameRepository` (`node:sqlite`, `SQLITE_SCHEMA_VERSION = 2`). It opens `data/dao-of-go.sqlite` by default. Individual games can still be exported as `.sgf`. Run `npm run db:check` after first startup. Setting `DAO_OF_GO_BACKUP_REPO` enables manual and automatic backups together. Only use a verified private destination. See [configuration](README.md#configuration).
 
 ## Repository rules
 

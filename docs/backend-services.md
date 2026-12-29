@@ -1,9 +1,9 @@
 # Dao of Go — Backend Services & Runtime Flows
 
-> **Document Role:** Durable implementation-level specification for the backend service topology, `GameService` coordinator, HTTP/SSE API contracts, two-stage turn & unassisted coaching execution, scoring/undo/ask lifecycles, and optional private backup orchestration. See [enriched-analysis-broker.md](./enriched-analysis-broker.md) for the `#10 (Enriched Analysis, KataGo broker & Daoist intent)` architecture, Mermaid diagrams, and bounded query walkthrough, [sqlite-schema.md](./sqlite-schema.md) for the relational SQLite `v2` schema and ER diagram, [design-overview.md](./design-overview.md) for frontend/engine architecture, and [historical-intelligence-design.md](./historical-intelligence-design.md) for planned post-game memory pipelines.
+> **Document Role:** Durable implementation-level specification for the backend service topology, `GameService` coordinator, HTTP/SSE API contracts, two-stage turn & unassisted coaching execution, scoring/undo/ask lifecycles, and optional private backup orchestration. See [enriched-analysis-broker.md](./enriched-analysis-broker.md) for the `#10 (Enriched analysis and Daoist intent)` architecture, Mermaid diagrams, and bounded query walkthrough, [sqlite-schema.md](./sqlite-schema.md) for the relational SQLite `v2` schema and ER diagram, [design-overview.md](./design-overview.md) for frontend/engine architecture, and [historical-intelligence-design.md](./historical-intelligence-design.md) for planned post-game memory pipelines.
 >
 > **Implementation Status:**
-> - **Implemented & Live (`M0 (Foundation & design)` – `M9 (Historical intelligence pipeline)`):** `createAppServer`, `GameService`, `SseHub`, `KataGoSupervisor`, `OfflineDemoEngineAdapter`, `AiOrchestrator`, `SqliteGameRepository` ([sqlite-schema.md](./sqlite-schema.md)), `JsonFileGameRepository`, `BackupService` (optional private Git backup + `npm run backup:verify`), and `IntelligenceService` (`DeterministicExtractor`, `MentorValidator`, `ComprehensionTracker`, `PersonaMemoryService`, `ProgressiveRetrievalService`).
+> - **Implemented & Live (`M0 (Foundation & design)` – `M9 (Historical intelligence pipeline)`):** `createAppServer`, `GameService`, `SseHub`, `KataGoSupervisor`, `OfflineDemoEngineAdapter`, `AiOrchestrator`, `SqliteGameRepository` ([sqlite-schema.md](./sqlite-schema.md)), `BackupService` (optional private Git backup + `npm run backup:verify`), and `IntelligenceService` (`DeterministicExtractor`, `MentorValidator`, `ComprehensionTracker`, `PersonaMemoryService`, `ProgressiveRetrievalService`).
 
 ---
 
@@ -15,10 +15,10 @@
 
 1. **Deterministic Go Rules & Engine Assessment (`@dao-of-go/go-core`):** Replays and validates moves via `GoGameSession` (positional superko, captures, ruleset presets, Chinese/Japanese/AGA/NZ/Tromp-Taylor scoring via `proposeDeadGroupsFromOwnership` and `confirmAndScoreDeadProposal`) and queries `KataGoSupervisor` (`Human-SL` policy sampling, position analysis, post-AI `recommendedNextMoves`, background `ponderPosition`, dead-stone ownership) or the zero-binary `OfflineDemoEngineAdapter` fallback.
 2. **AI Narrative & Coaching (`AiOrchestrator`):** Invokes `apps/server/src/ai/orchestrator.ts` (`narrateTurn`, `narrateCommentTurn`, `answerQuestion`, `probeHarnesses`) backed by `buildMaxContextPrompt` (`apps/server/src/ai/prompt-builder.ts`) and local CLI/Ollama/BYOK/Offline Demo providers.
-3. **Durable Persistence (`GameRepository`):** Commits state via `SqliteGameRepository` (`apps/server/src/repository/sqlite-repository.ts`, schema documented in [sqlite-schema.md](./sqlite-schema.md)) or `JsonFileGameRepository` (`apps/server/src/repository/json-file-repository.ts`), enforcing `expectedGameRevision` compare-and-swap (CAS), `requestId` idempotency, `attemptId` worker fencing, two-stage turn commits (`engine_pending -> narration_pending -> complete`), and SGF export.
+3. **Durable persistence.** The sole game store is `SqliteGameRepository` (`node:sqlite`, `SQLITE_SCHEMA_VERSION = 2`). It opens `data/dao-of-go.sqlite` by default. Individual games can still be exported as `.sgf`. See [schema and transactions](sqlite-schema.md).
 4. **Resumable Real-Time Streaming (`SseHub`):** Coordinates with `apps/server/src/http/sse-hub.ts` to reserve monotonic `eventId` values, persist `latestEventId` before broadcast, maintain per-game `256`-event ring buffers, and replay missed events on `Last-Event-ID` / `?afterEventId=` reconnects.
-5. **Private Snapshot Backup (`BackupService`):** Triggers non-blocking post-completion backups (`scheduleBackup('game_completed')`) and startup/game-start catch-up (`catchUpIfNeeded`) via `apps/server/src/backup/backup-service.ts` when `DAO_OF_GO_BACKUP_REPO` and `DAO_OF_GO_BACKUP_AUTO=true` are enabled.
-6. **Historical Intelligence & Player Journal (`IntelligenceService`):** Enqueues idempotent post-scoring review jobs on game finalization and startup catch-up (`catchUpStaleReviews`), cancels/cleans up stale jobs on pre-finish `undo` or `delete`, materializes lease-fenced artifacts (`commitFencedArtifactsAndCompleteJob`), serves progressive FTS5 + artifact context packs into `buildMaxContextPrompt`, and exposes optional review, comprehension exercise, persona memory, and player journal endpoints when running on `SqliteGameRepository` (gracefully returning `501 IntelligenceNotConfigured` under JSON storage).
+5. **Private Snapshot Backup (`BackupService`):** Triggers non-blocking post-completion backups (`scheduleBackup('game_completed')`) and startup/game-start catch-up (`catchUpIfNeeded`) via `apps/server/src/backup/backup-service.ts` when `DAO_OF_GO_BACKUP_REPO` is set.
+6. **Historical Intelligence & Player Journal (`IntelligenceService`):** Enqueues idempotent post-scoring review jobs on game finalization and startup catch-up (`catchUpStaleReviews`), cancels/cleans up stale jobs on pre-finish `undo` or `delete`, materializes lease-fenced artifacts (`commitFencedArtifactsAndCompleteJob`), serves progressive FTS5 + artifact context packs into `buildMaxContextPrompt`, and exposes optional review, comprehension exercise, persona memory, and player journal endpoints.
 
 ### Cross-Cutting Projection Boundary (Theme & Spoiler Isolation)
 
@@ -51,13 +51,12 @@ flowchart TB
     subgraph Collaborators["Backend Collaborators"]
         ENG["GoGameSession + KataGoSupervisor / OfflineDemoEngineAdapter"]
         AI["AiOrchestrator + buildMaxContextPrompt"]
-        REPO["SqliteGameRepository / JsonFileGameRepository"]
+        REPO["SqliteGameRepository"]
         SSE["SseHub (Per-Game Ring Buffer & Streams)"]
         BAK["BackupService (Single-Flight Git LFS / Git Snapshots)"]
     end
 
     subgraph Storage["Durable Storage & Remote"]
-        JSON["JSON Files (data/games/)"]
         SQL["SQLite DB (data/dao-of-go.sqlite)"]
         REMOTE["Private GitHub Repo (owner/private-backup-repo)"]
     end
@@ -73,8 +72,7 @@ flowchart TB
     GS --> REPO
     GS --> SSE
     GS --> BAK
-    REPO -->|"Default storage"| JSON
-    REPO -->|"DAO_OF_GO_STORAGE=sqlite"| SQL
+    REPO -->|"Transactions"| SQL
     BAK -->|"Online backup() Snapshot (SQLite only)"| SQL
     BAK -->|"Git LFS or Git Push (if configured)"| REMOTE
 ```
@@ -85,7 +83,7 @@ flowchart TB
 
 | Endpoint | Method | Auth / Trust Order | Purpose & Response Behavior |
 | --- | --- | --- | --- |
-| `/api/health` | `GET` | Before Tailscale allowlist | Returns `{ ok, runtime, nodeVersion, kataGoAvailable }` plus optional `storage?`, `dbIntegrityOk?` (SQLite), and `backupWarning?` (`'Backup needs attention'` or `null` when backup is configured) |
+| `/api/health` | `GET` | Before Tailscale allowlist | Returns `ok`, `runtime`, `nodeVersion`, `kataGoAvailable`, `storage: 'sqlite'`, boot check `dbIntegrityOk` when supplied, `kataGoBackend` and `kataGoMaxVisits` when available, and `backupWarning` when configured |
 | `/api/backup/status` | `GET` | After Tailscale allowlist | Returns `BackupStatusResponse` (`configured`, `repoUrl`, `autoBackupEnabled`, `inProgress`, `pendingChanges`, `consecutiveFailures`, `lastSuccessAt`, `lastRun`, `warning`) |
 | `/api/backup/run` | `POST` | After Tailscale allowlist | Triggers manual `backupService.runBackup('manual')`; `400 BackupNotConfigured` when unset; `502` with status if run fails |
 | `/api/providers` | `GET` | After Tailscale allowlist | Lists `kataGoAvailable` and configured `AiOrchestrator` provider statuses |
@@ -101,13 +99,13 @@ flowchart TB
 | `/api/games/:gameId/settings` | `PATCH` | After Tailscale allowlist | Updates persona, rank override, theme, `D8 (Spoiler Mode toggle)`, engine/AI config, or pre-move `rulesetPreset` |
 | `/api/games/:gameId/sgf` | `GET` | After Tailscale allowlist | Exports downloadable SGF (`Content-Type: application/x-go-sgf; charset=utf-8`) |
 | `/api/games/:gameId/events` | `GET` | After Tailscale allowlist | Opens a resumable `text/event-stream` SSE response (`Last-Event-ID` or `?afterEventId=`) |
-| `/api/intelligence/overview` | `GET` | After Tailscale allowlist | Returns longitudinal comprehension rubric, mastery summary, job queue counts, and storage/intelligence readiness (`?theme=xianxia\|classic&spoilers=true\|false`) |
-| `/api/intelligence/catch-up` | `POST` | After Tailscale allowlist | Enqueues up to 50 unreviewed/stale finished games (`catchUpStaleReviews({ maxGames: 50 })`) and wakes the background worker |
+| `/api/intelligence/overview` | `GET` | After Tailscale allowlist | Returns comprehension concepts, tendencies, recent perception changes and review job counts |
+| `/api/intelligence/catch-up` | `POST` | After Tailscale allowlist | Accepts optional `maxGames` (1–100, default 50), `refreshOutdatedExtractors` and `preserveLlmSummaries` (both default false). Returns `{ enqueued }` |
 | `/api/intelligence/games/:gameId/review` | `GET` | After Tailscale allowlist | Returns projected post-game review artifact (`status`: `pending` / `running` / `ready` / `failed`), `perceptionDelta`, turning points, and mentor journal candidates |
 | `/api/intelligence/games/:gameId/review/retry` | `POST` | After Tailscale allowlist | Requeues and wakes `IntelligenceService` worker for a finished game review |
 | `/api/intelligence/progress-review` | `POST` | After Tailscale allowlist | Runs progressive Tier 0/1/2 synthesis across completed games, returning longitudinal coaching narrative, representative moments, and retrieval telemetry (`estimatedTokens`, `latencyMs`) |
-| `/api/intelligence/memories` | `GET` | After Tailscale allowlist | Lists persisted `persona_memory` artifacts projected for `theme` & `D8 (Spoiler Mode toggle)` |
-| `/api/intelligence/memories/:personaId` | `GET`, `PATCH` | After Tailscale allowlist | Reads or updates persona memory controls (`disabled`, `editMemory`, `suppressMemoryId`, `restoreMemoryId`, `deleteMemoryId`) |
+| `/api/intelligence/memories` | `GET` | After Tailscale allowlist | Query `personaId` (default mentor), `theme` (default `xianxia`) and `spoilers` (default false) |
+| `/api/intelligence/memories/:personaId` | `PATCH` | After Tailscale allowlist | Updates persona memory controls or edits a memory summary |
 | `/api/intelligence/exercises/generate` | `POST` | After Tailscale allowlist | Issues a server-registered `PublicComprehensionExercise` (stripping engine sound answers over HTTP) |
 | `/api/intelligence/exercises/evaluate` | `POST` | After Tailscale allowlist | Evaluates player coordinate/explanation against server-issued `exerciseId` with idempotent single-award mastery evidence |
 | `/api/journal` | `GET`, `POST` | After Tailscale allowlist | Lists projected `journal_entries` plus unpromoted/non-dismissed agent `candidates`, or creates a player-owned / promoted comprehension note |
@@ -116,7 +114,7 @@ flowchart TB
 
 | HTTP Status | Error Codes / Conditions | Response Notes |
 | --- | --- | --- |
-| `400` | `InvalidJsonError`, `HttpValidationError`, `InvalidGameIdError`, `InvalidSseCursorError`, `AiShortlistPreconditionError`, `BackupNotConfigured`, `IntelligenceNotConfigured` | `{ error, code }` (`IntelligenceNotConfigured` returned on mutation/review routes when `DAO_OF_GO_STORAGE=json`) |
+| `400` | `InvalidJsonError`, `HttpValidationError`, `InvalidGameIdError`, `InvalidSseCursorError`, `AiShortlistPreconditionError`, `BackupNotConfigured` | `{ error, code }` |
 | `403` | `Forbidden` | `Tailscale-User-Login` missing or absent from `allowedTailscaleUsers` |
 | `404` | `GameNotFoundError`, `JournalEntryNotFound`, `ExerciseNotFoundError`, unknown API/static routes | `{ error, code }` or `{ error: 'Not found' }` |
 | `405` | Unsupported HTTP method on matched route | `{ error: 'Method not allowed' }` |
@@ -206,7 +204,7 @@ stateDiagram-v2
     playing --> playing : playTurn single pass or normal move
     playing --> playing : askQuestion with zero board mutation
     playing --> playing : undoTurn invalidateActiveWork plus opening-move clamp
-    playing --> scoring : Two consecutive passes trigger turn_scoring
+    playing --> scoring : Closing passes trigger turn_scoring with White last under AGA
 
     state scoring {
         [*] --> review_dead
@@ -221,12 +219,14 @@ stateDiagram-v2
 ```
 
 - **`POST /api/games/:gameId/ask` (`askQuestion`):** Derives `askTurnId = ask_${requestId}` for idempotency, classifies intent via `detectAskIntent` (`question`, `coaching_tip`, or `game_review` when `phase === 'finished'`, `phase === 'scoring'`, or review keywords match), and enforces `unassistedMode = resolveAskUnassistedMode(game, recommendationsActive)` (active-play mid-game reviews stay conceptual when recommendations are hidden). Never mutates `game_moves` or `GoGameSession`, appends player + AI `banter_entries` via `appendAskBanter`, emits `ask_completed` SSE (subject to spoiler/theme redaction), and returns `AskQuestionResponse`.
-- **`POST /api/games/:gameId/undo` (`undoTurn`):** If `activeEngineGames` has an in-flight KataGo query for `gameId`, calls `kataGo.invalidateActiveWork()` first. Supports `undoToRevision` (via `revisionCheckpoints`) or `undoToMoveCount`, clamping `minPlayerStartMoveCount = 1` whenever the AI opened move `#1` (when `opponentMode !== 'human_local'`, `rules.initialPlayer !== playerColor`, and `moves[0].color === rules.initialPlayer`, such as handicap games). Emits `game_updated` (`action: 'undo'`).
+- **`POST /api/games/:gameId/undo` (`undoTurn`):** If `activeEngineGames` has an in-flight KataGo query for `gameId`, calls `kataGo.invalidateActiveWork()` first. Supports `undoToRevision` (via `revisionCheckpoints`) or `undoToMoveCount`, clamping `minPlayerStartMoveCount = 1` whenever the AI played first (when `opponentMode !== 'human_local'`, `rules.initialPlayer !== playerColor`, and `moves[0].color === rules.initialPlayer`, such as handicap games). Emits `game_updated` (`action: 'undo'`).
 - **`POST /api/games/:gameId/scoring` (`handleScoring`):**
   - `propose`: Non-destructive; requests KataGo `ownership[]` (or zero ownership in `offline_demo`) and returns `proposeDeadGroupsFromOwnership` without incrementing `gameRevision`.
   - `set_dead`: Validates all coordinates/vertices and enforces whole connected-group selection (`board.getChain`) before saving `dead_stones_json` and emitting `game_updated` (`action: 'set_dead'`).
   - `dispute`: Returns `phase` from `scoring` to `playing` and emits `game_updated` (`action: 'dispute'`).
-  - `finalize`: Computes `finalScore` via `confirmAndScoreDeadProposal`, transitions `phase` to `finished`, emits `game_updated` (`action: 'finalize'`), and invokes `backupService?.scheduleBackup('game_completed')` (no-op unless `DAO_OF_GO_BACKUP_REPO` and `DAO_OF_GO_BACKUP_AUTO=true`).
+  - `finalize`: Computes `finalScore` via `confirmAndScoreDeadProposal`, transitions `phase` to `finished`, emits `game_updated` (`action: 'finalize'`), and invokes `backupService?.scheduleBackup('game_completed')` (no-op unless `DAO_OF_GO_BACKUP_REPO` is set).
+
+**Settled closing passes.** Replay must show that passing actually enters scoring, including the AGA requirement that White pass last. `evaluateSettledClosingPassScore` requires finite ownership, unambiguous chains, clear ownership throughout single-color empty territory after dead stones are removed, and no seki tax ambiguity. Mixed-border neutral regions do not count as territory. For a settled double-pass, `TurnAssessment` uses the better of the searched pass value and the agreed dead-stone score from the mover’s perspective. This avoids a phantom Tromp-Taylor penalty for leaving dead stones on the board. The settled score can supply missing pass evidence when the best move has sufficient visits. Recommendations include `PASS` when the agreed lead is within half a point of the best board move or better, or when no board score is available. Ambiguous positions retain ordinary engine evaluation.
 
 ---
 
@@ -286,7 +286,7 @@ sequenceDiagram
 
 `BackupService` (`apps/server/src/backup/backup-service.ts`) is optional and disabled when `DAO_OF_GO_BACKUP_REPO` is unset. When enabled, it backs up the entire SQLite database (games, moves, turns, banter, artifacts, journal, jobs, and run logs; see [sqlite-schema.md](./sqlite-schema.md)) to a separate private GitHub repository (`<owner>/<private-backup-repo>`) as plain **unencrypted** snapshots (`dao-of-go.sqlite`, `manifest.json`, `.gitattributes` on `main`). **Git LFS is recommended** (`git-lfs` installed); if `git-lfs` is unavailable on PATH, `BackupService` falls back to committing ordinary Git objects without `.gitattributes`. Because snapshots are unencrypted and can contain sensitive player notes or chat text, operators must independently verify repository privacy.
 
-- **Triggers & Single-Flight Coalescing:** Manual runs (`POST /api/backup/run` or `npm run backup`) run whenever `DAO_OF_GO_BACKUP_REPO` is set. Automatic background triggers — post-`finalize` (`scheduleBackup('game_completed')`), server start (`startup_catchup`), and game creation (`game_start_catchup` via `catchUpIfNeeded` when `lastRun?.status === 'failed'` or `backup_meta.change_generation` exceeds `lastSuccess.changeGeneration`) — run **only when both `DAO_OF_GO_BACKUP_REPO` is set and `DAO_OF_GO_BACKUP_AUTO=true`**. Concurrent runs coalesce into `activePromise` plus at most one `queuedPromise` (`rerunRequested`), serialized across processes via `${worktreeDir}.lock` (`wx`, `0o600`, `15s` timeout, `10m` / dead-PID stale recovery).
+- **Triggers & Single-Flight Coalescing:** Manual runs (`POST /api/backup/run` or `npm run backup`) run whenever `DAO_OF_GO_BACKUP_REPO` is set. Automatic background triggers — post-`finalize` (`scheduleBackup('game_completed')`), server start (`startup_catchup`), and game creation (`game_start_catchup` via `catchUpIfNeeded` when `lastRun?.status === 'failed'` or `backup_meta.change_generation` exceeds `lastSuccess.changeGeneration`) — run **when `DAO_OF_GO_BACKUP_REPO` is set, as do journal updates**. Concurrent runs coalesce into `activePromise` plus at most one `queuedPromise` (`rerunRequested`), serialized across processes via `${worktreeDir}.lock` (`wx`, `0o600`, `15s` timeout, `10m` / dead-PID stale recovery).
 - **Safety & Privacy Guards:** `assertSafeBackupRemoteUrl` forbids `github.com/gvbgduh/dao-of-go`, rejects query/hash fragments, and blocks local filesystem paths unless `allowLocalMirror` is `true`. `assertPrivateGitHubRepoIfCheckable` queries `gh repo view <ownerRepo> --json isPrivate` and aborts if `isPrivate === false` — however, if `gh` is unavailable, unauthenticated, or offline, it continues with URL checks cleanly, so operators must confirm repository visibility themselves before uploading unencrypted snapshots. `assertExistingWorktreeOwnership` requires `.dao-of-go-backup-worktree` (excluded via `.git/info/exclude`) before reusing a non-empty worktree, and `assertPushUrlMatches` verifies `origin` push URL before `git push`.
 - **UI Surfacing:** `/api/health` exposes only generic `backupWarning: 'Backup needs attention' | null`; clients read full `BackupStatusResponse` from `/api/backup/status` to render the `EntryHub` warning banner (`Retry Backup`) and `MatchSettingsDrawer` `Backup` section (`Back Up Now` / `Retry Backup`).
 
@@ -298,7 +298,7 @@ sequenceDiagram
     participant FS as Temp Snapshot & Worktree Lock
     participant Git as Private GitHub Remote (owner/private-backup-repo)
 
-    Trigger->>BS: runBackup / scheduleBackup (requires DAO_OF_GO_BACKUP_AUTO=true for auto)
+    Trigger->>BS: Manual run or scheduled backup with configured remote
     BS->>Repo: createBackupRun (status=running, change_generation)
     BS->>BS: assertSafeBackupRemoteUrl
     opt GitHub repo and gh CLI checkable
@@ -336,7 +336,7 @@ sequenceDiagram
 
 ## 6. Historical Intelligence Pipeline (`M9 (Historical intelligence pipeline)`)
 
-> **Status Note (`M9 (Historical intelligence pipeline)`):** **Implemented & Active on SQLite storage.** Built directly over the SQLite `v2` tables ([sqlite-schema.md](./sqlite-schema.md)) across `apps/server/src/intelligence/` (`deterministic-extractor.ts`, `comprehension.ts`, `persona-memory.ts`, `retrieval.ts`, `pipeline-service.ts`, `mentor-validator.ts`), HTTP API routes, and optional frontend `InsightsView`. Under JSON storage (`DAO_OF_GO_STORAGE=json`), intelligence and journal mutation/review routes return `400 IntelligenceNotConfigured`.
+> **Status Note (`M9 (Historical intelligence pipeline)`):** **Implemented & Active on SQLite storage.** Built directly over the SQLite `v2` tables ([sqlite-schema.md](./sqlite-schema.md)) across `apps/server/src/intelligence/` (`deterministic-extractor.ts`, `comprehension.ts`, `persona-memory.ts`, `retrieval.ts`, `pipeline-service.ts`, `mentor-validator.ts`), HTTP API routes, and optional frontend `InsightsView`.
 
 ```mermaid
 flowchart LR
@@ -359,10 +359,10 @@ flowchart LR
 
 ---
 
-## 7. Enriched Analysis, `AnalysisBroker` & Unassisted Guardrails (`#10 (Enriched Analysis, KataGo broker & Daoist intent)`)
+## 7. Enriched Analysis, `AnalysisBroker` & Unassisted Guardrails (`#10 (Enriched analysis and Daoist intent)`)
 
 Shipped additively with **zero SQLite schema changes** (`settings.enrichedAnalysis?: boolean`, default `true`, persisted via `settings_extra_json.extraFields`) and **zero extra KataGo or LLM calls on ordinary `playTurn`**:
 
 - **Request-Scoped Study Broker (`apps/server/src/ai/analysis-broker.ts`):** `GameService.askQuestion` creates a single `RequestAnalysisContext` sharing the existing `10s` Ask budget, enforcing `CPU 2` / `GPU 3` probe caps and freshness checks (`assertFresh()`). Common study questions route deterministically (`routeStudyQuestion`: `explainRecommendation`, `compareAlternatives`, `explainPlayedMove`, `evaluateVariation` preserving ko repeats and `PASS`); complex non-offline questions may call `orchestrator.planBrokerQuery` followed by strict `validatePlannerQuery` bounds/order/unassisted allowlist checks (rejecting invalid/disallowed middle plies rather than dropping them). Displayed recommendations retain snapshot precedence with honest fresh-search disagreement notes, and `evaluateVariation` converts leaf scores back to the original mover's perspective.
 - **Conceptual Distillation, Retrospective Intent & Output Guards (`conceptual-distiller.ts`, `intent-card.ts`, `orchestrator.ts`):** Shared `resolveAskUnassistedMode` prevents active-play mid-game reviews from escalating disclosure when recommendations are OFF. `UnassistedOutputGuard` checks outputs with the NFKC/lowercase/whitespace/newline/hyphen tokenizer (treating captured and undone empty points as leaks; narrow lowercase `a` unit exception), retries once, and falls back safely while preserving `selectedCandidateId` on turn requests. Retrospective `MoveIntentBrief` derives intent strictly from existing turn shortlist scores (`offline_demo` stays `null`).
-- **Concurrent `Ask` Idempotency & Undo Fencing (`game-service.ts`, `json-file-repository.ts`):** `appendAskBanter` returns `AppendAskBanterResult` (`{ game, committed }`) so concurrent duplicate `Ask` requests emit only one `ask_completed` SSE event and return the canonical answer. `tryResolveExistingAsk` + `askRequestDisclosure` enforce question match, disclosure-mode match (`IdempotencyMismatchError` on opposite `recommendationsActive`), and unassisted leak verification on cached replays. `buildGameReviewSummary` and `prompt-builder.ts` mask undo headers, raw `playerMessage`, and raw numeric losses when unassisted. See [Enriched Analysis & Bounded KataGo Broker](./enriched-analysis-broker.md) and [Enriched Analysis Validation Report](./reports/2026-12-29-enriched-analysis-validation.md).
+- **Concurrent `Ask` Idempotency & Undo Fencing (`game-service.ts`, `sqlite-repository.ts`):** `appendAskBanter` returns `AppendAskBanterResult` (`{ game, committed }`) so concurrent duplicate `Ask` requests emit only one `ask_completed` SSE event and return the canonical answer. `tryResolveExistingAsk` + `askRequestDisclosure` enforce question match, disclosure-mode match (`IdempotencyMismatchError` on opposite `recommendationsActive`), and unassisted leak verification on cached replays. `buildGameReviewSummary` and `prompt-builder.ts` mask undo headers, raw `playerMessage`, and raw numeric losses when unassisted. See [Enriched Analysis & Bounded KataGo Broker](./enriched-analysis-broker.md) and [Enriched Analysis Validation Report](./reports/2026-12-29-enriched-analysis-validation.md).
