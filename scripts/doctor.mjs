@@ -67,7 +67,7 @@ try {
 }
 
 const gpu = detectGpu();
-const manifestPath = local(process.env.KATAGO_INSTALL_MANIFEST || 'data/katago/install.json');
+const manifestPath = local('data/katago/install.json');
 try {
   const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
   const libPaths = Array.isArray(manifest.libraryPaths) ? manifest.libraryPaths.filter((p) => typeof p === 'string' && p) : [];

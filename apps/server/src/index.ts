@@ -3,7 +3,6 @@ import path from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { detectKataGoEnvironment, KataGoSupervisor } from '@dao-of-go/go-core/katago';
-import { resolveBinaryPath } from './ai/cli-runner.js';
 import { loadCuratedRosterFromDisk } from './ai/fellow-daoists-bridge.js';
 import { loadProbeCache, saveProbeCache } from './ai/isolation-probe.js';
 import { AiOrchestrator } from './ai/orchestrator.js';
@@ -72,8 +71,7 @@ function resolveConfiguredMaxVisits(backend: string | null): number {
 async function resolveOptionalKataGoSupervisor(options?: {
   readonly verifyStartup?: boolean;
 }): Promise<KataGoSupervisor | null> {
-  const manifestPath = process.env.KATAGO_INSTALL_MANIFEST ||
-    path.resolve(process.cwd(), 'data/katago/install.json');
+  const manifestPath = path.resolve(process.cwd(), 'data/katago/install.json');
   let manifest: Record<string, unknown> = {};
   let manifestLoaded = false;
   try {
@@ -83,11 +81,7 @@ async function resolveOptionalKataGoSupervisor(options?: {
     manifest = {};
   }
 
-  const explicitModel = process.env.KATAGO_MODEL_PATH?.trim();
-  const explicitHumanModel = process.env.KATAGO_HUMAN_MODEL_PATH?.trim();
-  const explicitBinary = process.env.KATAGO_BIN?.trim();
-
-  if (!manifestLoaded && !explicitModel) {
+  if (!manifestLoaded) {
     if (options?.verifyStartup) {
       const probe = await detectKataGoEnvironment();
       process.stdout.write(
@@ -97,21 +91,18 @@ async function resolveOptionalKataGoSupervisor(options?: {
     return null;
   }
 
-  const localLibDir = path.join(path.dirname(path.resolve(manifestPath)), 'lib');
+  const localLibDir = path.join(path.dirname(manifestPath), 'lib');
   const envProbe = await detectKataGoEnvironment({ localLibDir });
-  const binaryCandidate = explicitBinary && !explicitBinary.includes(path.sep)
-    ? await resolveBinaryPath([explicitBinary])
-    : explicitBinary || manifest.binaryPath || (explicitModel ? envProbe.binaryPath : null);
   const [binaryPath, modelPath, humanModelPath, configPath] = await Promise.all([
-    accessibleFile(binaryCandidate, fs.constants.X_OK),
-    accessibleFile(explicitModel || manifest.modelPath),
-    accessibleFile(explicitHumanModel || manifest.humanModelPath),
+    accessibleFile(manifest.binaryPath, fs.constants.X_OK),
+    accessibleFile(manifest.modelPath),
+    accessibleFile(manifest.humanModelPath),
     accessibleFile(manifest.configPath),
   ]);
 
   const manifestBackend = typeof manifest.backend === 'string' && manifest.backend.trim()
     ? manifest.backend.trim()
-    : (explicitModel ? envProbe.recommendedBackend : 'eigenavx2');
+    : 'eigenavx2';
   const manifestLibraryPaths = parseStringArray(manifest.libraryPaths);
   const primaryMaxVisits = resolveConfiguredMaxVisits(manifestBackend);
 
@@ -126,8 +117,8 @@ async function resolveOptionalKataGoSupervisor(options?: {
     if (!fb) return null;
     const [fbBinary, fbModel, fbHuman, fbConfig] = await Promise.all([
       accessibleFile(fb.binaryPath, fs.constants.X_OK),
-      accessibleFile(explicitModel || fb.modelPath || manifest.modelPath),
-      accessibleFile(explicitHumanModel || fb.humanModelPath || manifest.humanModelPath),
+      accessibleFile(fb.modelPath || manifest.modelPath),
+      accessibleFile(fb.humanModelPath || manifest.humanModelPath),
       accessibleFile(fb.configPath),
     ]);
     const fbBackend = typeof fb.backend === 'string' && fb.backend.trim() ? fb.backend.trim() : null;
@@ -280,9 +271,9 @@ export async function createConfiguredServer(
     backupService = new BackupService({
       repo,
       repoUrl: backupRepoUrl,
-      worktreeDir: options?.backupWorktreeDir ?? (process.env.DAO_OF_GO_BACKUP_WORKTREE?.trim() || undefined),
-      autoBackupEnabled: options?.autoBackupEnabled ?? (process.env.DAO_OF_GO_BACKUP_AUTO === 'true'),
-      allowLocalMirror: options?.allowLocalMirror ?? (process.env.DAO_OF_GO_ALLOW_LOCAL_BACKUP === 'true'),
+      ...(options?.backupWorktreeDir ? { worktreeDir: options.backupWorktreeDir } : {}),
+      ...(options?.autoBackupEnabled !== undefined ? { autoBackupEnabled: options.autoBackupEnabled } : {}),
+      ...(options?.allowLocalMirror !== undefined ? { allowLocalMirror: options.allowLocalMirror } : {}),
     });
   }
 
@@ -400,14 +391,8 @@ async function main(): Promise<void> {
 
   const app = await createConfiguredServer({
     verifyKataGoStartup: true,
-    ...(process.env.DAO_OF_GO_AUTO_PROBE_CLIS === 'false'
-      ? {}
-      : {
-          probeCacheFile: path.join(repoRoot, 'data/cli-probes.json'),
-          autoProbeExcludeIds: process.env.DAO_OF_GO_AUTO_PROBE_CLAUDE === 'true'
-            ? []
-            : ['claude', 'kimi', 'pi'],
-        }),
+    probeCacheFile: path.join(repoRoot, 'data/cli-probes.json'),
+    autoProbeExcludeIds: ['claude', 'kimi', 'pi'],
   });
   const bound = await app.listen(port, host);
   process.stdout.write(`dao-of-go server listening on http://${bound.host}:${bound.port}\n`);

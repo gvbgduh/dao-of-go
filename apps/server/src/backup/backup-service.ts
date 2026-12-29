@@ -723,19 +723,15 @@ export class BackupService {
       options.repoUrl !== undefined
         ? options.repoUrl
         : (process.env.DAO_OF_GO_BACKUP_REPO ?? null);
-    this.branch = options.branch ?? (process.env.DAO_OF_GO_BACKUP_BRANCH || 'main');
+    this.branch = options.branch ?? 'main';
     const defaultWorktree =
       this.repo.dbPath === ':memory:'
         ? path.join(os.tmpdir(), 'dao-of-go-backup-worktree')
         : path.resolve(path.dirname(this.repo.dbPath), 'backup-worktree');
-    this.worktreeDir =
-      options.worktreeDir ??
-      (process.env.DAO_OF_GO_BACKUP_WORKTREE || defaultWorktree);
-    this.autoBackupEnabled =
-      options.autoBackupEnabled ?? process.env.DAO_OF_GO_BACKUP_AUTO !== 'false';
+    this.worktreeDir = options.worktreeDir ?? defaultWorktree;
+    this.autoBackupEnabled = options.autoBackupEnabled ?? true;
     this.allowLfs = options.allowLfs ?? true;
-    this.allowLocalMirror =
-      options.allowLocalMirror ?? process.env.DAO_OF_GO_ALLOW_LOCAL_BACKUP === 'true';
+    this.allowLocalMirror = options.allowLocalMirror ?? false;
     this.lockTimeoutMs = options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
     this.logger = options.logger ?? console;
   }

@@ -28,10 +28,7 @@ if (!repoUrl || !repoUrl.trim()) {
 }
 
 try {
-  const result = await verifyClonedBackupRepo(repoUrl, {
-    branch: process.env.DAO_OF_GO_BACKUP_BRANCH || 'main',
-    allowLocalMirror: process.env.DAO_OF_GO_ALLOW_LOCAL_BACKUP === 'true',
-  });
+  const result = await verifyClonedBackupRepo(repoUrl);
   console.log(
     JSON.stringify(
       {

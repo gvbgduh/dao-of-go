@@ -4,9 +4,16 @@
 
 > **Update Policy:** Update this tracker regularly at intermediate logical checkpoints and at the end of every work session per [AGENTS.md](../AGENTS.md). Keep durable specs in [docs/](../docs/design-overview.md) and living trackers here in `trackers/`. Never write bare task/decision IDs without a short parenthetical disclosure.
 
-**Current Phase:** `M9 (Post-Game Review & Historical Intelligence Pipeline)` **Complete — `#9 (GPU auto-discovery, brilliant & Platinum)` & `#10 (Enriched Analysis, KataGo broker & Daoist intent)` Shipped & Live (`2026-12-29`)**
-**Active Focus:** Post-`#10 (Enriched Analysis, KataGo broker & Daoist intent)` closeout (`28/28` Vitest files, `234/234` tests green, `48/48` live paired eval completions, 3-viewport Playwright E2E green, `15` saved games intact). **Next Session Priority:** **`#13 (Portable Node, SQLite-only & native OS)`** (bundled with deprecating JSON runtime storage in favor of out-of-the-box SQLite) + optional **`#16 (Code-split Three.js & secondary views)`** (`Size: S`), setting up **`#7 (Player Game Guide & tutorials)`** & **`#8 (GitHub Pages blog & launch)`** for public/portfolio launch ahead of **`#15 (Testing, E2E & AI evals)`** (`Size: L`) and optional **`#14 (Themeable board & Azure Light board)`** (`Size: L`).
+**Current Phase:** `M9 (Post-Game Review & Historical Intelligence Pipeline)` **Complete — `#13 (Portable Node, SQLite-only & native OS)` In Progress (`2026-12-29`)**
+**Active Focus:** Phases 1–2 of **`#13 (Portable Node, SQLite-only & native OS)`** complete (`4b5c3ef` SQLite-only direct wiring removing `JsonFileGameRepository`/`migrate.ts`/`IntelligenceNotConfigured` & `DAO_OF_GO_STORAGE`, plus Phase 2 removing 10 redundant env vars across server, backup, doctor, service script, and `.env.example`; `27/27` Vitest files / `228/228` tests green). Next: Phase 3 (portable Node.js 26 bootstrap + cached security freshness check), Phase 4 (native macOS Metal + native Windows `install.ps1`/`win32` shims + KataGo `.zip` + **Sol 6.2** review), Phase 5 (**Astra 6.3** docs freshness audit & rewrite), and Phase 6 (full verification, live restart, & closeout).
 **Last Updated:** 2026-12-29
+
+---
+
+## 2026-12-29 (Checkpoint 1) — `#13 (Portable Node, SQLite-only & native OS)` SQLite-Only Storage & Minimal Env Surface
+
+- **Phase 1 (`4b5c3ef`, SQLite-only direct wiring):** Folded shared repository lifecycle/mutation methods and `assertValidGameId` directly into `SqliteGameRepository` (`apps/server/src/repository/sqlite-repository.ts`), deleted `json-file-repository.ts`, `migrate.ts`, `scripts/migrate-sqlite.mjs`, and `game-repository.test.ts` (removed `"migrate:sqlite"` from `package.json`), typed `GameService` directly on `SqliteGameRepository`, removed `DAO_OF_GO_STORAGE`, `DAO_OF_GO_DATA_DIR`, all `400 IntelligenceNotConfigured` routes (`createAppServer` creates an owned non-worker fallback `IntelligenceService` if omitted in minimal tests), and the web `storageSupported` fallback banner in `InsightsView.tsx` (`+1051 / -2464` lines; `27/27` Vitest files, `228/228` tests passing).
+- **Phase 2 (Env-var streamlining):** Removed 10 additional redundant env vars (`DAO_OF_GO_AUTO_PROBE_CLIS`, `DAO_OF_GO_AUTO_PROBE_CLAUDE`, `DAO_OF_GO_BACKUP_AUTO`, `DAO_OF_GO_BACKUP_WORKTREE`, `DAO_OF_GO_BACKUP_BRANCH`, `DAO_OF_GO_ALLOW_LOCAL_BACKUP`, `KATAGO_INSTALL_MANIFEST`, `KATAGO_BIN`, `KATAGO_MODEL_PATH`, `KATAGO_HUMAN_MODEL_PATH`) across `apps/server/src/index.ts`, `apps/server/src/backup/backup-service.ts`, `scripts/backup.mjs`, `scripts/verify-backup.mjs`, `scripts/doctor.mjs`, `scripts/run-dao-of-go-service.sh`, and minimal `.env.example` (`HOST` and `PORT` uncommented; `12` clean optional/core vars total).
 
 ---
 

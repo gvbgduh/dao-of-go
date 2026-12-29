@@ -33,10 +33,7 @@ const repo = new SqliteGameRepository(sqlitePath);
 
 try {
   await repo.init();
-  const backupService = new BackupService({
-    repo,
-    allowLocalMirror: process.env.DAO_OF_GO_ALLOW_LOCAL_BACKUP === 'true',
-  });
+  const backupService = new BackupService({ repo });
   const result = await backupService.runBackup('manual');
   const status = await backupService.getStatus();
 
