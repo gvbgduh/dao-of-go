@@ -1,6 +1,6 @@
 # Dao of Go — Architecture & Evaluation Reports
 
-Index of empirical evaluations, multi-model architecture reviews, and hardware/stack analyses for **Dao of Go**. Companion to [Technical Design Overview](../design-overview.md) and [Backend Services](../backend-services.md).
+Index of empirical evaluations, multi-model architecture reviews, and hardware/stack analyses for **Dao of Go**. Companion to [Enriched Analysis & Bounded KataGo Broker](../enriched-analysis-broker.md), [Technical Design Overview](../design-overview.md), and [Backend Services](../backend-services.md).
 
 ## Reports Index
 

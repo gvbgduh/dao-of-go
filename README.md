@@ -339,6 +339,7 @@ Always verify that your destination repository is private. Never use this public
 | [Requirements](docs/requirements.md) | Product goals, requirements and scope |
 | [Game overview](docs/game-overview.md) | Play modes, rules, turn loop and themes |
 | [Technical design](docs/design-overview.md) | Rendering, Go engine, AI orchestration and deployment |
+| [Enriched Analysis & KataGo broker](docs/enriched-analysis-broker.md) | Why a bounded server-mediated broker beats MCP/CLI tools, with Mermaid diagrams, disclosure guards, retrospective intent and enrichment hooks |
 | [Architecture & evaluation reports](docs/reports/README.md) | Empirical reviews, GPU/CPU audits and multi-model architecture evaluations |
 | [Backend services](docs/backend-services.md) | `GameService`, HTTP and SSE contracts, turn processing, scoring and backup orchestration |
 | [SQLite schema](docs/sqlite-schema.md) | Relational `v2` ER diagram, `STRICT` tables, PRAGMAs, indexes, serialization and integrity checks |
