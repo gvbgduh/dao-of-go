@@ -16,14 +16,14 @@ flowchart TD
         BE["banter_entries (turn replies, in-game & post-game Asks)"]
     end
 
-    subgraph L1["Layer 1 — Per-Game MAP Artifacts (scope: game:<gameId>)"]
+    subgraph L1["Layer 1 — Per-Game MAP Artifacts (scope: game:gameId)"]
         GR["game_review (coachingDigest, postGameDiscussion, gameplayFingerprint, mentorSummary)"]
         JC["journal_candidate (2–4 drafts, promotedEntryId & dismissed tombstones)"]
         PD["perception_delta (audit log per job commit)"]
     end
 
     subgraph L2["Layer 2 — Cross-Game REDUCE Rollups"]
-        CO["concept (scope: concept:<conceptId>, up to 10 heads)"]
+        CO["concept (scope: concept:conceptId, up to 10 heads)"]
         TE["tendency (scope: global, unassisted vs assisted)"]
         PM["persona_memory (scope: personaId:theme:safe|spoilers)"]
     end

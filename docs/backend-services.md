@@ -59,7 +59,7 @@ flowchart TB
     subgraph Storage["Durable Storage & Remote"]
         JSON["JSON Files (data/games/)"]
         SQL["SQLite DB (data/dao-of-go.sqlite)"]
-        REMOTE["Private GitHub Repo (<owner>/<private-backup-repo>)"]
+        REMOTE["Private GitHub Repo (owner/private-backup-repo)"]
     end
 
     HUB --> HTTP
@@ -158,7 +158,7 @@ sequenceDiagram
 
     alt AI opponent and phase == playing
         GS->>Go: assess player move (targeted allowMoves if thin), build generic 6-candidate menu
-        Note over GS,AI: replyAlreadyCommitted = false; recommendationsActive = telemetry.shownAtCommit (false => Unassisted Play Mode)
+        Note over GS,AI: replyAlreadyCommitted = false, recommendationsActive = telemetry.shownAtCommit (false = Unassisted Play Mode)
         GS->>AI: narrateTurn with full 6-candidate menu + verbatim undoneBranches
         AI-->>GS: selectedCandidateId (defaults cand_1), mood, message, coaching = null
         GS->>Go: play selectedCand, compute post-AI recommendedNextMoves on actual chosen board
@@ -166,7 +166,7 @@ sequenceDiagram
         GS->>Repo: recordLatestEventId
         GS->>SSE: dispatch ai move_committed (client hides stone via getVisibleMovesForDisplay)
         GS->>Repo: completeTurnNarration (phase = complete, attemptId)
-        GS->>Repo: loadGame latestForSse (skip if turn undone; re-project Classic/Spoiler)
+        GS->>Repo: loadGame latestForSse (skip if turn undone, re-project Classic/Spoiler)
         GS->>Repo: recordLatestEventId
         GS->>SSE: dispatch narration_delta + turn_completed (projected)
     else M7-1 (Local Human vs. Human Pass-and-Play) or double pass
@@ -220,7 +220,7 @@ stateDiagram-v2
     finished --> [*]
 ```
 
-- **`POST /api/games/:gameId/ask` (`askQuestion`):** Derives `askTurnId = ask_${requestId}` for idempotency, classifies intent via `detectAskIntent` (`question`, `coaching_tip`, or `game_review` when `phase === 'finished'`, `phase === 'scoring'`, or review keywords match), and enforces `unassistedMode = !recommendationsActive && !isGameReviewAsk`. Never mutates `game_moves` or `GoGameSession`, appends player + AI `banter_entries` via `appendAskBanter`, emits `ask_completed` SSE (subject to spoiler/theme redaction), and returns `AskQuestionResponse`.
+- **`POST /api/games/:gameId/ask` (`askQuestion`):** Derives `askTurnId = ask_${requestId}` for idempotency, classifies intent via `detectAskIntent` (`question`, `coaching_tip`, or `game_review` when `phase === 'finished'`, `phase === 'scoring'`, or review keywords match), and enforces `unassistedMode = resolveAskUnassistedMode(game, recommendationsActive)` (active-play mid-game reviews stay conceptual when recommendations are hidden). Never mutates `game_moves` or `GoGameSession`, appends player + AI `banter_entries` via `appendAskBanter`, emits `ask_completed` SSE (subject to spoiler/theme redaction), and returns `AskQuestionResponse`.
 - **`POST /api/games/:gameId/undo` (`undoTurn`):** If `activeEngineGames` has an in-flight KataGo query for `gameId`, calls `kataGo.invalidateActiveWork()` first. Supports `undoToRevision` (via `revisionCheckpoints`) or `undoToMoveCount`, clamping `minPlayerStartMoveCount = 1` whenever the AI opened move `#1` (when `opponentMode !== 'human_local'`, `rules.initialPlayer !== playerColor`, and `moves[0].color === rules.initialPlayer`, such as handicap games). Emits `game_updated` (`action: 'undo'`).
 - **`POST /api/games/:gameId/scoring` (`handleScoring`):**
   - `propose`: Non-destructive; requests KataGo `ownership[]` (or zero ownership in `offline_demo`) and returns `proposeDeadGroupsFromOwnership` without incrementing `gameRevision`.
@@ -296,13 +296,13 @@ sequenceDiagram
     participant BS as BackupService
     participant Repo as SqliteGameRepository
     participant FS as Temp Snapshot & Worktree Lock
-    participant Git as Private GitHub Remote (<owner>/<private-backup-repo>)
+    participant Git as Private GitHub Remote (owner/private-backup-repo)
 
     Trigger->>BS: runBackup / scheduleBackup (requires DAO_OF_GO_BACKUP_AUTO=true for auto)
     BS->>Repo: createBackupRun (status=running, change_generation)
     BS->>BS: assertSafeBackupRemoteUrl
     opt GitHub repo and gh CLI checkable
-        BS->>Git: gh repo view --json isPrivate (abort if false; continue URL checks if gh unavailable)
+        BS->>Git: gh repo view --json isPrivate (abort if false, continue URL checks if gh unavailable)
     end
     BS->>FS: acquireWorktreeLock (.lock wx 0o600)
     BS->>Repo: createOnlineSnapshot (node:sqlite backup() to tmp)
@@ -348,7 +348,7 @@ flowchart LR
     USR["Player Insight + Anchor"] -->|"M9-5 (Player comprehension journal & replay): upsertJournalEntry / patchJournalEntry"| JRN["journal_entries"]
     ART -->|"Progressive Tier 0/1/2 retrieval"| RET["Compact Context Packs & CJK-Safe FTS5"]
     JRN -->|"Explicit opt-in + destination privacy check"| RET
-    RET -->|"Filtered by theme, D8 (Spoiler Mode toggle), & <historical_data>"| ORCH["AiOrchestrator + buildMaxContextPrompt"]
+    RET -->|"Filtered by theme, D8 (Spoiler Mode toggle), & historical_data"| ORCH["AiOrchestrator + buildMaxContextPrompt"]
 ```
 
 - **Lease-Fenced Worker, Post-Game `Ask` Streamlining & Atomic Commits (`M9-1 (Mentor validation & grounded counterfactuals)`):** `GameService.handleScoring('finalize')` and server startup `catchUpStaleReviews({ maxGames: 50 })` (plus manual `POST /api/intelligence/catch-up`, accepting optional validated `{ maxGames, refreshOutdatedExtractors, preserveLlmSummaries }` for zero-LLM digest upgrades) enqueue idempotent jobs into `jobs`. Finished-game `Ask` exchanges call debounced (`30_000 ms`) `schedulePostGameDiscussionRefresh` backed by atomic `supersedeAndEnqueuePostGameReview` and `COALESCE(game_rev, -1) DESC` ordering so rapid chats coalesce and skip redundant LLM calls on boilerplate `Review Game` prompts. Workers renew leases (`renewJobLease`), validate `lease_token`/`lease_until >= nowIso`, and atomically publish `game_review`, `concept`, `tendency`, `persona_memory`, `journal_candidate`, `context_pack`, and `perception_delta` artifacts plus complete the job in a single transaction (`commitFencedArtifactsAndCompleteJob`, throwing `FencedCommitStaleError` on lost leases). Pre-finish `undo` and `delete` cancel active jobs and prune stale artifacts.
