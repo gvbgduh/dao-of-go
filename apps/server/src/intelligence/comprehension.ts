@@ -730,10 +730,18 @@ export function generateComprehensionExercise(
       if (!pa || pa.topPlayerAlternatives.length === 0) continue;
       const isPass = turn.playerMoveGtp.toLowerCase() === 'pass';
       if ((pa.scoreLoss ?? 0) < 0.8 && isPass) continue;
+      const isLastTurn = turn.turnNumber === lastTurnNum;
+      const enteredScoring =
+        isPass &&
+        isLastTurn &&
+        turn.aiMoveGtp === null &&
+        (game.phase === 'scoring' || game.phase === 'finished') &&
+        game.moves.length === turn.playerMoveNumber;
       if (
         isPassScoringAnomaly(turn, {
           endgamePhaseStart,
-          isLastTurn: turn.turnNumber === lastTurnNum,
+          isLastTurn,
+          enteredScoring,
         })
       ) {
         continue;

@@ -59,6 +59,7 @@ import {
   convertBlackScoreLeadToPerspective,
   convertBlackWinrateToPerspective,
   createRulesConfig,
+  evaluateSettledClosingPassScore,
   GoGameSession,
   gtpToVertex,
   type KataGoAnalysisResultRaw,
@@ -772,7 +773,9 @@ export class GameService {
   private extractLegalRecommendedMoves(
     session: GoGameSession,
     nextMover: StoneColor,
-    analysis: Pick<KataGoAnalysisResultRaw, 'moveInfos' | 'humanPolicy' | 'rootInfo'> | undefined,
+    analysis:
+      | Pick<KataGoAnalysisResultRaw, 'moveInfos' | 'humanPolicy' | 'rootInfo' | 'ownership'>
+      | undefined,
     recommendationProfile: RecommendationProfile = 'superhuman',
   ): readonly AlternativeMove[] | undefined {
     const isHumanProfile = recommendationProfile !== 'superhuman';
@@ -798,6 +801,37 @@ export class GameService {
         ? convertBlackScoreLeadToPerspective(topBoardInfo.scoreLead, nextMover)
         : null;
 
+    const passProbeSession = GoGameSession.replayFromPrefix(
+      session.rules,
+      session.getMoves(),
+      { targetPhase: 'playing' },
+    );
+    const passProbe = passProbeSession.playGtp(nextMover, 'PASS');
+    const passWouldEnterScoring = passProbe.ok && passProbe.enteredScoring;
+    let agreedPassLead: number | null = null;
+    if (passWouldEnterScoring && analysis.ownership && analysis.ownership.length === size * size) {
+      try {
+        const settled = evaluateSettledClosingPassScore(
+          session.getBoard(),
+          analysis.ownership,
+          session.rules,
+        );
+        if (settled) {
+          agreedPassLead = convertBlackScoreLeadToPerspective(settled.blackScoreLead, nextMover);
+        }
+      } catch {
+        // Non-fatal: ignore ownership scoring fallback if board state disagrees.
+      }
+    }
+    const effectivePassScoreLead =
+      passScoreLead !== null && agreedPassLead !== null
+        ? Math.max(passScoreLead, agreedPassLead)
+        : (agreedPassLead ?? passScoreLead);
+    const closingPassRecommended = Boolean(
+      agreedPassLead !== null &&
+        (topBoardScoreLead === null || agreedPassLead >= topBoardScoreLead - 0.5),
+    );
+
     let humanPassProb = 0;
     const humanCandidates: Array<{ readonly gtp: string; readonly prob: number }> = [];
     if (isHumanProfile && humanPolicy && humanPolicy.length > 0) {
@@ -819,21 +853,25 @@ export class GameService {
     const maxHumanNonPassProb = humanCandidates[0]?.prob ?? 0;
 
     const passIsRecommended = Boolean(
-      passInfo &&
-        passScoreLead !== null &&
-        (topIsPass ||
-          (topBoardInfo &&
-            topBoardScoreLead !== null &&
-            passInfo.visits >= Math.max(6, Math.ceil(topBoardInfo.visits * 0.5)) &&
-            passScoreLead >= topBoardScoreLead - 0.3) ||
-          (isHumanProfile &&
-            topBoardScoreLead !== null &&
-            humanPassProb >= 0.35 &&
-            humanPassProb >= maxHumanNonPassProb &&
-            passScoreLead >= topBoardScoreLead - 0.5)),
+      closingPassRecommended ||
+        (passInfo &&
+          passScoreLead !== null &&
+          (topIsPass ||
+            (topBoardInfo &&
+              topBoardScoreLead !== null &&
+              passInfo.visits >= Math.max(6, Math.ceil(topBoardInfo.visits * 0.5)) &&
+              passScoreLead >= topBoardScoreLead - 0.3) ||
+            (isHumanProfile &&
+              topBoardScoreLead !== null &&
+              humanPassProb >= 0.35 &&
+              humanPassProb >= maxHumanNonPassProb &&
+              passScoreLead >= topBoardScoreLead - 0.5))),
     );
 
     const shouldDropMove = (scoreLead: number, visits: number, isPointlessSelfAtari: boolean): boolean => {
+      if (closingPassRecommended && effectivePassScoreLead !== null) {
+        if (scoreLead <= effectivePassScoreLead + 0.5) return true;
+      }
       if (passIsRecommended && passScoreLead !== null) {
         if (isPointlessSelfAtari && scoreLead < passScoreLead + 1.5) return true;
         if (topIsPass) {
@@ -920,7 +958,10 @@ export class GameService {
       }
     }
 
-    if (legalBoardMoves.length === 0 && !(isHumanProfile && humanCandidates.length > 0 && passIsRecommended)) {
+    if (
+      legalBoardMoves.length === 0 &&
+      !(isHumanProfile && humanCandidates.length > 0 && passIsRecommended)
+    ) {
       for (const info of sortedInfos) {
         const gtp = info.move.trim().toUpperCase();
         if (!gtp || gtp === 'PASS' || seenCoords.has(gtp)) continue;
@@ -949,14 +990,32 @@ export class GameService {
     }
 
     const result: AlternativeMove[] = [];
-    if (passIsRecommended && passInfo && passScoreLead !== null) {
-      result.push({
-        gtpCoord: 'PASS',
-        winrate: convertBlackWinrateToPerspective(passInfo.winrate, nextMover),
-        scoreLead: passScoreLead,
-        visits: passInfo.visits,
-        pv: passInfo.pv ? passInfo.pv.slice(0, 8) : [],
-      });
+    if (passIsRecommended && effectivePassScoreLead !== null) {
+      if (passInfo) {
+        result.push({
+          gtpCoord: 'PASS',
+          winrate: convertBlackWinrateToPerspective(passInfo.winrate, nextMover),
+          scoreLead: effectivePassScoreLead,
+          visits: passInfo.visits,
+          pv: passInfo.pv ? passInfo.pv.slice(0, 8) : [],
+        });
+      } else if (closingPassRecommended) {
+        const fallbackWinrate =
+          analysis.rootInfo && Number.isFinite(analysis.rootInfo.winrate)
+            ? convertBlackWinrateToPerspective(analysis.rootInfo.winrate, nextMover)
+            : effectivePassScoreLead > 0
+              ? 1
+              : effectivePassScoreLead < 0
+                ? 0
+                : 0.5;
+        result.push({
+          gtpCoord: 'PASS',
+          winrate: fallbackWinrate,
+          scoreLead: effectivePassScoreLead,
+          visits: Math.max(1, analysis.rootInfo?.visits ?? 1),
+          pv: ['pass'],
+        });
+      }
     }
     result.push(...legalBoardMoves);
     return result.length > 0 ? result : undefined;

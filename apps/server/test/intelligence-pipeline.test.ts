@@ -2666,6 +2666,31 @@ describe('M9 Intelligence Pipeline', () => {
       isPassScoringAnomaly(midgamePass, { endgamePhaseStart: 10, isLastTurn: false }),
     ).toBe(false);
 
+    // Decided closing pass with massive Tromp-Taylor dead-stone penalty and minor NN noise must only match when enteredScoring=true.
+    const decidedClosingPass = {
+      ...baseGame.turns[1]!,
+      aiMoveGtp: null,
+      playerAssessment: {
+        ...baseGame.turns[1]!.playerAssessment!,
+        winrateBefore: 0.999999999,
+        winrateAfter: 0.999999991,
+        scoreLoss: 45.212,
+        rootScoreSwing: -2.724,
+      },
+    };
+    expect(isPassScoringAnomaly(decidedClosingPass, { isLastTurn: true, enteredScoring: true })).toBe(true);
+    expect(isPassScoringAnomaly(decidedClosingPass, { isLastTurn: true, enteredScoring: false })).toBe(false);
+    expect(isPassScoringAnomaly(decidedClosingPass, { isLastTurn: true })).toBe(false);
+    expect(
+      isPassScoringAnomaly(
+        {
+          ...decidedClosingPass,
+          playerAssessment: { ...decidedClosingPass.playerAssessment, winrateAfter: 0.55 },
+        },
+        { isLastTurn: true, enteredScoring: true },
+      ),
+    ).toBe(false);
+
     const extracted = extractGameEvidence(baseGame, await getCatalog());
     expect(extracted.coachingDigest.passAnomalyCount).toBe(1);
     expect(extracted.recommendationMetrics.avgScoreLossUnassisted).toBe(0.18);

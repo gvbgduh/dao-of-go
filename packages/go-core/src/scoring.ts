@@ -111,6 +111,64 @@ interface EmptyRegion {
   readonly border: ReadonlyMap<string, Sign>;
 }
 
+interface BoardRegionAnalysis {
+  readonly regions: readonly EmptyRegion[];
+  readonly chains: ReadonlyMap<string, Vertex>;
+}
+
+function inspectEmptyRegions(scoringBoard: SabakiGoBoard, taxSeki: boolean): BoardRegionAnalysis {
+  const size = scoringBoard.width;
+  const visitedEmpty = new Set<string>();
+  const regions: EmptyRegion[] = [];
+  const chains = new Map<string, Vertex>();
+  const chainByPoint = new Map<string, string>();
+
+  const borderKey = (vertex: Vertex, sign: Sign): string => {
+    if (!taxSeki) return String(sign);
+    const point = vertexKey(...vertex);
+    const known = chainByPoint.get(point);
+    if (known !== undefined) return known;
+    chains.set(point, vertex);
+    for (const stone of scoringBoard.getChain(vertex)) chainByPoint.set(vertexKey(...stone), point);
+    return point;
+  };
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const sign = scoringBoard.get([x, y]);
+      if (sign === 1 || sign === -1) continue;
+      const startKey = vertexKey(x, y);
+      if (visitedEmpty.has(startKey)) continue;
+
+      const queue: Vertex[] = [[x, y]];
+      visitedEmpty.add(startKey);
+      const points: Vertex[] = [];
+      const border = new Map<string, Sign>();
+
+      while (queue.length > 0) {
+        const cur = queue.pop()!;
+        points.push(cur);
+        for (const [nx, ny] of scoringBoard.getNeighbors(cur)) {
+          const nSign: Sign | null = scoringBoard.get([nx, ny]);
+          if (nSign === 1 || nSign === -1) {
+            border.set(borderKey([nx, ny], nSign), nSign);
+          } else if (nSign === 0) {
+            const nk = vertexKey(nx, ny);
+            if (!visitedEmpty.has(nk)) {
+              visitedEmpty.add(nk);
+              queue.push([nx, ny]);
+            }
+          }
+        }
+      }
+
+      regions.push({ points, border });
+    }
+  }
+
+  return { regions, chains };
+}
+
 function findSekiChains(
   board: SabakiGoBoard,
   regions: readonly EmptyRegion[],
@@ -208,61 +266,16 @@ export function scoreChineseArea(
   let whiteTerritoryPoints = 0;
   let neutralDamePoints = 0;
 
-  const visitedEmpty = new Set<string>();
-  const regions: EmptyRegion[] = [];
-  const chains = new Map<string, Vertex>();
-  const chainByPoint = new Map<string, string>();
-  const taxSeki = rules.scoring === 'TERRITORY' && rules.tax === 'SEKI';
-  function borderKey(vertex: Vertex, sign: Sign): string {
-    if (!taxSeki) return String(sign);
-    const point = vertexKey(...vertex);
-    const known = chainByPoint.get(point);
-    if (known !== undefined) return known;
-    chains.set(point, vertex);
-    for (const stone of scoringBoard.getChain(vertex)) chainByPoint.set(vertexKey(...stone), point);
-    return point;
-  }
-
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const sign = scoringBoard.get([x, y]);
-      if (sign === 1) {
-        blackStonesOnBoard++;
-        continue;
-      }
-      if (sign === -1) {
-        whiteStonesOnBoard++;
-        continue;
-      }
-      const startKey = vertexKey(x, y);
-      if (visitedEmpty.has(startKey)) continue;
-
-      const queue: Vertex[] = [[x, y]];
-      visitedEmpty.add(startKey);
-      const points: Vertex[] = [];
-      const border = new Map<string, Sign>();
-
-      while (queue.length > 0) {
-        const cur = queue.pop()!;
-        points.push(cur);
-        for (const [nx, ny] of scoringBoard.getNeighbors(cur)) {
-          const nSign: Sign | null = scoringBoard.get([nx, ny]);
-          if (nSign === 1 || nSign === -1) {
-            border.set(borderKey([nx, ny], nSign), nSign);
-          } else if (nSign === 0) {
-            const nk = vertexKey(nx, ny);
-            if (!visitedEmpty.has(nk)) {
-              visitedEmpty.add(nk);
-              queue.push([nx, ny]);
-            }
-          }
-        }
-      }
-
-      regions.push({ points, border });
+      if (sign === 1) blackStonesOnBoard++;
+      else if (sign === -1) whiteStonesOnBoard++;
     }
   }
 
+  const taxSeki = rules.scoring === 'TERRITORY' && rules.tax === 'SEKI';
+  const { regions, chains } = inspectEmptyRegions(scoringBoard, taxSeki);
   const seki = taxSeki ? findSekiChains(scoringBoard, regions, chains) : new Set<string>();
   for (const { points, border } of regions) {
     const colors = new Set(border.values());
@@ -312,3 +325,72 @@ export function scoreChineseArea(
 }
 
 export const scoreGame = scoreChineseArea;
+
+export interface SettledClosingPassResult {
+  readonly blackScoreLead: number;
+  readonly deadStoneCount: number;
+  readonly score: ChineseAreaScoreBreakdown;
+}
+
+/**
+ * Scores a settled board on a closing pass only when all occupied chains and all
+ * single-owner empty territory regions have unambiguous KataGo ownership (`|own| >= 0.7`)
+ * and no seki tax ambiguity exists. Returns `null` for unsettled or ambiguous boards.
+ */
+export function evaluateSettledClosingPassScore(
+  board: SabakiGoBoard,
+  ownership: readonly number[],
+  rules: RulesConfig,
+  unambiguousThreshold = 0.7,
+): SettledClosingPassResult | null {
+  const size = rules.boardSize;
+  if (board.width !== size || board.height !== size || ownership.length !== size * size) {
+    return null;
+  }
+  for (const v of ownership) {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+  }
+
+  const proposal = proposeDeadGroupsFromOwnership(board, ownership, 0, unambiguousThreshold);
+  if (proposal.uncertainGroupCount > 0) {
+    return null;
+  }
+
+  let scoringBoard = board.clone();
+  for (const [dx, dy] of proposal.deadVertices) {
+    const sign = scoringBoard.get([dx, dy]);
+    if (sign !== 1 && sign !== -1) return null;
+    scoringBoard = scoringBoard.set([dx, dy], 0);
+  }
+
+  const taxSeki = rules.scoring === 'TERRITORY' && rules.tax === 'SEKI';
+  const { regions, chains } = inspectEmptyRegions(scoringBoard, taxSeki);
+  for (const { points, border } of regions) {
+    const colors = new Set(border.values());
+    if (colors.size === 0) {
+      return null;
+    }
+    if (colors.size !== 1) {
+      continue;
+    }
+    const expectedSign = colors.has(1) ? 1 : -1;
+    for (const [ex, ey] of points) {
+      const idx = vertexToOwnershipIndex([ex, ey], size);
+      const val = ownership[idx]!;
+      if (val * expectedSign < unambiguousThreshold) {
+        return null;
+      }
+    }
+  }
+
+  if (taxSeki && findSekiChains(scoringBoard, regions, chains).size > 0) {
+    return null;
+  }
+
+  const score = scoreChineseArea(board, proposal.deadVertices, rules);
+  return {
+    blackScoreLead: score.blackTotal - score.whiteTotal,
+    deadStoneCount: proposal.deadVertices.length,
+    score,
+  };
+}

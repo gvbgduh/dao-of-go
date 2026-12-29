@@ -5,8 +5,10 @@ import {
   convertBlackScoreLeadToPerspective,
   convertBlackWinrateToPerspective,
   createRulesConfig,
+  evaluateSettledClosingPassScore,
   extractPolicyForMove,
   getBrilliantVisitFloors,
+  GoGameSession,
 } from '../src/index.js';
 
 const NO_ATARI_FACTS: TacticalFacts = {
@@ -516,5 +518,132 @@ describe('TurnAssessment v1 calibration & perspective checks', () => {
       dedicatedSecondBestMoveInfo: { move: 'D4', visits: 40, winrate: 0.45, scoreLead: -1.2, order: 0 },
     });
     expect(strongerSiblingBlocksBrilliant.moveQuality).toBe('good');
+  });
+
+  it('uses agreed dead-stone score on a closing double-pass instead of Tromp-Taylor pass penalty', () => {
+    const closingSettledPass = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_9d',
+      perspective: 'B',
+      playedMoveGtp: 'pass',
+      playedVertex: null,
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 407, winrate: 0.999999999, scoreLead: 72.7314 },
+        moveInfos: [
+          { move: 'E7', visits: 29, winrate: 0.999999999, scoreLead: 73.189, order: 0 },
+          { move: 'pass', visits: 31, winrate: 0.99999, scoreLead: 27.977, order: 1 },
+        ],
+      },
+      afterAnalysis: {
+        rootInfo: { visits: 407, winrate: 0.999999991, scoreLead: 70.007 },
+        moveInfos: [],
+      },
+      closingPassAgreedBlackScoreLead: 73.5,
+    });
+    expect(closingSettledPass.moveQuality).toBe('good');
+    expect(closingSettledPass.scoreLoss).toBe(0);
+    expect(closingSettledPass.unknownReason).toBeNull();
+    expect(closingSettledPass.playedMoveVisits).toBe(31);
+
+    const unvisitedSettledPass = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_9d',
+      perspective: 'B',
+      playedMoveGtp: 'pass',
+      playedVertex: null,
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 400, winrate: 0.9999, scoreLead: 72.5 },
+        moveInfos: [{ move: 'E7', visits: 120, winrate: 0.9999, scoreLead: 73.0, order: 0 }],
+      },
+      afterAnalysis: {
+        rootInfo: { visits: 400, winrate: 0.9999, scoreLead: 70.0 },
+        moveInfos: [],
+      },
+      closingPassAgreedBlackScoreLead: 73.5,
+    });
+    expect(unvisitedSettledPass.moveQuality).toBe('good');
+    expect(unvisitedSettledPass.scoreLoss).toBe(0);
+    expect(unvisitedSettledPass.playedMoveVisits).toBe(0);
+
+    const prematureClosingPass = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_9d',
+      perspective: 'B',
+      playedMoveGtp: 'pass',
+      playedVertex: null,
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 180, winrate: 0.95, scoreLead: 20.0 },
+        moveInfos: [
+          { move: 'E7', visits: 90, winrate: 0.96, scoreLead: 20.0, order: 0 },
+          { move: 'pass', visits: 20, winrate: 0.7, scoreLead: 5.0, order: 1 },
+        ],
+      },
+      afterAnalysis: {
+        rootInfo: { visits: 180, winrate: 0.7, scoreLead: 5.0 },
+        moveInfos: [],
+      },
+      closingPassAgreedBlackScoreLead: 10.0,
+    });
+    expect(prematureClosingPass.moveQuality).toBe('blunder');
+    expect(prematureClosingPass.scoreLoss).toBe(10);
+
+    const nonPassIgnoresClosingOverride = buildTurnAssessment({
+      rules: rules9,
+      engineMode: 'katago_human_sl',
+      assessorTier: 'katago_dual',
+      humanSLProfile: 'rank_9d',
+      perspective: 'B',
+      playedMoveGtp: 'C1',
+      playedVertex: [2, 8],
+      tacticalFacts: NO_ATARI_FACTS,
+      beforeAnalysis: {
+        rootInfo: { visits: 150, winrate: 0.5, scoreLead: 0.0 },
+        moveInfos: [
+          { move: 'E5', visits: 80, winrate: 0.55, scoreLead: 2.0, order: 0 },
+          { move: 'C1', visits: 30, winrate: 0.35, scoreLead: -5.0, order: 1 },
+        ],
+      },
+      afterAnalysis: {
+        rootInfo: { visits: 150, winrate: 0.35, scoreLead: -5.0 },
+        moveInfos: [],
+      },
+      closingPassAgreedBlackScoreLead: 20.0,
+    });
+    expect(nonPassIgnoresClosingOverride.moveQuality).toBe('blunder');
+    expect(nonPassIgnoresClosingOverride.scoreLoss).toBe(7);
+  });
+
+  it('requires settled chains and settled empty-region ownership in evaluateSettledClosingPassScore', () => {
+    const session = GoGameSession.create(rules9);
+    expect(session.playGtp('B', 'E5').ok).toBe(true);
+    expect(session.playGtp('W', 'J1').ok).toBe(true);
+
+    // Settled ownership: Black stone + empty board are >= +0.95 except White dead stone J1 at -0.95? Wait: Black owns all (-0.95 means White owns J1 if sign=-1, so White dead stone needs +0.95 Black ownership!).
+    const settledOwn = new Array<number>(81).fill(0.95);
+    const settled = evaluateSettledClosingPassScore(session.getBoard(), settledOwn, rules9);
+    expect(settled).not.toBeNull();
+    expect(settled?.deadStoneCount).toBe(1);
+    expect(settled?.blackScoreLead).toBeCloseTo(73.5);
+
+    // Unsettled open empty space (single Black stone + low empty ownership 0.1) must return null.
+    const soloSession = GoGameSession.create(rules9);
+    expect(soloSession.playGtp('B', 'E5').ok).toBe(true);
+    const unsettledEmptyOwn = new Array<number>(81).fill(0.1);
+    unsettledEmptyOwn[4 * 9 + 4] = 0.9;
+    expect(evaluateSettledClosingPassScore(soloSession.getBoard(), unsettledEmptyOwn, rules9)).toBeNull();
+
+    // Ambiguous occupied group (|own| < 0.7) must also return null.
+    const ambiguousChainOwn = settledOwn.slice();
+    ambiguousChainOwn[8 * 9 + 8] = 0.2;
+    expect(evaluateSettledClosingPassScore(session.getBoard(), ambiguousChainOwn, rules9)).toBeNull();
   });
 });

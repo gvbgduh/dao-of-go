@@ -227,8 +227,12 @@ export function isPrivateHistorySharingAllowed(providerId: string | undefined): 
  * blunder (>= 2.0 pts). Midgame passes are never treated as scoring anomalies.
  */
 export function isPassScoringAnomaly(
-  turn: Pick<TurnRecord, 'playerMoveGtp' | 'playerMoveNumber' | 'turnNumber' | 'playerAssessment'>,
-  options?: { readonly endgamePhaseStart?: number; readonly isLastTurn?: boolean },
+  turn: Pick<TurnRecord, 'playerMoveGtp' | 'playerMoveNumber' | 'turnNumber' | 'aiMoveGtp' | 'playerAssessment'>,
+  options?: {
+    readonly endgamePhaseStart?: number;
+    readonly isLastTurn?: boolean;
+    readonly enteredScoring?: boolean;
+  },
 ): boolean {
   const isPass = turn.playerMoveGtp.trim().toLowerCase() === 'pass';
   const pa = turn.playerAssessment;
@@ -236,15 +240,22 @@ export function isPassScoringAnomaly(
   const inEndgame =
     options === undefined
       ? true
-      : options.isLastTurn === true ||
+      : options.enteredScoring === true ||
+        options.isLastTurn === true ||
         (options.endgamePhaseStart !== undefined &&
           turn.playerMoveNumber >= options.endgamePhaseStart);
   if (!inEndgame) return false;
-  return (
-    pa.rootScoreSwing !== null &&
-    Math.abs(pa.rootScoreSwing) < 0.8 &&
-    (pa.scoreLoss ?? 0) >= 2.0
-  );
+  const scoreLoss = pa.scoreLoss ?? 0;
+  if (scoreLoss < 2.0 || pa.rootScoreSwing === null) return false;
+  if (Math.abs(pa.rootScoreSwing) < 0.8) return true;
+  if (options?.enteredScoring !== true) return false;
+
+  const decidedSameSide =
+    typeof pa.winrateBefore === 'number' &&
+    typeof pa.winrateAfter === 'number' &&
+    ((pa.winrateBefore >= 0.98 && pa.winrateAfter >= 0.98) ||
+      (pa.winrateBefore <= 0.02 && pa.winrateAfter <= 0.02));
+  return decidedSameSide && Math.abs(pa.rootScoreSwing) <= Math.max(3.5, scoreLoss * 0.15);
 }
 
 function summarizePhase(
@@ -1051,11 +1062,18 @@ export function extractGameEvidence(
 
     const isPass = turn.playerMoveGtp.trim().toLowerCase() === 'pass';
     const isLastTurn = turn.turnNumber === game.turns[game.turns.length - 1]?.turnNumber;
+    const enteredScoring =
+      isPass &&
+      isLastTurn &&
+      turn.aiMoveGtp === null &&
+      (game.phase === 'scoring' || game.phase === 'finished') &&
+      game.moves.length === turn.playerMoveNumber;
     const passAnomaly =
       isEvaluated &&
       isPassScoringAnomaly(turn, {
         endgamePhaseStart,
         isLastTurn,
+        enteredScoring,
       });
     if (passAnomaly) passAnomalyCount += 1;
 

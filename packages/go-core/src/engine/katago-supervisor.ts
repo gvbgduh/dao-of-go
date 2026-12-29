@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,6 +21,7 @@ import {
   toKataGoMoves,
   toKataGoRulesJson,
 } from '../rules.js';
+import { evaluateSettledClosingPassScore } from '../scoring.js';
 import {
   BRILLIANT_CONTESTED_WINRATE_MAX,
   BRILLIANT_CONTESTED_WINRATE_MIN,
@@ -60,7 +61,7 @@ export interface KataGoEnvironmentProbe {
   readonly hasCudnnLibs: boolean;
   readonly hasNvrtcLibs: boolean;
   readonly localLibraryDir: string | null;
-  readonly recommendedBackend: 'cuda' | 'eigenavx2' | 'unavailable';
+  readonly recommendedBackend: 'cuda' | 'metal' | 'opencl' | 'eigenavx2' | 'eigen' | 'unavailable';
   readonly skipReason: string | null;
   readonly recommendedConfig: {
     readonly nnMaxBatchSize: number;
@@ -69,16 +70,31 @@ export interface KataGoEnvironmentProbe {
   };
 }
 
-const NVIDIA_SMI_CANDIDATES = [
-  'nvidia-smi',
-  '/usr/lib/wsl/lib/nvidia-smi',
-  '/usr/bin/nvidia-smi',
-] as const;
+const IS_WIN32 = process.platform === 'win32';
+const IS_DARWIN = process.platform === 'darwin';
+
+const NVIDIA_SMI_CANDIDATES = IS_WIN32
+  ? [
+      'nvidia-smi.exe',
+      'nvidia-smi',
+      'C:\\Windows\\System32\\nvidia-smi.exe',
+      'C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe',
+    ]
+  : ['nvidia-smi', '/usr/lib/wsl/lib/nvidia-smi', '/usr/bin/nvidia-smi'];
 
 async function fileExistsReadable(filePath: string): Promise<boolean> {
   try {
     await fs.access(filePath, fs.constants.R_OK);
     return true;
+  } catch {
+    return false;
+  }
+}
+
+async function fileExistsExecutable(filePath: string): Promise<boolean> {
+  try {
+    await fs.access(filePath, IS_WIN32 ? fs.constants.R_OK : fs.constants.X_OK);
+    return (await fs.stat(filePath)).isFile();
   } catch {
     return false;
   }
@@ -91,15 +107,30 @@ async function queryNvidiaGpu(): Promise<{
   readonly gpuComputeCap: string | null;
   readonly gpuDriverVersion: string | null;
 }> {
+  if (IS_DARWIN) {
+    return {
+      hasNvidiaGpu: false,
+      gpuName: null,
+      gpuVramMiB: null,
+      gpuComputeCap: null,
+      driverVersion: null,
+    } as unknown as {
+      readonly hasNvidiaGpu: boolean;
+      readonly gpuName: string | null;
+      readonly gpuVramMiB: number | null;
+      readonly gpuComputeCap: string | null;
+      readonly gpuDriverVersion: string | null;
+    };
+  }
   for (const bin of NVIDIA_SMI_CANDIDATES) {
     try {
       const { stdout } = await execFileAsync(
         bin,
         ['--query-gpu=name,memory.total,compute_cap,driver_version', '--format=csv,noheader,nounits'],
-        { timeout: 5_000 },
+        { timeout: 5_000, ...(IS_WIN32 ? { windowsHide: true } : {}) },
       );
       const firstLine = stdout.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
-      if (!firstLine) continue;
+      if (!lineCheck(firstLine)) continue;
       const [nameRaw, vramRaw, capRaw, driverRaw] = firstLine.split(',').map((s) => s.trim());
       const vramParsed = vramRaw ? Number.parseInt(vramRaw, 10) : NaN;
       return {
@@ -122,9 +153,100 @@ async function queryNvidiaGpu(): Promise<{
   };
 }
 
+function lineCheck(line: string | undefined): line is string {
+  return typeof line === 'string' && line.length > 0;
+}
+
 export async function detectKataGoEnvironment(options?: {
   readonly localLibDir?: string;
 }): Promise<KataGoEnvironmentProbe> {
+  if (IS_DARWIN) {
+    let binaryPath: string | null = null;
+    for (const candidate of ['/opt/homebrew/bin/katago', '/usr/local/bin/katago']) {
+      if (await fileExistsExecutable(candidate)) {
+        binaryPath = candidate;
+        break;
+      }
+    }
+    if (!binaryPath) {
+      try {
+        const { stdout } = await execFileAsync('which', ['katago'], { timeout: 5_000 });
+        const found = stdout.trim() || null;
+        if (found && (await fileExistsExecutable(found))) binaryPath = found;
+      } catch {
+        binaryPath = null;
+      }
+    }
+    let recommendedBackend: KataGoEnvironmentProbe['recommendedBackend'] = 'unavailable';
+    if (binaryPath) {
+      try {
+        const { stdout } = await execFileAsync(binaryPath, ['version'], { timeout: 5_000 });
+        if (/metal/i.test(stdout)) recommendedBackend = 'metal';
+        else if (/opencl/i.test(stdout)) recommendedBackend = 'opencl';
+        else recommendedBackend = 'eigen';
+      } catch {
+        recommendedBackend = 'metal';
+      }
+    }
+    const isGpu = recommendedBackend === 'metal' || recommendedBackend === 'opencl';
+    return {
+      binaryPath,
+      hasNvidiaGpu: false,
+      gpuName: recommendedBackend === 'metal' ? 'Apple Metal' : null,
+      gpuVramMiB: null,
+      gpuComputeCap: null,
+      gpuDriverVersion: null,
+      hasWslCudaDriver: false,
+      hasCudaLibs: false,
+      hasCudnnLibs: false,
+      hasNvrtcLibs: false,
+      localLibraryDir: null,
+      recommendedBackend,
+      skipReason: binaryPath ? null : 'KataGo binary not found (install via Homebrew: brew install katago)',
+      recommendedConfig: isGpu
+        ? { nnMaxBatchSize: 16, nnCacheSizePowerOfTwo: 18, numSearchThreads: 8 }
+        : { nnMaxBatchSize: 8, nnCacheSizePowerOfTwo: 16, numSearchThreads: 4 },
+    };
+  }
+
+  if (IS_WIN32) {
+    let binaryPath: string | null = null;
+    try {
+      const { stdout } = await execFileAsync('where.exe', ['katago'], { timeout: 5_000, windowsHide: true });
+      const first = stdout.split(/\r?\n/).map((s) => s.trim()).find(Boolean) ?? null;
+      if (first && (await fileExistsExecutable(first))) binaryPath = first;
+    } catch {
+      binaryPath = null;
+    }
+    const gpu = await queryNvidiaGpu();
+    const recommendedBackend: KataGoEnvironmentProbe['recommendedBackend'] = binaryPath
+      ? gpu.hasNvidiaGpu
+        ? 'opencl'
+        : 'eigenavx2'
+      : gpu.hasNvidiaGpu
+        ? 'opencl'
+        : 'unavailable';
+    const isGpu = recommendedBackend === 'opencl';
+    return {
+      binaryPath,
+      hasNvidiaGpu: gpu.hasNvidiaGpu,
+      gpuName: gpu.gpuName,
+      gpuVramMiB: gpu.gpuVramMiB,
+      gpuComputeCap: gpu.gpuComputeCap,
+      gpuDriverVersion: gpu.gpuDriverVersion,
+      hasWslCudaDriver: false,
+      hasCudaLibs: false,
+      hasCudnnLibs: false,
+      hasNvrtcLibs: false,
+      localLibraryDir: null,
+      recommendedBackend,
+      skipReason: gpu.hasNvidiaGpu ? null : 'No NVIDIA GPU detected via nvidia-smi (OpenCL or CPU eigenavx2 can still run)',
+      recommendedConfig: isGpu
+        ? { nnMaxBatchSize: 16, nnCacheSizePowerOfTwo: 18, numSearchThreads: 8 }
+        : { nnMaxBatchSize: 8, nnCacheSizePowerOfTwo: 16, numSearchThreads: 4 },
+    };
+  }
+
   let binaryPath: string | null = null;
   try {
     const { stdout } = await execFileAsync('which', ['katago']);
@@ -311,13 +433,34 @@ function ensureGlobalExitReaper(): void {
   processExitHookAttached = true;
   process.once('exit', () => {
     for (const pid of activeKataGoPids) {
-      try {
-        process.kill(-pid, 'SIGKILL');
-      } catch {
+      if (IS_WIN32) {
+        let terminated = false;
         try {
-          process.kill(pid, 'SIGKILL');
+          const res = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+            windowsHide: true,
+            stdio: 'ignore',
+            timeout: 5_000,
+          });
+          terminated = !res.error && res.status === 0;
         } catch {
-          // ignore
+          terminated = false;
+        }
+        if (!terminated) {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            // ignore
+          }
+        }
+      } else {
+        try {
+          process.kill(-pid, 'SIGKILL');
+        } catch {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            // ignore
+          }
         }
       }
     }
@@ -329,11 +472,26 @@ function killTransportGroupSync(proc: KataGoProcessTransport): void {
   const pid = proc.pid;
   if (pid && pid > 0) {
     activeKataGoPids.delete(pid);
-    try {
-      process.kill(-pid, 'SIGTERM');
-      return;
-    } catch {
-      // fall through to proc.kill
+    if (IS_WIN32) {
+      let terminated = false;
+      try {
+        const res = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+          windowsHide: true,
+          stdio: 'ignore',
+          timeout: 5_000,
+        });
+        terminated = !res.error && res.status === 0;
+      } catch {
+        terminated = false;
+      }
+      if (terminated) return;
+    } else {
+      try {
+        process.kill(-pid, 'SIGTERM');
+        return;
+      } catch {
+        // fall through to proc.kill
+      }
     }
   }
   try {
@@ -347,18 +505,30 @@ async function killTransportGroup(proc: KataGoProcessTransport): Promise<void> {
   const pid = proc.pid;
   if (pid && pid > 0) {
     activeKataGoPids.delete(pid);
-    try {
-      process.kill(-pid, 'SIGTERM');
-      await new Promise((r) => setTimeout(r, 150));
+    if (IS_WIN32) {
       try {
-        process.kill(-pid, 0);
-        process.kill(-pid, 'SIGKILL');
+        await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+          windowsHide: true,
+          timeout: 5_000,
+        });
+        return;
       } catch {
-        // exited
+        // fall through
       }
-      return;
-    } catch {
-      // fall back
+    } else {
+      try {
+        process.kill(-pid, 'SIGTERM');
+        await new Promise((r) => setTimeout(r, 150));
+        try {
+          process.kill(-pid, 0);
+          process.kill(-pid, 'SIGKILL');
+        } catch {
+          // exited
+        }
+        return;
+      } catch {
+        // fall back
+      }
     }
   }
   try {
@@ -527,15 +697,20 @@ export class KataGoSupervisor {
       for (const dir of this.options.libraryPaths ?? []) {
         if (typeof dir === 'string' && dir.trim()) ldParts.push(dir.trim());
       }
-      if (this.options.backend === 'cuda' && (await fileExistsReadable('/usr/lib/wsl/lib/libcuda.so.1'))) {
+      if (
+        process.platform === 'linux' &&
+        this.options.backend === 'cuda' &&
+        (await fileExistsReadable('/usr/lib/wsl/lib/libcuda.so.1'))
+      ) {
         if (!ldParts.includes('/usr/lib/wsl/lib')) ldParts.push('/usr/lib/wsl/lib');
       }
-      if (ldParts.length > 0) {
+      if (ldParts.length > 0 && !IS_WIN32) {
         const existingLd = childEnv.LD_LIBRARY_PATH?.trim();
         childEnv.LD_LIBRARY_PATH = existingLd ? `${ldParts.join(':')}:${existingLd}` : ldParts.join(':');
       }
       const child: ChildProcess = spawn(katagoPath, args, {
-        detached: true,
+        detached: !IS_WIN32,
+        ...(IS_WIN32 ? { windowsHide: true } : {}),
         stdio: ['pipe', 'pipe', 'pipe'],
         env: childEnv,
       });
@@ -1324,6 +1499,28 @@ export class KataGoSupervisor {
       }
     }
 
+    const isClosingPass = input.playerMove.isPass && input.session.getPhase() === 'scoring';
+    const expectedBoardPoints = input.session.rules.boardSize ** 2;
+    const closingOwnership =
+      beforeAnalysis.ownership?.length === expectedBoardPoints
+        ? beforeAnalysis.ownership
+        : afterAnalysis.ownership?.length === expectedBoardPoints
+          ? afterAnalysis.ownership
+          : null;
+    let closingPassAgreedBlackScoreLead: number | null = null;
+    if (isClosingPass && closingOwnership) {
+      try {
+        const settled = evaluateSettledClosingPassScore(
+          input.session.getBoard(),
+          closingOwnership,
+          input.session.rules,
+        );
+        closingPassAgreedBlackScoreLead = settled?.blackScoreLead ?? null;
+      } catch {
+        // Non-fatal: fall back to raw KataGo move score if ownership scoring fails.
+      }
+    }
+
     const playerAssessment = buildTurnAssessment({
       rules: input.session.rules,
       engineMode: input.engineMode,
@@ -1338,6 +1535,7 @@ export class KataGoSupervisor {
       dedicatedPlayedMoveInfo,
       dedicatedBestMoveInfo,
       dedicatedSecondBestMoveInfo,
+      closingPassAgreedBlackScoreLead,
     });
 
     if (input.session.getPhase() !== 'playing') {

@@ -123,6 +123,7 @@ export interface ClassifyMoveQualityInput {
   readonly isSelfAtari?: boolean;
   readonly isPass?: boolean;
   readonly winrateBefore?: number | null;
+  readonly hasDeterministicClosingPassScore?: boolean;
 }
 
 export function classifyMoveQuality(input: ClassifyMoveQualityInput): {
@@ -136,7 +137,7 @@ export function classifyMoveQuality(input: ClassifyMoveQualityInput): {
   if (
     input.visits < MIN_ASSESSMENT_VISITS ||
     input.bestMoveVisits < MIN_ASSESSMENT_VISITS ||
-    input.playedMoveVisits < MIN_ASSESSMENT_VISITS ||
+    (!input.hasDeterministicClosingPassScore && input.playedMoveVisits < MIN_ASSESSMENT_VISITS) ||
     input.scoreLoss === null
   ) {
     return { moveQuality: null, unknownReason: 'low_visits' };
@@ -198,6 +199,7 @@ export interface BuildTurnAssessmentInput {
   readonly dedicatedPlayedMoveInfo?: KataGoMoveInfoRaw | null;
   readonly dedicatedBestMoveInfo?: KataGoMoveInfoRaw | null;
   readonly dedicatedSecondBestMoveInfo?: KataGoMoveInfoRaw | null;
+  readonly closingPassAgreedBlackScoreLead?: number | null;
 }
 
 function toAlternatives(
@@ -369,17 +371,34 @@ export function buildTurnAssessment(input: BuildTurnAssessmentInput): TurnAssess
   const playedScorePersp = playedInfo
     ? convertBlackScoreLeadToPerspective(playedInfo.scoreLead, perspective)
     : null;
+  const closingPassAgreedScorePersp =
+    isPass &&
+    typeof input.closingPassAgreedBlackScoreLead === 'number' &&
+    Number.isFinite(input.closingPassAgreedBlackScoreLead)
+      ? convertBlackScoreLeadToPerspective(input.closingPassAgreedBlackScoreLead, perspective)
+      : null;
+  const effectivePlayedScorePersp =
+    closingPassAgreedScorePersp !== null
+      ? playedScorePersp !== null
+        ? Math.max(playedScorePersp, closingPassAgreedScorePersp)
+        : closingPassAgreedScorePersp
+      : playedScorePersp;
+  const hasDeterministicClosingPassScore =
+    closingPassAgreedScorePersp !== null && bestMoveVisits >= MIN_ASSESSMENT_VISITS;
 
-  // Require both bestMove and playedInfo visits >= MIN_ASSESSMENT_VISITS and comparable visit ratio (>= COMPARABLE_VISIT_RATIO).
+  // Require both bestMove and playedInfo visits >= MIN_ASSESSMENT_VISITS and comparable visit ratio (>= COMPARABLE_VISIT_RATIO),
+  // unless deterministic dead-stone closing-pass scoring supplies the settled pass value.
   const comparableVisits =
-    bestMoveVisits >= MIN_ASSESSMENT_VISITS &&
-    playedMoveVisits >= MIN_ASSESSMENT_VISITS &&
-    playedMoveVisits >= Math.min(MIN_ASSESSMENT_VISITS, bestMoveVisits) &&
-    (bestMoveVisits <= 30 || playedMoveVisits >= Math.floor(bestMoveVisits * COMPARABLE_VISIT_RATIO));
+    hasDeterministicClosingPassScore ||
+    (bestMoveVisits >= MIN_ASSESSMENT_VISITS &&
+      playedMoveVisits >= MIN_ASSESSMENT_VISITS &&
+      playedMoveVisits >= Math.min(MIN_ASSESSMENT_VISITS, bestMoveVisits) &&
+      (bestMoveVisits <= 30 ||
+        playedMoveVisits >= Math.floor(bestMoveVisits * COMPARABLE_VISIT_RATIO)));
 
   const scoreLoss =
-    comparableVisits && bestScorePersp !== null && playedScorePersp !== null
-      ? Math.max(0, Number((bestScorePersp - playedScorePersp).toFixed(3)))
+    comparableVisits && bestScorePersp !== null && effectivePlayedScorePersp !== null
+      ? Math.max(0, Number((bestScorePersp - effectivePlayedScorePersp).toFixed(3)))
       : null;
 
   const winrateBefore = beforeRoot
@@ -421,6 +440,7 @@ export function buildTurnAssessment(input: BuildTurnAssessmentInput): TurnAssess
     isSelfAtari: tacticalFacts.isSelfAtari,
     isPass,
     winrateBefore,
+    hasDeterministicClosingPassScore,
   });
 
   return {
