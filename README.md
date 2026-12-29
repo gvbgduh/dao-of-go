@@ -14,11 +14,16 @@ You don't need to know Go to get started. You don't need to become good at it on
 
 ## Getting started
 
+> [!TIP]
+> **Best way to install or troubleshoot:** **Dao of Go** is designed to work smoothly alongside local AI coding agents and CLI harnesses (`codex`, `claude`, `agy`, Cursor, etc.). Paste the prompt below into your coding agent (or point it at [INSTALL_WITH_AGENT.md](INSTALL_WITH_AGENT.md)) so it can handle **setup, verification, and diagnosing any issues** for you.
+>
+> Optional portable Node.js 26 bootstrap (zero `sudo`, with freshness/security update checks), native macOS (Homebrew Metal), and native Windows support are tracked in [`#13 (Portable Node & native macOS/Windows)`](https://github.com/gvbgduh/dao-of-go/issues/13). No separate Docker image is planned for now — agents running in an isolated Linux environment can run the server locally and forward port `8788` to your host browser.
+
 ### Requirements
 
-- Node.js **26.13.1 or newer**, with npm.
+- Node.js **26.13.1 or newer**, with npm (see [`.nvmrc`](.nvmrc)).
 - Linux, macOS or WSL2. On WSL, keep the checkout on the Linux filesystem.
-- `curl` and `unzip` for automatic KataGo installation on Linux/WSL x64.
+- `curl` and `unzip` for automatic KataGo installation on Linux/WSL x64 (model weights are downloaded and SHA256-verified at install time, never committed in Git).
 
 ### Install and run
 
@@ -59,7 +64,7 @@ Using `codex`, `claude`, `agy`, Cursor, or another coding agent? Paste this prom
 
 ```text
 Install and start Dao of Go (https://github.com/gvbgduh/dao-of-go.git) locally for me by following INSTALL_WITH_AGENT.md in the repo.
-Keep everything strictly local with zero sudo unless I approve it, keep the checkout on a Linux ext4 path if we are on WSL2 (never /mnt/c), run ./install.sh --with-katago --yes on Linux/WSL x64 (or --skip-katago --yes on macOS/CPU-only demo), check whether I want SQLite enabled for Chronicle/Journal before editing .env.local, verify with npm run doctor and /api/health, inspect the [KataGo] startup log line to confirm backend/GPU/maxVisits/throughput, and share the local URL and summary.
+Keep everything strictly local with zero sudo unless I approve it, keep the checkout on a Linux ext4 path if we are on WSL2 (never /mnt/c), run ./install.sh --with-katago --yes on Linux/WSL x64 (or --skip-katago --yes on macOS/CPU-only demo), check whether I want SQLite enabled for Chronicle/Journal before editing .env.local, verify with npm run doctor and /api/health, inspect the [KataGo] startup log line to confirm backend/GPU/maxVisits/throughput, diagnose and fix any setup issues you hit using INSTALL_WITH_AGENT.md, and share the local URL (forwarding port 8788 to my host browser if you run inside an isolated environment) and summary.
 ```
 
 Quick checklist the agent follows (details and troubleshooting in [INSTALL_WITH_AGENT.md](INSTALL_WITH_AGENT.md)):

@@ -1,8 +1,14 @@
 # Install Dao of Go with an AI Coding Agent
 
-This guide gives AI coding agents (`codex`, `claude`, `agy`, Cursor, and similar CLI/IDE harnesses) a safe, deterministic playbook to install, verify, and start **Dao of Go** locally with zero `sudo` and automatic NVIDIA GPU detection.
+This guide gives AI coding agents (`codex`, `claude`, `agy`, Cursor, and similar CLI/IDE harnesses) a safe, deterministic playbook to **install, verify, start, and troubleshoot** **Dao of Go** locally with zero `sudo` and automatic NVIDIA GPU detection.
 
 It pairs with the human-readable instructions in [README.md](README.md) and the contributor guide in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+> [!NOTE]
+> **Platform Status & No Docker Image:**
+> - **Linux / WSL2 x64:** Full zero-`sudo` `./install.sh --with-katago --yes` support including automatic NVIDIA CUDA 12.8 + cuDNN 9.8.0 wheel provisioning. Model weights (`~150 MB`) are downloaded and SHA256-verified at install time into `.gitignore`d `data/katago/` (never committed in Git).
+> - **macOS & native Windows:** Currently use `--skip-katago --yes` (Offline Demo) or WSL2 on Windows. Optional zero-`sudo` portable Node.js 26 bootstrap (with cached security freshness checks), native macOS (Homebrew Metal GPU), and native Windows support are tracked in [`#13 (Portable Node & native macOS/Windows)`](https://github.com/gvbgduh/dao-of-go/issues/13).
+> - **Isolated agent environments:** No separate Docker image is maintained for now (containerizing breaks host CLI harness logins like `codex`/`agy`/`claude`). If running inside an isolated Linux sandbox/container, bind locally on `127.0.0.1:8788` (or a free `PORT`) and forward that port to the user's host browser.
 
 ---
 
@@ -12,7 +18,13 @@ Paste this into your coding agent after opening an empty folder where you want t
 
 ```text
 Install and start Dao of Go (https://github.com/gvbgduh/dao-of-go.git) locally for me by following INSTALL_WITH_AGENT.md in the repo.
-Keep everything strictly local with zero sudo unless I approve it, keep the checkout on a Linux ext4 path if we are on WSL2 (never /mnt/c), run ./install.sh --with-katago --yes on Linux/WSL x64 (or --skip-katago --yes on macOS/CPU-only demo), check whether I want SQLite enabled for Chronicle/Journal before editing .env.local, verify with npm run doctor and /api/health, inspect the [KataGo] startup log line to confirm backend/GPU/maxVisits/throughput, and share the local URL and summary.
+Keep everything strictly local with zero sudo unless I approve it, keep the checkout on a Linux ext4 path if we are on WSL2 (never /mnt/c), run ./install.sh --with-katago --yes on Linux/WSL x64 (or --skip-katago --yes on macOS/CPU-only demo), check whether I want SQLite enabled for Chronicle/Journal before editing .env.local, verify with npm run doctor and /api/health, inspect the [KataGo] startup log line to confirm backend/GPU/maxVisits/throughput, diagnose and fix any setup issues you hit using INSTALL_WITH_AGENT.md, and share the local URL (forwarding port 8788 to my host browser if you run inside an isolated environment) and summary.
+```
+
+Already installed and hitting an issue? Paste:
+
+```text
+Help me debug my Dao of Go setup by following the Troubleshooting & Diagnostics Playbook in INSTALL_WITH_AGENT.md. Check npm run doctor, /api/health, the [KataGo] startup log line, and npm run db:check (if SQLite is enabled) without exposing secrets or deleting saved games.
 ```
 
 ---
@@ -118,7 +130,14 @@ Give the user a concise summary containing:
 
 ---
 
-## Troubleshooting
+## Troubleshooting & Diagnostics Playbook
+
+If the user asks you to debug an existing install, run these read-only checks first (never print `.env.local` contents, API keys, or personal game transcripts, and never delete `data/`):
+1. `npm run doctor` — checks Node version (`>= 26.13.1`, matching [`.nvmrc`](.nvmrc)), `AGENTS.md === CLAUDE.md`, `.gitignore` hygiene, KataGo backend/`ldd` status, GPU availability, CLI binary presence, and build artifacts.
+2. `curl -fsS http://127.0.0.1:8788/api/health` (or the user's configured `PORT`) — confirms `ok`, `nodeVersion`, `kataGoAvailable`, `kataGoBackend`, `kataGoMaxVisits`, `storage`, `dbIntegrityOk`, and `backupWarning`.
+3. Inspect the server's `[KataGo]` startup log line (`backend`, `gpu`, `vram`, `driver`, `maxVisits`, `warmThroughput`, `fallback`).
+4. If `DAO_OF_GO_STORAGE=sqlite` is enabled, run `npm run db:check` to confirm `ok: true` and `foreignKeyErrors: 0`.
+5. Remember: if running inside an isolated Linux agent environment, verify the user's host browser has port forwarding to `127.0.0.1:8788` (or the chosen `PORT`).
 
 | Symptom | Cause | Safe Fix |
 | --- | --- | --- |
