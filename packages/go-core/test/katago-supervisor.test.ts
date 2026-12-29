@@ -649,8 +649,35 @@ describe('KataGo + Human-SL supervisor, policy sampler & OfflineDemoEngineAdapte
       ]);
       expect(output.playerAssessment.moveQuality).toBe('brilliant');
       expect(output.playerAssessment.playedMoveVisits).toBe(80);
+      expect(output.beforePlayerSnapshot?.rootInfo?.visits).toBe(120);
+      expect(output.aiMoveAssessmentSnapshot?.rootInfo?.visits).toBe(120);
+
+      // Constrained probeCandidateMoves MUST NOT pollute ponderCache used by analyzePosition.
+      const beforeCacheSize = supervisor.getPonderCacheSize();
+      const probed = await supervisor.probeCandidateMoves({
+        session: childSession,
+        mover: 'W',
+        engineMode: 'katago_human_sl',
+        humanSLProfile: 'rank_10k',
+        candidateMoves: ['C3'],
+        maxVisits: 40,
+      });
+      expect(probed).not.toBeNull();
+      expect(supervisor.getPonderCacheSize()).toBe(beforeCacheSize);
     } finally {
       await supervisor.shutdown();
     }
+  });
+
+  it('reports GPU vs CPU backends accurately via isGpuBackend()', () => {
+    const mk = (backend?: 'cuda' | 'opencl' | 'metal' | 'tensorrt' | 'eigen' | 'eigenavx2') =>
+      new KataGoSupervisor({ modelPath: 'std.bin.gz', backend });
+    expect(mk('cuda').isGpuBackend()).toBe(true);
+    expect(mk('opencl').isGpuBackend()).toBe(true);
+    expect(mk('metal').isGpuBackend()).toBe(true);
+    expect(mk('tensorrt').isGpuBackend()).toBe(true);
+    expect(mk('eigen').isGpuBackend()).toBe(false);
+    expect(mk('eigenavx2').isGpuBackend()).toBe(false);
+    expect(mk(undefined).isGpuBackend()).toBe(false);
   });
 });

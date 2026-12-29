@@ -37,6 +37,7 @@ interface SettingsDraft {
   readonly remarkStyle: RemarkStyle;
   readonly recommendationCount: number;
   readonly recommendationProfile: RecommendationProfile;
+  readonly enrichedAnalysis: boolean;
   readonly theme: ThemeMode;
   readonly spoilersEnabled: boolean;
 }
@@ -104,6 +105,7 @@ function draftFromSettings(settings: GameSettings): SettingsDraft {
     remarkStyle: settings.remarkStyle ?? 'standard',
     recommendationCount: normalizeRecommendationCount(settings.recommendationCount),
     recommendationProfile: settings.recommendationProfile ?? 'superhuman',
+    enrichedAnalysis: settings.enrichedAnalysis ?? true,
     theme: settings.theme,
     spoilersEnabled: settings.spoilerSettings.spoilersEnabled,
   };
@@ -437,6 +439,9 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
     }
     if (dirtyFields.has('recommendationProfile') && draft.recommendationProfile !== (settings.recommendationProfile ?? 'superhuman')) {
       next.recommendationProfile = draft.recommendationProfile;
+    }
+    if (dirtyFields.has('enrichedAnalysis') && draft.enrichedAnalysis !== (settings.enrichedAnalysis ?? true)) {
+      next.enrichedAnalysis = draft.enrichedAnalysis;
     }
     if (dirtyFields.has('theme') && draft.theme !== settings.theme) next.theme = draft.theme;
     if (dirtyFields.has('spoilersEnabled') && draft.spoilersEnabled !== settings.spoilerSettings.spoilersEnabled) {
@@ -855,6 +860,31 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
             </label>
             <p style={noteStyle}>
               Controls how many grade-colored candidate rings appear when Recommend is on (Gold → Purple → Blue → Green → Grey → Light Red → Dark Red).
+            </p>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '.6rem', minHeight: 44, cursor: 'pointer', fontSize: '.9rem' }}>
+              <input
+                type="checkbox"
+                checked={draft.enrichedAnalysis}
+                onChange={event => update({ enrichedAnalysis: event.target.checked })}
+                style={{ width: 20, height: 20, accentColor: 'var(--accent-azure)' }}
+              />
+              Enriched Analysis
+              <span
+                style={{
+                  marginLeft: 'auto',
+                  fontSize: '.72rem',
+                  fontWeight: 700,
+                  padding: '.1rem .5rem',
+                  borderRadius: 999,
+                  color: draft.enrichedAnalysis ? 'var(--accent-emerald)' : 'var(--text-muted)',
+                  border: `1px solid ${tint(draft.enrichedAnalysis ? 'var(--accent-emerald)' : 'var(--border-glass)', 45)}`,
+                }}
+              >
+                {draft.enrichedAnalysis ? 'ON' : 'OFF'}
+              </span>
+            </label>
+            <p style={noteStyle}>
+              Explain move ideas, compare alternatives and explore likely replies. Uses more AI tokens and may take longer for detailed questions. Hidden recommendations stay hidden.
             </p>
           </Section>
 

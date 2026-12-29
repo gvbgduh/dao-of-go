@@ -85,6 +85,7 @@ export function MatchSetup(props: Setup) {
   const [remarkStyle, setRemarkStyle] = useState<RemarkStyle>('standard');
   const [recommendationCount, setRecommendationCount] = useState<number>(DEFAULT_RECOMMENDATION_COUNT);
   const [recommendationProfile, setRecommendationProfile] = useState<RecommendationProfile>('superhuman');
+  const [enrichedAnalysis, setEnrichedAnalysis] = useState(true);
   const [engine, setEngine] = useState<EngineMode | null>(null);
   const [providerId, setProvider] = useState('');
   const [model, setModel] = useState('');
@@ -150,6 +151,7 @@ export function MatchSetup(props: Setup) {
       remarkStyle,
       recommendationCount,
       recommendationProfile,
+      enrichedAnalysis,
       aiConfig: {
         providerId: provider.providerId,
         model: model.trim() || null,
@@ -314,6 +316,8 @@ export function MatchSetup(props: Setup) {
           </select>
         </label>
       )}
+      <label className="full-field spoiler min-h-[44px]"><input type="checkbox" checked={enrichedAnalysis} onChange={e => setEnrichedAnalysis(e.target.checked)}/> Enriched Analysis</label>
+      <p className="full-field">Explain move ideas, compare alternatives and explore likely replies. Uses more AI tokens and may take longer for detailed questions. Hidden recommendations stay hidden.</p>
     </div></fieldset>
     <fieldset><legend>Atmosphere</legend>
       <div className="fieldset-stack">

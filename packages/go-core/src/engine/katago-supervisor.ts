@@ -299,6 +299,7 @@ export interface AnalyzeAndSampleTurnInput {
 export interface AnalyzeAndSampleTurnOutput {
   readonly playerAssessment: TurnAssessment;
   readonly aiSelection: SampledHumanSLResult | null;
+  readonly beforePlayerSnapshot?: KataGoAnalysisResultRaw | null;
   readonly aiMoveAssessmentSnapshot: KataGoAnalysisResultRaw | null;
 }
 
@@ -405,6 +406,15 @@ export class KataGoSupervisor {
 
   isReady(): boolean {
     return this.ready && this.proc !== null;
+  }
+
+  isGpuBackend(): boolean {
+    return (
+      this.options.backend === 'cuda' ||
+      this.options.backend === 'opencl' ||
+      this.options.backend === 'metal' ||
+      this.options.backend === 'tensorrt'
+    );
   }
 
   getRuntimeInfo(): KataGoRuntimeInfo {
@@ -1334,6 +1344,7 @@ export class KataGoSupervisor {
       return {
         playerAssessment,
         aiSelection: null,
+        beforePlayerSnapshot: beforeAnalysis,
         aiMoveAssessmentSnapshot: afterAnalysis,
       };
     }
@@ -1353,6 +1364,7 @@ export class KataGoSupervisor {
     return {
       playerAssessment,
       aiSelection,
+      beforePlayerSnapshot: beforeAnalysis,
       aiMoveAssessmentSnapshot: afterAnalysis,
     };
   }

@@ -68,6 +68,7 @@ interface MatchSetupProps {
     readonly remarkStyle?: RemarkStyle;
     readonly recommendationCount?: number;
     readonly recommendationProfile?: RecommendationProfile;
+    readonly enrichedAnalysis?: boolean;
     readonly aiConfig: AiProviderConfig;
   }) => void;
 }

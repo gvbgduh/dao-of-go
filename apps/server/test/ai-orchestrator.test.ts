@@ -1377,9 +1377,22 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
       playerQuestion: 'Please review this game.',
       recommendationsActive: false,
     });
-    expect(reviewAskPrompt.prompt).not.toContain('Unassisted Play Mode (Board Recommendations OFF)');
+    expect(reviewAskPrompt.prompt).toContain('Unassisted Play Mode (Board Recommendations OFF)');
     expect(reviewAskPrompt.prompt).toContain('=== GAME REVIEW KEY TURNING POINTS ===');
-    expect(reviewAskPrompt.prompt).toContain('best=[F4(0.4)]');
+    expect(reviewAskPrompt.prompt).not.toContain('best=[F4(0.4)]');
+    expect(reviewAskPrompt.prompt).not.toContain('stronger alternatives were');
+
+    const finishedReviewPrompt = buildMaxContextPrompt({
+      game: { ...multiTurnGame, phase: 'finished' },
+      session,
+      catalog,
+      mode: 'ask',
+      playerQuestion: 'Please review this game.',
+      recommendationsActive: false,
+    });
+    expect(finishedReviewPrompt.prompt).not.toContain('Unassisted Play Mode (Board Recommendations OFF)');
+    expect(finishedReviewPrompt.prompt).toContain('=== GAME REVIEW KEY TURNING POINTS ===');
+    expect(finishedReviewPrompt.prompt).toContain('best=[F4(0.4)]');
 
     const orchestrator = new AiOrchestrator({ catalog });
     const unassistedTipRes = await orchestrator.answerQuestion({

@@ -4,6 +4,7 @@ import {
   type AiProviderConfig,
   type AiProviderExecutionResult,
   type AlternativeMove,
+  type AnalysisBrokerEvidence,
   type AskQuestionRequest,
   type AskQuestionResponse,
   type BanterEntry,
@@ -11,6 +12,7 @@ import {
   type BoardVertex,
   type CandidateMove,
   type CoachingFrequency,
+  type ConceptualDelta,
   type CreateGameRequest,
   type CuratedRosterCatalog,
   type DeadGroupProposal,
@@ -48,6 +50,7 @@ import {
   MIN_RECOMMENDATION_COUNT,
   getDefaultMentor,
   getPersonaById,
+  isEnrichedAnalysisEnabled,
   rollProceduralCultivator,
 } from '@dao-of-go/shared';
 import {
@@ -74,7 +77,22 @@ import {
   resolvePersonaPromptContext,
   textContainsXianxiaTerms,
 } from '../ai/fellow-daoists-bridge.js';
+import {
+  buildBrokerPlannerPrompt,
+  createRequestAnalysisContext,
+  executeBrokerQuery,
+  formatQualityBand,
+  routeStudyQuestion,
+  validatePlannerQuery,
+  type RequestAnalysisContext,
+} from '../ai/analysis-broker.js';
+import {
+  distillConceptualPosition,
+  extractNormalizedBoardCoords,
+  resolveAskUnassistedMode,
+} from '../ai/conceptual-distiller.js';
 import { collectRecentlyUndoneAiCoords, detectAskIntent, shouldCommentTurn } from '../ai/prompt-builder.js';
+import { buildLatestMoveBreakdown } from '../ai/study-evidence.js';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
 import type { BackupService } from '../backup/backup-service.js';
 import {
@@ -586,6 +604,10 @@ export class GameService {
       body.recommendationProfile !== undefined
         ? assertRecommendationProfile(body.recommendationProfile)
         : 'superhuman';
+    if (body.enrichedAnalysis !== undefined && typeof body.enrichedAnalysis !== 'boolean') {
+      throw new HttpValidationError('enrichedAnalysis must be a boolean');
+    }
+    const enrichedAnalysis = body.enrichedAnalysis ?? true;
 
     const theme = body.theme ?? 'xianxia';
     if (!VALID_THEMES.includes(theme)) {
@@ -737,6 +759,7 @@ export class GameService {
         remarkStyle,
         recommendationCount,
         recommendationProfile,
+        enrichedAnalysis,
       },
     });
     this.backupService?.catchUpIfNeeded('game_start_catchup');
@@ -950,6 +973,8 @@ export class GameService {
     readonly candidateShortlist: readonly CandidateMove[];
     readonly chosenMove: CandidateMove | null;
     readonly recommendedNextMoves?: readonly AlternativeMove[];
+    readonly beforePlayerSnapshot?: KataGoAnalysisResultRaw | null;
+    readonly afterPlayerSnapshot?: KataGoAnalysisResultRaw | null;
   }> {
     const isHumanLocal = input.game.settings.opponentMode === 'human_local';
     const aiMover = oppositeColor(input.playerMover);
@@ -988,12 +1013,16 @@ export class GameService {
             candidateShortlist: [],
             chosenMove: null,
             ...(recommendedNextMoves ? { recommendedNextMoves } : {}),
+            beforePlayerSnapshot: res.beforePlayerSnapshot ?? null,
+            afterPlayerSnapshot: res.aiMoveAssessmentSnapshot ?? null,
           };
         }
         return {
           playerAssessment: res.playerAssessment,
           candidateShortlist: res.aiSelection?.candidates ?? [],
           chosenMove: res.aiSelection?.chosenMove ?? res.aiSelection?.candidates[0] ?? null,
+          beforePlayerSnapshot: res.beforePlayerSnapshot ?? null,
+          afterPlayerSnapshot: res.aiMoveAssessmentSnapshot ?? null,
         };
       } catch {
         // Fall back to zero-binary OfflineDemoEngineAdapter only if caller didn't cancel externally
@@ -1106,6 +1135,9 @@ export class GameService {
     let playerMove: StoredGame['moves'][number];
     let nextPhaseAfterPlayer: StoredGame['phase'];
     let tacticalFacts: TurnAssessment['tacticalFacts'];
+    let afterPlayerSnapshotForNarration: KataGoAnalysisResultRaw | null = null;
+    let parentSessionForNarration: GoGameSession | null = null;
+    let playerMoveForNarration: StoredGame['moves'][number] | null = null;
 
     if (existingTurn) {
       const savedMove = preGame.moves.find((m) => m.moveNumber === existingTurn.playerMoveNumber);
@@ -1357,6 +1389,25 @@ export class GameService {
         const recommendationsActive = committedTurn.recommendationTelemetry
           ? committedTurn.recommendationTelemetry.shownAtCommit
           : true;
+        const enriched = isEnrichedAnalysisEnabled(gameInNarrationPending.settings);
+        const commentConceptualDelta: ConceptualDelta | null =
+          enriched && !recommendationsActive && afterPlayerSnapshotForNarration
+            ? distillConceptualPosition({
+                session: afterEngineSession,
+                mover: afterEngineSession.getCurrentTurn(),
+                analysis: afterPlayerSnapshotForNarration,
+                playedAssessment: committedTurn.playerAssessment,
+                beforeSession: parentSessionForNarration,
+              })
+            : null;
+        const commentLatestBreakdown =
+          enriched && recommendationsActive && parentSessionForNarration && playerMoveForNarration
+            ? buildLatestMoveBreakdown({
+                beforeSession: parentSessionForNarration,
+                playerMove: playerMoveForNarration,
+                playerAssessment: committedTurn.playerAssessment,
+              })
+            : null;
         const historicalContext = this.intelligenceService
           ? await this.intelligenceService.getPromptContext(
               gameInNarrationPending,
@@ -1376,6 +1427,10 @@ export class GameService {
           playerMessage,
           recommendationsActive,
           historicalContext,
+          enrichedAnalysis: enriched,
+          conceptualDelta: commentConceptualDelta,
+          latestMoveBreakdown: commentLatestBreakdown,
+          ...(recommendationsActive ? {} : { unassistedGuard: { session: afterEngineSession } }),
         });
         const containsLore =
           (gameInNarrationPending.settings.theme === 'xianxia' &&
@@ -1608,6 +1663,7 @@ export class GameService {
       const recommendationsActive = committedTurn.recommendationTelemetry
         ? committedTurn.recommendationTelemetry.shownAtCommit
         : true;
+      const enriched = isEnrichedAnalysisEnabled(gameInNarrationPending.settings);
       const historicalContext = this.intelligenceService
         ? await this.intelligenceService.getPromptContext(
             gameInNarrationPending,
@@ -1628,7 +1684,9 @@ export class GameService {
         playerMessage,
         recommendationsActive,
         historicalContext,
+        enrichedAnalysis: enriched,
         replyAlreadyCommitted: true,
+        ...(recommendationsActive ? {} : { unassistedGuard: { session: afterEngineSession } }),
       });
 
       const coaching = null;
@@ -1755,6 +1813,7 @@ export class GameService {
       candidateShortlist,
       chosenMove,
       recommendedNextMoves: localRecommendedNextMoves,
+      afterPlayerSnapshot,
     } = await this.evaluatePlayerAndSelectAiMove({
       gameId,
       game: begin.game,
@@ -1764,6 +1823,9 @@ export class GameService {
       playerMove,
       tacticalFacts,
     });
+    afterPlayerSnapshotForNarration = afterPlayerSnapshot ?? null;
+    parentSessionForNarration = parentSession;
+    playerMoveForNarration = playerMove;
 
     if (isHumanLocal || afterPlayerSession.getPhase() !== 'playing' || !chosenMove) {
       const afterEngine = await this.repo.commitEngineTurnResult({
@@ -1835,6 +1897,25 @@ export class GameService {
       const recommendationsActive = begin.turn.recommendationTelemetry
         ? begin.turn.recommendationTelemetry.shownAtCommit
         : true;
+      const enriched = isEnrichedAnalysisEnabled(begin.game.settings);
+      const turnConceptualDelta: ConceptualDelta | null =
+        enriched && !recommendationsActive && afterPlayerSnapshot
+          ? distillConceptualPosition({
+              session: afterPlayerSession,
+              mover: afterPlayerSession.getCurrentTurn(),
+              analysis: afterPlayerSnapshot,
+              playedAssessment: playerAssessment,
+              beforeSession: parentSession,
+            })
+          : null;
+      const turnLatestBreakdown =
+        enriched && recommendationsActive
+          ? buildLatestMoveBreakdown({
+              beforeSession: parentSession,
+              playerMove,
+              playerAssessment,
+            })
+          : null;
       const historicalContext = this.intelligenceService
         ? await this.intelligenceService.getPromptContext(
             begin.game,
@@ -1861,7 +1942,11 @@ export class GameService {
         playerMessage,
         recommendationsActive,
         historicalContext,
+        enrichedAnalysis: enriched,
+        conceptualDelta: turnConceptualDelta,
+        latestMoveBreakdown: turnLatestBreakdown,
         replyAlreadyCommitted: false,
+        ...(recommendationsActive ? {} : { unassistedGuard: { session: afterPlayerSession } }),
       });
 
       const pickedIdxRaw = menuShortlist.findIndex(
@@ -2228,17 +2313,24 @@ export class GameService {
     game: StoredGame,
     session: GoGameSession,
     question: string,
+    options?: {
+      readonly unassistedMode?: boolean;
+      readonly ctx?: RequestAnalysisContext;
+      readonly skipAskedMoveEvals?: boolean;
+    },
   ): Promise<{
+    readonly baseline: KataGoAnalysisResultRaw | null;
     readonly liveRecommendedNextMoves?: readonly AlternativeMove[];
     readonly currentBoardPositionGuide?: string;
     readonly playerAskedMoveEvaluations?: readonly string[];
   }> {
     if (game.phase !== 'playing' || detectAskIntent(game, question) === 'game_review') {
-      return {};
+      return { baseline: null };
     }
+    const unassistedMode = options?.unassistedMode === true;
     const mover = session.getCurrentTurn();
     const recProfile = resolveEffectiveRecommendationProfile(game.settings);
-    const askDeadlineMs = Date.now() + 10_000;
+    const askDeadlineMs = options?.ctx?.deadlineMs ?? Date.now() + 10_000;
     const remainingAskMs = () => Math.max(0, askDeadlineMs - Date.now());
     let baseline: KataGoAnalysisResultRaw | null = null;
     let baselineFetchAttempted = false;
@@ -2358,15 +2450,19 @@ export class GameService {
       }
     }
 
-    const playerAskedMoveEvaluations = await this.evaluatePlayerAskedMoves(
-      game,
-      session,
-      question,
-      baselineFetchAttempted ? { fetched: true, data: baseline } : undefined,
-      askDeadlineMs,
-    );
+    const playerAskedMoveEvaluations = options?.skipAskedMoveEvals
+      ? undefined
+      : await this.evaluatePlayerAskedMoves(
+          game,
+          session,
+          question,
+          baselineFetchAttempted ? { fetched: true, data: baseline } : undefined,
+          askDeadlineMs,
+          unassistedMode,
+        );
 
     return {
+      baseline,
       ...(liveRecommendedNextMoves ? { liveRecommendedNextMoves } : {}),
       ...(guideLines.length > 0 ? { currentBoardPositionGuide: guideLines.join('\n') } : {}),
       ...(playerAskedMoveEvaluations ? { playerAskedMoveEvaluations } : {}),
@@ -2379,6 +2475,7 @@ export class GameService {
     question: string,
     baselineOverride?: { readonly fetched: boolean; readonly data: KataGoAnalysisResultRaw | null },
     askDeadlineMs?: number,
+    unassistedMode = false,
   ): Promise<readonly string[] | undefined> {
     if (game.phase !== 'playing' || detectAskIntent(game, question) === 'game_review') {
       return undefined;
@@ -2505,7 +2602,9 @@ export class GameService {
       let verdict = 'tactical facts only (engine evaluation unavailable)';
       if (scoreLead !== undefined && bestScoreLead !== null) {
         const drop = Math.max(0, bestScoreLead - scoreLead);
-        if (drop < 0.8) {
+        if (unassistedMode) {
+          verdict = formatQualityBand(drop);
+        } else if (drop < 0.8) {
           verdict = `strong/sound (~${drop.toFixed(1)} pts behind best)`;
         } else if (drop < 2.0) {
           verdict = `playable / slight inaccuracy (~-${drop.toFixed(1)} pts)`;
@@ -2592,12 +2691,91 @@ export class GameService {
     const session = GoGameSession.replayFromPrefix(game.rules, game.moves, {
       targetPhase: game.phase,
     });
+    const unassistedMode = resolveAskUnassistedMode(game, body.recommendationsActive);
+    const enriched = isEnrichedAnalysisEnabled(game.settings);
+    const recProfile = resolveEffectiveRecommendationProfile(game.settings);
+    const ctx = createRequestAnalysisContext({
+      game,
+      session,
+      unassistedMode,
+      recommendationProfile: recProfile,
+      isGpu: typeof this.kataGo?.isGpuBackend === 'function' ? this.kataGo.isGpuBackend() : false,
+      loadLatestGame: () => this.repo.loadGame(gameId),
+    });
+
+    const isMidGameAsk = game.phase === 'playing' && detectAskIntent(game, question) !== 'game_review';
+    let brokerQuery =
+      enriched && isMidGameAsk
+        ? routeStudyQuestion({ game, session, question, unassistedMode })
+        : null;
+
     const historicalContext = this.intelligenceService
       ? await this.intelligenceService.getPromptContext(game, question, {
           includePrivateNotes: isPrivateHistorySharingAllowed(game.settings.aiConfig.providerId),
         })
       : null;
-    const liveAskContext = await this.buildLiveAskBoardContext(game, session, question);
+    const liveAskContext = await this.buildLiveAskBoardContext(game, session, question, {
+      unassistedMode,
+      ctx,
+      skipAskedMoveEvals: Boolean(enriched && brokerQuery),
+    });
+
+    if (
+      enriched &&
+      isMidGameAsk &&
+      !brokerQuery &&
+      game.settings.aiConfig.providerId !== 'offline_demo' &&
+      ctx.remainingMs() >= 2_500 &&
+      (/\b(?:why|compare|instead|better|what\s+if|suppose|variation|sequence|line|reply|follow[- ]?up|aim(?:ing)?|plan|move\s*#?\d+|should\s+i)\b/i.test(question) ||
+        extractNormalizedBoardCoords(question, game.rules.boardSize).length > 0)
+    ) {
+      const planned = await this.orchestrator.planBrokerQuery({
+        aiConfig: game.settings.aiConfig,
+        prompt: buildBrokerPlannerPrompt({ game, session, question, unassistedMode }),
+        theme: game.settings.theme,
+        spoilerSettings: game.settings.spoilerSettings,
+      });
+      brokerQuery = validatePlannerQuery({
+        rawQuery: planned,
+        game,
+        session,
+        question,
+        unassistedMode,
+      });
+    }
+
+    const brokerEvidence: AnalysisBrokerEvidence[] = [];
+    if (enriched && brokerQuery && isMidGameAsk) {
+      if (!(await ctx.assertFresh())) {
+        const latest = await this.repo.loadGame(gameId);
+        throw new RevisionConflictError(expectedGameRevision, latest.gameRevision);
+      }
+      const ev = await executeBrokerQuery({
+        ctx,
+        query: brokerQuery,
+        baseline: liveAskContext.baseline,
+        kataGo: this.kataGo,
+      });
+      brokerEvidence.push(ev);
+    }
+
+    if (isMidGameAsk && !(await ctx.assertFresh())) {
+      const latest = await this.repo.loadGame(gameId);
+      throw new RevisionConflictError(expectedGameRevision, latest.gameRevision);
+    }
+
+    const askConceptualDelta: ConceptualDelta | null =
+      enriched && unassistedMode && isMidGameAsk && liveAskContext.baseline
+        ? distillConceptualPosition({
+            session,
+            mover: session.getCurrentTurn(),
+            analysis: liveAskContext.baseline,
+          })
+        : null;
+    const allowedUnassistedCoords = unassistedMode
+      ? new Set(extractNormalizedBoardCoords(question, game.rules.boardSize))
+      : undefined;
+
     const rawAnswer = await this.orchestrator.answerQuestion({
       game,
       session,
@@ -2607,6 +2785,17 @@ export class GameService {
       liveRecommendedNextMoves: liveAskContext.liveRecommendedNextMoves,
       currentBoardPositionGuide: liveAskContext.currentBoardPositionGuide,
       playerAskedMoveEvaluations: liveAskContext.playerAskedMoveEvaluations,
+      enrichedAnalysis: enriched,
+      conceptualDelta: askConceptualDelta,
+      brokerEvidence,
+      ...(unassistedMode
+        ? {
+            unassistedGuard: {
+              session,
+              allowedCoords: allowedUnassistedCoords,
+            },
+          }
+        : {}),
     });
     const answer: AiProviderExecutionResult = {
       ...rawAnswer,
@@ -3136,6 +3325,12 @@ export class GameService {
     if (body.recommendationProfile !== undefined) {
       (patch as { recommendationProfile?: RecommendationProfile }).recommendationProfile =
         assertRecommendationProfile(body.recommendationProfile);
+    }
+    if (body.enrichedAnalysis !== undefined) {
+      if (typeof body.enrichedAnalysis !== 'boolean') {
+        throw new HttpValidationError('enrichedAnalysis must be a boolean');
+      }
+      (patch as { enrichedAnalysis?: boolean }).enrichedAnalysis = body.enrichedAnalysis;
     }
     if (body.aiConfig !== undefined) {
       if (

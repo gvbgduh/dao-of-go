@@ -471,7 +471,14 @@ export interface BoardClaimAudit {
   readonly referencedEngineEvidence: boolean;
 }
 
-export type MentorValidationRunMode = 'blind' | 'reconciled' | 'grounded' | 'rec_only';
+export type MentorValidationRunMode =
+  | 'blind'
+  | 'reconciled'
+  | 'grounded'
+  | 'rec_only'
+  | 'unassisted_omission'
+  | 'unassisted_distilled'
+  | 'broker_enriched';
 
 export interface MentorValidationResult {
   readonly positionId: string;
@@ -491,6 +498,8 @@ export interface MentorValidationResult {
   readonly fallbackReason?: string | null;
   readonly promptTokensEstimate?: number;
   readonly responseTokensEstimate?: number;
+  readonly unassistedLeakCount?: number;
+  readonly unassistedLeakedCoords?: readonly string[];
 }
 
 export interface MentorValidationReport {
@@ -512,6 +521,7 @@ export interface MentorValidationReport {
       readonly avgLatencyMs?: number;
       readonly totalPromptTokensEstimate?: number;
       readonly totalResponseTokensEstimate?: number;
+      readonly unassistedLeakTotal?: number;
     }
   >;
 }

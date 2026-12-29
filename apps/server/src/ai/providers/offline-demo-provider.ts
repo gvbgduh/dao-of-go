@@ -1,4 +1,5 @@
 import type { AiMood, CuratedRosterCatalog, MoveQuality } from '@dao-of-go/shared';
+import { resolveAskUnassistedMode } from '../conceptual-distiller.js';
 import {
   resolvePersonaPromptContext,
   resolveReactionContext,
@@ -136,7 +137,10 @@ export class OfflineDemoAiProvider implements AiProvider {
     const speakerName = ctx.narrationPersona.name;
     const classic = settings.theme === 'classic';
     const isHumanLocal = settings.opponentMode === 'human_local';
-    const isUnassistedMode = request.recommendationsActive === false;
+    const isUnassistedMode =
+      request.kind === 'ask'
+        ? resolveAskUnassistedMode(game, request.recommendationsActive)
+        : request.recommendationsActive === false;
     const isShortTurn =
       request.kind !== 'ask' && (settings.remarkStyle ?? 'standard') === 'short_subtext';
 
@@ -163,11 +167,15 @@ export class OfflineDemoAiProvider implements AiProvider {
         const turnNotes = biggestMisses
           .filter((t) => (t.playerAssessment?.scoreLoss ?? 0) >= 0.8)
           .map((t) => {
-            const best = t.playerAssessment?.topPlayerAlternatives?.[0]?.gtpCoord;
+            const best = isUnassistedMode
+              ? undefined
+              : t.playerAssessment?.topPlayerAlternatives?.[0]?.gtpCoord;
             const loss = t.playerAssessment?.scoreLoss?.toFixed(1) ?? '0.0';
             return best
               ? `Turn ${t.turnNumber} (${t.playerMoveGtp}, -${loss} pts; stronger option was ${best})`
-              : `Turn ${t.turnNumber} (${t.playerMoveGtp}, -${loss} pts)`;
+              : isUnassistedMode
+                ? `Turn ${t.turnNumber} (${t.playerMoveGtp})`
+                : `Turn ${t.turnNumber} (${t.playerMoveGtp}, -${loss} pts)`;
           });
         const scoreSummary = game.finalScore
           ? `${game.finalScore.winner === 'Draw' ? 'Draw' : `${game.finalScore.winner}+${game.finalScore.margin}`}`

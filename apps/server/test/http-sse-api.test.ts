@@ -2622,7 +2622,8 @@ describe('Backend HTTP & Resumable SSE API', () => {
     });
     expect(analyzeCalls).toBe(1);
     expect(probeCalls).toBe(1);
-    expect(capturedPrompts[1]).toContain('E6: blunder (~-5.0 pts)');
+    expect(capturedPrompts[1]).toContain('E6: blunder');
+    expect(capturedPrompts[1]).not.toContain('~-5.0 pts');
     expect(capturedPrompts[1]).not.toContain('F5');
 
     // 3) Entering-scoring pass check reports honest uncertainty instead of claiming "Passing is reasonable here"

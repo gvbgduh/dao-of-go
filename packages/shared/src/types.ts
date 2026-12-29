@@ -352,6 +352,7 @@ export interface GameSettings {
   readonly remarkStyle?: RemarkStyle;
   readonly recommendationCount?: number;
   readonly recommendationProfile?: RecommendationProfile;
+  readonly enrichedAnalysis?: boolean;
 }
 
 export interface RevisionCheckpoint {
@@ -532,6 +533,7 @@ export interface CreateGameRequest {
   readonly remarkStyle?: RemarkStyle;
   readonly recommendationCount?: number;
   readonly recommendationProfile?: RecommendationProfile;
+  readonly enrichedAnalysis?: boolean;
 }
 
 export interface PlayTurnRequest {
@@ -582,6 +584,7 @@ export interface UpdateSettingsRequest {
   readonly remarkStyle?: RemarkStyle;
   readonly recommendationCount?: number;
   readonly recommendationProfile?: RecommendationProfile;
+  readonly enrichedAnalysis?: boolean;
 }
 
 export interface PlayTurnResponse {

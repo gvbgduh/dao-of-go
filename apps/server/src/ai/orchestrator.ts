@@ -4,7 +4,10 @@ import {
   type AiProviderConfig,
   type AiProviderId,
   type AlternativeMove,
+  type AnalysisBrokerEvidence,
+  type AnalysisBrokerQuery,
   type CandidateMove,
+  type ConceptualDelta,
   type CuratedRosterCatalog,
   type SpoilerSettings,
   type StoredGame,
@@ -12,6 +15,10 @@ import {
   type TurnAssessment,
 } from '@dao-of-go/shared';
 import type { GoGameSession } from '@dao-of-go/go-core';
+import {
+  buildSafeConceptualFallbackMessage,
+  detectUnassistedCoordLeak,
+} from './conceptual-distiller.js';
 import { detectOutputLeakage } from './fellow-daoists-bridge.js';
 import { BUILTIN_CLI_HARNESSES, HarnessRegistry } from './isolation-probe.js';
 import { discoverAllProviderModels } from './model-discovery.js';
@@ -52,11 +59,43 @@ function validateJsonAgainstSimpleSchema(
   schema: Record<string, unknown>,
   path = 'root',
 ): string | null {
-  const expectedType = typeof schema.type === 'string' ? schema.type : null;
-  if (expectedType === 'object') {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      return `${path} must be an object`;
+  const rawType = schema.type;
+  const allowedTypes: readonly string[] = Array.isArray(rawType)
+    ? rawType.filter((t): t is string => typeof t === 'string')
+    : typeof rawType === 'string'
+      ? [rawType]
+      : [];
+
+  if (value === null) {
+    if (allowedTypes.length === 0 || allowedTypes.includes('null')) {
+      if (Array.isArray(schema.enum) && !schema.enum.includes(null)) {
+        return `${path} must be one of ${JSON.stringify(schema.enum)}`;
+      }
+      return null;
     }
+    return `${path} must be ${allowedTypes.join(' | ')}`;
+  }
+
+  let matchedType: string | null = null;
+  if (allowedTypes.length > 0) {
+    for (const t of allowedTypes) {
+      if (t === 'object' && typeof value === 'object' && !Array.isArray(value)) matchedType = t;
+      else if (t === 'array' && Array.isArray(value)) matchedType = t;
+      else if (t === 'string' && typeof value === 'string') matchedType = t;
+      else if (t === 'integer' && typeof value === 'number' && Number.isInteger(value)) matchedType = t;
+      else if (t === 'number' && typeof value === 'number' && Number.isFinite(value)) matchedType = t;
+      else if (t === 'boolean' && typeof value === 'boolean') matchedType = t;
+    }
+    if (!matchedType) {
+      return `${path} must be ${allowedTypes.join(' | ')}`;
+    }
+  }
+
+  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
+    return `${path} must be one of ${JSON.stringify(schema.enum)}`;
+  }
+
+  if (matchedType === 'object') {
     const obj = value as Record<string, unknown>;
     const props =
       schema.properties && typeof schema.properties === 'object'
@@ -82,37 +121,44 @@ function validateJsonAgainstSimpleSchema(
         if (err) return err;
       }
     }
-  } else if (expectedType === 'array') {
-    if (!Array.isArray(value)) {
-      return `${path} must be an array`;
+  } else if (matchedType === 'array') {
+    const arr = value as unknown[];
+    if (typeof schema.minItems === 'number' && arr.length < schema.minItems) {
+      return `${path} shorter than minItems ${schema.minItems}`;
+    }
+    if (typeof schema.maxItems === 'number' && arr.length > schema.maxItems) {
+      return `${path} exceeds maxItems ${schema.maxItems}`;
     }
     if (schema.items && typeof schema.items === 'object') {
       const itemSchema = schema.items as Record<string, unknown>;
-      for (let i = 0; i < value.length; i += 1) {
-        const err = validateJsonAgainstSimpleSchema(value[i], itemSchema, `${path}[${i}]`);
+      for (let i = 0; i < arr.length; i += 1) {
+        const err = validateJsonAgainstSimpleSchema(arr[i], itemSchema, `${path}[${i}]`);
         if (err) return err;
       }
     }
-  } else if (expectedType === 'string') {
-    if (typeof value !== 'string') {
-      return `${path} must be a string`;
-    }
-    if (typeof schema.minLength === 'number' && value.length < schema.minLength) {
+  } else if (matchedType === 'string') {
+    const str = value as string;
+    if (typeof schema.minLength === 'number' && str.length < schema.minLength) {
       return `${path} shorter than minLength ${schema.minLength}`;
     }
-    if (typeof schema.maxLength === 'number' && value.length > schema.maxLength) {
+    if (typeof schema.maxLength === 'number' && str.length > schema.maxLength) {
       return `${path} exceeds maxLength ${schema.maxLength}`;
     }
-  } else if (expectedType === 'number') {
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
-      return `${path} must be a finite number`;
+  } else if (matchedType === 'number' || matchedType === 'integer') {
+    const num = value as number;
+    if (typeof schema.minimum === 'number' && num < schema.minimum) {
+      return `${path} below minimum ${schema.minimum}`;
     }
-  } else if (expectedType === 'boolean') {
-    if (typeof value !== 'boolean') {
-      return `${path} must be a boolean`;
+    if (typeof schema.maximum === 'number' && num > schema.maximum) {
+      return `${path} above maximum ${schema.maximum}`;
     }
   }
   return null;
+}
+
+export interface UnassistedOutputGuard {
+  readonly session: GoGameSession;
+  readonly allowedCoords?: ReadonlySet<string>;
 }
 
 export type StructuredJsonOutcome<T> =
@@ -253,16 +299,53 @@ export class AiOrchestrator {
     return schemaCheck.value;
   }
 
+  private checkUnassistedLeak(
+    request: AiProviderRequest,
+    out: AiValidatedOutput,
+    guard: UnassistedOutputGuard | undefined,
+  ): readonly string[] {
+    if (!guard) return [];
+    const allowed = new Set<string>(
+      Array.from(guard.allowedCoords ?? [], (c) => c.trim().toUpperCase()),
+    );
+    if (request.kind === 'turn' && out.selectedCandidateId) {
+      const chosen = request.candidateShortlist.find(
+        (c) => c.candidateId === out.selectedCandidateId,
+      );
+      if (chosen) allowed.add(chosen.gtpCoord.trim().toUpperCase());
+    }
+    const text = `${out.message}\n${out.coaching ?? ''}`;
+    return detectUnassistedCoordLeak(text, guard.session, allowed).leakedCoords;
+  }
+
   private async runWithSafetyAndFallback(input: {
     readonly makeRequest: (prompt: string) => AiProviderRequest;
     readonly buildPrompt: (contextWindowTokens: number) => string;
     readonly game: StoredGame;
     readonly fallbackOnProviderError: boolean;
+    readonly unassistedGuard?: UnassistedOutputGuard;
+    readonly conceptualDelta?: ConceptualDelta | null;
   }): Promise<AiProviderExecutionResult> {
     const started = Date.now();
     const { game } = input;
     const providerId = game.settings.aiConfig.providerId;
     const provider = this.providers.get(providerId);
+
+    const buildLeakSafeOutput = (
+      request: AiProviderRequest,
+      priorOut?: AiValidatedOutput | null,
+    ): AiValidatedOutput => ({
+      selectedCandidateId:
+        request.kind === 'turn'
+          ? (priorOut?.selectedCandidateId ?? request.candidateShortlist[0]?.candidateId ?? null)
+          : null,
+      mood: priorOut?.mood ?? 'calm',
+      message: buildSafeConceptualFallbackMessage({
+        theme: game.settings.theme,
+        delta: input.conceptualDelta,
+      }),
+      coaching: null,
+    });
 
     const runFallback = async (fallbackReason: string): Promise<AiProviderExecutionResult> => {
       const demoWindow = this.resolveContextWindowTokens('offline_demo', null, this.demoProvider);
@@ -277,12 +360,17 @@ export class AiOrchestrator {
         demoRequest,
         await this.demoProvider.execute(demoRequest),
       );
+      const demoLeaks = this.checkUnassistedLeak(demoRequest, demoOut, input.unassistedGuard);
+      const finalDemoOut = demoLeaks.length > 0 ? buildLeakSafeOutput(demoRequest, demoOut) : demoOut;
       return {
         providerId: 'offline_demo',
         model: 'scripted-demo-v1',
-        output: demoOut,
+        output: finalDemoOut,
         fallbackUsed: true,
-        fallbackReason,
+        fallbackReason:
+          demoLeaks.length > 0
+            ? `${fallbackReason}; unassisted coordinate guard applied`
+            : fallbackReason,
         latencyMs: Date.now() - started,
       };
     };
@@ -303,7 +391,36 @@ export class AiOrchestrator {
       const prompt = input.buildPrompt(windowTokens);
       const request = input.makeRequest(prompt);
       const rawOut = await provider.execute(request);
-      const cleanOut = this.validateProviderOutput(request, rawOut);
+      let cleanOut = this.validateProviderOutput(request, rawOut);
+      let leakedCoords = this.checkUnassistedLeak(request, cleanOut, input.unassistedGuard);
+      if (leakedCoords.length > 0 && providerId !== 'offline_demo') {
+        const retryPrompt = `${prompt}\n\nCRITICAL CORRECTION: Your previous draft accidentally named empty unplayed board intersection(s). Rewrite naturally using ONLY occupied stones on the board and general regions (corners, sides, center). Do NOT name any empty intersections or suggest exact coordinates.`;
+        try {
+          const retryRequest = input.makeRequest(retryPrompt);
+          const retryRaw = await provider.execute(retryRequest);
+          const retryClean = this.validateProviderOutput(retryRequest, retryRaw);
+          const retryLeaks = this.checkUnassistedLeak(retryRequest, retryClean, input.unassistedGuard);
+          if (retryLeaks.length === 0) {
+            cleanOut = retryClean;
+            leakedCoords = [];
+          } else {
+            cleanOut = retryClean;
+            leakedCoords = retryLeaks;
+          }
+        } catch {
+          // Fall through to safe conceptual fallback below.
+        }
+      }
+      if (leakedCoords.length > 0) {
+        return {
+          providerId,
+          model: game.settings.aiConfig.model ?? provider.getStatus().defaultModel,
+          output: buildLeakSafeOutput(request, cleanOut),
+          fallbackUsed: true,
+          fallbackReason: 'Unassisted coordinate leak guard',
+          latencyMs: Date.now() - started,
+        };
+      }
       return {
         providerId,
         model: game.settings.aiConfig.model ?? provider.getStatus().defaultModel,
@@ -332,6 +449,10 @@ export class AiOrchestrator {
     readonly recommendationsActive?: boolean;
     readonly historicalContext?: string | null;
     readonly replyAlreadyCommitted?: boolean;
+    readonly enrichedAnalysis?: boolean;
+    readonly conceptualDelta?: ConceptualDelta | null;
+    readonly latestMoveBreakdown?: string | null;
+    readonly unassistedGuard?: UnassistedOutputGuard;
     readonly fallbackOnProviderError?: boolean;
   }): Promise<AiProviderExecutionResult> {
     if (input.candidateShortlist.length === 0) {
@@ -357,6 +478,8 @@ export class AiOrchestrator {
     return this.runWithSafetyAndFallback({
       game: input.game,
       fallbackOnProviderError: input.fallbackOnProviderError ?? true,
+      unassistedGuard: input.unassistedGuard,
+      conceptualDelta: input.conceptualDelta,
       buildPrompt: (contextWindowTokens) =>
         buildMaxContextPrompt({
           game: input.game,
@@ -370,6 +493,9 @@ export class AiOrchestrator {
           recommendationsActive: input.recommendationsActive,
           historicalContext: input.historicalContext,
           replyAlreadyCommitted: input.replyAlreadyCommitted,
+          enrichedAnalysis: input.enrichedAnalysis,
+          conceptualDelta: input.conceptualDelta,
+          latestMoveBreakdown: input.latestMoveBreakdown,
           contextWindowTokens,
         }).prompt,
       makeRequest: (prompt) => ({
@@ -395,6 +521,10 @@ export class AiOrchestrator {
     readonly playerMessage: string | null;
     readonly recommendationsActive?: boolean;
     readonly historicalContext?: string | null;
+    readonly enrichedAnalysis?: boolean;
+    readonly conceptualDelta?: ConceptualDelta | null;
+    readonly latestMoveBreakdown?: string | null;
+    readonly unassistedGuard?: UnassistedOutputGuard;
     readonly fallbackOnProviderError?: boolean;
   }): Promise<AiProviderExecutionResult> {
     const schema = buildTurnOutputSchema({
@@ -406,6 +536,8 @@ export class AiOrchestrator {
     return this.runWithSafetyAndFallback({
       game: input.game,
       fallbackOnProviderError: input.fallbackOnProviderError ?? true,
+      unassistedGuard: input.unassistedGuard,
+      conceptualDelta: input.conceptualDelta,
       buildPrompt: (contextWindowTokens) =>
         buildMaxContextPrompt({
           game: input.game,
@@ -417,6 +549,9 @@ export class AiOrchestrator {
           playerQuestion: input.playerMessage,
           recommendationsActive: input.recommendationsActive,
           historicalContext: input.historicalContext,
+          enrichedAnalysis: input.enrichedAnalysis,
+          conceptualDelta: input.conceptualDelta,
+          latestMoveBreakdown: input.latestMoveBreakdown,
           contextWindowTokens,
         }).prompt,
       makeRequest: (prompt) => ({
@@ -442,6 +577,10 @@ export class AiOrchestrator {
     readonly liveRecommendedNextMoves?: readonly AlternativeMove[];
     readonly currentBoardPositionGuide?: string | null;
     readonly playerAskedMoveEvaluations?: readonly string[];
+    readonly enrichedAnalysis?: boolean;
+    readonly conceptualDelta?: ConceptualDelta | null;
+    readonly brokerEvidence?: readonly AnalysisBrokerEvidence[];
+    readonly unassistedGuard?: UnassistedOutputGuard;
     readonly fallbackOnProviderError?: boolean;
   }): Promise<AiProviderExecutionResult> {
     const schema = buildTurnOutputSchema({
@@ -453,6 +592,8 @@ export class AiOrchestrator {
     return this.runWithSafetyAndFallback({
       game: input.game,
       fallbackOnProviderError: input.fallbackOnProviderError ?? true,
+      unassistedGuard: input.unassistedGuard,
+      conceptualDelta: input.conceptualDelta,
       buildPrompt: (contextWindowTokens) =>
         buildMaxContextPrompt({
           game: input.game,
@@ -465,6 +606,9 @@ export class AiOrchestrator {
           liveRecommendedNextMoves: input.liveRecommendedNextMoves,
           currentBoardPositionGuide: input.currentBoardPositionGuide,
           playerAskedMoveEvaluations: input.playerAskedMoveEvaluations,
+          enrichedAnalysis: input.enrichedAnalysis,
+          conceptualDelta: input.conceptualDelta,
+          brokerEvidence: input.brokerEvidence,
           contextWindowTokens,
         }).prompt,
       makeRequest: (prompt) => ({
@@ -589,5 +733,83 @@ export class AiOrchestrator {
         latencyMs: Date.now() - started,
       };
     }
+  }
+
+  async planBrokerQuery(input: {
+    readonly aiConfig: AiProviderConfig;
+    readonly prompt: string;
+    readonly theme?: ThemeMode;
+    readonly spoilerSettings?: SpoilerSettings;
+  }): Promise<AnalysisBrokerQuery | null> {
+    const schema: Record<string, unknown> = {
+      type: 'object',
+      additionalProperties: false,
+      required: ['query', 'moves', 'variation', 'moveNumber'],
+      properties: {
+        query: {
+          type: 'string',
+          enum: [
+            'none',
+            'explainRecommendation',
+            'compareAlternatives',
+            'explainPlayedMove',
+            'evaluateVariation',
+          ],
+        },
+        moves: {
+          type: 'array',
+          maxItems: 3,
+          items: { type: 'string', minLength: 2, maxLength: 4 },
+        },
+        variation: {
+          type: 'array',
+          maxItems: 6,
+          items: { type: 'string', minLength: 2, maxLength: 4 },
+        },
+        moveNumber: { type: ['integer', 'null'] },
+      },
+    };
+    const outcome = await this.executeStructuredJson<AnalysisBrokerQuery | null>({
+      aiConfig: input.aiConfig,
+      prompt: input.prompt,
+      outputSchema: schema,
+      theme: input.theme,
+      spoilerSettings: input.spoilerSettings,
+      parse: (parsed) => {
+        const obj = parsed as {
+          query?: string;
+          moves?: unknown;
+          variation?: unknown;
+          moveNumber?: unknown;
+        };
+        if (!obj || obj.query === 'none') return null;
+        if (obj.query === 'explainRecommendation') {
+          const moves = Array.isArray(obj.moves)
+            ? obj.moves.filter((m): m is string => typeof m === 'string').slice(0, 2)
+            : [];
+          return moves.length > 0 ? { kind: 'explainRecommendation', moves } : null;
+        }
+        if (obj.query === 'compareAlternatives') {
+          const moves = Array.isArray(obj.moves)
+            ? obj.moves.filter((m): m is string => typeof m === 'string').slice(0, 3)
+            : [];
+          return moves.length > 0 ? { kind: 'compareAlternatives', moves } : null;
+        }
+        if (obj.query === 'explainPlayedMove') {
+          return typeof obj.moveNumber === 'number' && Number.isInteger(obj.moveNumber) && obj.moveNumber >= 1
+            ? { kind: 'explainPlayedMove', moveNumber: obj.moveNumber }
+            : { kind: 'explainPlayedMove' };
+        }
+        if (obj.query === 'evaluateVariation') {
+          const variation = Array.isArray(obj.variation)
+            ? obj.variation.filter((m): m is string => typeof m === 'string').slice(0, 6)
+            : [];
+          return variation.length > 0 ? { kind: 'evaluateVariation', variation } : null;
+        }
+        return null;
+      },
+      extractLeakageText: () => '',
+    });
+    return outcome.ok ? outcome.data : null;
   }
 }

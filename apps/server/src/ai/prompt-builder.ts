@@ -1,12 +1,15 @@
 import {
   type AlternativeMove,
+  type AnalysisBrokerEvidence,
   type BanterEntry,
   type CandidateMove,
   type CoachingFrequency,
+  type ConceptualDelta,
   type CuratedRosterCatalog,
   type FlowId,
   getPersonaById,
   gradeRecommendedMoves,
+  isEnrichedAnalysisEnabled,
   normalizeRecommendationCount,
   type RemarkStyle,
   selectSituationalWisdom,
@@ -17,6 +20,13 @@ import {
   type WisdomTrigger,
 } from '@dao-of-go/shared';
 import type { GoGameSession } from '@dao-of-go/go-core';
+import { formatBrokerEvidenceForPrompt } from './analysis-broker.js';
+import {
+  formatConceptualDeltaForPrompt,
+  projectBanterForUnassisted,
+  resolveAskUnassistedMode,
+} from './conceptual-distiller.js';
+import { formatAssistedRecommendationsWithPvs } from './study-evidence.js';
 import {
   containsSpoilerOrLoreTerms,
   filterEligibleHistory,
@@ -145,7 +155,11 @@ function coordToBoardRegion(gtpCoord: string, boardSize: number): string {
   return `${v}-${h}`;
 }
 
-function buildGameReviewSummary(game: StoredGame): string {
+function buildGameReviewSummary(
+  game: StoredGame,
+  options?: { readonly unassisted?: boolean },
+): string {
+  const unassisted = options?.unassisted === true;
   const evaluated = game.turns.filter(
     (t) => t.playerAssessment && t.playerAssessment.unknownReason !== 'offline_demo',
   );
@@ -196,12 +210,14 @@ function buildGameReviewSummary(game: StoredGame): string {
     lines.push('Biggest point-loss moments:');
     for (const t of topMistakes) {
       const a = t.playerAssessment!;
-      const alts = a.topPlayerAlternatives
-        ?.slice(0, 2)
-        .map((alt) => `${alt.gtpCoord}${alt.pv.length > 0 ? `[pv:${alt.pv.slice(0, 3).join('-')}]` : ''}`)
-        .join(', ');
+      const alts = unassisted
+        ? ''
+        : a.topPlayerAlternatives
+            ?.slice(0, 2)
+            .map((alt) => `${alt.gtpCoord}${alt.pv.length > 0 ? `[pv:${alt.pv.slice(0, 3).join('-')}]` : ''}`)
+            .join(', ');
       lines.push(
-        `- Turn ${t.turnNumber} (${t.playerColor} ${t.playerMoveGtp}, quality=${a.moveQuality}, loss=${a.scoreLoss?.toFixed(1) ?? 'n/a'}): ${a.tacticalFacts.summary}${alts ? `; stronger alternatives were ${alts}` : ''}`,
+        `- Turn ${t.turnNumber} (${t.playerColor} ${t.playerMoveGtp}, quality=${a.moveQuality}${unassisted ? '' : `, loss=${a.scoreLoss?.toFixed(1) ?? 'n/a'}`}): ${a.tacticalFacts.summary}${alts ? `; stronger alternatives were ${alts}` : ''}`,
       );
     }
   }
@@ -323,9 +339,13 @@ function buildStaticPrefix(input: {
     'Unassisted Play Mode (Board Recommendations OFF): NEVER name, hint, or embed exact next-move or alternative board coordinates (e.g., D4, G9, H8) in your response; give conceptual, directional Go advice and corrections only (shape, liberties, cutting points, eye space, group urgency, corner/side priority, tenuki, endgame discipline) so the player discovers the move independently! (Mentioning the coordinate the player already just played when referring to their move is natural, just never leak suggested/reply/alternative coordinates.)';
 
   if (mode === 'ask') {
-    if (input.isGameReviewAsk) {
+    if (input.isGameReviewAsk && !unassistedMode) {
       lines.push(
         'Game Review Task: The user asked for a review/summary of this game. Inside "message", write a thorough, structured, memorable in-character review covering: (1) overall arc and result/balance, (2) 2-3 pivotal turning points from GAME REVIEW KEY TURNING POINTS citing Turn numbers, played coordinates, approximate point swing, and stronger continuations in natural Go terms, (3) 1-2 recurring habits to practice next, and (4) a crisp closing takeaway. Keep the full review crisp, complete, and under ~4,500 characters so it never trails off mid-sentence. Set "coaching": null.',
+      );
+    } else if (input.isGameReviewAsk && unassistedMode) {
+      lines.push(
+        `${unassistedCoordGuard} Mid-Game Conceptual Review Task: The player asked for a recap while board recommendations are hidden during active play. Summarize the flow so far, key played turning points (Turn numbers and played coordinates only), and 1-2 conceptual habits to focus on next. Do NOT suggest alternative or next-move coordinates! Set "coaching": null.`,
       );
     } else if (unassistedMode) {
       lines.push(
@@ -411,6 +431,7 @@ function formatBanterLine(
   catalog: CuratedRosterCatalog,
   fallbackClassicSpeaker: string | null,
   theme: ThemeMode,
+  unassistedProjection?: { readonly session: GoGameSession },
 ): string {
   let displaySpeaker = entry.speakerName;
   if (theme === 'classic' && entry.speakerRole === 'ai') {
@@ -418,8 +439,16 @@ function formatBanterLine(
     displaySpeaker =
       entryPersona?.classicCounterpartName ?? (entry.theme === 'classic' ? entry.speakerName : fallbackClassicSpeaker) ?? entry.speakerName;
   }
-  const coachingSuffix = entry.coaching ? ` [Coaching: ${entry.coaching}]` : '';
-  return `T${entry.turnNumber}(${entry.turnId}) [${displaySpeaker}]: ${entry.message}${coachingSuffix}`;
+  const msg = unassistedProjection
+    ? projectBanterForUnassisted(entry.message, unassistedProjection.session)
+    : entry.message;
+  const coachingRaw = entry.coaching
+    ? unassistedProjection
+      ? projectBanterForUnassisted(entry.coaching, unassistedProjection.session)
+      : entry.coaching
+    : null;
+  const coachingSuffix = coachingRaw ? ` [Coaching: ${coachingRaw}]` : '';
+  return `T${entry.turnNumber}(${entry.turnId}) [${displaySpeaker}]: ${msg}${coachingSuffix}`;
 }
 
 function buildAskSlices(
@@ -427,6 +456,7 @@ function buildAskSlices(
   catalog: CuratedRosterCatalog,
   fallbackClassicSpeaker: string | null,
   theme: ThemeMode,
+  unassistedProjection?: { readonly session: GoGameSession },
 ): readonly PromptTurnSlice[] {
   const byTurnId = new Map<string, BanterEntry[]>();
   for (const e of entries) {
@@ -442,7 +472,7 @@ function buildAskSlices(
       turnId,
       moveSummary: 'Ask Q&A',
       assessmentSummary: null,
-      banterLines: group.map((b) => formatBanterLine(b, catalog, fallbackClassicSpeaker, theme)),
+      banterLines: group.map((b) => formatBanterLine(b, catalog, fallbackClassicSpeaker, theme, unassistedProjection)),
       isNotable: false,
       notableReason: null,
     });
@@ -461,6 +491,7 @@ function buildTurnSlices(
   fallbackClassicSpeaker: string | null,
   theme: ThemeMode,
   omitBestAlternatives = false,
+  unassistedProjection?: { readonly session: GoGameSession },
 ): readonly PromptTurnSlice[] {
   const banterByTurn = new Map<number, BanterEntry[]>();
   for (const entry of eligibleBanter) {
@@ -472,7 +503,7 @@ function buildTurnSlices(
   const slices: PromptTurnSlice[] = [];
   const preTurnZeroAsks = banterByTurn.get(0) ?? [];
   if (preTurnZeroAsks.length > 0) {
-    slices.push(...buildAskSlices(preTurnZeroAsks, catalog, fallbackClassicSpeaker, theme));
+    slices.push(...buildAskSlices(preTurnZeroAsks, catalog, fallbackClassicSpeaker, theme, unassistedProjection));
   }
 
   for (let i = 0; i < turns.length; i += 1) {
@@ -499,7 +530,7 @@ function buildTurnSlices(
       : null;
 
     const lines = (banterByTurn.get(t.turnNumber) ?? []).map((b) =>
-      formatBanterLine(b, catalog, fallbackClassicSpeaker, theme),
+      formatBanterLine(b, catalog, fallbackClassicSpeaker, theme, unassistedProjection),
     );
 
     const notableTags: string[] = [];
@@ -530,7 +561,7 @@ function buildTurnSlices(
   const maxCoveredTurn = turns.length > 0 ? turns[turns.length - 1]!.turnNumber : 0;
   const postTurnAsks = eligibleBanter.filter((e) => e.turnNumber > maxCoveredTurn);
   if (postTurnAsks.length > 0) {
-    slices.push(...buildAskSlices(postTurnAsks, catalog, fallbackClassicSpeaker, theme));
+    slices.push(...buildAskSlices(postTurnAsks, catalog, fallbackClassicSpeaker, theme, unassistedProjection));
   }
 
   return slices;
@@ -596,6 +627,7 @@ function renderUndoneBranchesSection(
   classicAiSpeakerName: string | null,
   textAllowed: (text: string) => boolean,
   maxBranches?: number,
+  unassistedProjection?: { readonly session: GoGameSession },
 ): string | null {
   const allBranches = game.undoneBranches ?? [];
   if (allBranches.length === 0) return null;
@@ -646,7 +678,7 @@ function renderUndoneBranchesSection(
         [entry.speakerName, entry.message, entry.coaching ?? ''].every(textAllowed),
     );
     for (const entry of eligibleUndoneBanter) {
-      lines.push(`  ${formatBanterLine(entry, catalog, classicAiSpeakerName, settings.theme)}`);
+      lines.push(`  ${formatBanterLine(entry, catalog, classicAiSpeakerName, settings.theme, unassistedProjection)}`);
     }
     blocks.push(lines.join('\n'));
   }
@@ -733,6 +765,10 @@ export function buildMaxContextPrompt(input: {
   readonly liveRecommendedNextMoves?: readonly AlternativeMove[];
   readonly currentBoardPositionGuide?: string | null;
   readonly playerAskedMoveEvaluations?: readonly string[];
+  readonly enrichedAnalysis?: boolean;
+  readonly conceptualDelta?: ConceptualDelta | null;
+  readonly latestMoveBreakdown?: string | null;
+  readonly brokerEvidence?: readonly AnalysisBrokerEvidence[];
   readonly replyAlreadyCommitted?: boolean;
   readonly wisdomHint?: { readonly title: string; readonly quote: string };
   readonly contextWindowTokens?: number;
@@ -822,7 +858,11 @@ export function buildMaxContextPrompt(input: {
   const isGameReviewAsk = askIntent === 'game_review';
   const isCoachingTipAsk = askIntent === 'coaching_tip';
   const recommendationsActive = input.recommendationsActive ?? true;
-  const unassistedMode = !recommendationsActive && !isGameReviewAsk;
+  const enriched = input.enrichedAnalysis ?? isEnrichedAnalysisEnabled(settings);
+  const unassistedMode =
+    input.mode === 'ask'
+      ? resolveAskUnassistedMode(input.game, recommendationsActive)
+      : !recommendationsActive;
 
   const staticPrefix = buildStaticPrefix({
     game: input.game,
@@ -859,6 +899,7 @@ export function buildMaxContextPrompt(input: {
     classicAiSpeakerName,
     input.game.settings.theme,
     unassistedMode,
+    unassistedMode ? { session: input.session } : undefined,
   );
 
   const recentMoves = input.session.getMoves().slice(-4);
@@ -958,31 +999,36 @@ export function buildMaxContextPrompt(input: {
     gradedRecs.length > 0
   ) {
     const nextColor = input.session.getCurrentTurn();
-    const soundRecs = gradedRecs.filter(
-      (m) =>
-        m.tier === 'optimal' ||
-        m.tier === 'strong' ||
-        m.tier === 'solid' ||
-        m.tier === 'playable',
+    const formatted = formatAssistedRecommendationsWithPvs(
+      gradedRecs,
+      input.session,
+      enriched,
+      5,
     );
-    const riskyRecs = gradedRecs.filter(
-      (m) => m.tier === 'mistake' || m.tier === 'bad' || m.tier === 'blunder',
-    );
-    if (soundRecs.length > 0) {
-      const recList = soundRecs
-        .map((m) => `${m.gtpCoord}(${m.scoreLead.toFixed(1)})`)
-        .join(', ');
-      suffixParts.push('', `Strongest continuations for ${nextColor} right now: ${recList}`);
+    if (formatted.soundLine) {
+      suffixParts.push('', `Strongest continuations for ${nextColor} right now: ${formatted.soundLine}`);
     }
-    if (riskyRecs.length > 0) {
-      const riskList = riskyRecs
-        .map((m) => `${m.gtpCoord}(${m.tier}, -${m.scoreDrop.toFixed(1)} pts)`)
-        .join(', ');
+    if (formatted.riskyLine) {
       suffixParts.push(
         '',
-        `Weaker board candidates shown in Grey/Red (do NOT recommend these as good; explain why they lose ground if the player asks): ${riskList}`,
+        `Weaker board candidates shown in Grey/Red (do NOT recommend these as good; explain why they lose ground if the player asks): ${formatted.riskyLine}`,
       );
     }
+    if (formatted.pvLinesSection) {
+      suffixParts.push(
+        '',
+        'Candidate Continuation Lines (plausible replies, not forced):',
+        formatted.pvLinesSection,
+      );
+    }
+    if (enriched) {
+      suffixParts.push(
+        'When discussing these continuations, explain (1) the move’s purpose, (2) a likely reply and consequence (as plausible, not forced), and (3) a transferable Go lesson.',
+      );
+    }
+  }
+  if (!unassistedMode && enriched && input.latestMoveBreakdown) {
+    suffixParts.push('', `Latest Player Move Breakdown: ${input.latestMoveBreakdown}`);
   }
   if (
     unassistedMode &&
@@ -1004,6 +1050,12 @@ export function buildMaxContextPrompt(input: {
       '',
       `Current Position Balance (internal guide — do NOT cite raw engine scores or exact coordinates): ${leadDesc}; General area of highest urgency: ${region}`,
     );
+  }
+  if (unassistedMode && enriched && input.conceptualDelta) {
+    const formattedDelta = formatConceptualDeltaForPrompt(input.conceptualDelta);
+    if (formattedDelta) {
+      suffixParts.push('', 'Conceptual Board Focus (unassisted — NO unplayed coordinates):', formattedDelta);
+    }
   }
   if (
     input.mode === 'ask' &&
@@ -1027,8 +1079,24 @@ export function buildMaxContextPrompt(input: {
       ...input.playerAskedMoveEvaluations.map((line) => `- ${line}`),
     );
   }
+  if (
+    input.mode === 'ask' &&
+    input.brokerEvidence &&
+    input.brokerEvidence.length > 0
+  ) {
+    const formattedBroker = formatBrokerEvidenceForPrompt(input.brokerEvidence, {
+      unassisted: unassistedMode,
+    });
+    if (formattedBroker) {
+      suffixParts.push('', '=== VERIFIED STUDY ANALYSIS ===', formattedBroker);
+    }
+  }
   if (isGameReviewAsk) {
-    suffixParts.push('', '=== GAME REVIEW KEY TURNING POINTS ===', buildGameReviewSummary(input.game));
+    suffixParts.push(
+      '',
+      '=== GAME REVIEW KEY TURNING POINTS ===',
+      buildGameReviewSummary(input.game, { unassisted: unassistedMode }),
+    );
   }
   if (input.playerQuestion) {
     const question = textAllowed(input.playerQuestion)
@@ -1050,6 +1118,8 @@ export function buildMaxContextPrompt(input: {
     input.catalog,
     classicAiSpeakerName,
     textAllowed,
+    undefined,
+    unassistedMode ? { session: input.session } : undefined,
   );
   const newestSlice = slices.length > 0 ? [slices[slices.length - 1]!] : [];
   const resolveForContext = (
@@ -1158,6 +1228,7 @@ export function buildMaxContextPrompt(input: {
       classicAiSpeakerName,
       textAllowed,
       keep,
+      unassistedMode ? { session: input.session } : undefined,
     );
     const hit = resolveForContext(null, trimmedUndone);
     if (hit) return hit;

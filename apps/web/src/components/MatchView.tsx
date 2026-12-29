@@ -18,6 +18,7 @@ import {
   syncTurnExposure,
   type TurnRecommendationExposureState,
 } from '../go/recommendationTelemetry';
+import { buildGuidedStudyActions } from '../go/studyPrompts';
 import { useGameController } from '../hooks/useGameController';
 import { ClarityBoard2D } from './board/ClarityBoard2D';
 import { GlassGobanScene, type CameraPose, type Metrics } from './board/GlassGobanScene';
@@ -645,6 +646,20 @@ export function MatchView(props: MatchViewProps) {
     snapshot.settings.aiConfig.thinkingLevel,
   ].filter(Boolean).join(' · ');
   const lastTurn = snapshot.turns.at(-1);
+  const studyActions = buildGuidedStudyActions({
+    showLearningAids,
+    showRecommended,
+    isHumanLocal,
+    playing,
+    live,
+    topRecommendedGtp: game.recommendedCoords[0]
+      ? boardCoordToGtp(game.recommendedCoords[0], size)
+      : null,
+    passRecommended: game.passRecommended,
+    ghostGtp: ghostCoord ? boardCoordToGtp(ghostCoord, size) : null,
+    ghostLegal: Boolean(ghostCoord && legality?.ok),
+    lastTurn,
+  });
   const recommended = recommendCodexLessonId({
     phase: snapshot.phase, latestTurn: lastTurn, atariCount: tactical?.atariCoords.length ?? 0,
   });
@@ -1123,7 +1138,13 @@ export function MatchView(props: MatchViewProps) {
             Liberties
           </button>
           {showLearningAids && !isScoring && (
-            <button className={control + ' aid-toggle'} aria-pressed={showRecommended} title="Toggle grade-colored candidate next moves" onClick={() => setShowRecommended(!showRecommended)}>
+            <button
+              className={control + ' aid-toggle'}
+              aria-pressed={showRecommended}
+              disabled={pendingStage === 'asking'}
+              title={pendingStage === 'asking' ? 'Wait for the current answer before changing recommendation visibility' : 'Toggle grade-colored candidate next moves'}
+              onClick={() => setShowRecommended(!showRecommended)}
+            >
               Recommend
             </button>
           )}
@@ -1237,6 +1258,23 @@ export function MatchView(props: MatchViewProps) {
                       );
                     }}>{isHumanLocal || theme === 'classic' ? 'Hint' : 'Consult Elder'}</button>
                   )}
+                  {studyActions.map((action) => (
+                    <button
+                      key={action.id}
+                      role="menuitem"
+                      className={control + ' w-full justify-start text-left'}
+                      disabled={!playing || !idle || !live}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        if (!isDesktop) setDrawer(true);
+                        void game.askQuestion(action.question, {
+                          recommendationsActive: action.recommendationsActive,
+                        });
+                      }}
+                    >
+                      {action.label}
+                    </button>
+                  ))}
                   {showLearningAids && lastTurn && (
                     <button role="menuitem" className={control + ' w-full justify-start'} disabled={!idle || !live} onClick={() => {
                       setMoreOpen(false);
