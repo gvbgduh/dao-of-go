@@ -201,12 +201,13 @@ KataGo evaluates every move you play, including moves outside its recommendation
 - **Liberties** shows where groups can breathe and helps you spot stones in danger.
 - **Recommend** displays 3, 5, 7 or 9 candidate moves using seven point-loss tiers from **Gold to Dark Red** shared across board rings, chat quality tags and the `ⓘ` board-size legend (with exact lower-exclusive point-loss ranges for `9×9`, `13×13` and `19×19`). Exceptional played moves can earn a separate glowing **Platinum `Brilliant`** badge.
 - **Ask** lets you question your mentor without committing a move.
+- **Enriched Analysis** *(on by default for new and existing games; toggle anytime in Settings)* unlocks quick-study buttons in **More ▾** — **Why \<move\>?** / **Explain \<move\>**, **Compare \<ghost\> vs \<topRec\>** (keeping your ghost stone on the board), **Why pass now?**, and **Why did you play \<move\>?** — and grounds freeform questions like *"What if E6 -> D6 -> F5?"* in verified KataGo continuations and plain-language contrasts, with zero extra engine or LLM calls on ordinary turns.
 - **Turn Timeline** lets you revisit earlier positions and commentary.
 - **Undo** gives you another chance when an inspired sacrifice turns out to be a mistake.
 
 Want to work things out yourself? Turn off **Recommend**.
 
-During ordinary unassisted play, coaching prompts instruct the mentor to focus on concepts, threats and shape while omitting suggested coordinates and engine continuations. You can still ask questions and request a game review.
+During ordinary unassisted play (and mid-game **Review Game** requests while the match is still in progress), coaching prompts distill verified tactical/conceptual facts and instruct the mentor to focus on concepts, threats and shape while omitting suggested empty-intersection coordinates and engine continuations. Full coordinate reviews unlock once scoring or finished.
 
 The app records recommendation exposure for each turn, including whether hints were displayed and whether a played move matched a shown suggestion. The Chronicle uses this record to distinguish assisted play from moves you found on your own.
 
