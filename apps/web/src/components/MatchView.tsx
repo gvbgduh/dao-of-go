@@ -712,9 +712,13 @@ export function MatchView(props: MatchViewProps) {
     if (!live || !idle) return;
     setDismissed(true);
     if (!isDesktop) setDrawer(true);
+    const activePlaying = snapshot?.phase === 'playing';
+    const recActive = activePlaying ? getAskRecommendationsActive() : true;
     void game.askQuestion(
-      'Please give me a structured review of this game: summarize the overall flow, highlight 2-3 pivotal turning points with better coordinates, explain one key habit I should practice next, and share a closing encouraging note.',
-      { recommendationsActive: true },
+      activePlaying && !recActive
+        ? 'Please give me a conceptual recap of this game so far: summarize the overall flow, highlight key played turning points (without suggesting alternative or next-move coordinates), explain one key habit to practice next, and share an encouraging note.'
+        : 'Please give me a structured review of this game: summarize the overall flow, highlight 2-3 pivotal turning points with better coordinates, explain one key habit I should practice next, and share a closing encouraging note.',
+      { recommendationsActive: recActive },
     );
   }
   function requestCoachingTip() {
@@ -775,9 +779,12 @@ export function MatchView(props: MatchViewProps) {
   let footerStatusText = 'Select point';
   let footerStatusTone: 'muted' | 'active' | 'legal' | 'illegal' = 'muted';
   if (activeStageLabel) {
-    footerStatusText = inspectedCoord
-      ? `${activeStageLabel} · ${boardCoordToGtp(inspectedCoord, size)}`
-      : activeStageLabel;
+    footerStatusText =
+      pendingStage === 'asking' && showLearningAids && !isScoring
+        ? 'Answering… Recommend unlocks shortly'
+        : inspectedCoord
+          ? `${activeStageLabel} · ${boardCoordToGtp(inspectedCoord, size)}`
+          : activeStageLabel;
     footerStatusTone = 'active';
   } else if (isScoring) {
     footerStatusText = 'Tap group: dead/alive';
@@ -1142,8 +1149,12 @@ export function MatchView(props: MatchViewProps) {
               className={control + ' aid-toggle'}
               aria-pressed={showRecommended}
               disabled={pendingStage === 'asking'}
-              title={pendingStage === 'asking' ? 'Wait for the current answer before changing recommendation visibility' : 'Toggle grade-colored candidate next moves'}
-              onClick={() => setShowRecommended(!showRecommended)}
+              aria-label={pendingStage === 'asking' ? 'Recommend (locked while answering)' : undefined}
+              title={pendingStage === 'asking' ? 'Answering… Recommendation settings will unlock shortly.' : 'Toggle grade-colored candidate next moves'}
+              onClick={() => {
+                if (pendingStage === 'asking' || game.isMutationBusy()) return;
+                setShowRecommended(!showRecommended);
+              }}
             >
               Recommend
             </button>

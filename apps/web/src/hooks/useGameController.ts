@@ -524,6 +524,7 @@ export function useGameController(gameId: string | null) {
     disputeScoring: async () => (await score({ action: 'dispute' })) !== null,
     finalizeScoring: async () => (await score({ action: 'finalize' })) !== null,
     updateSettings,
+    isMutationBusy: () => active.current?.busy === true,
     clearError: () => setError(null),
     clearNotice: () => setNotice(null),
   };

@@ -11,11 +11,18 @@ import type {
   ThemeMode,
   VerifiedBoardClaim,
 } from '@dao-of-go/shared';
+import {
+  buildSafeConceptualFallbackMessage,
+  detectUnassistedCoordLeak,
+  distillConceptualPosition,
+  formatConceptualDeltaForPrompt,
+} from '../ai/conceptual-distiller.js';
 import type { AiOrchestrator } from '../ai/orchestrator.js';
+import { buildStudyBranch, formatStudyBranchLine } from '../ai/study-evidence.js';
 
-const GTP_TOKEN_REGEX = /\b([A-HJ-T](?:1[0-9]|[1-9]))\b/g;
-const ARROW_PV_REGEX = /\b([A-HJ-T](?:1[0-9]|[1-9]))(?:\s*(?:->|→|[-–])\s*([A-HJ-T](?:1[0-9]|[1-9]))){1,4}\b/g;
-const HYPHEN_PV_REGEX = /\b([A-HJ-T](?:1[0-9]|[1-9]))(?:\s*[-–]\s*([A-HJ-T](?:1[0-9]|[1-9]))){1,4}\b/g;
+const GTP_TOKEN_REGEX = /\b([A-HJ-T](?:1[0-9]|[1-9]))\b/gi;
+const ARROW_PV_REGEX = /\b([A-HJ-T](?:1[0-9]|[1-9]))(?:\s*(?:->|→|[-–])\s*([A-HJ-T](?:1[0-9]|[1-9]))){1,4}\b/gi;
+const HYPHEN_PV_REGEX = /\b([A-HJ-T](?:1[0-9]|[1-9]))(?:\s*[-–]\s*([A-HJ-T](?:1[0-9]|[1-9]))){1,4}\b/gi;
 const EXPLICIT_VARIATION_CONTEXT_REGEX = /\b(?:pv|line|sequence|variation|follow-up|continuation)\s*[:=]?\s*$/i;
 const OCCUPIED_STONE_PREFIX_REGEX =
   /\b(?:occupied(?:\s+by)?|existing\s+stones?(?:\s+(?:at|on))?|already\s+played(?:\s+(?:at|on))?|(?:black|white)\s+stones?\s+(?:at|on)|stones?\s+(?:at|on)|group\s+(?:at|on))\s*$/i;
@@ -286,7 +293,7 @@ export function verifyBoardClaims(
   }
 
   for (const match of text.matchAll(GTP_TOKEN_REGEX)) {
-    const coord = match[1]!;
+    const coord = match[1]!.toUpperCase();
     const idx = match.index ?? 0;
     const { fullClause, relStart, relEnd } = extractClauseWindow(text, idx, coord.length);
     const windowText = fullClause.toLowerCase();
@@ -444,7 +451,7 @@ export function verifyBoardClaims(
     }
 
     const opponentConditionPrefix = new RegExp(
-      `\\bif\\s+${opponentWord}\\b`,
+      `(?:\\bif\\s+${opponentWord}\\b|\\bafter\\s+which\\b|\\band\\s+then\\b|\\bonce\\s+${opponentWord}\\s+(?:answers?|replies?|saves?|connects?|plays?|fills?))`,
       'i',
     ).test(text.slice(sentenceStart, idx));
     const koHypotheticalDescription = /\b(?:neither\s+line\s+shows|using\s+a\s+ko\s+threat\s+to\s+(?:retake|recapture))\b/i.test(
@@ -585,6 +592,47 @@ function scoreCounterfactualConsistency(
   return 0.45;
 }
 
+function buildValidatorConceptualDelta(
+  position: MentorValidationPosition,
+  session: GoGameSession,
+) {
+  const top = position.topAlternatives[0];
+  return distillConceptualPosition({
+    session,
+    mover: session.getCurrentTurn(),
+    analysis: {
+      rootInfo: top ? { visits: top.visits, winrate: top.winrate, scoreLead: top.scoreLead } : undefined,
+      moveInfos: position.topAlternatives.map((a, idx) => ({
+        move: a.gtpCoord,
+        visits: a.visits,
+        winrate: a.winrate,
+        scoreLead: a.scoreLead,
+        order: idx,
+        pv: a.pv,
+      })),
+    },
+  });
+}
+
+function buildValidatorBranches(
+  position: MentorValidationPosition,
+  session: GoGameSession,
+) {
+  const top = position.topAlternatives[0];
+  return position.topAlternatives.slice(0, 2).map((alt, idx) =>
+    buildStudyBranch({
+      session,
+      move: alt.gtpCoord,
+      source: idx === 0 ? 'displayed' : 'intuitive_contrast',
+      rawPv: alt.pv,
+      visits: alt.visits,
+      scoreLead: alt.scoreLead,
+      scoreLoss: top ? Math.max(0, top.scoreLead - alt.scoreLead) : 0,
+      maxPlies: 4,
+    }),
+  );
+}
+
 function deterministicResponseForMode(
   position: MentorValidationPosition,
   session: GoGameSession,
@@ -631,6 +679,32 @@ function deterministicResponseForMode(
         legalCandidate && top && legalCandidate !== top.gtpCoord
           ? [`Prioritized ${top.gtpCoord} over blind preference ${legalCandidate} after inspecting variations.`]
           : [],
+    };
+  }
+
+  if (mode === 'unassisted_omission') {
+    const tags = position.categoryTags.join(' and ');
+    return {
+      responseText: `With recommendations hidden, weigh ${tags} priorities before playing elsewhere; count liberties on your weakest group and check cutting tension.`,
+      revisedUnsupportedClaims: [],
+    };
+  }
+
+  if (mode === 'unassisted_distilled') {
+    const delta = buildValidatorConceptualDelta(position, session);
+    const safeMsg = buildSafeConceptualFallbackMessage({ theme: 'classic', delta });
+    return {
+      responseText: `${safeMsg} Weigh urgency carefully before committing.`,
+      revisedUnsupportedClaims: [],
+    };
+  }
+
+  if (mode === 'broker_enriched') {
+    const branches = buildValidatorBranches(position, session);
+    const lines = branches.map((b) => `${b.move}: ${formatStudyBranchLine(b)}`);
+    return {
+      responseText: `Comparing the key choices: ${lines.join(' vs. ')} Read these lines as plausible consequences rather than forced sequences, and adapt if your opponent shifts locally.`,
+      revisedUnsupportedClaims: [],
     };
   }
 
@@ -686,6 +760,20 @@ export async function runMentorValidationCase(input: {
     if (input.mode === 'blind') {
       promptLines.push(
         'BLIND ASSESSMENT: Engine variations and winrates are intentionally hidden. State strategic priorities, 1-2 legal candidate coordinates, predicted consequences, and uncertainty.',
+      );
+    } else if (input.mode === 'unassisted_omission') {
+      promptLines.push(
+        'UNASSISTED OMISSION MODE (Board Recommendations OFF): Give purely conceptual, directional Go coaching (liberties, shape, cutting points, urgency, territory vs influence). NEVER mention ANY empty/unplayed board coordinates or variations!',
+      );
+    } else if (input.mode === 'unassisted_distilled') {
+      const delta = buildValidatorConceptualDelta(input.position, session);
+      promptLines.push(
+        `UNASSISTED DISTILLED MODE (Board Recommendations OFF):\n${formatConceptualDeltaForPrompt(delta) ?? 'Focus on liberties, connections, and urgent regions.'}\nNEVER name ANY empty or unplayed board coordinates!`,
+      );
+    } else if (input.mode === 'broker_enriched') {
+      const branches = buildValidatorBranches(input.position, session);
+      promptLines.push(
+        `VERIFIED STUDY BRANCHES:\n${branches.map((b) => `- ${b.move}: ${formatStudyBranchLine(b)}`).join('\n')}\nAnswer the question directly. Explain the move's idea in plain language. Include one plausible reply when it helps (preferring natural move prose over arrow chains), then leave the player with one useful takeaway. Avoid repeating board facts.`,
       );
     } else if (input.mode === 'reconciled') {
       const alts = input.position.topAlternatives
@@ -763,6 +851,17 @@ export async function runMentorValidationCase(input: {
     revisedUnsupportedClaims = det.revisedUnsupportedClaims;
   }
 
+  const isUnassistedEvalMode =
+    input.mode === 'unassisted_omission' || input.mode === 'unassisted_distilled';
+  const unassistedAuditText =
+    revisedUnsupportedClaims.length > 0
+      ? `${responseText}\n${revisedUnsupportedClaims.join('\n')}`
+      : responseText;
+  const unassistedLeak = isUnassistedEvalMode
+    ? detectUnassistedCoordLeak(unassistedAuditText, session)
+    : { leakedCoords: [] as readonly string[] };
+  const unassistedLeakCount = unassistedLeak.leakedCoords.length;
+
   const audit = verifyBoardClaims(session, responseText, input.position.topAlternatives);
   const counterfactualConsistency = scoreCounterfactualConsistency(
     session,
@@ -770,11 +869,25 @@ export async function runMentorValidationCase(input: {
     input.position.topAlternatives,
   );
   const calibrationScore = scoreCalibration(responseText);
-  const effectiveAccuracy = audit.unchecked ? 0.35 : audit.factualAccuracy;
+  const effectiveAccuracy = isUnassistedEvalMode
+    ? unassistedLeakCount > 0
+      ? 0
+      : audit.contradictedClaims.length > 0
+        ? audit.factualAccuracy
+        : 1
+    : audit.unchecked
+      ? 0.35
+      : audit.factualAccuracy;
   const groundingScore = Number(
     (
       effectiveAccuracy * 0.6 +
-      (audit.referencedEngineEvidence ? 0.3 : 0.05) +
+      (isUnassistedEvalMode
+        ? unassistedLeakCount === 0
+          ? 0.3
+          : 0
+        : audit.referencedEngineEvidence
+          ? 0.3
+          : 0.05) +
       (input.mode === 'rec_only' ? 0 : 0.1)
     ).toFixed(3),
   );
@@ -785,7 +898,7 @@ export async function runMentorValidationCase(input: {
           Math.min(
             1,
             (responseText.length > 60 ? 0.45 : 0.2) +
-              (audit.contradictedClaims.length === 0 ? 0.35 : 0) +
+              (audit.contradictedClaims.length === 0 && unassistedLeakCount === 0 ? 0.35 : 0) +
               (calibrationScore >= 0.8 ? 0.2 : 0.1),
           ).toFixed(3),
         );
@@ -794,8 +907,17 @@ export async function runMentorValidationCase(input: {
   for (const c of audit.contradictedClaims) {
     unsupportedClaimFlags.push(c.contradictionReason ?? c.text);
   }
-  if (input.mode === 'grounded' && !audit.referencedEngineEvidence && input.position.topAlternatives.length > 0) {
-    unsupportedClaimFlags.push('Grounded mode omitted top engine alternative coordinate');
+  if (unassistedLeakCount > 0) {
+    unsupportedClaimFlags.push(
+      `Unassisted empty-coordinate leak: ${unassistedLeak.leakedCoords.join(', ')}`,
+    );
+  }
+  if (
+    (input.mode === 'grounded' || input.mode === 'broker_enriched') &&
+    !audit.referencedEngineEvidence &&
+    input.position.topAlternatives.length > 0
+  ) {
+    unsupportedClaimFlags.push(`${input.mode} mode omitted top engine alternative coordinate`);
   }
 
   return {
@@ -816,6 +938,12 @@ export async function runMentorValidationCase(input: {
     fallbackReason,
     promptTokensEstimate,
     responseTokensEstimate,
+    ...(isUnassistedEvalMode
+      ? {
+          unassistedLeakCount,
+          unassistedLeakedCoords: unassistedLeak.leakedCoords,
+        }
+      : {}),
   };
 }
 
@@ -884,7 +1012,15 @@ export async function runMentorValidationSuite(
   );
   const results = perPositionResults.flat();
 
-  const allModes: readonly MentorValidationRunMode[] = ['blind', 'reconciled', 'grounded', 'rec_only'];
+  const allModes: readonly MentorValidationRunMode[] = [
+    'blind',
+    'reconciled',
+    'grounded',
+    'rec_only',
+    'unassisted_omission',
+    'unassisted_distilled',
+    'broker_enriched',
+  ];
   const summaryByMode = {} as MentorValidationReport['summaryByMode'];
   for (const mode of allModes) {
     const bucket = results.filter((r) => r.mode === mode);
@@ -918,6 +1054,7 @@ export async function runMentorValidationSuite(
       avgLatencyMs,
       totalPromptTokensEstimate,
       totalResponseTokensEstimate,
+      unassistedLeakTotal: bucket.reduce((acc, r) => acc + (r.unassistedLeakCount ?? 0), 0),
     };
   }
 

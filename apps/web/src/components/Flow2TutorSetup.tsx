@@ -317,7 +317,7 @@ export function MatchSetup(props: Setup) {
         </label>
       )}
       <label className="full-field spoiler min-h-[44px]"><input type="checkbox" checked={enrichedAnalysis} onChange={e => setEnrichedAnalysis(e.target.checked)}/> Enriched Analysis</label>
-      <p className="full-field">Explain move ideas, compare alternatives and explore likely replies. Uses more AI tokens and may take longer for detailed questions. Hidden recommendations stay hidden.</p>
+      <p className="full-field">Explore why moves work, compare alternatives and see likely replies. Detailed answers may take longer and use more AI tokens. Hidden recommendations stay hidden.</p>
     </div></fieldset>
     <fieldset><legend>Atmosphere</legend>
       <div className="fieldset-stack">

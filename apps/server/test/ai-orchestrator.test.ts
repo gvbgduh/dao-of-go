@@ -779,7 +779,7 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
       rules: game.rules,
       settings: game.settings,
     });
-    const withLoreAsk = await repo.appendAskBanter({
+    const withLoreAsk = (await repo.appendAskBanter({
       gameId: askGame.gameId,
       expectedGameRevision: askGame.gameRevision,
       requestId: 'ask_lore_1',
@@ -790,7 +790,7 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
       aiMood: 'calm',
       aiCoaching: null,
       containsReminiscenceLore: true,
-    });
+    })).game;
     const offFiltered = withLoreAsk.banterHistory.filter((b) => !b.containsReminiscenceLore);
     expect(offFiltered.length).toBe(0);
 

@@ -5,13 +5,22 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const local = (relPath) => path.resolve(root, relPath);
 
-const VALID_MODES = new Set(['blind', 'reconciled', 'grounded', 'rec_only']);
+const VALID_MODES = new Set([
+  'blind',
+  'reconciled',
+  'grounded',
+  'rec_only',
+  'unassisted_omission',
+  'unassisted_distilled',
+  'broker_enriched',
+]);
 
 function parseArgs(argv) {
   let providerId = null;
   let model = null;
   let thinkingLevel = null;
   let theme = 'classic';
+  let corpusArg = 'default';
   let modes = null;
   let positions = null;
   let limit = null;
@@ -35,6 +44,9 @@ function parseArgs(argv) {
       if (candidate === 'classic' || candidate === 'xianxia') {
         theme = candidate;
       }
+      i += 1;
+    } else if (arg === '--corpus' && i + 1 < argv.length) {
+      corpusArg = argv[i + 1];
       i += 1;
     } else if (arg === '--modes' && i + 1 < argv.length) {
       modes = argv[i + 1]
@@ -73,6 +85,7 @@ function parseArgs(argv) {
     model,
     thinkingLevel,
     theme,
+    corpusArg,
     modes,
     positions,
     limit,
@@ -90,14 +103,12 @@ if (!hasDist) {
 }
 
 const { runMentorValidationSuite } = await import('../apps/server/dist/intelligence/mentor-validator.js');
-const corpusPath = local('apps/server/test/fixtures/mentor-validation-corpus.json');
-let corpus = JSON.parse(await fs.readFile(corpusPath, 'utf8'));
-
 const {
   providerId,
   model,
   thinkingLevel,
   theme,
+  corpusArg,
   modes,
   positions,
   limit,
@@ -106,8 +117,18 @@ const {
   verbose,
 } = parseArgs(process.argv.slice(2));
 
+const corpusPath =
+  corpusArg === 'study'
+    ? local('apps/server/test/fixtures/study-eval-corpus.json')
+    : corpusArg === 'default'
+      ? local('apps/server/test/fixtures/mentor-validation-corpus.json')
+      : path.isAbsolute(corpusArg)
+        ? corpusArg
+        : path.resolve(process.cwd(), corpusArg);
+let corpus = JSON.parse(await fs.readFile(corpusPath, 'utf8'));
+
 if (modes !== null && modes.length === 0) {
-  console.error('No valid modes matched --modes filter. Expected: blind, reconciled, grounded, rec_only.');
+  console.error('No valid modes matched --modes filter.');
   process.exit(1);
 }
 if (positions && positions.length > 0) {
@@ -292,16 +313,30 @@ const summary = {
 console.log(JSON.stringify(summary, null, 2));
 
 const grounded = report.summaryByMode.grounded;
+const brokerEnriched = report.summaryByMode.broker_enriched;
+const unassistedOmission = report.summaryByMode.unassisted_omission;
+const unassistedDistilled = report.summaryByMode.unassisted_distilled;
+const unassistedLeakTotal =
+  (unassistedOmission?.unassistedLeakTotal ?? 0) +
+  (unassistedDistilled?.unassistedLeakTotal ?? 0);
+const unassistedUnsupportedTotal =
+  (unassistedOmission?.unsupportedFlagCount ?? 0) +
+  (unassistedDistilled?.unsupportedFlagCount ?? 0);
 const liveFallbackTotal = isLiveProvider
   ? Object.values(report.summaryByMode).reduce((sum, m) => sum + (m.fallbackCount ?? 0), 0)
   : 0;
 if (
   report.corpusSize === 0 ||
   (grounded && grounded.count > 0 && (grounded.avgFactualAccuracy < 0.9 || grounded.unsupportedFlagCount > 0)) ||
+  (brokerEnriched &&
+    brokerEnriched.count > 0 &&
+    (brokerEnriched.avgFactualAccuracy < 0.9 || brokerEnriched.unsupportedFlagCount > 0)) ||
+  unassistedLeakTotal > 0 ||
+  unassistedUnsupportedTotal > 0 ||
   liveFallbackTotal > 0
 ) {
   console.error(
-    `Mentor validation gate failed: avgFactualAccuracy=${grounded?.avgFactualAccuracy ?? 0}, unsupportedFlagCount=${grounded?.unsupportedFlagCount ?? 0}, liveFallbackTotal=${liveFallbackTotal}`,
+    `Mentor validation gate failed: avgFactualAccuracy=${grounded?.avgFactualAccuracy ?? 0}, brokerAcc=${brokerEnriched?.avgFactualAccuracy ?? 0}, unsupportedFlagCount=${grounded?.unsupportedFlagCount ?? 0}, brokerFlags=${brokerEnriched?.unsupportedFlagCount ?? 0}, unassistedLeakTotal=${unassistedLeakTotal}, unassistedUnsupportedTotal=${unassistedUnsupportedTotal}, liveFallbackTotal=${liveFallbackTotal}`,
   );
   process.exitCode = 1;
 }

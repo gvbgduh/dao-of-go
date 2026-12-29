@@ -613,4 +613,131 @@ describe('mentor-validator & synthetic corpus', () => {
     );
     expect(reconciledWithRevisions.length).toBeGreaterThan(0);
   });
+
+  it('validates study-eval-corpus.json (12 positions) across unassisted_omission, unassisted_distilled, and broker_enriched with zero leaks or contradictions', async () => {
+    const studyPath = path.resolve(__dirname, 'fixtures/study-eval-corpus.json');
+    const studyCorpus = JSON.parse(await fs.readFile(studyPath, 'utf8')) as readonly MentorValidationPosition[];
+    expect(studyCorpus).toHaveLength(12);
+
+    const report = await runMentorValidationSuite(studyCorpus, {
+      modes: ['unassisted_omission', 'unassisted_distilled', 'grounded', 'broker_enriched'],
+    });
+    expect(report.summaryByMode.unassisted_omission.unassistedLeakTotal).toBe(0);
+    expect(report.summaryByMode.unassisted_distilled.unassistedLeakTotal).toBe(0);
+    expect(report.summaryByMode.broker_enriched.unsupportedFlagCount).toBe(0);
+    expect(report.summaryByMode.broker_enriched.avgFactualAccuracy).toBe(1);
+
+    // Verify leak detector flags an empty coordinate in unassisted_distilled LLM output!
+    const catalog = await loadCuratedRosterFromDisk();
+    const leakyProvider: AiProvider = {
+      providerId: 'leaky_eval_mock',
+      getStatus: () => ({
+        providerId: 'leaky_eval_mock',
+        tier: 'byok_api',
+        enabled: true,
+        status: 'ready',
+        reason: null,
+        supportsThinkingLevel: false,
+        defaultModel: 'm',
+      }),
+      execute: async () => {
+        throw new Error('not expected');
+      },
+      executeJson: async () =>
+        JSON.stringify({ responseText: 'Try playing G5 right away.', revisedUnsupportedClaims: [] }),
+    };
+    const orch = new AiOrchestrator({ catalog, customProviders: [leakyProvider] });
+    const leakRes = await runMentorValidationCase({
+      position: studyCorpus[0]!,
+      mode: 'unassisted_distilled',
+      orchestrator: orch,
+      aiConfig: { providerId: 'leaky_eval_mock', model: 'm', thinkingLevel: null },
+      theme: 'classic',
+    });
+    expect(leakRes.unassistedLeakCount).toBe(1);
+    expect(leakRes.unassistedLeakedCoords).toEqual(['G5']);
+    expect(leakRes.unsupportedClaimFlags.some((f) => f.includes('Unassisted empty-coordinate leak'))).toBe(true);
+
+    // Lowercase & uppercase ko dependent clause ("after which you can retake at d1") should NOT false-positive.
+    const koPos = getPosition(studyCorpus, 'ko_fight');
+    const koSession = GoGameSession.replayFromPrefix(koPos.rules, koPos.moves, {
+      targetPhase: 'playing',
+    });
+    for (const prose of [
+      'white can save the stone with g5, after which you can retake at d1',
+      'White can save the stone with G5, after which you can retake at D1',
+    ]) {
+      const koAudit = verifyBoardClaims(koSession, prose, koPos.topAlternatives);
+      expect(koAudit.contradictedClaims).toHaveLength(0);
+      expect(koAudit.factualAccuracy).toBe(1);
+    }
+
+    // Immediate illegal ko recapture MUST still be flagged.
+    const illegalKo = verifyBoardClaims(koSession, 'Black can retake at D1 immediately.', koPos.topAlternatives);
+    expect(illegalKo.contradictedClaims.some((c) => c.coord === 'D1')).toBe(true);
+
+    // Empty coordinate inside revisedUnsupportedClaims MUST leak-flag in unassisted mode.
+    const leakInRevisedProvider: AiProvider = {
+      providerId: 'revised_leak_mock',
+      getStatus: () => ({
+        providerId: 'revised_leak_mock',
+        tier: 'byok_api',
+        enabled: true,
+        status: 'ready',
+        reason: null,
+        supportsThinkingLevel: false,
+        defaultModel: 'm',
+      }),
+      execute: async () => {
+        throw new Error('not expected');
+      },
+      executeJson: async () =>
+        JSON.stringify({
+          responseText: 'Focus on connecting your weak stones cleanly.',
+          revisedUnsupportedClaims: ['Retracted idea to play h7 right away.'],
+        }),
+    };
+    const leakRevOrch = new AiOrchestrator({ catalog, customProviders: [leakInRevisedProvider] });
+    const leakRevRes = await runMentorValidationCase({
+      position: studyCorpus[0]!,
+      mode: 'unassisted_distilled',
+      orchestrator: leakRevOrch,
+      aiConfig: { providerId: 'revised_leak_mock', model: 'm', thinkingLevel: null },
+      theme: 'classic',
+    });
+    expect(leakRevRes.unassistedLeakCount).toBe(1);
+    expect(leakRevRes.unassistedLeakedCoords).toEqual(['H7']);
+
+    // Factual contradiction on an allowed/occupied stone in unassisted mode MUST still be flagged.
+    const contradictionProvider: AiProvider = {
+      providerId: 'unassisted_contradiction_mock',
+      getStatus: () => ({
+        providerId: 'unassisted_contradiction_mock',
+        tier: 'byok_api',
+        enabled: true,
+        status: 'ready',
+        reason: null,
+        supportsThinkingLevel: false,
+        defaultModel: 'm',
+      }),
+      execute: async () => {
+        throw new Error('not expected');
+      },
+      executeJson: async () =>
+        JSON.stringify({
+          responseText: 'There is already a black stone at A1 right now.',
+          revisedUnsupportedClaims: [],
+        }),
+    };
+    const contraOrch = new AiOrchestrator({ catalog, customProviders: [contradictionProvider] });
+    const contraRes = await runMentorValidationCase({
+      position: getPosition(studyCorpus, 'life_death_eyes'),
+      mode: 'unassisted_distilled',
+      orchestrator: contraOrch,
+      aiConfig: { providerId: 'unassisted_contradiction_mock', model: 'm', thinkingLevel: null },
+      theme: 'classic',
+    });
+    expect(contraRes.audit.contradictedClaims.length).toBeGreaterThanOrEqual(1);
+    expect(contraRes.unsupportedClaimFlags.length).toBeGreaterThanOrEqual(1);
+  });
 });

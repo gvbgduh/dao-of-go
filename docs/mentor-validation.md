@@ -125,3 +125,16 @@ node scripts/validate-mentor.mjs --provider agy --model claude-opus-5-5-medium -
 # Subset spot check
 node scripts/validate-mentor.mjs --provider agy --model gemini-4-carbon-medium --modes grounded --positions ko_fight,territory_influence
 ```
+
+---
+
+## Study Evaluation Corpus & Unassisted Leak Gates (`#10 (Enriched Analysis, KataGo broker & Daoist intent)`)
+
+The validator also supports the expanded **12-position synthetic study corpus** (`apps/server/test/fixtures/study-eval-corpus.json`, adding `opening_direction_9x9`, `shape_ponnuki_kosumi`, `opening_13x13_direction`, and `variation_trap_9x9`) and three study-specific modes: `unassisted_omission`, `unassisted_distilled`, and `broker_enriched`.
+
+- **Auditor hardening:** `verifyBoardClaims` normalizes lowercase coordinates and handles deferred ko recapture clauses (`"after which"`, `"and then"`, `"once <opp> ..."`), while still flagging immediate illegal ko recaptures. Unassisted leak checks audit both `responseText` and `revisedUnsupportedClaims`, and `scripts/validate-mentor.mjs` fails the exit gate if `unassisted_omission` or `unassisted_distilled` emits any `unassistedLeakTotal > 0` or `unsupportedFlagCount > 0`.
+- **Full results & caveats:** See [Enriched Analysis, Study Broker & Unassisted Distillation Validation](./reports/2026-12-29-enriched-analysis-validation.md) (`48/48` live paired completions across **`codex` `gpt-6.2-sol`** and **`agy` `gemini-4-neon-medium`**, `0` empty-coord leaks, `1.000` `broker_enriched` accuracy & `0` flags on both models).
+
+```sh
+node scripts/validate-mentor.mjs --corpus study --modes unassisted_omission,unassisted_distilled,grounded,broker_enriched
+```

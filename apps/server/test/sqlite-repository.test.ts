@@ -93,9 +93,11 @@ it('persists staged turns, fences superseded workers and protects revisions acro
     playerQuestion: 'Why F6?', aiSpeakerName: 'Club Rival', aiMessage: 'To approach the corner.',
     aiMood: 'calm', aiCoaching: null, containsReminiscenceLore: false,
   } as const;
-  const asked = await other.appendAskBanter(ask);
+  const askedRes = await other.appendAskBanter(ask);
+  const asked = askedRes.game;
+  expect(askedRes.committed).toBe(true);
   expect(asked.gameRevision).toBe(5);
-  expect(await other.appendAskBanter(ask)).toEqual(asked);
+  expect(await other.appendAskBanter(ask)).toEqual({ game: asked, committed: false });
   await expect(other.appendAskBanter({ ...ask, playerQuestion: 'Changed question' }))
     .rejects.toBeInstanceOf(IdempotencyMismatchError);
   const race = await Promise.allSettled([

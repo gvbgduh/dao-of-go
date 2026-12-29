@@ -285,7 +285,7 @@ describe('analysis-broker', () => {
     ).toEqual({ kind: 'compareAlternatives', moves: ['G7'], source: 'planner' });
     expect(
       validatePlannerQuery({
-        rawQuery: { kind: 'evaluateVariation', variation: ['E6', 'F6', 'G6', 'H6', 'J6', 'K6', 'A1'] },
+        rawQuery: { kind: 'evaluateVariation', variation: ['E6', 'F6', 'G6', 'H6', 'J6', 'A2', 'A1'] },
         game,
         session,
         question: 'Show me a line',
@@ -335,5 +335,141 @@ describe('analysis-broker', () => {
       kataGo: fakeKataGo,
     });
     expect(probes).toBe(0);
+  });
+
+  it('preserves ko repeats, rejects suicide/disallowed middle plies, handles double pass with trailing move, and keeps stored vs fresh scores consistent', async () => {
+    // 1. Ko repeat variation parsing preserves repeated D1.
+    const { game, session } = makeStudyGame({ moves: ['E5', 'D5'] });
+    expect(
+      routeStudyQuestion({ game, session, question: 'What if D1 -> H7 -> G8 -> D1?', unassistedMode: false }),
+    ).toEqual({
+      kind: 'evaluateVariation',
+      moves: undefined,
+      variation: ['D1', 'H7', 'G8', 'D1'],
+      source: 'deterministic',
+    });
+
+    // 2. Suicide variation rejected cleanly (build corner eye completely surrounded by White).
+    const suicideRules = createRulesConfig({ boardSize: 9, komi: 7.5 });
+    const suicideSession = GoGameSession.create(suicideRules);
+    expect(suicideSession.playGtp('B', 'E5').ok).toBe(true);
+    expect(suicideSession.playGtp('W', 'B9').ok).toBe(true);
+    expect(suicideSession.playGtp('B', 'E6').ok).toBe(true);
+    expect(suicideSession.playGtp('W', 'A8').ok).toBe(true); // A9 is now suicide for Black!
+    const suicideGame: StoredGame = {
+      ...game,
+      rules: suicideRules,
+      moves: suicideSession.getMoves(),
+      turns: [],
+    };
+    const suicideCtx = createRequestAnalysisContext({
+      game: suicideGame,
+      session: suicideSession,
+      unassistedMode: false,
+      recommendationProfile: 'superhuman',
+      isGpu: false,
+    });
+    const suicideEv = await executeBrokerQuery({
+      ctx: suicideCtx,
+      query: { kind: 'evaluateVariation', variation: ['A9'] },
+      baseline: null,
+      kataGo: null,
+    });
+    expect(suicideEv.status).toBe('rejected');
+    expect(suicideEv.details.some((d) => d.toLowerCase().includes('suicide'))).toBe(true);
+
+    // 3. Disallowed or invalid middle planner ply rejects whole sequence instead of dropping & flipping colors.
+    expect(
+      validatePlannerQuery({
+        rawQuery: { kind: 'evaluateVariation', variation: ['E6', 'Z9', 'F6'] },
+        game,
+        session,
+        question: 'What if E6 then F6?',
+        unassistedMode: false,
+      }),
+    ).toBeNull();
+    expect(
+      validatePlannerQuery({
+        rawQuery: { kind: 'evaluateVariation', variation: ['E6', 'G7', 'F6'] },
+        game,
+        session,
+        question: 'What if E6 then F6?',
+        unassistedMode: true,
+      }),
+    ).toBeNull();
+
+    // 4. Double pass with trailing move stops at scoring without leaf KataGo eval.
+    let calledOnTrailingPass = false;
+    const passCtx = createRequestAnalysisContext({
+      game,
+      session,
+      unassistedMode: false,
+      recommendationProfile: 'superhuman',
+      isGpu: false,
+    });
+    const passEv = await executeBrokerQuery({
+      ctx: passCtx,
+      query: { kind: 'evaluateVariation', variation: ['PASS', 'PASS', 'E6'] },
+      baseline: null,
+      kataGo: {
+        async analyzePosition() {
+          calledOnTrailingPass = true;
+          return { rootInfo: { visits: 1, winrate: 0.5, scoreLead: 0 }, moveInfos: [] };
+        },
+      } as unknown as KataGoSupervisor,
+    });
+    expect(passEv.status).toBe('ok');
+    expect(passEv.headline).toBe('Variation PASS -> PASS');
+    expect(calledOnTrailingPass).toBe(false);
+
+    // 5. Divergent stored vs fresh scores/PVs never mix snapshots inside a branch.
+    const divGame = makeStudyGame({
+      recs: [
+        { gtpCoord: 'E6', scoreLead: 1.5, winrate: 0.55, pv: ['E6', 'D6', 'F5'] },
+        { gtpCoord: 'F5', scoreLead: 0.5, winrate: 0.51, pv: ['F5', 'G5'] },
+      ],
+    });
+    const divBaseline = {
+      rootInfo: { visits: 200, winrate: 0.62, scoreLead: 4.0 },
+      moveInfos: [
+        { move: 'G7', visits: 120, winrate: 0.62, scoreLead: 4.0, order: 0, pv: ['G7'] },
+        { move: 'E6', visits: 50, winrate: 0.53, scoreLead: 1.0, order: 1, pv: ['E6', 'F6'] },
+      ],
+    };
+    const explainEv = await executeBrokerQuery({
+      ctx: createRequestAnalysisContext({
+        game: divGame.game,
+        session: divGame.session,
+        unassistedMode: false,
+        recommendationProfile: 'superhuman',
+        isGpu: true,
+      }),
+      query: { kind: 'explainRecommendation', moves: ['E6'] },
+      baseline: divBaseline,
+      kataGo: null,
+    });
+    const explainBranch = explainEv.branches?.[0];
+    expect(explainBranch?.source).toBe('displayed');
+    expect(explainBranch?.scoreLead).toBeCloseTo(1.5);
+    expect(explainBranch?.scoreLoss).toBeCloseTo(0); // vs storedBestLead 1.5, not fresh 4.0!
+    expect(explainBranch?.continuation).toEqual(['E6', 'D6', 'F5']);
+
+    const compareEv = await executeBrokerQuery({
+      ctx: createRequestAnalysisContext({
+        game: divGame.game,
+        session: divGame.session,
+        unassistedMode: false,
+        recommendationProfile: 'superhuman',
+        isGpu: true,
+      }),
+      query: { kind: 'compareAlternatives', moves: ['E6'] },
+      baseline: divBaseline,
+      kataGo: null,
+    });
+    const compareBranch = compareEv.branches?.[0];
+    expect(compareBranch?.source).toBe('named');
+    expect(compareBranch?.scoreLead).toBeCloseTo(1.0);
+    expect(compareBranch?.scoreLoss).toBeCloseTo(3.0); // vs fresh baselineBestLead 4.0!
+    expect(compareBranch?.continuation).toEqual(['E6', 'F6']);
   });
 });

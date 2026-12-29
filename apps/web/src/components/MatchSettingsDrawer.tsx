@@ -884,7 +884,7 @@ function OpenMatchSettingsDrawer(props: MatchSettingsDrawerProps) {
               </span>
             </label>
             <p style={noteStyle}>
-              Explain move ideas, compare alternatives and explore likely replies. Uses more AI tokens and may take longer for detailed questions. Hidden recommendations stay hidden.
+              Explore why moves work, compare alternatives and see likely replies. Detailed answers may take longer and use more AI tokens. Hidden recommendations stay hidden.
             </p>
           </Section>
 

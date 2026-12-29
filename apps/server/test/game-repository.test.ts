@@ -176,7 +176,7 @@ describe('JsonFileGameRepository (WSL ext4 atomic JSON + CAS)', () => {
     expect(completedReplay.game).toEqual(completed);
 
     // Ask idempotency & mismatch check + saveGame monotonic cursor preservation.
-    const afterAsk = await reopened.appendAskBanter({
+    const afterAskRes = await reopened.appendAskBanter({
       gameId: 'game-1',
       expectedGameRevision: 4,
       requestId: 'ask-1',
@@ -188,7 +188,8 @@ describe('JsonFileGameRepository (WSL ext4 atomic JSON + CAS)', () => {
       aiCoaching: null,
       containsReminiscenceLore: false,
     });
-    expect(afterAsk.gameRevision).toBe(5);
+    expect(afterAskRes.committed).toBe(true);
+    expect(afterAskRes.game.gameRevision).toBe(5);
     await expect(
       reopened.appendAskBanter({
         gameId: 'game-1',
@@ -284,7 +285,7 @@ describe('JsonFileGameRepository (WSL ext4 atomic JSON + CAS)', () => {
     expect(rev4.gameRevision).toBe(4);
 
     // Ask at turn 1 (rev 5)
-    const rev5 = await repo.appendAskBanter({
+    const rev5Res = await repo.appendAskBanter({
       gameId: 'undo-game',
       expectedGameRevision: 4,
       requestId: 'ask-t1',
@@ -296,6 +297,7 @@ describe('JsonFileGameRepository (WSL ext4 atomic JSON + CAS)', () => {
       aiCoaching: null,
       containsReminiscenceLore: false,
     });
+    const rev5 = rev5Res.game;
     expect(rev5.gameRevision).toBe(5);
 
     // Turn 2: consecutive passes enter 'scoring' at rev 7 -> complete at rev 8

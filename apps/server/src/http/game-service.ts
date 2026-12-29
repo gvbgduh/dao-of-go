@@ -87,6 +87,7 @@ import {
   type RequestAnalysisContext,
 } from '../ai/analysis-broker.js';
 import {
+  detectUnassistedCoordLeak,
   distillConceptualPosition,
   extractNormalizedBoardCoords,
   resolveAskUnassistedMode,
@@ -283,6 +284,7 @@ export class GameService {
   readonly backupService: BackupService | null;
   readonly intelligenceService: IntelligenceService | null;
   private readonly activeEngineGames = new Map<string, number>();
+  private readonly askRequestDisclosure = new Map<string, boolean>();
 
   constructor(options: GameServiceOptions) {
     this.repo = options.repo;
@@ -2645,6 +2647,45 @@ export class GameService {
     };
   }
 
+  private tryResolveExistingAsk(
+    game: StoredGame,
+    session: GoGameSession,
+    gameId: string,
+    askTurnId: string,
+    requestId: string,
+    question: string,
+    unassistedMode: boolean,
+    allowedCoords: ReadonlySet<string>,
+  ): AskQuestionResponse | null {
+    const existingPlayerEntry = game.banterHistory.find(
+      (b) => b.turnId === askTurnId && b.speakerRole === 'player',
+    );
+    if (!existingPlayerEntry) return null;
+    if (existingPlayerEntry.message !== question) {
+      throw new IdempotencyMismatchError(requestId);
+    }
+    const existingAiEntry = game.banterHistory.find(
+      (b) => b.turnId === askTurnId && b.speakerRole === 'ai',
+    );
+    const disclosureKey = `${gameId}:${requestId}`;
+    const recordedUnassisted = this.askRequestDisclosure.get(disclosureKey);
+    if (recordedUnassisted !== undefined && recordedUnassisted !== unassistedMode) {
+      throw new IdempotencyMismatchError(requestId);
+    }
+    if (
+      unassistedMode &&
+      existingAiEntry &&
+      detectUnassistedCoordLeak(existingAiEntry.message, session, allowedCoords).leakedCoords.length > 0
+    ) {
+      throw new IdempotencyMismatchError(requestId);
+    }
+    return {
+      snapshot: this.buildSnapshot(game),
+      result: this.buildProjectedAskResult(game, askTurnId, existingAiEntry),
+      idempotentHit: true,
+    };
+  }
+
   async askQuestion(
     gameId: string,
     body: AskQuestionRequest,
@@ -2667,31 +2708,29 @@ export class GameService {
 
     const game = await this.repo.loadGame(gameId);
     const askTurnId = `ask_${requestId}`;
-    const existingPlayerEntry = game.banterHistory.find(
-      (b) => b.turnId === askTurnId && b.speakerRole === 'player',
+    const session = GoGameSession.replayFromPrefix(game.rules, game.moves, {
+      targetPhase: game.phase,
+    });
+    const unassistedMode = resolveAskUnassistedMode(game, body.recommendationsActive);
+    const allowedUnassistedCoords = unassistedMode
+      ? new Set(extractNormalizedBoardCoords(question, game.rules.boardSize))
+      : new Set<string>();
+    const existingResolved = this.tryResolveExistingAsk(
+      game,
+      session,
+      gameId,
+      askTurnId,
+      requestId,
+      question,
+      unassistedMode,
+      allowedUnassistedCoords,
     );
-    if (existingPlayerEntry) {
-      if (existingPlayerEntry.message !== question) {
-        throw new IdempotencyMismatchError(requestId);
-      }
-      const existingAiEntry = game.banterHistory.find(
-        (b) => b.turnId === askTurnId && b.speakerRole === 'ai',
-      );
-      return {
-        snapshot: this.buildSnapshot(game),
-        result: this.buildProjectedAskResult(game, askTurnId, existingAiEntry),
-        idempotentHit: true,
-      };
-    }
+    if (existingResolved) return existingResolved;
 
     if (game.gameRevision !== expectedGameRevision) {
       throw new RevisionConflictError(expectedGameRevision, game.gameRevision);
     }
 
-    const session = GoGameSession.replayFromPrefix(game.rules, game.moves, {
-      targetPhase: game.phase,
-    });
-    const unassistedMode = resolveAskUnassistedMode(game, body.recommendationsActive);
     const enriched = isEnrichedAnalysisEnabled(game.settings);
     const recProfile = resolveEffectiveRecommendationProfile(game.settings);
     const ctx = createRequestAnalysisContext({
@@ -2748,6 +2787,17 @@ export class GameService {
     if (enriched && brokerQuery && isMidGameAsk) {
       if (!(await ctx.assertFresh())) {
         const latest = await this.repo.loadGame(gameId);
+        const dup = this.tryResolveExistingAsk(
+          latest,
+          session,
+          gameId,
+          askTurnId,
+          requestId,
+          question,
+          unassistedMode,
+          allowedUnassistedCoords,
+        );
+        if (dup) return dup;
         throw new RevisionConflictError(expectedGameRevision, latest.gameRevision);
       }
       const ev = await executeBrokerQuery({
@@ -2761,6 +2811,17 @@ export class GameService {
 
     if (isMidGameAsk && !(await ctx.assertFresh())) {
       const latest = await this.repo.loadGame(gameId);
+      const dup = this.tryResolveExistingAsk(
+        latest,
+        session,
+        gameId,
+        askTurnId,
+        requestId,
+        question,
+        unassistedMode,
+        allowedUnassistedCoords,
+      );
+      if (dup) return dup;
       throw new RevisionConflictError(expectedGameRevision, latest.gameRevision);
     }
 
@@ -2772,9 +2833,6 @@ export class GameService {
             analysis: liveAskContext.baseline,
           })
         : null;
-    const allowedUnassistedCoords = unassistedMode
-      ? new Set(extractNormalizedBoardCoords(question, game.rules.boardSize))
-      : undefined;
 
     const rawAnswer = await this.orchestrator.answerQuestion({
       game,
@@ -2830,7 +2888,7 @@ export class GameService {
     const playerQuestionHidden = game.settings.theme === 'classic' && textContainsXianxiaTerms(question);
 
     const askEvId = this.sseHub.reserveEventId(gameId, game.latestEventId);
-    const updated = await this.repo.appendAskBanter({
+    const appendRes = await this.repo.appendAskBanter({
       gameId,
       expectedGameRevision,
       requestId,
@@ -2849,9 +2907,21 @@ export class GameService {
       fallbackUsed: answer.fallbackUsed,
       fallbackReason: answer.fallbackReason,
     });
+    const updated = appendRes.game;
 
     // If a concurrent duplicate Ask already committed first, return canonical winner result without double SSE emission.
-    if (updated.gameRevision === game.gameRevision) {
+    if (!appendRes.committed) {
+      const dup = this.tryResolveExistingAsk(
+        updated,
+        session,
+        gameId,
+        askTurnId,
+        requestId,
+        question,
+        unassistedMode,
+        allowedUnassistedCoords,
+      );
+      if (dup) return dup;
       const winnerAi = updated.banterHistory.find(
         (b) => b.turnId === askTurnId && b.speakerRole === 'ai',
       );
@@ -2861,6 +2931,7 @@ export class GameService {
         idempotentHit: true,
       };
     }
+    this.askRequestDisclosure.set(`${gameId}:${requestId}`, unassistedMode);
 
     const canBroadcastLore =
       updated.settings.theme === 'xianxia' && updated.settings.spoilerSettings.spoilersEnabled;

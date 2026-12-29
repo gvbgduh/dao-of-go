@@ -157,9 +157,13 @@ function coordToBoardRegion(gtpCoord: string, boardSize: number): string {
 
 function buildGameReviewSummary(
   game: StoredGame,
-  options?: { readonly unassisted?: boolean },
+  options?: { readonly unassisted?: boolean; readonly session?: GoGameSession },
 ): string {
   const unassisted = options?.unassisted === true;
+  const projectLine = (text: string): string =>
+    unassisted && options?.session
+      ? projectBanterForUnassisted(text, options.session)
+      : text;
   const evaluated = game.turns.filter(
     (t) => t.playerAssessment && t.playerAssessment.unknownReason !== 'offline_demo',
   );
@@ -217,7 +221,9 @@ function buildGameReviewSummary(
             .map((alt) => `${alt.gtpCoord}${alt.pv.length > 0 ? `[pv:${alt.pv.slice(0, 3).join('-')}]` : ''}`)
             .join(', ');
       lines.push(
-        `- Turn ${t.turnNumber} (${t.playerColor} ${t.playerMoveGtp}, quality=${a.moveQuality}${unassisted ? '' : `, loss=${a.scoreLoss?.toFixed(1) ?? 'n/a'}`}): ${a.tacticalFacts.summary}${alts ? `; stronger alternatives were ${alts}` : ''}`,
+        projectLine(
+          `- Turn ${t.turnNumber} (${t.playerColor} ${t.playerMoveGtp}, quality=${a.moveQuality}${unassisted ? '' : `, loss=${a.scoreLoss?.toFixed(1) ?? 'n/a'}`}): ${a.tacticalFacts.summary}${alts ? `; stronger alternatives were ${alts}` : ''}`,
+        ),
       );
     }
   }
@@ -226,7 +232,9 @@ function buildGameReviewSummary(
     for (const t of bestMoves) {
       const a = t.playerAssessment!;
       lines.push(
-        `- Turn ${t.turnNumber} (${t.playerColor} ${t.playerMoveGtp}, quality=${a.moveQuality}, loss=${a.scoreLoss?.toFixed(1) ?? '0.0'}): ${a.tacticalFacts.summary}`,
+        projectLine(
+          `- Turn ${t.turnNumber} (${t.playerColor} ${t.playerMoveGtp}, quality=${a.moveQuality}${unassisted ? '' : `, loss=${a.scoreLoss?.toFixed(1) ?? '0.0'}`}): ${a.tacticalFacts.summary}`,
+        ),
       );
     }
   }
@@ -245,7 +253,9 @@ function buildGameReviewSummary(
         .map((ut) => `T${ut.turnNumber}(${ut.playerColor} ${ut.playerMoveGtp}${ut.playerMoveQuality ? `:${ut.playerMoveQuality}` : ''}${ut.aiMoveGtp ? ` / ${ut.aiColor ?? 'AI'} ${ut.aiMoveGtp}` : ''})`)
         .join(', ');
       lines.push(
-        `- Rewound moves ${b.fromMoveCount}->${b.toMoveCount}${moveList ? ` [${moveList}]` : ''}${qualNotes ? `; turns: ${qualNotes}` : ''}`,
+        projectLine(
+          `- Rewound moves ${b.fromMoveCount}->${b.toMoveCount}${moveList ? ` [${moveList}]` : ''}${qualNotes ? `; turns: ${qualNotes}` : ''}`,
+        ),
       );
     }
   }
@@ -642,8 +652,10 @@ function renderUndoneBranchesSection(
   for (let i = 0; i < branches.length; i++) {
     const branch = branches[i]!;
     const undoNum = offset + i + 1;
+    const mask = (text: string): string =>
+      unassistedProjection ? projectBanterForUnassisted(text, unassistedProjection.session) : text;
     const movesStr = branch.undoneMoves.length > 0
-      ? branch.undoneMoves.map((m) => `${m.moveNumber}.${m.color} ${m.gtpCoord}`).join(', ')
+      ? branch.undoneMoves.map((m) => `${m.moveNumber}.${m.color} ${mask(m.gtpCoord)}`).join(', ')
       : '(none)';
     const lines: string[] = [
       `[Undo #${undoNum}: rewound moves from ${branch.fromMoveCount} -> ${branch.toMoveCount} | Undone moves: ${movesStr}]`,
@@ -654,9 +666,9 @@ function renderUndoneBranchesSection(
         .map((b) => b.turnId),
     );
     for (const ut of branch.undoneTurns) {
-      const pPart = `${ut.playerColor} ${ut.playerMoveGtp}${ut.playerMoveQuality ? ` (${ut.playerMoveQuality})` : ''}`;
+      const pPart = `${ut.playerColor} ${mask(ut.playerMoveGtp)}${ut.playerMoveQuality ? ` (${ut.playerMoveQuality})` : ''}`;
       const aPart = ut.aiMoveGtp
-        ? ` / ${ut.aiColor ?? 'AI'} ${ut.aiMoveGtp}${ut.aiTacticalSummary ? ` (${ut.aiTacticalSummary})` : ''}`
+        ? ` / ${ut.aiColor ?? 'AI'} ${mask(ut.aiMoveGtp)}${ut.aiTacticalSummary ? ` (${mask(ut.aiTacticalSummary)})` : ''}`
         : '';
       lines.push(`  Turn ${ut.turnNumber}: ${pPart}${aPart}`);
       if (
@@ -665,7 +677,7 @@ function renderUndoneBranchesSection(
         !banterPlayerTurnIds.has(ut.turnId) &&
         textAllowed(ut.playerMessage)
       ) {
-        lines.push(`  T${ut.turnNumber}(${ut.turnId}) [Player]: ${ut.playerMessage}`);
+        lines.push(`  T${ut.turnNumber}(${ut.turnId}) [Player]: ${mask(ut.playerMessage)}`);
       }
     }
     const eligibleUndoneBanter = filterEligibleHistory(
@@ -1023,7 +1035,7 @@ export function buildMaxContextPrompt(input: {
     }
     if (enriched) {
       suffixParts.push(
-        'When discussing these continuations, explain (1) the move’s purpose, (2) a likely reply and consequence (as plausible, not forced), and (3) a transferable Go lesson.',
+        'Answer the question directly. Explain the move’s idea in plain language. Include one plausible reply when it helps (prefer natural move wording over arrow chains), then leave the player with one useful takeaway. Avoid repeating board facts.',
       );
     }
   }
@@ -1095,7 +1107,7 @@ export function buildMaxContextPrompt(input: {
     suffixParts.push(
       '',
       '=== GAME REVIEW KEY TURNING POINTS ===',
-      buildGameReviewSummary(input.game, { unassisted: unassistedMode }),
+      buildGameReviewSummary(input.game, { unassisted: unassistedMode, session: input.session }),
     );
   }
   if (input.playerQuestion) {

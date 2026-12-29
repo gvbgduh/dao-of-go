@@ -5,6 +5,7 @@ import {
   detectUnassistedCoordLeak,
   distillConceptualPosition,
   extractNormalizedBoardCoords,
+  extractOrderedVariationTokens,
   projectBanterForUnassisted,
   resolveAskUnassistedMode,
   sanitizeToOccupiedCoordsOnly,
@@ -19,12 +20,12 @@ describe('conceptual-distiller', () => {
     expect(resolveAskUnassistedMode({ phase: 'finished' }, false)).toBe(false);
   });
 
-  it('normalizes fullwidth, lowercase, and spaced coords while ignoring unit phrases', () => {
+  it('normalizes fullwidth, lowercase, and spaced coords while keeping narrow lowercase "a" unit exception', () => {
     const coords = extractNormalizedBoardCoords(
       'Consider Ｄ４, e5, and F 6 — avoid playing a 2-stone group or b 3 moves too slowly.',
       9,
     );
-    expect(coords).toEqual(['D4', 'E5', 'F6']);
+    expect(coords).toEqual(['D4', 'E5', 'F6', 'B3']);
     expect(extractNormalizedBoardCoords('Out of bounds Z9 and K10 on 9x9.', 9)).toEqual([]);
   });
 
@@ -64,13 +65,14 @@ describe('conceptual-distiller', () => {
     expect(sanitized).not.toContain('D 4');
 
     const projected = projectBanterForUnassisted(
-      'Earlier you tried D4 and E5 while thinking about A9 (b 3 moves).',
+      'Earlier you tried D4 and E5 while thinking about A9 (a 2-stone group, b 3 moves).',
       session,
     );
     expect(projected).toContain('E5');
-    expect(projected).toContain('b 3 moves');
+    expect(projected).toContain('a 2-stone group');
     expect(projected).not.toContain('D4');
     expect(projected).not.toContain('A9');
+    expect(projected).not.toContain('b 3');
     expect(projected).toContain('[earlier intersection hidden]');
   });
 
@@ -106,5 +108,36 @@ describe('conceptual-distiller', () => {
 
     const fallback = buildSafeConceptualFallbackMessage({ theme: 'classic', delta });
     expect(detectUnassistedCoordLeak(fallback, session).leakedCoords).toEqual([]);
+  });
+
+  it('catches newline-separated, hyphen-adjacent, and undone coords while keeping narrow lowercase unit exception', () => {
+    const rules = createRulesConfig({ boardSize: 9, komi: 7.5 });
+    const base = GoGameSession.create(rules);
+    expect(base.playGtp('B', 'E5').ok).toBe(true);
+    expect(base.playGtp('W', 'F6').ok).toBe(true);
+    // Replay without F6 to simulate F6 having been undone back to empty.
+    const afterUndo = GoGameSession.replayFromPrefix(rules, base.getMoves().slice(0, 1), {
+      targetPhase: 'playing',
+    });
+
+    const coords = extractNormalizedBoardCoords(
+      'Check G\n5 and the g 5-point invasion or A 2-stone group, while a 2-stone group is prose.',
+      9,
+    );
+    expect(coords).toEqual(['G5', 'A2']);
+
+    const leak = detectUnassistedCoordLeak(
+      'Revisit F6, G\n5, or a g 5-point invasion — a 2-stone group stays fine.',
+      afterUndo,
+    );
+    expect(leak.leakedCoords).toEqual(['F6', 'G5']);
+
+    expect(extractOrderedVariationTokens('What about D1 -> H7 -> G8 -> D1 -> PASS?', 9)).toEqual([
+      'D1',
+      'H7',
+      'G8',
+      'D1',
+      'PASS',
+    ]);
   });
 });

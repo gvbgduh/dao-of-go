@@ -67,10 +67,73 @@ export function collectOccupiedCoordSet(session: GoGameSession): ReadonlySet<str
 const NON_COORD_UNIT_AFTER_RE =
   /^\s*(?:stones?|libert(?:y|ies)|points?|moves?|turns?|pl(?:y|ies)|groups?|eyes?|cuts?|times?|seconds?|pts?)\b/i;
 
+const COMPACT_OR_SPACED_COORD_RE =
+  /(?<![A-Za-z0-9])([A-HJ-Ta-hj-t])(?:[ \t\r\n\u00A0]+)?(1[0-9]|[1-9])(?![0-9A-Za-z])/g;
+
+interface CoordTokenMatch {
+  readonly start: number;
+  readonly end: number;
+  readonly coord: string;
+}
+
+/**
+ * Single shared tokenizer matching compact, fullwidth (after NFKC), lowercase,
+ * newline-separated, and hyphen-adjacent GTP coordinates while skipping only
+ * genuine lowercase article phrases like "a 2-stone group".
+ */
+function findNormalizedBoardCoordMatches(
+  normalized: string,
+  boardSize: BoardSize,
+): readonly CoordTokenMatch[] {
+  const matches: CoordTokenMatch[] = [];
+  for (const match of normalized.matchAll(COMPACT_OR_SPACED_COORD_RE)) {
+    const raw = match[0];
+    const col = match[1]!;
+    const row = match[2]!;
+    const start = match.index ?? 0;
+    const end = start + raw.length;
+    const hasWhitespace = raw.length !== col.length + row.length;
+    if (hasWhitespace && col === 'a') {
+      const after = normalized.slice(end, end + 24);
+      if (NON_COORD_UNIT_AFTER_RE.test(after) || /^-[A-Za-z]/.test(after)) {
+        continue;
+      }
+    }
+    const coord = `${col.toUpperCase()}${row}`;
+    try {
+      const v = gtpToVertex(coord, boardSize);
+      if (!v) continue;
+    } catch {
+      continue;
+    }
+    matches.push({ start, end, coord });
+  }
+  return matches;
+}
+
+function replaceBoardCoordMatches(
+  text: string,
+  boardSize: BoardSize,
+  replacer: (coord: string, raw: string) => string,
+): string {
+  const normalized = text.normalize('NFKC');
+  const matches = findNormalizedBoardCoordMatches(normalized, boardSize);
+  if (matches.length === 0) return normalized;
+  let out = '';
+  let cursor = 0;
+  for (const m of matches) {
+    out += normalized.slice(cursor, m.start);
+    out += replacer(m.coord, normalized.slice(m.start, m.end));
+    cursor = m.end;
+  }
+  out += normalized.slice(cursor);
+  return out;
+}
+
 /**
  * Extracts normalized in-bounds GTP coordinates from arbitrary prose, handling
- * fullwidth Unicode characters, lowercase letters, and spaced column/row forms
- * like "E 5" while avoiding false matches like "a 2-stone group".
+ * fullwidth Unicode characters, lowercase letters, whitespace/newlines, and
+ * hyphen-adjacent forms like "g 5-point invasion" while avoiding "a 2-stone group".
  */
 export function extractNormalizedBoardCoords(
   text: string,
@@ -79,36 +142,37 @@ export function extractNormalizedBoardCoords(
   const normalized = text.normalize('NFKC');
   const found: string[] = [];
   const seen = new Set<string>();
-  const record = (rawCol: string, rawRow: string) => {
-    const coord = `${rawCol.toUpperCase()}${rawRow}`;
-    try {
-      const v = gtpToVertex(coord, boardSize);
-      if (v && !seen.has(coord)) {
-        seen.add(coord);
-        found.push(coord);
-      }
-    } catch {
-      // Ignore out-of-bounds tokens.
+  for (const m of findNormalizedBoardCoordMatches(normalized, boardSize)) {
+    if (!seen.has(m.coord)) {
+      seen.add(m.coord);
+      found.push(m.coord);
     }
-  };
-
-  // Standard compact coordinates (e.g. D4, e12, d4).
-  for (const match of normalized.matchAll(/(?<![A-Za-z0-9])([A-HJ-Ta-hj-t])(1[0-9]|[1-9])(?![0-9A-Za-z])/g)) {
-    record(match[1]!, match[2]!);
   }
-
-  // Spaced variants (e.g. "E 5", "D\u00A010"), skipping lowercase "a <num> stones".
-  for (const match of normalized.matchAll(/(?<![A-Za-z0-9])([A-HJ-Ta-hj-t])[ \t\u00A0]+(1[0-9]|[1-9])(?![0-9A-Za-z-])/g)) {
-    const col = match[1]!;
-    const row = match[2]!;
-    const endIdx = (match.index ?? 0) + match[0].length;
-    const after = normalized.slice(endIdx, endIdx + 24);
-    if (col === 'a' && NON_COORD_UNIT_AFTER_RE.test(after)) continue;
-    if (NON_COORD_UNIT_AFTER_RE.test(after) && col === col.toLowerCase()) continue;
-    record(col, row);
-  }
-
   return found;
+}
+
+/**
+ * Extracts ordered GTP tokens (preserving duplicates such as ko recaptures
+ * and PASS tokens) for explicit variation parsing.
+ */
+export function extractOrderedVariationTokens(
+  text: string,
+  boardSize: BoardSize,
+  maxPlies = 6,
+): readonly string[] {
+  const normalized = text.normalize('NFKC');
+  const coordMatches = findNormalizedBoardCoordMatches(normalized, boardSize).map((m) => ({
+    start: m.start,
+    token: m.coord,
+  }));
+  const passMatches: Array<{ start: number; token: string }> = [];
+  for (const m of normalized.matchAll(/\bPASS\b/gi)) {
+    passMatches.push({ start: m.index ?? 0, token: 'PASS' });
+  }
+  return [...coordMatches, ...passMatches]
+    .sort((a, b) => a.start - b.start)
+    .slice(0, maxPlies)
+    .map((m) => m.token);
 }
 
 /**
@@ -121,41 +185,12 @@ export function sanitizeToOccupiedCoordsOnly(
   allowedEmptyCoords?: ReadonlySet<string>,
 ): string {
   const occupied = collectOccupiedCoordSet(session);
-  const size = session.rules.boardSize;
-  const normalized = text.normalize('NFKC');
-  const isAllowed = (coord: string): boolean =>
-    occupied.has(coord) || Boolean(allowedEmptyCoords?.has(coord));
-
-  let out = normalized.replace(
-    /(?<![A-Za-z0-9])([A-HJ-Ta-hj-t])(1[0-9]|[1-9])(?![0-9A-Za-z])/g,
-    (full, rawCol: string, rawRow: string) => {
-      const coord = `${rawCol.toUpperCase()}${rawRow}`;
-      try {
-        const v = gtpToVertex(coord, size);
-        if (!v) return full;
-      } catch {
-        return full;
-      }
-      return isAllowed(coord) ? full : 'a nearby area';
-    },
+  const allowedUpper = allowedEmptyCoords
+    ? new Set(Array.from(allowedEmptyCoords, (c) => c.trim().toUpperCase()))
+    : undefined;
+  return replaceBoardCoordMatches(text, session.rules.boardSize, (coord, raw) =>
+    occupied.has(coord) || Boolean(allowedUpper?.has(coord)) ? raw : 'a nearby area',
   );
-  out = out.replace(
-    /(?<![A-Za-z0-9])([A-HJ-Ta-hj-t])[ \t\u00A0]+(1[0-9]|[1-9])(?![0-9A-Za-z-])/g,
-    (full, rawCol: string, rawRow: string, offset: number) => {
-      const coord = `${rawCol.toUpperCase()}${rawRow}`;
-      const after = out.slice(offset + full.length, offset + full.length + 24);
-      if (rawCol === 'a' && NON_COORD_UNIT_AFTER_RE.test(after)) return full;
-      if (rawCol === rawCol.toLowerCase() && NON_COORD_UNIT_AFTER_RE.test(after)) return full;
-      try {
-        const v = gtpToVertex(coord, size);
-        if (!v) return full;
-      } catch {
-        return full;
-      }
-      return isAllowed(coord) ? full : 'a nearby area';
-    },
-  );
-  return out;
 }
 
 export function detectUnassistedCoordLeak(
@@ -182,40 +217,9 @@ export function projectBanterForUnassisted(
 ): string {
   const occupied = collectOccupiedCoordSet(session);
   const allowedUpper = new Set(Array.from(allowedCoords, (c) => c.trim().toUpperCase()));
-  const size = session.rules.boardSize;
-  const normalized = text.normalize('NFKC');
-  const keepCoord = (coord: string): boolean => occupied.has(coord) || allowedUpper.has(coord);
-
-  let out = normalized.replace(
-    /(?<![A-Za-z0-9])([A-HJ-Ta-hj-t])(1[0-9]|[1-9])(?![0-9A-Za-z])/g,
-    (full, rawCol: string, rawRow: string) => {
-      const coord = `${rawCol.toUpperCase()}${rawRow}`;
-      try {
-        const v = gtpToVertex(coord, size);
-        if (!v) return full;
-      } catch {
-        return full;
-      }
-      return keepCoord(coord) ? full : '[earlier intersection hidden]';
-    },
+  return replaceBoardCoordMatches(text, session.rules.boardSize, (coord, raw) =>
+    occupied.has(coord) || allowedUpper.has(coord) ? raw : '[earlier intersection hidden]',
   );
-  out = out.replace(
-    /(?<![A-Za-z0-9])([A-HJ-Ta-hj-t])[ \t\u00A0]+(1[0-9]|[1-9])(?![0-9A-Za-z-])/g,
-    (full, rawCol: string, rawRow: string, offset: number) => {
-      const coord = `${rawCol.toUpperCase()}${rawRow}`;
-      const after = out.slice(offset + full.length, offset + full.length + 24);
-      if (rawCol === 'a' && NON_COORD_UNIT_AFTER_RE.test(after)) return full;
-      if (rawCol === rawCol.toLowerCase() && NON_COORD_UNIT_AFTER_RE.test(after)) return full;
-      try {
-        const v = gtpToVertex(coord, size);
-        if (!v) return full;
-      } catch {
-        return full;
-      }
-      return keepCoord(coord) ? full : '[earlier intersection hidden]';
-    },
-  );
-  return out;
 }
 
 export function distillConceptualPosition(input: {
@@ -435,6 +439,6 @@ export function buildSafeConceptualFallbackMessage(input: {
       : `Pause and inspect the ${region}: count liberties on weak groups, check cutting points, and decide what is most urgent before claiming small territory.`;
   }
   return cue
-    ? `Keep your eyes steady on the ${region}: ${cue}. Guard your groups' breath and seams before chasing distant gains.`
-    : `Steady your gaze on the ${region}—count weak groups' breath, watch for cuts, and find what demands urgency before grabbing small edges.`;
+    ? `Keep your eyes steady on the ${region}: ${cue}. Count your liberties and watch for cuts, disciple.`
+    : `Steady your gaze on the ${region}. Count your liberties and watch for cuts, disciple, before grabbing small edges.`;
 }

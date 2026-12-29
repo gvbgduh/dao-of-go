@@ -10,7 +10,7 @@ import type {
   StoredGame,
   TurnRecord,
 } from '@dao-of-go/shared';
-import { coordToBoardRegion9 } from './conceptual-distiller.js';
+import { coordToBoardRegion9, sanitizeToOccupiedCoordsOnly } from './conceptual-distiller.js';
 import { replayPvSafely } from './study-evidence.js';
 
 function classifyUrgency(
@@ -228,16 +228,26 @@ export function buildRetrospectiveMoveIntentBrief(input: {
 
 export function formatMoveIntentBriefForPrompt(
   brief: MoveIntentBrief,
-  options?: { readonly unassisted?: boolean },
+  options?: {
+    readonly unassisted?: boolean;
+    readonly session?: GoGameSession;
+    readonly allowedCoords?: ReadonlySet<string>;
+  },
 ): string {
   const unassisted = options?.unassisted === true;
+  const rawChanges =
+    brief.whatChanged.length > 0 ? brief.whatChanged.join('; ') : 'placed a stone in the position';
+  const safeChanges =
+    unassisted && options?.session
+      ? sanitizeToOccupiedCoordsOnly(rawChanges, options.session, options.allowedCoords)
+      : rawChanges;
   const lines = [
     `Move ${brief.moveNumber} (${brief.color} ${brief.gtpCoord}) — Retrospective Move Intent:`,
-    `- What changed: ${brief.whatChanged.length > 0 ? brief.whatChanged.join('; ') : `placed a stone in the position`}`,
+    `- What changed: ${safeChanges}`,
     `- What I was aiming for: ${brief.aimSummary}`,
   ];
   if (!unassisted && brief.continuation.length > 1) {
-    lines.push(`- What might happen next (plausible line, not forced): ${brief.continuation.join('->')}`);
+    lines.push(`- What might happen next (plausible line, not forced): ${brief.continuation.join(', then ')}`);
   }
   if (brief.acceptedTradeoff) {
     lines.push(`- What I conceded: ${brief.acceptedTradeoff}`);

@@ -21,6 +21,7 @@ import type {
 } from '@dao-of-go/shared';
 import {
   extractNormalizedBoardCoords,
+  extractOrderedVariationTokens,
   sanitizeToOccupiedCoordsOnly,
 } from './conceptual-distiller.js';
 import { buildRetrospectiveMoveIntentBrief, formatMoveIntentBriefForPrompt } from './intent-card.js';
@@ -135,18 +136,18 @@ function getFreshStoredRecs(game: StoredGame, session: GoGameSession): readonly 
 }
 
 function extractExplicitVariation(question: string, boardSize: GoGameSession['rules']['boardSize']): readonly string[] {
-  // Explicit arrow/dash/comma sequences (e.g. "D4 -> E5 -> F6", "D4-E5-F6", "if I play D4, E5, F6").
-  const arrowSeqRe = /\b([A-HJ-T](?:1[0-9]|[1-9])(?:\s*(?:->|→|–|,|then|\bthen\b)\s*[A-HJ-T](?:1[0-9]|[1-9]))+)\b/i;
+  // Explicit arrow/dash/comma sequences (e.g. "D1 -> H7 -> G8 -> D1", "D4-E5-F6", "PASS -> PASS").
+  const arrowSeqRe = /\b((?:[A-HJ-T](?:1[0-9]|[1-9])|PASS)(?:\s*(?:->|→|–|,|-|\bthen\b)\s*(?:[A-HJ-T](?:1[0-9]|[1-9])|PASS))+)\b/i;
   const arrowMatch = arrowSeqRe.exec(question);
   if (arrowMatch?.[1]) {
-    const tokens = extractNormalizedBoardCoords(arrowMatch[1], boardSize);
-    if (tokens.length >= 2) return tokens.slice(0, BROKER_MAX_VARIATION_PLIES);
+    const tokens = extractOrderedVariationTokens(arrowMatch[1], boardSize, BROKER_MAX_VARIATION_PLIES);
+    if (tokens.length >= 2) return tokens;
   }
   // Phrases like "what if I play D4 and White answers E5" / "if B plays D4 White plays E5".
   if (/\b(?:what\s+if|suppose|if\s+(?:i|black|white)\s+play|if\s+they\s+(?:answer|reply)|variation|sequence|line)\b/i.test(question)) {
-    const tokens = extractNormalizedBoardCoords(question, boardSize);
+    const tokens = extractOrderedVariationTokens(question, boardSize, BROKER_MAX_VARIATION_PLIES);
     if (tokens.length >= 2 && !/\b(?:vs\.?|versus|compare|instead\s+of|or)\b/i.test(question)) {
-      return tokens.slice(0, BROKER_MAX_VARIATION_PLIES);
+      return tokens;
     }
   }
   return [];
@@ -350,13 +351,17 @@ export function validatePlannerQuery(input: {
   }
 
   if (rawQuery.kind === 'evaluateVariation') {
-    const cleaned = (rawQuery.variation ?? [])
-      .map(validateSingleCoord)
-      .filter((c): c is string => c !== null)
-      .filter((c) => !unassistedMode || questionCoords.has(c))
-      .slice(0, BROKER_MAX_VARIATION_PLIES);
-    if (cleaned.length === 0) return null;
-    return { kind: 'evaluateVariation', variation: cleaned, source: 'planner' };
+    const rawSeq = (rawQuery.variation ?? []).slice(0, BROKER_MAX_VARIATION_PLIES);
+    if (rawSeq.length === 0) return null;
+    const validatedSeq: string[] = [];
+    // Validate each ply in exact order; NEVER drop invalid/disallowed middle plies (which flips stone colors).
+    for (const raw of rawSeq) {
+      const coord = validateSingleCoord(raw);
+      if (!coord) return null;
+      if (unassistedMode && coord !== 'PASS' && !questionCoords.has(coord)) return null;
+      validatedSeq.push(coord);
+    }
+    return { kind: 'evaluateVariation', variation: validatedSeq, source: 'planner' };
   }
 
   return null;
@@ -543,34 +548,32 @@ export async function executeBrokerQuery(input: {
     const probedMap = await ensureProbeResults(contrastCoord ? [targetRaw, contrastCoord] : [targetRaw]);
 
     const makeBranch = (coord: string, source: StudyBranch['source']): StudyBranch => {
-      // Displayed-recommendation precedence: reuse stored display evidence FIRST for displayed moves!
+      // Keep displayed score, PV, and reference score strictly from the same stored search snapshot.
       const stored = storedMap.get(coord);
       const base = baselineMap.get(coord);
       const probe = probedMap.get(coord);
-      const scoreLead =
-        source === 'displayed' && stored
-          ? stored.scoreLead
-          : (base?.scoreLead ?? stored?.scoreLead ?? probe?.scoreLead ?? null);
-      const pv =
-        source === 'displayed' && stored && stored.pv.length > 0
-          ? stored.pv
-          : (base?.pv ?? stored?.pv ?? probe?.pv ?? []);
-      const visits = base?.visits ?? probe?.visits ?? null;
-      const refBest =
-        source === 'displayed' && stored && storedBestLead !== null
-          ? Math.max(storedBestLead, effectiveBestLead ?? storedBestLead)
-          : effectiveBestLead;
+      const useStored = source === 'displayed' && stored !== undefined;
+      const scoreLead = useStored
+        ? stored.scoreLead
+        : (base?.scoreLead ?? probe?.scoreLead ?? stored?.scoreLead ?? null);
+      const pv = useStored
+        ? stored.pv
+        : (base?.pv ?? probe?.pv ?? stored?.pv ?? []);
+      const visits = useStored ? null : (base?.visits ?? probe?.visits ?? null);
+      const refBest = useStored
+        ? storedBestLead
+        : (baselineBestLead ?? storedBestLead);
       const scoreLoss =
         scoreLead !== null && refBest !== null ? Math.max(0, refBest - scoreLead) : null;
       return buildStudyBranch({
         session,
         move: coord,
-        source,
+        source: useStored ? 'displayed' : source === 'displayed' ? 'named' : source,
         rawPv: pv,
         visits,
         scoreLead,
         scoreLoss,
-        humanPolicy: base?.humanPolicy ?? null,
+        humanPolicy: useStored ? null : (base?.humanPolicy ?? null),
         maxPlies: 4,
       });
     };
@@ -626,17 +629,24 @@ export async function executeBrokerQuery(input: {
       const stored = storedMap.get(coord);
       const base = baselineMap.get(coord);
       const probe = probedMap.get(coord);
-      const scoreLead = base?.scoreLead ?? stored?.scoreLead ?? probe?.scoreLead ?? null;
-      const pv = unassistedMode ? [] : (base?.pv ?? stored?.pv ?? probe?.pv ?? []);
-      const visits = base?.visits ?? probe?.visits ?? null;
+      const useFresh = base !== undefined || probe !== undefined;
+      const useStored = !unassistedMode && !useFresh && stored !== undefined;
+      const scoreLead = useFresh
+        ? (base?.scoreLead ?? probe?.scoreLead ?? null)
+        : (stored?.scoreLead ?? null);
+      const pv = unassistedMode
+        ? []
+        : useFresh
+          ? (base?.pv ?? probe?.pv ?? [])
+          : (stored?.pv ?? []);
+      const visits = useFresh ? (base?.visits ?? probe?.visits ?? null) : null;
+      const refBest = useFresh ? (baselineBestLead ?? storedBestLead) : storedBestLead;
       const scoreLoss =
-        scoreLead !== null && effectiveBestLead !== null
-          ? Math.max(0, effectiveBestLead - scoreLead)
-          : null;
+        scoreLead !== null && refBest !== null ? Math.max(0, refBest - scoreLead) : null;
       const branch = buildStudyBranch({
         session,
         move: coord,
-        source: storedMap.has(coord) && !unassistedMode ? 'displayed' : 'named',
+        source: useStored ? 'displayed' : 'named',
         rawPv: pv,
         visits,
         scoreLead: unassistedMode ? null : scoreLead,
@@ -700,7 +710,13 @@ export async function executeBrokerQuery(input: {
       kind: 'explainPlayedMove',
       status: 'ok',
       headline: `Move ${brief.moveNumber} (${brief.color} ${brief.gtpCoord}) intent`,
-      details: [formatMoveIntentBriefForPrompt(brief, { unassisted: unassistedMode })],
+      details: [
+        formatMoveIntentBriefForPrompt(brief, {
+          unassisted: unassistedMode,
+          session,
+          allowedCoords: new Set([brief.gtpCoord]),
+        }),
+      ],
       intentBrief: brief,
       redactedForUnassisted: unassistedMode,
     };
@@ -839,8 +855,8 @@ export function formatBrokerEvidenceForPrompt(
   if (lines.length === 0) return null;
   lines.push(
     unassisted
-      ? 'Use these conceptual facts naturally in character. NEVER print bracketed IDs ([P1]), raw scores, or any coordinates the player did not explicitly ask about.'
-      : 'Teach naturally in character: (1) the move’s purpose, (2) a likely reply and consequence (as plausible, not forced), and (3) a transferable Go lesson. Never print bracketed IDs ([P1]), internal labels, or raw telemetry jargon.',
+      ? 'Use these conceptual facts naturally in character. Avoid repeating board facts, and NEVER print bracketed IDs ([P1]), raw scores, or any coordinates the player did not explicitly ask about.'
+      : 'Answer the question directly. Explain the move’s idea in plain language. Include one plausible reply when it helps (prefer natural move wording over arrow chains), then leave the player with one useful takeaway. Avoid repeating board facts or printing bracketed IDs or internal tags.',
   );
   return lines.join('\n');
 }

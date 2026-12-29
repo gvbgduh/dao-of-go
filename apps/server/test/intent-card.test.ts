@@ -136,9 +136,9 @@ describe('intent-card', () => {
     expect(brief!.confidenceNote).toContain('Reconstructed');
 
     const unassistedText = formatMoveIntentBriefForPrompt(brief!, { unassisted: true });
-    expect(unassistedText).not.toContain('D5->E6->D6');
+    expect(unassistedText).not.toContain('D5, then E6, then D6');
     const assistedText = formatMoveIntentBriefForPrompt(brief!, { unassisted: false });
-    expect(assistedText).toContain('D5->E6->D6');
+    expect(assistedText).toContain('D5, then E6, then D6');
   });
 
   it('keeps strongScoreLoss null when shortlist lacks engine scoreLead (offline_demo)', () => {
@@ -185,5 +185,43 @@ describe('intent-card', () => {
       snapshotsCompatible: true,
     });
     expect(compatible!.whatChanged.some((w) => w.includes('bottom-left'))).toBe(true);
+  });
+
+  it('distinguishes White upper-left vs bottom-left ownership shifts and sanitizes empty coords in unassisted whatChanged', () => {
+    const { game, targetTurn } = makeGameWithAiTurn({
+      engineMode: 'katago_human_sl',
+      shortlistScoreLead: 0,
+      altScoreLead: 0.5,
+    });
+    const beforeOwn = new Array<number>(81).fill(0);
+    const afterUpperOwn = new Array<number>(81).fill(0);
+    // White-owned upper-left (x=0..2, y=0..2) -> negative ownership values.
+    for (let y = 0; y <= 2; y += 1) {
+      for (let x = 0; x <= 2; x += 1) {
+        afterUpperOwn[y * 9 + x] = -0.5;
+      }
+    }
+    const upperBrief = buildRetrospectiveMoveIntentBrief({
+      game,
+      targetTurn,
+      beforeAiAnalysis: { ownership: beforeOwn },
+      afterAiAnalysis: { ownership: afterUpperOwn },
+      snapshotsCompatible: true,
+    });
+    expect(upperBrief!.whatChanged.some((w) => w.includes('upper-left'))).toBe(true);
+    expect(upperBrief!.whatChanged.some((w) => w.includes('bottom-left'))).toBe(false);
+
+    const session = GoGameSession.replayFromPrefix(game.rules, game.moves, { targetPhase: 'playing' });
+    const briefWithEmptyCoord = {
+      ...upperBrief!,
+      whatChanged: ['kept D5 connected and eyed A9 as a follow-up'],
+    };
+    const sanitized = formatMoveIntentBriefForPrompt(briefWithEmptyCoord, {
+      unassisted: true,
+      session,
+    });
+    expect(sanitized).toContain('D5');
+    expect(sanitized).not.toContain('A9');
+    expect(sanitized).not.toContain('What might happen next');
   });
 });

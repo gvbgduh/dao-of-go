@@ -2162,7 +2162,7 @@ describe('M9 Intelligence Pipeline', () => {
 
     // Exchange 1: boilerplate structured review Ask (must NOT trigger redundant LLM call)
     expect(isBoilerplateReviewPrompt('Please give me a structured review of this game: summarize the overall flow.')).toBe(true);
-    const afterAsk1 = await repo.appendAskBanter({
+    const afterAsk1 = (await repo.appendAskBanter({
       gameId: baseGame.gameId,
       expectedGameRevision: baseGame.gameRevision,
       requestId: 'ask-boilerplate-1',
@@ -2178,7 +2178,7 @@ describe('M9 Intelligence Pipeline', () => {
       personaId: baseGame.settings.personaId,
       providerId: 'offline_demo',
       model: null,
-    });
+    })).game;
     expect(computeGameplayFingerprint(afterAsk1)).toBe(computeGameplayFingerprint(baseGame));
 
     await service.schedulePostGameDiscussionRefresh(afterAsk1.gameId, afterAsk1.gameRevision, {
@@ -2194,7 +2194,7 @@ describe('M9 Intelligence Pipeline', () => {
     expect(llmCalls).toBe(1); // skipped redundant LLM call on boilerplate Ask!
 
     // Exchanges 2 & 3: substantive player reflections (coalesce pending job for rev+1 when rev+2 arrives)
-    const afterAsk2 = await repo.appendAskBanter({
+    const afterAsk2 = (await repo.appendAskBanter({
       gameId: baseGame.gameId,
       expectedGameRevision: afterAsk1.gameRevision,
       requestId: 'ask-refl-2',
@@ -2210,11 +2210,11 @@ describe('M9 Intelligence Pipeline', () => {
       personaId: baseGame.settings.personaId,
       providerId: 'offline_demo',
       model: null,
-    });
+    })).game;
     await service.schedulePostGameDiscussionRefresh(afterAsk2.gameId, afterAsk2.gameRevision, {
       hasSubstantiveReflection: true,
     });
-    const afterAsk3 = await repo.appendAskBanter({
+    const afterAsk3 = (await repo.appendAskBanter({
       gameId: baseGame.gameId,
       expectedGameRevision: afterAsk2.gameRevision,
       requestId: 'ask-refl-3',
@@ -2230,7 +2230,7 @@ describe('M9 Intelligence Pipeline', () => {
       personaId: baseGame.settings.personaId,
       providerId: 'offline_demo',
       model: null,
-    });
+    })).game;
     await service.schedulePostGameDiscussionRefresh(afterAsk3.gameId, afterAsk3.gameRevision, {
       hasSubstantiveReflection: true,
     });
@@ -2264,7 +2264,7 @@ describe('M9 Intelligence Pipeline', () => {
 
     // Enable external sharing, add one more reflection (ask4), and confirm LLM weaves it cleanly.
     process.env.DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM = 'true';
-    const afterAsk3WithConsent = await repo.appendAskBanter({
+    const afterAsk3WithConsent = (await repo.appendAskBanter({
       gameId: baseGame.gameId,
       expectedGameRevision: afterAsk3.gameRevision,
       requestId: 'ask-refl-3b',
@@ -2280,7 +2280,7 @@ describe('M9 Intelligence Pipeline', () => {
       personaId: baseGame.settings.personaId,
       providerId: 'offline_demo',
       model: null,
-    });
+    })).game;
     await service.schedulePostGameDiscussionRefresh(
       afterAsk3WithConsent.gameId,
       afterAsk3WithConsent.gameRevision,
@@ -2347,7 +2347,7 @@ describe('M9 Intelligence Pipeline', () => {
       theme: 'classic',
       spoilerEligible: false,
     });
-    const afterAsk4 = await repo.appendAskBanter({
+    const afterAsk4 = (await repo.appendAskBanter({
       gameId: baseGame.gameId,
       expectedGameRevision: afterAsk3WithConsent.gameRevision,
       requestId: 'ask-refl-4',
@@ -2363,7 +2363,7 @@ describe('M9 Intelligence Pipeline', () => {
       personaId: baseGame.settings.personaId,
       providerId: 'offline_demo',
       model: null,
-    });
+    })).game;
     await service.schedulePostGameDiscussionRefresh(afterAsk4.gameId, afterAsk4.gameRevision, {
       hasSubstantiveReflection: true,
     });
@@ -2375,7 +2375,7 @@ describe('M9 Intelligence Pipeline', () => {
     expect(listAfterAsk4.entries.some((e) => e.entryId === saved.entryId)).toBe(true);
 
     // Classic/Spoiler projection scrubs Xianxia/lore text inside postGameDiscussion reflections
-    const spoilerAsk = await repo.appendAskBanter({
+    const spoilerAsk = (await repo.appendAskBanter({
       gameId: baseGame.gameId,
       expectedGameRevision: afterAsk4.gameRevision,
       requestId: 'ask-lore-5',
@@ -2391,7 +2391,7 @@ describe('M9 Intelligence Pipeline', () => {
       personaId: baseGame.settings.personaId,
       providerId: 'offline_demo',
       model: null,
-    });
+    })).game;
     await service.schedulePostGameDiscussionRefresh(spoilerAsk.gameId, spoilerAsk.gameRevision, {
       hasSubstantiveReflection: true,
     });
@@ -2406,7 +2406,7 @@ describe('M9 Intelligence Pipeline', () => {
 
     // Genuine leased-worker interleaving: lease rev N, enqueue rev N+1 while running, complete N, then N+1 runs cleanly.
     const revBeforeRunning = spoilerAsk.gameRevision;
-    const askN = await repo.appendAskBanter({
+    const askN = (await repo.appendAskBanter({
       gameId: baseGame.gameId,
       expectedGameRevision: revBeforeRunning,
       requestId: 'ask-leased-n',
@@ -2422,14 +2422,14 @@ describe('M9 Intelligence Pipeline', () => {
       personaId: baseGame.settings.personaId,
       providerId: 'offline_demo',
       model: null,
-    });
+    })).game;
     await service.schedulePostGameDiscussionRefresh(askN.gameId, askN.gameRevision, {
       hasSubstantiveReflection: true,
     });
     const leasedN = await repo.leaseNextJob({ kinds: ['post_game_review'] });
     expect(leasedN?.gameRev).toBe(askN.gameRevision);
 
-    const askN1 = await repo.appendAskBanter({
+    const askN1 = (await repo.appendAskBanter({
       gameId: baseGame.gameId,
       expectedGameRevision: askN.gameRevision,
       requestId: 'ask-leased-n1',
@@ -2445,7 +2445,7 @@ describe('M9 Intelligence Pipeline', () => {
       personaId: baseGame.settings.personaId,
       providerId: 'offline_demo',
       model: null,
-    });
+    })).game;
     await service.schedulePostGameDiscussionRefresh(askN1.gameId, askN1.gameRevision, {
       hasSubstantiveReflection: true,
     });

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   DEFAULT_SPOILER_SETTINGS,
   type AiModelOption,
@@ -68,7 +69,7 @@ function validateJsonAgainstSimpleSchema(
 
   if (value === null) {
     if (allowedTypes.length === 0 || allowedTypes.includes('null')) {
-      if (Array.isArray(schema.enum) && !schema.enum.includes(null)) {
+      if (Array.isArray(schema.enum) && !schema.enum.some((m) => isDeepStrictEqual(m, null))) {
         return `${path} must be one of ${JSON.stringify(schema.enum)}`;
       }
       return null;
@@ -89,9 +90,19 @@ function validateJsonAgainstSimpleSchema(
     if (!matchedType) {
       return `${path} must be ${allowedTypes.join(' | ')}`;
     }
+  } else if (Array.isArray(value)) {
+    matchedType = 'array';
+  } else if (typeof value === 'object') {
+    matchedType = 'object';
+  } else if (typeof value === 'string') {
+    matchedType = 'string';
+  } else if (typeof value === 'number' && Number.isFinite(value)) {
+    matchedType = 'number';
+  } else if (typeof value === 'boolean') {
+    matchedType = 'boolean';
   }
 
-  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
+  if (Array.isArray(schema.enum) && !schema.enum.some((m) => isDeepStrictEqual(m, value))) {
     return `${path} must be one of ${JSON.stringify(schema.enum)}`;
   }
 

@@ -139,6 +139,11 @@ export interface CompleteTurnNarrationResult {
   readonly committed: boolean;
 }
 
+export interface AppendAskBanterResult {
+  readonly game: StoredGame;
+  readonly committed: boolean;
+}
+
 export interface AppendAskBanterInput {
   readonly gameId: string;
   readonly expectedGameRevision: number;
@@ -197,7 +202,7 @@ export interface GameRepository {
   createOrResumeTurn(input: CreateOrResumeTurnInput): Promise<CreateOrResumeTurnResult>;
   commitEngineTurnResult(input: CommitEngineTurnInput): Promise<StoredGame>;
   completeTurnNarration(input: CompleteTurnNarrationInput): Promise<CompleteTurnNarrationResult>;
-  appendAskBanter(input: AppendAskBanterInput): Promise<StoredGame>;
+  appendAskBanter(input: AppendAskBanterInput): Promise<AppendAskBanterResult>;
   undoToMoveCount(input: UndoToMoveCountInput): Promise<StoredGame>;
   undoToRevision(input: UndoToRevisionInput): Promise<StoredGame>;
   updateSettings(input: UpdateSettingsInput): Promise<StoredGame>;

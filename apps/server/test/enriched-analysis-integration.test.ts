@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRulesConfig, GoGameSession } from '@dao-of-go/go-core';
 import type { KataGoSupervisor } from '@dao-of-go/go-core/katago';
 import { loadCuratedRosterFromDisk } from '../src/ai/fellow-daoists-bridge.js';
@@ -9,7 +9,7 @@ import { AiOrchestrator } from '../src/ai/orchestrator.js';
 import type { AiProvider } from '../src/ai/types.js';
 import { GameService } from '../src/http/game-service.js';
 import { SseHub } from '../src/http/sse-hub.js';
-import { RevisionConflictError } from '../src/repository/types.js';
+import { IdempotencyMismatchError, RevisionConflictError } from '../src/repository/types.js';
 import { SqliteGameRepository } from '../src/repository/sqlite-repository.js';
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -574,5 +574,316 @@ describe('enriched analysis integration (SQLite, GameService & Orchestrator)', (
     });
     expect(resumed2.idempotentHit).toBe(true);
     expect(resumed2.snapshot.turns.length).toBe(1);
+  });
+
+  it('deduplicates concurrent Ask requests at barrier (1 write, 1 SSE event) and rejects disclosure-mode mismatch', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-enriched-conc-ask-'));
+    cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const repo = new SqliteGameRepository(path.join(dir, 'test.sqlite'));
+    await repo.init();
+    cleanups.push(() => repo.close());
+    const catalog = await loadCuratedRosterFromDisk();
+
+    let bothEntered = 0;
+    let releaseBarrier!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+    let llmSeq = 0;
+    const provider: AiProvider = {
+      providerId: 'openai_api',
+      getStatus: () => ({
+        providerId: 'openai_api',
+        tier: 'byok_api',
+        enabled: true,
+        status: 'ready',
+        reason: null,
+        supportsThinkingLevel: false,
+        defaultModel: 'm',
+        lastProbedAt: null,
+      }),
+      async execute() {
+        const myNum = ++llmSeq;
+        bothEntered += 1;
+        if (bothEntered === 2) releaseBarrier();
+        await barrier;
+        return {
+          selectedCandidateId: null,
+          mood: 'calm',
+          message: `Canonical reply #${myNum}.`,
+          coaching: null,
+        };
+      },
+    };
+    const sseHub = new SseHub({ maxBufferSize: 32, keepaliveIntervalMs: 10_000 });
+    const dispatchSpy = vi.spyOn(sseHub, 'dispatchReservedEvent');
+    const svc = new GameService({
+      repo,
+      orchestrator: new AiOrchestrator({ catalog, customProviders: [provider] }),
+      catalog,
+      sseHub,
+    });
+
+    const created = await svc.createGame({
+      gameId: 'g_conc',
+      boardSize: 9,
+      flow: 'tutor',
+      engineMode: 'offline_demo',
+      aiConfig: { providerId: 'openai_api', model: 'm', thinkingLevel: null },
+    });
+
+    const [r1, r2] = await Promise.all([
+      svc.askQuestion('g_conc', {
+        expectedGameRevision: created.gameRevision,
+        requestId: 'same_req',
+        question: 'Any opening tips?',
+        recommendationsActive: true,
+      }),
+      svc.askQuestion('g_conc', {
+        expectedGameRevision: created.gameRevision,
+        requestId: 'same_req',
+        question: 'Any opening tips?',
+        recommendationsActive: true,
+      }),
+    ]);
+
+    expect([r1.idempotentHit, r2.idempotentHit].sort()).toEqual([false, true]);
+    expect(r1.result.output.message).toBe(r2.result.output.message);
+    const askEvents = dispatchSpy.mock.calls.filter((call) => call[3] === 'ask_completed');
+    expect(askEvents).toHaveLength(1);
+    const loaded = await repo.loadGame('g_conc');
+    expect(loaded.banterHistory.filter((b) => b.turnId === 'ask_same_req')).toHaveLength(2); // 1 player + 1 ai
+
+    // Reusing same requestId with opposite recommendationsActive must throw IdempotencyMismatchError.
+    await expect(
+      svc.askQuestion('g_conc', {
+        expectedGameRevision: created.gameRevision,
+        requestId: 'same_req',
+        question: 'Any opening tips?',
+        recommendationsActive: false,
+      }),
+    ).rejects.toBeInstanceOf(IdempotencyMismatchError);
+  });
+
+  it('drops stale narration SSE events when undo happens during paused turn narration', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-enriched-undo-narr-'));
+    cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const repo = new SqliteGameRepository(path.join(dir, 'test.sqlite'));
+    await repo.init();
+    cleanups.push(() => repo.close());
+    const catalog = await loadCuratedRosterFromDisk();
+
+    let markEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    let releaseNarration!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseNarration = resolve;
+    });
+    const slowProvider: AiProvider = {
+      providerId: 'openai_api',
+      getStatus: () => ({
+        providerId: 'openai_api',
+        tier: 'byok_api',
+        enabled: true,
+        status: 'ready',
+        reason: null,
+        supportsThinkingLevel: false,
+        defaultModel: 'm',
+        lastProbedAt: null,
+      }),
+      async execute(req) {
+        markEntered();
+        await gate;
+        return {
+          selectedCandidateId: req.kind === 'turn' ? 'cand_1' : null,
+          mood: 'calm',
+          message: 'Stale narration message.',
+          coaching: null,
+        };
+      },
+    };
+    const sseHub = new SseHub({ maxBufferSize: 32, keepaliveIntervalMs: 10_000 });
+    const dispatchSpy = vi.spyOn(sseHub, 'dispatchReservedEvent');
+    const kata = makeMockKataGo();
+    const svc = new GameService({
+      repo,
+      orchestrator: new AiOrchestrator({ catalog, customProviders: [slowProvider] }),
+      catalog,
+      sseHub,
+      kataGo: kata.mock,
+    });
+
+    const created = await svc.createGame({
+      gameId: 'g_undo_race',
+      boardSize: 9,
+      flow: 'tutor',
+      opponentMode: 'human_local',
+      engineMode: 'offline_demo',
+      coachingFrequency: 'active',
+      aiConfig: { providerId: 'openai_api', model: 'm', thinkingLevel: null },
+    });
+
+    const turnPromise = svc.playTurn('g_undo_race', {
+      expectedGameRevision: created.gameRevision,
+      requestId: 'slow_t1',
+      move: 'E5',
+    });
+    await entered;
+
+    const mid = await repo.loadGame('g_undo_race');
+    expect(mid.turns[0]?.phase).toBe('narration_pending');
+    await svc.undoTurn('g_undo_race', {
+      expectedGameRevision: mid.gameRevision,
+      targetMoveCount: 0,
+    });
+    releaseNarration();
+    await turnPromise.catch(() => {});
+
+    const staleCompleted = dispatchSpy.mock.calls.filter((call) => call[3] === 'turn_completed');
+    expect(staleCompleted).toHaveLength(0);
+    const after = await repo.loadGame('g_undo_race');
+    expect(after.moves).toHaveLength(0);
+  });
+
+  it('masks captured and undone empty coords across undo headers, raw player messages, and review summary in unassisted Ask', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-enriched-undo-mask-'));
+    cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const repo = new SqliteGameRepository(path.join(dir, 'test.sqlite'));
+    await repo.init();
+    cleanups.push(() => repo.close());
+    const catalog = await loadCuratedRosterFromDisk();
+
+    const prompts: string[] = [];
+    const provider: AiProvider = {
+      providerId: 'openai_api',
+      getStatus: () => ({
+        providerId: 'openai_api',
+        tier: 'byok_api',
+        enabled: true,
+        status: 'ready',
+        reason: null,
+        supportsThinkingLevel: false,
+        defaultModel: 'm',
+        lastProbedAt: null,
+      }),
+      async execute(req) {
+        prompts.push(req.prompt);
+        return {
+          selectedCandidateId: null,
+          mood: 'calm',
+          message: 'Keep your groups connected and count liberties.',
+          coaching: null,
+        };
+      },
+    };
+    const svc = new GameService({
+      repo,
+      orchestrator: new AiOrchestrator({ catalog, customProviders: [provider] }),
+      catalog,
+      sseHub: new SseHub({ maxBufferSize: 32, keepaliveIntervalMs: 10_000 }),
+    });
+
+    let rev = (
+      await svc.createGame({
+        gameId: 'g_mask',
+        boardSize: 9,
+        flow: 'tutor',
+        opponentMode: 'human_local',
+        engineMode: 'offline_demo',
+        coachingFrequency: 'off',
+        aiConfig: { providerId: 'openai_api', model: 'm', thinkingLevel: null },
+      })
+    ).gameRevision;
+
+    // Capture Black A9 with White B9 + A8, attaching raw coord notes in playerMessage.
+    const seq: Array<[string, string]> = [
+      ['A9', 'Starting corner at A9'],
+      ['B9', 'Surrounding near A9'],
+      ['E5', 'Center move'],
+      ['A8', 'Capturing A9 now'],
+    ];
+    for (let i = 0; i < seq.length; i += 1) {
+      const [move, message] = seq[i]!;
+      const res = await svc.playTurn('g_mask', {
+        expectedGameRevision: rev,
+        requestId: `m_${i}`,
+        move,
+        message,
+      });
+      rev = res.snapshot.gameRevision;
+    }
+
+    // Undo back to move 2 (E5, B9, A8 are all now empty; A9 stays occupied? Undo to 0 clears everything).
+    const undone = await svc.undoTurn('g_mask', {
+      expectedGameRevision: rev,
+      targetMoveCount: 0,
+    });
+
+    await svc.askQuestion('g_mask', {
+      expectedGameRevision: undone.gameRevision,
+      requestId: 'rev_unassisted',
+      question: 'Please review my game so far.',
+      recommendationsActive: false,
+    });
+    const lastPrompt = prompts.at(-1) ?? '';
+    expect(lastPrompt).toContain('Unassisted Play Mode (Board Recommendations OFF)');
+    expect(lastPrompt).not.toContain('Starting corner at A9');
+    expect(lastPrompt).not.toContain('Capturing A9 now');
+    expect(lastPrompt).not.toContain('A9');
+  });
+
+  it('enforces executeStructuredJson schema boundaries across null, integer, deep enum, omitted type, array, and number bounds', async () => {
+    const catalog = await loadCuratedRosterFromDisk();
+    let payload = '{}';
+    const provider: AiProvider = {
+      providerId: 'schema_mock',
+      getStatus: () => ({
+        providerId: 'schema_mock',
+        tier: 'byok_api',
+        enabled: true,
+        status: 'ready',
+        reason: null,
+        supportsThinkingLevel: false,
+        defaultModel: 'm',
+      }),
+      execute: async () => {
+        throw new Error('not expected');
+      },
+      executeJson: async () => payload,
+    };
+    const orch = new AiOrchestrator({ catalog, customProviders: [provider] });
+    const aiConfig = { providerId: 'schema_mock' as const, model: 'm', thinkingLevel: null };
+
+    const cases: Array<{
+      readonly name: string;
+      readonly schema: Record<string, unknown>;
+      readonly raw: string;
+      readonly ok: boolean;
+    }> = [
+      { name: 'null allowed', schema: { type: ['integer', 'null'] }, raw: 'null', ok: true },
+      { name: 'null disallowed', schema: { type: 'integer' }, raw: 'null', ok: false },
+      { name: 'fraction rejected for integer', schema: { type: 'integer' }, raw: '1.5', ok: false },
+      { name: 'integer accepted', schema: { type: 'integer' }, raw: '2', ok: true },
+      { name: 'structural enum match', schema: { enum: [{ a: 1, b: [2] }] }, raw: '{"b":[2],"a":1}', ok: true },
+      { name: 'structural enum mismatch', schema: { enum: [{ a: 1, b: [2] }] }, raw: '{"a":1,"b":[3]}', ok: false },
+      { name: 'omitted type array minItems fail', schema: { minItems: 2 }, raw: '[1]', ok: false },
+      { name: 'omitted type array maxItems fail', schema: { maxItems: 1 }, raw: '[1,2]', ok: false },
+      { name: 'omitted type number minimum fail', schema: { minimum: 5 }, raw: '4', ok: false },
+      { name: 'omitted type number maximum fail', schema: { maximum: 5 }, raw: '6', ok: false },
+      { name: 'omitted type number bounds pass', schema: { minimum: 1, maximum: 5 }, raw: '3', ok: true },
+    ];
+
+    for (const c of cases) {
+      payload = c.raw;
+      const res = await orch.executeStructuredJson({
+        aiConfig,
+        prompt: 'test',
+        outputSchema: c.schema,
+        parse: (parsed) => parsed,
+      });
+      expect(res.ok, c.name).toBe(c.ok);
+    }
   });
 });

@@ -16,6 +16,7 @@ import { GoGameSession } from '@dao-of-go/go-core';
 import { exportGameToSgf } from '@dao-of-go/go-core/sgf';
 import {
   type AppendAskBanterInput,
+  type AppendAskBanterResult,
   type CommitEngineTurnInput,
   type CompleteTurnNarrationInput,
   type CompleteTurnNarrationResult,
@@ -511,7 +512,7 @@ export abstract class GameRepositoryBase implements GameRepository {
     });
   }
 
-  async appendAskBanter(input: AppendAskBanterInput): Promise<StoredGame> {
+  async appendAskBanter(input: AppendAskBanterInput): Promise<AppendAskBanterResult> {
     return this.withGameLock(input.gameId, async () => {
       const game = await this.readGameUnsafe(input.gameId);
       const askTurnId = `ask_${input.requestId}`;
@@ -522,7 +523,7 @@ export abstract class GameRepositoryBase implements GameRepository {
         if (existingPlayerEntry.message !== input.playerQuestion) {
           throw new IdempotencyMismatchError(input.requestId);
         }
-        return structuredClone(game);
+        return { game: structuredClone(game), committed: false };
       }
       if (game.gameRevision !== input.expectedGameRevision) {
         throw new RevisionConflictError(input.expectedGameRevision, game.gameRevision);
@@ -583,7 +584,7 @@ export abstract class GameRepositoryBase implements GameRepository {
         updatedAt: now,
       };
       await this.writeGameUnsafe(updated);
-      return structuredClone(updated);
+      return { game: structuredClone(updated), committed: true };
     });
   }
 
