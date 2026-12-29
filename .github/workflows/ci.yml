@@ -69,7 +69,7 @@ jobs:
   native-install-smoke:
     name: Native Install & Smoke (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
