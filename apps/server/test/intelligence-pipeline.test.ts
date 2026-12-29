@@ -391,6 +391,7 @@ async function seedFinishedSyntheticGame(
       updatedAt: finishedAt,
     },
     created.gameRevision,
+    { preserveUpdatedAt: Boolean(options.updatedAt) },
   );
 }
 

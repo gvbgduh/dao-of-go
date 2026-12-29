@@ -237,6 +237,7 @@ async function seedDatasetGame(
       updatedAt: new Date(baseMs + 30_000).toISOString(),
     },
     created.gameRevision,
+    { preserveUpdatedAt: true },
   );
 }
 

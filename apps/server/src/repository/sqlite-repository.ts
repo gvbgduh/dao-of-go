@@ -678,7 +678,11 @@ export class SqliteGameRepository {
     });
   }
 
-  async saveGame(game: StoredGame, expectedGameRevision: number): Promise<StoredGame> {
+  async saveGame(
+    game: StoredGame,
+    expectedGameRevision: number,
+    options?: { readonly preserveUpdatedAt?: boolean },
+  ): Promise<StoredGame> {
     return this.withGameLock(game.gameId, async () => {
       const current = await this.readGameUnsafe(game.gameId);
       if (current.gameRevision !== expectedGameRevision) {
@@ -696,7 +700,10 @@ export class SqliteGameRepository {
           game.moves.length,
           game.phase,
         ),
-        updatedAt: new Date().toISOString(),
+        updatedAt:
+          options?.preserveUpdatedAt && game.updatedAt
+            ? game.updatedAt
+            : new Date().toISOString(),
       };
       await this.writeGameUnsafe(next);
       return structuredClone(next);
