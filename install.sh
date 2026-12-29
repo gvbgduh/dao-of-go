@@ -5,7 +5,7 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 node_is_supported() {
-  "$1" -e "const [M,m,p]=process.versions.node.split('.').map(Number); process.exit((M>26||(M===26&&(m>13||(m===13&&p>=1))))?0:1)" >/dev/null 2>&1
+  "$1" -e "const m=process.versions.node.match(/^(\d+)\.(\d+)\.(\d+)$/); if(!m)process.exit(1); const [M,n,p]=[Number(m[1]),Number(m[2]),Number(m[3])]; process.exit((M>26||(M===26&&(n>13||(n===13&&p>=1))))?0:1)" >/dev/null 2>&1
 }
 
 compute_sha256() {
@@ -79,9 +79,26 @@ bootstrap_portable_node() {
   fi
 
   DEST_DIR="$PORTABLE_DIR/$NODE_VER"
-  rm -rf "$DEST_DIR"
-  mv "$EXTRACTED_DIR" "$DEST_DIR"
-  ln -sfn "$NODE_VER" "$PORTABLE_DIR/current"
+  BACKUP_DIR="$STAGE_DIR/prev-version"
+  PREV_CURRENT="$(readlink "$PORTABLE_DIR/current" 2>/dev/null || true)"
+  MOVED_BACKUP=0
+  if [ -e "$DEST_DIR" ]; then
+    mv "$DEST_DIR" "$BACKUP_DIR"
+    MOVED_BACKUP=1
+  fi
+  if ! mv "$EXTRACTED_DIR" "$DEST_DIR" || ! ln -sfn "$NODE_VER" "$PORTABLE_DIR/current" || ! node_is_supported "$PORTABLE_DIR/current/bin/node"; then
+    rm -rf "$DEST_DIR"
+    if [ -n "$PREV_CURRENT" ]; then
+      ln -sfn "$PREV_CURRENT" "$PORTABLE_DIR/current"
+    else
+      rm -f "$PORTABLE_DIR/current"
+    fi
+    if [ "$MOVED_BACKUP" = "1" ] && [ -e "$BACKUP_DIR" ]; then
+      mv "$BACKUP_DIR" "$DEST_DIR"
+    fi
+    echo "Error: Failed to activate portable Node.js $NODE_VER cleanly." >&2
+    exit 1
+  fi
 
   "$PORTABLE_DIR/current/bin/node" -e "
     const fs = require('node:fs');

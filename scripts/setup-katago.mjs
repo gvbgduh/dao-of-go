@@ -1,18 +1,26 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const release = 'https://github.com/lightvector/KataGo/releases/download';
 const version = 'v1.18.1';
-const binaries = {
+const linuxBinaries = {
   eigenavx2: ['eigenavx2', '33e79780dbe3bf6ee859e16f64952cdfc90f7210c8f71ad978ffcba85ad20d79'],
   eigen: ['eigen', '993b642601e806037003d11e43775e7b4fc65281aed9b9469b7122f18fc16811'],
   cuda: ['cuda12.8-cudnn9.8.0', 'f84222594101abbde8a0df885c54fd8fcfe90a3c1a9ab140e0354fc28cbfa61c'],
   opencl: ['opencl', '81ecea81526adb412a392ec728dbdf9627e754df7cf1a7a3dbb8ef220182184a'],
+};
+const windowsBinaries = {
+  opencl: ['opencl', '1710db1903ab921aa6837a9599c8474f8a59f057650217c5d9bc125ee393a9ff'],
+  cuda: ['cuda12.8-cudnn9.8.0', '8caabc5675950f52d285a686c19727f7a56a982313a7f055ade060ba78df552e'],
+  eigenavx2: ['eigenavx2', '0d62ffa41ee04dd89dd1b80fe45e306c837231cb1e2dccb4f5780d0ca7c313db'],
+  eigen: ['eigen', '074485cf150c38aa3bb14ac9f54f2952ffefbceb44673709bbb8a83650bf95d6'],
 };
 const standardNet = 'kata1-b18c384nbt-s9996604416-d4316597426.bin.gz';
 const standardNetSha256 = '9d7a6afed8ff5b74894727e156f04f0cd36060a24824892008fbb6e0cba51f1d';
@@ -59,14 +67,21 @@ const OPTIONAL_NVJITLINK_WHEEL = {
   url: 'https://files.pythonhosted.org/packages/f6/74/86a07f1d0f42998ca1312f998bd3b9a7eff7f52378f4f270c8679c77fb9/nvidia_nvjitlink_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl',
 };
 
-const NVIDIA_SMI_CANDIDATES = [
-  'nvidia-smi',
-  '/usr/lib/wsl/lib/nvidia-smi',
-  '/usr/bin/nvidia-smi',
-];
+const NVIDIA_SMI_CANDIDATES = process.platform === 'win32'
+  ? [
+      'nvidia-smi.exe',
+      'nvidia-smi',
+      'C:\\Windows\\System32\\nvidia-smi.exe',
+      'C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe',
+    ]
+  : ['nvidia-smi', '/usr/lib/wsl/lib/nvidia-smi', '/usr/bin/nvidia-smi'];
+
+function isGpuBackend(backend) {
+  return backend === 'cuda' || backend === 'tensorrt' || backend === 'metal' || backend === 'opencl';
+}
 
 function buildAnalysisConfig(backend) {
-  const isGpu = backend === 'cuda' || backend === 'tensorrt';
+  const isGpu = isGpuBackend(backend);
   return [
     'reportAnalysisWinratesAs = BLACK',
     'numAnalysisThreads = 1',
@@ -81,8 +96,9 @@ function buildAnalysisConfig(backend) {
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     encoding: 'utf8',
-    timeout: 120_000,
+    timeout: 180_000,
     killSignal: 'SIGKILL',
+    ...(process.platform === 'win32' ? { windowsHide: true } : {}),
     ...options,
   });
   if (result.error) throw result.error;
@@ -92,9 +108,10 @@ function run(command, args, options = {}) {
   return result.stdout;
 }
 
-async function fileExists(filePath) {
+async function fileExists(filePath, mode = fs.constants.R_OK) {
+  if (typeof filePath !== 'string' || !filePath) return false;
   try {
-    await fs.access(filePath, fs.constants.R_OK);
+    await fs.access(filePath, mode);
     return true;
   } catch {
     return false;
@@ -108,11 +125,12 @@ async function sha256File(filePath) {
 }
 
 function queryNvidiaGpu() {
+  if (process.platform === 'darwin') return null;
   for (const bin of NVIDIA_SMI_CANDIDATES) {
     const res = spawnSync(
       bin,
       ['--query-gpu=name,memory.total,memory.used,compute_cap,driver_version', '--format=csv,noheader,nounits'],
-      { encoding: 'utf8', timeout: 5_000 },
+      { encoding: 'utf8', timeout: 5_000, ...(process.platform === 'win32' ? { windowsHide: true } : {}) },
     );
     if (res.status !== 0 || !res.stdout) continue;
     const line = res.stdout.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
@@ -141,15 +159,6 @@ async function hasSystemLib(pattern) {
   return libs.stdout.split(/\r?\n/).some((line) => pattern.test(line.trim()));
 }
 
-async function hasLibInDir(dir, pattern) {
-  try {
-    const entries = await fs.readdir(dir);
-    return entries.some((entry) => pattern.test(entry));
-  } catch {
-    return false;
-  }
-}
-
 async function detectCudaEligibility() {
   const gpu = queryNvidiaGpu();
   if (!gpu) return { ok: false, gpu: null, reason: 'No NVIDIA GPU detected via nvidia-smi' };
@@ -165,12 +174,16 @@ async function detectCudaEligibility() {
 }
 
 async function preferredCpuBackend() {
+  if (process.platform === 'win32') {
+    return 'eigenavx2';
+  }
   const cpu = await fs.readFile('/proc/cpuinfo', 'utf8').catch(() => '');
   return /\bavx2\b/i.test(cpu) ? 'eigenavx2' : 'eigen';
 }
 
 function buildChildEnv(libraryPaths) {
   const env = { ...process.env };
+  if (process.platform === 'win32') return env;
   const cleaned = libraryPaths.filter((p) => typeof p === 'string' && p.trim().length > 0);
   if (cleaned.length > 0) {
     const existing = env.LD_LIBRARY_PATH?.trim();
@@ -181,11 +194,33 @@ function buildChildEnv(libraryPaths) {
 
 async function download(url, file, expectedHash) {
   console.log(`Downloading ${path.basename(file)}`);
-  run('curl', ['-fsSL', '--retry', '2', '--output', file, url], { timeout: 900_000 });
-  const actual = await sha256File(file);
-  if (actual !== expectedHash) {
-    throw new Error(`SHA256 mismatch for ${url}\nExpected ${expectedHash}\nReceived ${actual}`);
+  let lastError = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(900_000) });
+      if (!res.ok || !res.body) {
+        throw new Error(`HTTP ${res.status} downloading ${url}`);
+      }
+      const hash = createHash('sha256');
+      const nodeStream = Readable.fromWeb(res.body);
+      nodeStream.on('data', (chunk) => hash.update(chunk));
+      await pipeline(nodeStream, createWriteStream(file));
+      const actual = hash.digest('hex');
+      if (actual.toLowerCase() !== expectedHash.toLowerCase()) {
+        throw new Error(`SHA256 mismatch for ${url}\nExpected ${expectedHash}\nReceived ${actual}`);
+      }
+      return;
+    } catch (err) {
+      lastError = err;
+      await fs.unlink(file).catch(() => {});
+      if (err instanceof Error && err.message.startsWith('SHA256 mismatch')) throw err;
+      if (attempt < 3) {
+        console.warn(`Download retry (${attempt}/2) for ${path.basename(file)}: ${err instanceof Error ? err.message : String(err)}`);
+        await new Promise((r) => setTimeout(r, 1_500 * attempt));
+      }
+    }
   }
+  throw lastError;
 }
 
 async function installWheelLibraries(wheel, localLibDir, stagingParent) {
@@ -358,14 +393,18 @@ async function smokeTestAndBenchmark(binaryPath, modelPath, humanModelPath, conf
     const child = spawn(
       binaryPath,
       ['analysis', '-config', configPath, '-model', modelPath, '-human-model', humanModelPath],
-      { cwd: path.dirname(binaryPath), env, stdio: ['pipe', 'pipe', 'pipe'] },
+      {
+        cwd: path.dirname(binaryPath),
+        env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        ...(process.platform === 'win32' ? { windowsHide: true } : {}),
+      },
     );
 
     let stdoutBuf = '';
     let stderrBuf = '';
     let benchStartMs = null;
     let smokeOk = false;
-    let benchResult = null;
     let settled = false;
 
     const finish = (err, value) => {
@@ -373,7 +412,20 @@ async function smokeTestAndBenchmark(binaryPath, modelPath, humanModelPath, conf
       settled = true;
       clearTimeout(timer);
       try { child.stdin.end(); } catch {}
-      try { child.kill('SIGKILL'); } catch {}
+      try {
+        if (process.platform === 'win32' && child.pid) {
+          const killRes = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+            windowsHide: true,
+            stdio: 'ignore',
+            timeout: 5_000,
+          });
+          if (killRes.error || killRes.status !== 0) {
+            child.kill('SIGKILL');
+          }
+        } else {
+          child.kill('SIGKILL');
+        }
+      } catch {}
       if (err) reject(err);
       else resolve(value);
     };
@@ -418,7 +470,7 @@ async function smokeTestAndBenchmark(binaryPath, modelPath, humanModelPath, conf
             const elapsedMs = Math.max(1, Date.now() - (benchStartMs ?? Date.now()));
             const rootVisits = parsed.rootInfo?.visits ?? 60;
             const gpuAfter = queryNvidiaGpu();
-            benchResult = {
+            const benchResult = {
               warmVisitsPerSec9x9: Number(((rootVisits * 1000) / elapsedMs).toFixed(1)),
               elapsedMs9x9: elapsedMs,
               rootVisits9x9: rootVisits,
@@ -479,14 +531,284 @@ async function readManifestSafe(manifestPath) {
   }
 }
 
-async function installBackend({ backend, dir, manifestPath, configPath, existingManifest, skipSmoke, allowFallbackToCpu }) {
+async function installMacOsBackend({ dir, manifestPath, existingManifest, requestedBackend, skipSmoke }) {
+  if (requestedBackend === 'cuda') {
+    throw new Error('CUDA backend is unavailable on macOS. Homebrew KataGo uses Apple Metal.');
+  }
+
+  let katagoBin = null;
+  for (const candidate of ['/opt/homebrew/bin/katago', '/usr/local/bin/katago']) {
+    if (await fileExists(candidate, fs.constants.X_OK)) {
+      katagoBin = candidate;
+      break;
+    }
+  }
+  if (!katagoBin) {
+    const whichRes = spawnSync('which', ['katago'], { encoding: 'utf8', timeout: 5_000 });
+    const found = whichRes.status === 0 ? whichRes.stdout.trim() : '';
+    if (found && (await fileExists(found, fs.constants.X_OK))) {
+      katagoBin = found;
+    }
+  }
+
+  if (!katagoBin) {
+    let brewBin = null;
+    for (const candidate of ['/opt/homebrew/bin/brew', '/usr/local/bin/brew']) {
+      if (await fileExists(candidate, fs.constants.X_OK)) {
+        brewBin = candidate;
+        break;
+      }
+    }
+    if (!brewBin) {
+      const whichBrew = spawnSync('which', ['brew'], { encoding: 'utf8', timeout: 5_000 });
+      const foundBrew = whichBrew.status === 0 ? whichBrew.stdout.trim() : '';
+      if (foundBrew && (await fileExists(foundBrew, fs.constants.X_OK))) {
+        brewBin = foundBrew;
+      }
+    }
+    if (!brewBin) {
+      throw new Error(
+        'KataGo and Homebrew were not found on macOS. Install Homebrew (https://brew.sh) or run "brew install katago" first.',
+      );
+    }
+    console.log('Installing KataGo via Homebrew (brew install katago)...');
+    run(brewBin, ['install', 'katago'], { stdio: 'inherit', timeout: 600_000 });
+
+    for (const candidate of ['/opt/homebrew/bin/katago', '/usr/local/bin/katago']) {
+      if (await fileExists(candidate, fs.constants.X_OK)) {
+        katagoBin = candidate;
+        break;
+      }
+    }
+    if (!katagoBin) {
+      throw new Error('brew install katago finished, but katago executable could not be found.');
+    }
+  }
+
+  const versionOut = run(katagoBin, ['version'], { timeout: 15_000 }).trim();
+  console.log(versionOut);
+
+  let detectedBackend = 'eigen';
+  if (/metal/i.test(versionOut)) detectedBackend = 'metal';
+  else if (/opencl/i.test(versionOut)) detectedBackend = 'opencl';
+  if (requestedBackend !== 'auto' && requestedBackend !== detectedBackend) {
+    throw new Error(
+      `Requested macOS KataGo backend "${requestedBackend}", but installed binary at ${katagoBin} reports "${detectedBackend}".`,
+    );
+  }
+  const backend = detectedBackend;
+
+  const installDir = await fs.mkdtemp(path.join(dir, `homebrew-${backend}-`));
+  let committed = false;
+  try {
+    const modelPath = path.join(installDir, standardNet);
+    const humanModelPath = path.join(installDir, humanNet);
+    const manifestConfigPath = path.join(installDir, 'analysis.cfg');
+
+    await reuseOrDownloadWeight(
+      standardNet,
+      standardNetSha256,
+      modelPath,
+      `https://media.katagotraining.org/uploaded/networks/models/kata1/${standardNet}`,
+      [existingManifest?.modelPath, existingManifest?.fallback?.modelPath],
+    );
+    await reuseOrDownloadWeight(
+      humanNet,
+      humanNetSha256,
+      humanModelPath,
+      `${release}/v1.15.0/${humanNet}`,
+      [existingManifest?.humanModelPath, existingManifest?.fallback?.humanModelPath],
+    );
+    await fs.writeFile(manifestConfigPath, buildAnalysisConfig(backend));
+
+    const benchmark = skipSmoke
+      ? null
+      : await smokeTestAndBenchmark(katagoBin, modelPath, humanModelPath, manifestConfigPath, []);
+
+    const manifest = {
+      backend,
+      binaryPath: katagoBin,
+      modelPath,
+      humanModelPath,
+      configPath: manifestConfigPath,
+      libraryPaths: [],
+      ...(backend === 'metal' ? { gpu: { name: 'Apple Metal' } } : {}),
+      ...(benchmark ? { benchmark } : {}),
+      installedAt: new Date().toISOString(),
+    };
+    const stagedManifest = path.join(installDir, 'install.json');
+    await fs.writeFile(stagedManifest, JSON.stringify(manifest, null, 2) + '\n');
+    await fs.rename(stagedManifest, manifestPath);
+    committed = true;
+    console.log(`Installed KataGo + Human-SL (${backend}) at ${manifestPath}`);
+  } finally {
+    if (!committed) await fs.rm(installDir, { recursive: true, force: true });
+  }
+}
+
+async function findBinaryRecursive(dir, fileName) {
+  const direct = path.join(dir, fileName);
+  if (await fileExists(direct, fs.constants.R_OK)) {
+    return direct;
+  }
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      const candidate = path.join(dir, entry.name, fileName);
+      if (await fileExists(candidate, fs.constants.R_OK)) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+async function installWindowsBackend({ backend, dir, manifestPath, existingManifest, skipSmoke, allowFallbackToCpu }) {
+  const isGpu = isGpuBackend(backend);
+  if (!Object.hasOwn(windowsBinaries, backend)) {
+    throw new Error(`Unsupported Windows KataGo backend: ${backend}`);
+  }
+  const gpuInfo = queryNvidiaGpu();
+  const installDir = await fs.mkdtemp(path.join(dir, `${version}-${backend}-`));
+  let committed = false;
+
+  try {
+    const [variant, binaryHash] = windowsBinaries[backend];
+    const zip = path.join(installDir, 'katago.zip');
+    await download(`${release}/${version}/katago-${version}-${variant}-windows-x64.zip`, zip, binaryHash);
+
+    run('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `Expand-Archive -LiteralPath '${zip.replace(/'/g, "''")}' -DestinationPath '${installDir.replace(/'/g, "''")}' -Force`,
+    ]);
+    await fs.unlink(zip).catch(() => {});
+
+    const binaryPath = await findBinaryRecursive(installDir, 'katago.exe');
+    if (!binaryPath) {
+      throw new Error('Windows KataGo archive did not contain katago.exe');
+    }
+
+    const versionOut = run(binaryPath, ['version'], {
+      cwd: path.dirname(binaryPath),
+      timeout: 15_000,
+    }).trim();
+    console.log(versionOut);
+
+    const modelPath = path.join(installDir, standardNet);
+    const humanModelPath = path.join(installDir, humanNet);
+    const manifestConfigPath = path.join(installDir, 'analysis.cfg');
+
+    await reuseOrDownloadWeight(
+      standardNet,
+      standardNetSha256,
+      modelPath,
+      `https://media.katagotraining.org/uploaded/networks/models/kata1/${standardNet}`,
+      [existingManifest?.modelPath, existingManifest?.fallback?.modelPath],
+    );
+    await reuseOrDownloadWeight(
+      humanNet,
+      humanNetSha256,
+      humanModelPath,
+      `${release}/v1.15.0/${humanNet}`,
+      [existingManifest?.humanModelPath, existingManifest?.fallback?.humanModelPath],
+    );
+
+    await fs.writeFile(manifestConfigPath, buildAnalysisConfig(backend));
+
+    const benchmark = skipSmoke
+      ? null
+      : await smokeTestAndBenchmark(binaryPath, modelPath, humanModelPath, manifestConfigPath, []);
+
+    let fallback = existingManifest?.fallback ?? null;
+    if (
+      isGpu &&
+      existingManifest &&
+      (existingManifest.backend === 'eigenavx2' || existingManifest.backend === 'eigen') &&
+      (await fileExists(existingManifest.binaryPath))
+    ) {
+      const cpuFallbackCfg = path.join(installDir, 'analysis.cpu-fallback.cfg');
+      await fs.writeFile(cpuFallbackCfg, buildAnalysisConfig(existingManifest.backend));
+      fallback = {
+        backend: existingManifest.backend,
+        binaryPath: existingManifest.binaryPath,
+        modelPath: existingManifest.modelPath,
+        humanModelPath: existingManifest.humanModelPath,
+        configPath: cpuFallbackCfg,
+        libraryPaths: [],
+      };
+    }
+
+    const manifest = {
+      backend,
+      binaryPath,
+      modelPath,
+      humanModelPath,
+      configPath: manifestConfigPath,
+      libraryPaths: [],
+      ...(gpuInfo
+        ? {
+            gpu: {
+              name: gpuInfo.name,
+              vramTotalMiB: gpuInfo.vramTotalMiB,
+              computeCap: gpuInfo.computeCap,
+              driverVersion: gpuInfo.driverVersion,
+            },
+          }
+        : {}),
+      ...(benchmark ? { benchmark } : {}),
+      ...(fallback ? { fallback } : {}),
+      installedAt: new Date().toISOString(),
+    };
+
+    const stagedManifest = path.join(installDir, 'install.json');
+    await fs.writeFile(stagedManifest, JSON.stringify(manifest, null, 2) + '\n');
+    await fs.rename(stagedManifest, manifestPath);
+    committed = true;
+    console.log(`Installed KataGo + Human-SL (${backend}) at ${manifestPath}`);
+  } catch (err) {
+    if (isGpu && allowFallbackToCpu) {
+      const cpuBackend = await preferredCpuBackend();
+      console.warn(
+        `${backend} setup failed (${err instanceof Error ? err.message : String(err)}). Falling back to ${cpuBackend}.`,
+      );
+      return installWindowsBackend({
+        backend: cpuBackend,
+        dir,
+        manifestPath,
+        existingManifest,
+        skipSmoke,
+        allowFallbackToCpu: cpuBackend === 'eigenavx2',
+      });
+    }
+    if (backend === 'eigenavx2' && allowFallbackToCpu) {
+      console.warn(
+        `eigenavx2 setup failed (${err instanceof Error ? err.message : String(err)}). Falling back to eigen.`,
+      );
+      return installWindowsBackend({
+        backend: 'eigen',
+        dir,
+        manifestPath,
+        existingManifest,
+        skipSmoke,
+        allowFallbackToCpu: false,
+      });
+    }
+    throw err;
+  } finally {
+    if (!committed) await fs.rm(installDir, { recursive: true, force: true });
+  }
+}
+
+async function installLinuxBackend({ backend, dir, manifestPath, configPath, existingManifest, skipSmoke, allowFallbackToCpu }) {
   const isGpu = backend === 'cuda';
   const cudaCheck = isGpu ? await detectCudaEligibility() : null;
   if (isGpu && !cudaCheck.ok) {
     if (!allowFallbackToCpu) throw new Error(cudaCheck.reason);
     const cpuBackend = await preferredCpuBackend();
     console.warn(`CUDA skipped (${cudaCheck.reason}); falling back to ${cpuBackend}.`);
-    return installBackend({
+    return installLinuxBackend({
       backend: cpuBackend,
       dir,
       manifestPath,
@@ -505,7 +827,7 @@ async function installBackend({ backend, dir, manifestPath, configPath, existing
       localLibDir = await ensureCudaRuntimeLibs(dir);
     }
 
-    const [variant, binaryHash] = binaries[backend];
+    const [variant, binaryHash] = linuxBinaries[backend];
     const zip = path.join(installDir, 'katago.zip');
     const packedBinary = path.join(installDir, 'katago');
     await download(`${release}/${version}/katago-${version}-${variant}-linux-x64.zip`, zip, binaryHash);
@@ -670,7 +992,7 @@ async function installBackend({ backend, dir, manifestPath, configPath, existing
     if (isGpu && allowFallbackToCpu) {
       const cpuBackend = await preferredCpuBackend();
       console.warn(`CUDA installation failed (${err instanceof Error ? err.message : String(err)}). Falling back to ${cpuBackend}.`);
-      return installBackend({
+      return installLinuxBackend({
         backend: cpuBackend,
         dir,
         manifestPath,
@@ -700,15 +1022,21 @@ async function main() {
   if (values.help) {
     console.log(
       [
-        'Usage: npm run setup:katago -- [--backend auto|eigenavx2|eigen|cuda|opencl] [--dir <path>] [--upgrade-gpu] [--skip-smoke] [--force]',
+        'Usage: npm run setup:katago -- [--backend auto|cuda|metal|opencl|eigenavx2|eigen] [--dir <path>] [--upgrade-gpu] [--skip-smoke] [--force]',
         'Default install directory: data/katago (repository root).',
-        'On NVIDIA Linux/WSL2 x64 hosts, --backend auto provisions SHA256-verified CUDA 12.8 + cuDNN 9.8 runtime libs into data/katago/lib/ with zero sudo.',
+        '  Linux/WSL2 x64: provisions SHA256-verified CUDA 12.8 + cuDNN 9.8 runtime libs into data/katago/lib/ with zero sudo when NVIDIA GPU is detected.',
+        '  macOS: installs/uses Homebrew KataGo (Apple Metal GPU) + install-time SHA256-verified model weights.',
+        '  Windows x64: downloads official KataGo .zip (OpenCL GPU default with CPU eigenavx2 fallback, or CUDA/Eigen) + install-time SHA256-verified model weights.',
       ].join('\n'),
     );
     return;
   }
-  if (process.platform !== 'linux' || process.arch !== 'x64') {
-    throw new Error('These pinned KataGo binaries require Linux x64 or WSL x64.');
+
+  const isLinuxX64 = process.platform === 'linux' && process.arch === 'x64';
+  const isDarwin = process.platform === 'darwin';
+  const isWindowsX64 = process.platform === 'win32' && process.arch === 'x64';
+  if (!isLinuxX64 && !isDarwin && !isWindowsX64) {
+    throw new Error(`Unsupported platform/arch for automatic KataGo install (${process.platform}/${process.arch}). Offline Demo works everywhere.`);
   }
 
   const dir = values.dir
@@ -727,66 +1055,117 @@ async function main() {
   });
 
   try {
-  const existingManifest = await readManifestSafe(manifestPath);
+    const existingManifest = await readManifestSafe(manifestPath);
 
-  if (values['upgrade-gpu']) {
-    if (existingManifest?.backend === 'cuda' && !values.force) {
-      console.log(`KataGo CUDA is already installed at ${manifestPath}. Use --force to reinstall.`);
+    if (isDarwin) {
+      if (!values.force && existingManifest && !values['upgrade-gpu']) {
+        console.log(`KataGo manifest already exists at ${manifestPath} (${existingManifest.backend}). Use --force to reinstall.`);
+        return;
+      }
+      await installMacOsBackend({
+        dir,
+        manifestPath,
+        existingManifest,
+        requestedBackend: values.backend,
+        skipSmoke: Boolean(values['skip-smoke']),
+      });
       return;
     }
-    const cudaCheck = await detectCudaEligibility();
-    if (!cudaCheck.ok) {
-      console.log(`Skipping GPU upgrade: ${cudaCheck.reason}`);
+
+    if (isWindowsX64) {
+      if (values['upgrade-gpu']) {
+        const gpuTarget = values.backend === 'cuda' ? 'cuda' : 'opencl';
+        if ((existingManifest?.backend === 'opencl' || existingManifest?.backend === 'cuda') && !values.force) {
+          console.log(`KataGo GPU (${existingManifest.backend}) is already installed at ${manifestPath}. Use --force to reinstall.`);
+          return;
+        }
+        await installWindowsBackend({
+          backend: gpuTarget,
+          dir,
+          manifestPath,
+          existingManifest,
+          skipSmoke: Boolean(values['skip-smoke']),
+          allowFallbackToCpu: !existingManifest,
+        });
+        return;
+      }
+
+      if (!values.force && existingManifest) {
+        console.log(`KataGo manifest already exists at ${manifestPath} (${existingManifest.backend}). Use --upgrade-gpu or --force to reinstall.`);
+        return;
+      }
+
+      const allowFallbackToCpu = values.backend === 'auto';
+      const backend = values.backend === 'auto' ? 'opencl' : values.backend;
+      await installWindowsBackend({
+        backend,
+        dir,
+        manifestPath,
+        existingManifest,
+        skipSmoke: Boolean(values['skip-smoke']),
+        allowFallbackToCpu,
+      });
       return;
     }
-    if (existingManifest) {
-      console.log(`Detected ${cudaCheck.gpu.name} (${cudaCheck.gpu.vramTotalMiB ?? '?'} MiB VRAM); upgrading KataGo from ${existingManifest.backend} to cuda (preserving ${existingManifest.backend} fallback)...`);
-    } else {
-      console.log(`Detected ${cudaCheck.gpu.name} (${cudaCheck.gpu.vramTotalMiB ?? '?'} MiB VRAM); installing KataGo CUDA...`);
+
+    if (values['upgrade-gpu']) {
+      if (existingManifest?.backend === 'cuda' && !values.force) {
+        console.log(`KataGo CUDA is already installed at ${manifestPath}. Use --force to reinstall.`);
+        return;
+      }
+      const cudaCheck = await detectCudaEligibility();
+      if (!cudaCheck.ok) {
+        console.log(`Skipping GPU upgrade: ${cudaCheck.reason}`);
+        return;
+      }
+      if (existingManifest) {
+        console.log(`Detected ${cudaCheck.gpu.name} (${cudaCheck.gpu.vramTotalMiB ?? '?'} MiB VRAM); upgrading KataGo from ${existingManifest.backend} to cuda (preserving ${existingManifest.backend} fallback)...`);
+      } else {
+        console.log(`Detected ${cudaCheck.gpu.name} (${cudaCheck.gpu.vramTotalMiB ?? '?'} MiB VRAM); installing KataGo CUDA...`);
+      }
+      await installLinuxBackend({
+        backend: 'cuda',
+        dir,
+        manifestPath,
+        configPath,
+        existingManifest,
+        skipSmoke: Boolean(values['skip-smoke']),
+        allowFallbackToCpu: !existingManifest,
+      });
+      return;
     }
-    await installBackend({
-      backend: 'cuda',
+
+    if (!values.force && existingManifest) {
+      console.log(`KataGo manifest already exists at ${manifestPath} (${existingManifest.backend}). Use --upgrade-gpu or --force to reinstall.`);
+      return;
+    }
+
+    let backend = values.backend;
+    let allowFallbackToCpu = false;
+    if (backend === 'auto') {
+      allowFallbackToCpu = true;
+      const cudaCheck = await detectCudaEligibility();
+      if (cudaCheck.ok) {
+        console.log(`Detected ${cudaCheck.gpu.name} (${cudaCheck.gpu.vramTotalMiB ?? '?'} MiB VRAM, driver ${cudaCheck.gpu.driverVersion ?? 'unknown'}); selecting cuda backend.`);
+        backend = 'cuda';
+      } else {
+        console.log(`GPU acceleration unavailable (${cudaCheck.reason}); selecting CPU backend.`);
+        backend = await preferredCpuBackend();
+      }
+    }
+    if (!Object.hasOwn(linuxBinaries, backend)) {
+      throw new Error(`Unsupported Linux KataGo backend: ${backend}`);
+    }
+
+    await installLinuxBackend({
+      backend,
       dir,
       manifestPath,
       configPath,
       existingManifest,
       skipSmoke: Boolean(values['skip-smoke']),
-      allowFallbackToCpu: !existingManifest,
+      allowFallbackToCpu,
     });
-    return;
-  }
-
-  if (!values.force && existingManifest) {
-    console.log(`KataGo manifest already exists at ${manifestPath} (${existingManifest.backend}). Use --upgrade-gpu or --force to reinstall.`);
-    return;
-  }
-
-  let backend = values.backend;
-  let allowFallbackToCpu = false;
-  if (backend === 'auto') {
-    allowFallbackToCpu = true;
-    const cudaCheck = await detectCudaEligibility();
-    if (cudaCheck.ok) {
-      console.log(`Detected ${cudaCheck.gpu.name} (${cudaCheck.gpu.vramTotalMiB ?? '?'} MiB VRAM, driver ${cudaCheck.gpu.driverVersion ?? 'unknown'}); selecting cuda backend.`);
-      backend = 'cuda';
-    } else {
-      console.log(`GPU acceleration unavailable (${cudaCheck.reason}); selecting CPU backend.`);
-      backend = await preferredCpuBackend();
-    }
-  }
-  if (!Object.hasOwn(binaries, backend)) {
-    throw new Error(`Unsupported backend: ${backend}`);
-  }
-
-  await installBackend({
-    backend,
-    dir,
-    manifestPath,
-    configPath,
-    existingManifest,
-    skipSmoke: Boolean(values['skip-smoke']),
-    allowFallbackToCpu,
-  });
   } finally {
     await lockHandle.close().catch(() => {});
     await fs.unlink(lockPath).catch(() => {});

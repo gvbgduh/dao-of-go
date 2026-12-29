@@ -22,7 +22,7 @@ const NODE_INDEX_TIMEOUT_MS = 4_000;
  */
 export function parseNodeVersion(raw) {
   if (typeof raw !== 'string') return null;
-  const match = raw.trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/);
+  const match = raw.trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/);
   if (!match) return null;
   const major = Number(match[1]);
   const minor = Number(match[2]);
@@ -30,13 +30,21 @@ export function parseNodeVersion(raw) {
   if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch)) {
     return null;
   }
-  return { major, minor, patch, version: `v${major}.${minor}.${patch}` };
+  const prerelease = match[4] ?? null;
+  return {
+    major,
+    minor,
+    patch,
+    prerelease,
+    version: `v${major}.${minor}.${patch}${prerelease ? `-${prerelease}` : ''}`,
+  };
 }
 
 /**
  * Compares two parsed semver objects (or version strings).
- * @param {string | { major: number; minor: number; patch: number }} a
- * @param {string | { major: number; minor: number; patch: number }} b
+ * Prerelease versions always sort below the corresponding stable release.
+ * @param {string | { major: number; minor: number; patch: number; prerelease?: string | null }} a
+ * @param {string | { major: number; minor: number; patch: number; prerelease?: string | null }} b
  * @returns {number}
  */
 export function compareNodeSemver(a, b) {
@@ -46,17 +54,22 @@ export function compareNodeSemver(a, b) {
   if (pa.major !== pb.major) return pa.major < pb.major ? -1 : 1;
   if (pa.minor !== pb.minor) return pa.minor < pb.minor ? -1 : 1;
   if (pa.patch !== pb.patch) return pa.patch < pb.patch ? -1 : 1;
-  return 0;
+  const aPre = pa.prerelease ?? null;
+  const bPre = pb.prerelease ?? null;
+  if (aPre === bPre) return 0;
+  if (aPre === null) return 1;
+  if (bPre === null) return -1;
+  return aPre < bPre ? -1 : 1;
 }
 
 /**
- * Returns true when `version` satisfies Node >= 26.13.1.
+ * Returns true when `version` is a stable release satisfying Node >= 26.13.1.
  * @param {string} version
  * @returns {boolean}
  */
 export function isSupportedNodeVersion(version) {
   const parsed = parseNodeVersion(version);
-  if (!parsed) return false;
+  if (!parsed || parsed.prerelease !== null) return false;
   const [minMajor, minMinor, minPatch] = MIN_NODE_VERSION;
   if (parsed.major !== minMajor) return parsed.major > minMajor;
   if (parsed.minor !== minMinor) return parsed.minor > minMinor;
@@ -65,7 +78,7 @@ export function isSupportedNodeVersion(version) {
 
 /**
  * Evaluates cached/remote nodejs.org index entries against `currentVersion`.
- * Scans all newer v26.x releases so intermediate security=true entries are flagged
+ * Scans all newer stable v26.x releases so intermediate security=true entries are flagged
  * even when the very latest patch has security=false.
  * @param {readonly Record<string, unknown>[]} entries
  * @param {string} currentVersion
@@ -78,7 +91,7 @@ export function analyzeNodeReleaseIndex(entries, currentVersion) {
   for (const entry of entries) {
     if (!entry || typeof entry !== 'object') continue;
     const parsed = parseNodeVersion(String(entry.version ?? ''));
-    if (!parsed || parsed.major !== NODE_MAJOR_LINE) continue;
+    if (!parsed || parsed.major !== NODE_MAJOR_LINE || parsed.prerelease !== null) continue;
     v26Entries.push({
       parsed,
       version: parsed.version,
@@ -350,21 +363,47 @@ function runChecked(command, args, options = {}) {
   return (result.stdout || '').trim();
 }
 
-async function setPortableCurrentPointer(portableDir, versionDir, binRelPath) {
+async function setPortableCurrentPointer(portableDir, versionDir, binRelPath, expectedVersion) {
   const currentPath = path.join(portableDir, 'current');
+  const currentBin = path.join(currentPath, binRelPath);
   if (process.platform === 'win32') {
-    const tmpLink = path.join(portableDir, `.current-next-${process.pid}`);
-    await fs.rm(tmpLink, { recursive: true, force: true }).catch(() => {});
-    await fs.symlink(versionDir, tmpLink, 'junction');
-    await fs.rm(currentPath, { recursive: true, force: true }).catch(() => {});
-    await fs.rename(tmpLink, currentPath);
+    const backupCurrent = path.join(portableDir, `.current-backup-${process.pid}`);
+    await fs.rm(backupCurrent, { recursive: true, force: true }).catch(() => {});
+    let movedCurrent = false;
+    try {
+      await fs.lstat(currentPath);
+      await fs.rename(currentPath, backupCurrent);
+      movedCurrent = true;
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+    }
+    try {
+      await fs.symlink(versionDir, currentPath, 'junction');
+      const verified = runChecked(currentBin, ['-v']);
+      if (verified !== expectedVersion) {
+        throw new Error(`Active portable Node check failed: expected ${expectedVersion}, got ${verified}`);
+      }
+      if (movedCurrent) {
+        await fs.rm(backupCurrent, { recursive: true, force: true }).catch(() => {});
+      }
+    } catch (err) {
+      await fs.rm(currentPath, { recursive: true, force: true }).catch(() => {});
+      if (movedCurrent) {
+        await fs.rename(backupCurrent, currentPath).catch(() => {});
+      }
+      throw err;
+    }
   } else {
     const tmpLink = path.join(portableDir, `.current.${process.pid}.tmp`);
     await fs.rm(tmpLink, { force: true }).catch(() => {});
     await fs.symlink(path.basename(versionDir), tmpLink);
     await fs.rename(tmpLink, currentPath);
+    const verified = runChecked(currentBin, ['-v']);
+    if (verified !== expectedVersion) {
+      throw new Error(`Active portable Node check failed: expected ${expectedVersion}, got ${verified}`);
+    }
   }
-  return path.join(currentPath, binRelPath);
+  return currentBin;
 }
 
 /**
@@ -407,15 +446,23 @@ export async function installPortableNode(options) {
   const portableDir = path.join(options.rootDir, NODE_PORTABLE_DIR_REL_PATH);
   const existingManifest = await readPortableNodeManifest(options.rootDir);
   if (!options.force && existingManifest?.version === version) {
-    const existingBin = path.join(portableDir, version, target.binRelPath);
-    const exists = await fs.access(existingBin).then(() => true, () => false);
+    const currentBin = path.join(portableDir, 'current', target.binRelPath);
+    const exists = await fs.access(currentBin).then(() => true, () => false);
     if (exists) {
-      return {
-        version,
-        upgraded: false,
-        binaryPath: existingManifest.binaryPath ?? existingBin,
-        manifest: existingManifest,
-      };
+      let currentOut = '';
+      try {
+        currentOut = runChecked(currentBin, ['-v']);
+      } catch {
+        currentOut = '';
+      }
+      if (currentOut === version) {
+        return {
+          version,
+          upgraded: false,
+          binaryPath: currentBin,
+          manifest: existingManifest,
+        };
+      }
     }
   }
 
@@ -440,6 +487,8 @@ export async function installPortableNode(options) {
   const archivePath = path.join(stageDir, archiveName);
   const extractDir = path.join(stageDir, 'unpacked');
   const versionDir = path.join(portableDir, version);
+  const backupVersionDir = path.join(stageDir, 'prev-version');
+  let backedUpVersion = false;
 
   try {
     console.log(`Downloading ${archiveName}...`);
@@ -469,27 +518,41 @@ export async function installPortableNode(options) {
       throw new Error(`Portable Node verification mismatch: expected ${version}, got ${verifiedVersion}`);
     }
 
-    await fs.rm(versionDir, { recursive: true, force: true }).catch(() => {});
-    await fs.rename(innerDir, versionDir);
+    try {
+      await fs.lstat(versionDir);
+      await fs.rename(versionDir, backupVersionDir);
+      backedUpVersion = true;
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+    }
 
-    const currentBin = await setPortableCurrentPointer(portableDir, versionDir, target.binRelPath);
-    const manifest = {
-      version,
-      source: 'portable',
-      platform: process.platform,
-      arch: process.arch,
-      binaryPath: currentBin,
-      versionDir,
-      sha256: expectedSha256,
-      installedAt: new Date().toISOString(),
-    };
-    await atomicWriteJson(path.join(portableDir, 'install.json'), manifest);
-    return {
-      version,
-      upgraded: true,
-      binaryPath: currentBin,
-      manifest,
-    };
+    try {
+      await fs.rename(innerDir, versionDir);
+      const currentBin = await setPortableCurrentPointer(portableDir, versionDir, target.binRelPath, version);
+      const manifest = {
+        version,
+        source: 'portable',
+        platform: process.platform,
+        arch: process.arch,
+        binaryPath: currentBin,
+        versionDir,
+        sha256: expectedSha256,
+        installedAt: new Date().toISOString(),
+      };
+      await atomicWriteJson(path.join(portableDir, 'install.json'), manifest);
+      return {
+        version,
+        upgraded: true,
+        binaryPath: currentBin,
+        manifest,
+      };
+    } catch (activationErr) {
+      await fs.rm(versionDir, { recursive: true, force: true }).catch(() => {});
+      if (backedUpVersion) {
+        await fs.rename(backupVersionDir, versionDir).catch(() => {});
+      }
+      throw activationErr;
+    }
   } finally {
     await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
   }

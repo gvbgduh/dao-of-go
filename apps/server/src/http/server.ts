@@ -868,6 +868,10 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
               sendJson(res, 200, await intelligenceService.retryGameReview(decodedGameId));
             } catch (err) {
               if (err instanceof GameNotFoundError) throw err;
+              if (err instanceof Error && /not finished/i.test(err.message)) {
+                sendJson(res, 409, { error: err.message });
+                return;
+              }
               throw new HttpValidationError(err instanceof Error ? err.message : 'Cannot retry review');
             }
             return;

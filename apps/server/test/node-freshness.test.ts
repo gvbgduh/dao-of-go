@@ -25,17 +25,27 @@ describe('Node.js 26 portability & cached security freshness guard', () => {
       major: 26,
       minor: 14,
       patch: 0,
+      prerelease: null,
       version: 'v26.14.0',
     });
     expect(parseNodeVersion('26.13.1')).toEqual({
       major: 26,
       minor: 13,
       patch: 1,
+      prerelease: null,
       version: 'v26.13.1',
+    });
+    expect(parseNodeVersion('v26.13.1-nightly.1')).toEqual({
+      major: 26,
+      minor: 13,
+      patch: 1,
+      prerelease: 'nightly.1',
+      version: 'v26.13.1-nightly.1',
     });
     expect(parseNodeVersion('invalid')).toBeNull();
 
     expect(isSupportedNodeVersion('v26.13.0')).toBe(false);
+    expect(isSupportedNodeVersion('v26.13.1-nightly.1')).toBe(false);
     expect(isSupportedNodeVersion('v25.9.0')).toBe(false);
     expect(isSupportedNodeVersion('v26.13.1')).toBe(true);
     expect(isSupportedNodeVersion('v26.15.1')).toBe(true);
@@ -65,6 +75,11 @@ describe('Node.js 26 portability & cached security freshness guard', () => {
     expect(notice).toContain('v26.14.0');
     expect(notice).toContain('v26.15.1');
     expect(notice).toContain('security update v26.15.0');
+
+    const onNightly2613 = analyzeNodeReleaseIndex(sampleIndex, 'v26.13.1-nightly.1');
+    expect(onNightly2613?.hasUpdate).toBe(true);
+    expect(onNightly2613?.hasSecurityUpdate).toBe(true);
+    expect(onNightly2613?.securityReleases.some((r) => r.version === 'v26.13.1')).toBe(true);
 
     const onLatest = analyzeNodeReleaseIndex(sampleIndex, 'v26.15.1');
     expect(onLatest).toEqual({

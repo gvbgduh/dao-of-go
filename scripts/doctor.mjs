@@ -13,7 +13,16 @@ import {
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const local = (file) => path.resolve(root, file);
-const NVIDIA_SMI_CANDIDATES = ['nvidia-smi', '/usr/lib/wsl/lib/nvidia-smi', '/usr/bin/nvidia-smi'];
+const IS_WIN32 = process.platform === 'win32';
+const EXEC_MODE = IS_WIN32 ? constants.R_OK : constants.X_OK;
+const NVIDIA_SMI_CANDIDATES = IS_WIN32
+  ? [
+      'nvidia-smi.exe',
+      'nvidia-smi',
+      'C:\\Windows\\System32\\nvidia-smi.exe',
+      'C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe',
+    ]
+  : ['nvidia-smi', '/usr/lib/wsl/lib/nvidia-smi', '/usr/bin/nvidia-smi'];
 
 function check(label, ok, detail, required = true) {
   console.log(`${ok ? 'OK' : required ? 'FAIL' : 'OPTIONAL'}  ${label} — ${detail}`);
@@ -31,11 +40,12 @@ async function isFile(file, mode = constants.R_OK) {
 }
 
 function detectGpu() {
+  if (process.platform === 'darwin') return null;
   for (const bin of NVIDIA_SMI_CANDIDATES) {
     const res = spawnSync(
       bin,
       ['--query-gpu=name,memory.total,driver_version', '--format=csv,noheader,nounits'],
-      { encoding: 'utf8', timeout: 5_000 },
+      { encoding: 'utf8', timeout: 5_000, ...(IS_WIN32 ? { windowsHide: true } : {}) },
     );
     if (res.status !== 0 || !res.stdout) continue;
     const line = res.stdout.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
@@ -47,11 +57,12 @@ function detectGpu() {
   return null;
 }
 
-const [major, minor, patch] = process.versions.node.split('.').map(Number);
+const nodeMatch = process.versions.node.match(/^(\d+)\.(\d+)\.(\d+)$/);
+const [major, minor, patch] = nodeMatch ? [Number(nodeMatch[1]), Number(nodeMatch[2]), Number(nodeMatch[3])] : [0, 0, 0];
 const runningPortable = await isPortableNodeProcess(root);
 check(
   'Node >=26.13.1',
-  major > 26 || (major === 26 && (minor > 13 || (minor === 13 && patch >= 1))),
+  Boolean(nodeMatch) && (major > 26 || (major === 26 && (minor > 13 || (minor === 13 && patch >= 1)))),
   `${process.version}${runningPortable ? ' (portable data/node)' : ''}`,
 );
 const freshness = await checkNodeFreshness({
@@ -65,6 +76,13 @@ if (!freshness) {
     'Node freshness',
     false,
     formatNodeFreshnessNotice(freshness, { portable: runningPortable }) ?? `Update available (${freshness.latestVersion})`,
+    false,
+  );
+} else if (freshness.offlineFallback) {
+  check(
+    'Node freshness',
+    true,
+    `Using stale offline cache (${freshness.currentVersion}; latest cached ${freshness.latestVersion} as of ${freshness.checkedAt ?? 'unknown'})`,
     false,
   );
 } else {
@@ -94,13 +112,34 @@ try {
   if (error.code !== 'ENOENT') throw error;
 }
 
+const sqlitePathRel = process.env.DAO_OF_GO_SQLITE_PATH?.trim() || 'data/dao-of-go.sqlite';
+const sqlitePath = local(sqlitePathRel);
+try {
+  const dbStat = await fs.stat(sqlitePath);
+  check(
+    'SQLite database',
+    dbStat.isFile(),
+    dbStat.isFile()
+      ? `${sqlitePathRel} (${(dbStat.size / (1024 * 1024)).toFixed(2)} MiB)`
+      : `${sqlitePathRel} is not a regular file`,
+    false,
+  );
+} catch {
+  check(
+    'SQLite database',
+    true,
+    `Not initialized yet (will auto-create at ${sqlitePathRel} on first start)`,
+    false,
+  );
+}
+
 const gpu = detectGpu();
 const manifestPath = local('data/katago/install.json');
 try {
   const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
   const libPaths = Array.isArray(manifest.libraryPaths) ? manifest.libraryPaths.filter((p) => typeof p === 'string' && p) : [];
   const [binary, model, human, config, libDirsOk] = await Promise.all([
-    isFile(manifest.binaryPath, constants.X_OK),
+    isFile(manifest.binaryPath, EXEC_MODE),
     isFile(manifest.modelPath),
     isFile(manifest.humanModelPath),
     isFile(manifest.configPath),
@@ -109,7 +148,7 @@ try {
 
   let lddMissing = [];
   let lddError = null;
-  if (binary) {
+  if (binary && process.platform === 'linux') {
     const env = { ...process.env };
     if (libPaths.length > 0) {
       env.LD_LIBRARY_PATH = env.LD_LIBRARY_PATH ? `${libPaths.join(':')}:${env.LD_LIBRARY_PATH}` : libPaths.join(':');
@@ -128,9 +167,12 @@ try {
 
   const allOk = binary && model && human && config && libDirsOk && !lddError && lddMissing.length === 0;
   const gpuTag =
-    (manifest.backend === 'cuda' || manifest.backend === 'tensorrt') && (manifest.gpu?.name || gpu?.name)
-      ? ` · ${manifest.gpu?.name ?? gpu?.name} · ${manifest.gpu?.vramTotalMiB ?? gpu?.vram ?? '?'} MiB`
-      : '';
+    manifest.backend === 'metal'
+      ? ' · Apple Metal'
+      : (manifest.backend === 'cuda' || manifest.backend === 'tensorrt' || manifest.backend === 'opencl') &&
+          (manifest.gpu?.name || gpu?.name)
+        ? ` · ${manifest.gpu?.name ?? gpu?.name} · ${manifest.gpu?.vramTotalMiB ?? gpu?.vram ?? '?'} MiB`
+        : '';
   const detail = allOk
     ? `Installed (${manifest.backend}${gpuTag})`
     : lddError
@@ -144,7 +186,7 @@ try {
     check(
       'GPU Acceleration',
       false,
-      `${gpu.name} (${gpu.vram ?? '?'} MiB) detected while KataGo runs CPU (${manifest.backend}). Run ./install.sh --upgrade-gpu or npm run setup:katago -- --upgrade-gpu`,
+      `${gpu.name} (${gpu.vram ?? '?'} MiB) detected while KataGo runs CPU (${manifest.backend}). Run ${IS_WIN32 ? '.\\install.ps1 -UpgradeGpu' : './install.sh --upgrade-gpu'} or npm run setup:katago -- --upgrade-gpu`,
       false,
     );
   }
@@ -159,16 +201,33 @@ try {
   );
 }
 
-const pathDirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
+const pathDirs = (process.env.PATH ?? process.env.Path ?? '').split(path.delimiter).filter(Boolean);
+const pathext = IS_WIN32
+  ? (() => {
+      const filtered = (process.env.PATHEXT ?? '.EXE;.COM')
+        .split(';')
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => s === '.exe' || s === '.com');
+      return Array.from(new Set(filtered.length > 0 ? ['.exe', ...filtered] : ['.exe', '.com']));
+    })()
+  : [];
 const { BUILTIN_CLI_HARNESSES } = await import('../apps/server/dist/ai/isolation-probe.js').catch(() => ({}));
 for (const cli of ['agy', 'codex']) {
   const descriptor = BUILTIN_CLI_HARNESSES?.find(({ id }) => id === cli);
-  const candidates = (descriptor?.binaryNames ?? [cli]).flatMap((name) =>
+  const rawNames = descriptor?.binaryNames ?? [cli];
+  const expandedNames = IS_WIN32
+    ? rawNames.flatMap((name) => {
+        const ext = path.extname(name).toLowerCase();
+        if (ext) return ext === '.cmd' || ext === '.bat' ? [] : [name];
+        return pathext.map((suffix) => `${name}${suffix}`);
+      })
+    : rawNames;
+  const candidates = expandedNames.flatMap((name) =>
     path.isAbsolute(name)
       ? [name]
       : [...(descriptor?.extraDirs ?? []), ...pathDirs].map((dir) => path.join(dir, name)),
   );
-  const installed = (await Promise.all(candidates.map((file) => isFile(file, constants.X_OK)))).some(Boolean);
+  const installed = (await Promise.all(candidates.map((file) => isFile(file, EXEC_MODE)))).some(Boolean);
   check(
     cli,
     installed,

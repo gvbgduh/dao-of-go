@@ -56,8 +56,14 @@ function parseStringArray(value: unknown): readonly string[] {
   return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
 }
 
+const EXECUTABLE_CHECK_MODE = process.platform === 'win32' ? fs.constants.R_OK : fs.constants.X_OK;
+
+function isGpuBackendName(backend: string | null): boolean {
+  return backend === 'cuda' || backend === 'tensorrt' || backend === 'metal' || backend === 'opencl';
+}
+
 function defaultMaxVisitsForBackend(backend: string | null): number {
-  return backend === 'cuda' || backend === 'tensorrt' ? GPU_DEFAULT_MAX_VISITS : CPU_DEFAULT_MAX_VISITS;
+  return isGpuBackendName(backend) ? GPU_DEFAULT_MAX_VISITS : CPU_DEFAULT_MAX_VISITS;
 }
 
 function resolveConfiguredMaxVisits(backend: string | null): number {
@@ -94,7 +100,7 @@ async function resolveOptionalKataGoSupervisor(options?: {
   const localLibDir = path.join(path.dirname(manifestPath), 'lib');
   const envProbe = await detectKataGoEnvironment({ localLibDir });
   const [binaryPath, modelPath, humanModelPath, configPath] = await Promise.all([
-    accessibleFile(manifest.binaryPath, fs.constants.X_OK),
+    accessibleFile(manifest.binaryPath, EXECUTABLE_CHECK_MODE),
     accessibleFile(manifest.modelPath),
     accessibleFile(manifest.humanModelPath),
     accessibleFile(manifest.configPath),
@@ -116,7 +122,7 @@ async function resolveOptionalKataGoSupervisor(options?: {
   } | null> => {
     if (!fb) return null;
     const [fbBinary, fbModel, fbHuman, fbConfig] = await Promise.all([
-      accessibleFile(fb.binaryPath, fs.constants.X_OK),
+      accessibleFile(fb.binaryPath, EXECUTABLE_CHECK_MODE),
       accessibleFile(fb.modelPath || manifest.modelPath),
       accessibleFile(fb.humanModelPath || manifest.humanModelPath),
       accessibleFile(fb.configPath),
@@ -219,7 +225,7 @@ async function resolveOptionalKataGoSupervisor(options?: {
 
   let throughputLabel = 'n/a';
   if (active) {
-    const isGpu = activeBackend === 'cuda' || activeBackend === 'tensorrt';
+    const isGpu = isGpuBackendName(activeBackend);
     if (!isGpu && typeof manifestBench?.warmVisitsPerSec9x9 === 'number') {
       throughputLabel = `${manifestBench.warmVisitsPerSec9x9} visits/s (cached)`;
     } else {
@@ -236,7 +242,7 @@ async function resolveOptionalKataGoSupervisor(options?: {
   const effectiveFallback =
     fallbackReason !== 'none'
       ? fallbackReason
-      : activeBackend !== 'cuda' && activeBackend !== 'tensorrt' && envProbe.skipReason
+      : !isGpuBackendName(activeBackend) && envProbe.skipReason
         ? envProbe.skipReason
         : 'none';
 

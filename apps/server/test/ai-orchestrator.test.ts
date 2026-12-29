@@ -37,7 +37,11 @@ import {
   AnthropicRestProvider,
   OpenAiCompatibleRestProvider,
 } from '../src/ai/providers/byok-rest-provider.js';
-import { readBoundedRegularFile, runIsolatedCommand } from '../src/ai/cli-runner.js';
+import {
+  buildMinimalSubprocessEnv,
+  readBoundedRegularFile,
+  runIsolatedCommand,
+} from '../src/ai/cli-runner.js';
 import { SqliteGameRepository } from '../src/repository/sqlite-repository.js';
 import type { AiProvider, CliHarnessDescriptor } from '../src/ai/types.js';
 
@@ -578,12 +582,27 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
     });
     expect(registry.getProbeResult('codex')).toBeNull();
 
-    // Symlink output artifact is rejected (never dereferenced).
+    // Symlink output artifact and outside-parent paths are rejected (never dereferenced).
     const secretFile = path.join(dir, 'secret.txt');
     const linkFile = path.join(dir, 'link-out.json');
     await fs.writeFile(secretFile, 'SECRET', 'utf8');
     await fs.symlink(secretFile, linkFile);
     await expect(readBoundedRegularFile(linkFile, 1024, dir)).rejects.toThrow();
+    const subDir = path.join(dir, 'sub');
+    await fs.mkdir(subDir, { recursive: true });
+    await expect(readBoundedRegularFile(secretFile, 1024, subDir)).rejects.toThrow(
+      /output_artifact_outside_control_dir/,
+    );
+
+    // Minimal subprocess env preserves allowlisted auth vars while omitting unrelated secrets.
+    const minimalEnv = buildMinimalSubprocessEnv(dir, ['ALLOWED_TOKEN'], {
+      PATH: '/usr/bin',
+      HOME: dir,
+      ALLOWED_TOKEN: 'ok-123',
+      UNRELATED_SECRET: 'must-not-leak',
+    });
+    expect(minimalEnv.ALLOWED_TOKEN).toBe('ok-123');
+    expect(minimalEnv.UNRELATED_SECRET).toBeUndefined();
 
     // Timeout settlement closes cleanly even if child leaves stdin descriptor alive.
     const timeoutRes = await runIsolatedCommand({

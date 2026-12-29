@@ -62,6 +62,10 @@ async function main() {
       console.log(notice);
       console.log(`Recommended upgrade command: ${systemUpgradeHints()}`);
       console.log('Or pass "npm run upgrade:node -- --portable" to install an isolated portable Node 26 under data/node/.');
+    } else if (freshness?.offlineFallback) {
+      console.log(
+        `Offline fallback: using stale cached Node index from ${freshness.checkedAt ?? 'unknown'} (${freshness.currentVersion} vs cached ${freshness.latestVersion}).`,
+      );
     } else if (freshness) {
       console.log(`Node ${freshness.currentVersion} is already up to date (latest Node 26: ${freshness.latestVersion}).`);
     } else {

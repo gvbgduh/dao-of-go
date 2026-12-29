@@ -1,7 +1,11 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+const IS_WIN32 = process.platform === 'win32';
 
 export interface IsolatedCommandResult {
   readonly pid: number | null;
@@ -30,8 +34,11 @@ export async function resolveExecutableIdentity(
   extraDirs: readonly string[] = [],
 ): Promise<ExecutableIdentity | null> {
   const tryCandidate = async (candidate: string): Promise<ExecutableIdentity | null> => {
+    if (IS_WIN32 && /\.(?:cmd|bat)$/i.test(candidate)) {
+      return null;
+    }
     try {
-      await fs.access(candidate, fs.constants.X_OK);
+      await fs.access(candidate, IS_WIN32 ? fs.constants.R_OK : fs.constants.X_OK);
       const realPath = await fs.realpath(candidate);
       const stat = await fs.stat(realPath);
       if (!stat.isFile()) return null;
@@ -45,19 +52,37 @@ export async function resolveExecutableIdentity(
     }
   };
 
-  for (const name of names) {
-    if (path.isAbsolute(name)) {
-      const hit = await tryCandidate(name);
-      if (hit) return hit;
+  const expandNamesForPlatform = (rawName: string): readonly string[] => {
+    if (!IS_WIN32) return [rawName];
+    const ext = path.extname(rawName).toLowerCase();
+    if (ext) {
+      return ext === '.cmd' || ext === '.bat' ? [] : [rawName];
+    }
+    const rawPathext = (process.env.PATHEXT ?? '.EXE;.COM')
+      .split(';')
+      .map((item) => item.trim().toLowerCase())
+      .filter((item) => item === '.exe' || item === '.com');
+    const ordered = rawPathext.length > 0 ? ['.exe', ...rawPathext] : ['.exe', '.com'];
+    return Array.from(new Set(ordered)).map((suffix) => `${rawName}${suffix}`);
+  };
+
+  for (const rawName of names) {
+    for (const name of expandNamesForPlatform(rawName)) {
+      if (path.isAbsolute(name)) {
+        const hit = await tryCandidate(name);
+        if (hit) return hit;
+      }
     }
   }
-  const pathEntries = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
+  const pathEntries = (process.env.PATH ?? process.env.Path ?? '').split(path.delimiter).filter(Boolean);
   const dirs = [...extraDirs, ...pathEntries];
   for (const dir of dirs) {
-    for (const name of names) {
-      if (path.isAbsolute(name)) continue;
-      const hit = await tryCandidate(path.join(dir, name));
-      if (hit) return hit;
+    for (const rawName of names) {
+      if (path.isAbsolute(rawName)) continue;
+      for (const name of expandNamesForPlatform(rawName)) {
+        const hit = await tryCandidate(path.join(dir, name));
+        if (hit) return hit;
+      }
     }
   }
   return null;
@@ -77,15 +102,23 @@ export function buildMinimalSubprocessEnv(
   sourceEnv: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   const env: Record<string, string> = {
-    PATH: sourceEnv.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-    HOME: sourceEnv.HOME ?? os.homedir(),
-    USER: sourceEnv.USER ?? 'user',
+    PATH: IS_WIN32
+      ? (sourceEnv.PATH ?? sourceEnv.Path ?? '')
+      : (sourceEnv.PATH ?? '/usr/local/bin:/usr/bin:/bin'),
+    HOME: sourceEnv.HOME ?? sourceEnv.USERPROFILE ?? os.homedir(),
+    USER: sourceEnv.USER ?? sourceEnv.USERNAME ?? 'user',
     LANG: sourceEnv.LANG ?? 'C.UTF-8',
     TERM: 'dumb',
     TMPDIR: tmpDir,
     TMP: tmpDir,
     TEMP: tmpDir,
   };
+  if (IS_WIN32) {
+    for (const winKey of ['SystemRoot', 'ComSpec', 'PATHEXT', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA']) {
+      const val = sourceEnv[winKey];
+      if (val) env[winKey] = val;
+    }
+  }
   for (const key of allowedAuthVars) {
     const val = sourceEnv[key];
     if (val) {
@@ -97,6 +130,21 @@ export function buildMinimalSubprocessEnv(
 
 export async function killDetachedProcessGroup(pid: number | undefined, graceMs = 200): Promise<void> {
   if (!pid || pid <= 0) return;
+  if (IS_WIN32) {
+    try {
+      await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        timeout: 5_000,
+      });
+    } catch {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // already exited
+      }
+    }
+    return;
+  }
   try {
     process.kill(-pid, 'SIGTERM');
   } catch {
@@ -116,9 +164,10 @@ export async function readBoundedRegularFile(
   maxBytes: number,
   expectedParentDir?: string,
 ): Promise<string> {
+  const resolvedPath = path.resolve(filePath);
   if (expectedParentDir !== undefined) {
     const resolvedDir = path.resolve(expectedParentDir);
-    if (path.dirname(path.resolve(filePath)) !== resolvedDir) {
+    if (path.dirname(resolvedPath) !== resolvedDir) {
       throw new Error('output_artifact_outside_control_dir');
     }
     const dirStat = await fs.lstat(resolvedDir);
@@ -127,14 +176,49 @@ export async function readBoundedRegularFile(
     }
   }
 
-  const fh = await fs.open(
-    filePath,
-    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
-  );
+  const preStat = await fs.lstat(resolvedPath);
+  if (preStat.isSymbolicLink() || !preStat.isFile()) {
+    throw new Error('output_artifact_not_regular_file');
+  }
+  if (expectedParentDir !== undefined) {
+    const [realDir, realFile] = await Promise.all([
+      fs.realpath(path.resolve(expectedParentDir)),
+      fs.realpath(resolvedPath),
+    ]);
+    if (path.dirname(realFile) !== realDir) {
+      throw new Error('output_artifact_outside_control_dir');
+    }
+  }
+
+  const openFlags = IS_WIN32
+    ? fs.constants.O_RDONLY
+    : fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
+  const fh = await fs.open(resolvedPath, openFlags);
   try {
     const stat = await fh.stat();
     if (!stat.isFile()) {
       throw new Error('output_artifact_not_regular_file');
+    }
+    const postLstat = await fs.lstat(resolvedPath);
+    const samePreFile =
+      (preStat.ino === 0 && stat.ino === 0) ||
+      (preStat.dev === stat.dev && preStat.ino === stat.ino);
+    const samePostFile =
+      !postLstat.isSymbolicLink() &&
+      postLstat.isFile() &&
+      ((postLstat.ino === 0 && stat.ino === 0) ||
+        (postLstat.dev === stat.dev && postLstat.ino === stat.ino));
+    if (!samePreFile || !samePostFile) {
+      throw new Error('output_artifact_not_regular_file');
+    }
+    if (expectedParentDir !== undefined) {
+      const [realDir, realFile] = await Promise.all([
+        fs.realpath(path.resolve(expectedParentDir)),
+        fs.realpath(resolvedPath),
+      ]);
+      if (path.dirname(realFile) !== realDir) {
+        throw new Error('output_artifact_outside_control_dir');
+      }
     }
     if (stat.size > maxBytes) {
       throw new Error('output_artifact_exceeds_size_limit');
@@ -186,7 +270,8 @@ export async function runIsolatedCommand(options: {
   const child = spawn(options.command, [...options.args], {
     cwd: options.cwd,
     env: options.env,
-    detached: true,
+    detached: !IS_WIN32,
+    ...(IS_WIN32 ? { windowsHide: true } : {}),
     stdio: ['pipe', 'pipe', 'pipe'],
   });
 
@@ -234,7 +319,9 @@ export async function runIsolatedCommand(options: {
     if (settled) return;
     settled = true;
     clearTimers();
-    await killDetachedProcessGroup(child.pid, killGraceMs);
+    if (!IS_WIN32 || killed || (info.code === null && info.signal === null && info.spawnError === null)) {
+      await killDetachedProcessGroup(child.pid, killGraceMs);
+    }
     child.stdin?.destroy();
     child.stdout?.destroy();
     child.stderr?.destroy();
