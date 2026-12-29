@@ -4,6 +4,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { fileURLToPath } from 'node:url';
+import {
+  checkNodeFreshness,
+  formatNodeFreshnessNotice,
+  isPortableNodeProcess,
+  NODE_FRESHNESS_CACHE_REL_PATH,
+} from './lib/node-runtime.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const local = (file) => path.resolve(root, file);
@@ -42,11 +48,33 @@ function detectGpu() {
 }
 
 const [major, minor, patch] = process.versions.node.split('.').map(Number);
+const runningPortable = await isPortableNodeProcess(root);
 check(
   'Node >=26.13.1',
   major > 26 || (major === 26 && (minor > 13 || (minor === 13 && patch >= 1))),
-  process.version,
+  `${process.version}${runningPortable ? ' (portable data/node)' : ''}`,
 );
+const freshness = await checkNodeFreshness({
+  cachePath: local(NODE_FRESHNESS_CACHE_REL_PATH),
+  currentVersion: process.version,
+});
+if (!freshness) {
+  check('Node freshness', true, 'Offline or unreachable (skipped; non-blocking)', false);
+} else if (freshness.hasUpdate) {
+  check(
+    'Node freshness',
+    false,
+    formatNodeFreshnessNotice(freshness, { portable: runningPortable }) ?? `Update available (${freshness.latestVersion})`,
+    false,
+  );
+} else {
+  check(
+    'Node freshness',
+    true,
+    `Up to date (${freshness.currentVersion}; latest ${freshness.latestVersion})`,
+    false,
+  );
+}
 
 try {
   const [agents, claude] = await Promise.all(

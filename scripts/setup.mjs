@@ -4,6 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { isPortableNodeProcess } from './lib/node-runtime.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
@@ -89,6 +90,9 @@ async function main() {
       'skip-katago': { type: 'boolean', default: false },
       'upgrade-gpu': { type: 'boolean', default: false },
       'skip-gpu': { type: 'boolean', default: false },
+      'upgrade-node': { type: 'boolean', default: false },
+      portable: { type: 'boolean', default: false },
+      force: { type: 'boolean', default: false },
       backend: { type: 'string', default: 'auto' },
       'skip-install': { type: 'boolean', default: false },
       yes: { type: 'boolean', short: 'y', default: false },
@@ -106,6 +110,8 @@ async function main() {
         '  --skip-katago          Skip optional KataGo installation (Offline Demo still works immediately)',
         '  --upgrade-gpu          Upgrade an existing CPU KataGo install to CUDA when an NVIDIA GPU is detected',
         '  --skip-gpu             Do not auto-upgrade an existing CPU KataGo install to CUDA',
+        '  --upgrade-node         Check Node 26 freshness / upgrade portable data/node/ (with --portable)',
+        '  --portable             Target isolated portable Node 26 runtime under data/node/',
         '  --backend <name>       KataGo backend: auto (default), cuda, eigenavx2, eigen, opencl',
         '  --skip-install         Skip npm dependency installation and build with current node_modules',
         '  -y, --yes              Non-interactive mode',
@@ -120,6 +126,23 @@ async function main() {
   }
   if (values['upgrade-gpu'] && (values['skip-katago'] || values['skip-gpu'])) {
     throw new Error('Cannot combine --upgrade-gpu with --skip-katago or --skip-gpu.');
+  }
+
+  if (values['upgrade-node']) {
+    const upgradeArgs = [path.join(root, 'scripts/upgrade-node.mjs')];
+    if (values.portable) upgradeArgs.push('--portable');
+    if (values.force) upgradeArgs.push('--force');
+    runCommand(process.execPath, upgradeArgs, 'Checking / upgrading Node.js 26');
+    const hasSetupFlags =
+      values['with-katago'] ||
+      values['skip-katago'] ||
+      values['upgrade-gpu'] ||
+      values['skip-gpu'] ||
+      values.backend !== 'auto' ||
+      values['skip-install'];
+    if (!hasSetupFlags) {
+      return;
+    }
   }
 
   checkNodeVersion();
@@ -222,10 +245,24 @@ async function main() {
 
   runCommand(process.execPath, [path.join(root, 'scripts/doctor.mjs')], 'Running environment doctor');
 
+  const runningPortable = await isPortableNodeProcess(root);
+  const portablePathHint = runningPortable
+    ? process.platform === 'win32'
+      ? [
+          `  * Portable Node.js ${process.version} is active under data/node/current.`,
+          `    Add to PATH in this PowerShell session before running npm: $env:PATH = "${path.join(root, 'data', 'node', 'current')};$env:PATH"`,
+        ]
+      : [
+          `  * Portable Node.js ${process.version} is active under data/node/current.`,
+          `    Add to PATH in this shell before running npm: export PATH="${path.join(root, 'data', 'node', 'current', 'bin')}:$PATH"`,
+        ]
+    : [];
+
   console.log(
     [
       '',
       'Setup complete!',
+      ...portablePathHint,
       '  1. Start production server + web UI: npm start  (http://127.0.0.1:8788)',
       '  2. Or run development hot-reload:    npm run dev:server  (and npm run dev:web in a 2nd terminal)',
       '  3. AI Providers: Offline Demo works immediately; sign into codex/agy CLIs, start Ollama, or set API keys in .env.local.',

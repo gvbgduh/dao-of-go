@@ -397,6 +397,38 @@ async function main(): Promise<void> {
   const bound = await app.listen(port, host);
   process.stdout.write(`dao-of-go server listening on http://${bound.host}:${bound.port}\n`);
 
+  // Non-blocking, offline-safe cached (>= 24h) Node.js 26 security freshness check.
+  void (async () => {
+    try {
+      const helperUrl = pathToFileURL(path.join(repoRoot, 'scripts/lib/node-runtime.mjs')).href;
+      const runtimeMod = (await import(helperUrl)) as {
+        readonly checkNodeFreshness: (opts: {
+          readonly cachePath: string;
+          readonly currentVersion?: string;
+        }) => Promise<{ readonly hasUpdate: boolean; readonly latestVersion: string | null } | null>;
+        readonly formatNodeFreshnessNotice: (
+          status: unknown,
+          opts?: { readonly portable?: boolean },
+        ) => string | null;
+        readonly isPortableNodeProcess: (rootDir: string) => Promise<boolean>;
+        readonly NODE_FRESHNESS_CACHE_REL_PATH: string;
+      };
+      const [portable, status] = await Promise.all([
+        runtimeMod.isPortableNodeProcess(repoRoot),
+        runtimeMod.checkNodeFreshness({
+          cachePath: path.join(repoRoot, runtimeMod.NODE_FRESHNESS_CACHE_REL_PATH),
+          currentVersion: process.version,
+        }),
+      ]);
+      const notice = runtimeMod.formatNodeFreshnessNotice(status, { portable });
+      if (notice) {
+        process.stdout.write(`[Node] ${notice}\n`);
+      }
+    } catch {
+      // Non-blocking startup freshness check must never disturb server startup.
+    }
+  })();
+
   const shutdown = () => {
     void app.close().finally(() => {
       process.exit(0);
