@@ -36,7 +36,6 @@ import {
   type AppServerInstance,
 } from '../src/http/index.js';
 import { IntelligenceService } from '../src/intelligence/index.js';
-import { JsonFileGameRepository } from '../src/repository/json-file-repository.js';
 import { SqliteGameRepository } from '../src/repository/sqlite-repository.js';
 
 class TestOfflineDemoAdapter extends OfflineDemoEngineAdapter {
@@ -187,7 +186,6 @@ describe('Intelligence, Persona Memory, Exercise & Journal HTTP API', () => {
       gameService,
       sseHub,
       intelligenceService,
-      storage: 'sqlite',
     });
     const bound = await app.listen(0, '127.0.0.1');
     cleanups.push(() => app.close());
@@ -197,42 +195,6 @@ describe('Intelligence, Persona Memory, Exercise & Journal HTTP API', () => {
       app,
       intelligenceService,
       repo,
-    };
-  }
-
-  async function startJsonServer(): Promise<{
-    readonly baseUrl: string;
-    readonly app: AppServerInstance;
-  }> {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-intel-http-'));
-    cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
-
-    const repo = new JsonFileGameRepository(dir);
-    await repo.init();
-
-    const catalog = await getCatalog();
-    const orchestrator = new AiOrchestrator({ catalog });
-    const sseHub = new SseHub({ keepaliveIntervalMs: 10_000 });
-    const gameService = new GameService({
-      repo,
-      orchestrator,
-      catalog,
-      sseHub,
-      intelligenceService: null,
-      offlineAdapter: new TestOfflineDemoAdapter(),
-    });
-    const app = createAppServer({
-      gameService,
-      sseHub,
-      intelligenceService: null,
-      storage: 'json',
-    });
-    const bound = await app.listen(0, '127.0.0.1');
-    cleanups.push(() => app.close());
-
-    return {
-      baseUrl: `http://127.0.0.1:${bound.port}`,
-      app,
     };
   }
 
@@ -964,96 +926,6 @@ describe('Intelligence, Persona Memory, Exercise & Journal HTTP API', () => {
         (e) => e.entryId === preservedJournal.body.entry.entryId,
       ),
     ).toBe(true);
-  });
-
-  it('degrades gracefully when running with JSON storage and intelligenceService disabled', async () => {
-    const { baseUrl } = await startJsonServer();
-
-    const overview = await jsonRequest<IntelligenceOverviewResponse>(
-      `${baseUrl}/api/intelligence/overview`,
-    );
-    expect(overview.status).toBe(200);
-    expect(overview.body).toEqual({
-      storageSupported: false,
-      pendingJobsCount: 0,
-      failedJobsCount: 0,
-      reviewedGamesCount: 0,
-      concepts: [],
-      tendency: null,
-      recentDeltas: [],
-      gamesWithReviewStatus: [],
-    });
-
-    const memories = await jsonRequest<PersonaMemoriesResponse>(
-      `${baseUrl}/api/intelligence/memories?personaId=mentor-seventh-peak-master&theme=xianxia&spoilers=false`,
-    );
-    expect(memories.status).toBe(200);
-    expect(memories.body.payload).toBeNull();
-
-    const journal = await jsonRequest<JournalListResponse>(`${baseUrl}/api/journal`);
-    expect(journal.status).toBe(200);
-    expect(journal.body).toEqual({ entries: [] });
-
-    const createJournal = await jsonRequest<ApiErrorResponse>(`${baseUrl}/api/journal`, {
-      method: 'POST',
-      body: JSON.stringify({ playerNote: 'Test note' }),
-    });
-    expect(createJournal.status).toBe(400);
-    expect(createJournal.body.code).toBe('IntelligenceNotConfigured');
-
-    const progressReview = await jsonRequest<ApiErrorResponse>(
-      `${baseUrl}/api/intelligence/progress-review`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ theme: 'classic' }),
-      },
-    );
-    expect(progressReview.status).toBe(400);
-    expect(progressReview.body.code).toBe('IntelligenceNotConfigured');
-
-    const genExercise = await jsonRequest<ApiErrorResponse>(
-      `${baseUrl}/api/intelligence/exercises/generate`,
-      {
-        method: 'POST',
-        body: JSON.stringify({}),
-      },
-    );
-    expect(genExercise.status).toBe(400);
-    expect(genExercise.body.code).toBe('IntelligenceNotConfigured');
-
-    const patchMemories = await jsonRequest<ApiErrorResponse>(
-      `${baseUrl}/api/intelligence/memories/mentor-seventh-peak-master`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({ disabled: true }),
-      },
-    );
-    expect(patchMemories.status).toBe(400);
-    expect(patchMemories.body.code).toBe('IntelligenceNotConfigured');
-
-    const retryReview = await jsonRequest<ApiErrorResponse>(
-      `${baseUrl}/api/intelligence/games/some-game/review/retry`,
-      { method: 'POST' },
-    );
-    expect(retryReview.status).toBe(400);
-    expect(retryReview.body.code).toBe('IntelligenceNotConfigured');
-
-    const catchUpJson = await jsonRequest<ApiErrorResponse>(
-      `${baseUrl}/api/intelligence/catch-up`,
-      { method: 'POST' },
-    );
-    expect(catchUpJson.status).toBe(400);
-    expect(catchUpJson.body.code).toBe('IntelligenceNotConfigured');
-
-    const dismissJson = await jsonRequest<ApiErrorResponse>(
-      `${baseUrl}/api/journal/candidates/dismiss`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ gameId: 'some-game', candidateId: 'cand-1' }),
-      },
-    );
-    expect(dismissJson.status).toBe(400);
-    expect(dismissJson.body.code).toBe('IntelligenceNotConfigured');
   });
 
   it('queues stale finished reviews via POST /api/intelligence/catch-up and dismisses agent journal candidates', async () => {

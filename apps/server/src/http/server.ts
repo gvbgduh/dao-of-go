@@ -18,9 +18,6 @@ import {
   type GenerateExerciseRequest,
   type GoConceptId,
   type HealthResponse,
-  type IntelligenceOverviewResponse,
-  type JournalListResponse,
-  type PersonaMemoriesResponse,
   type PlayTurnRequest,
   type ProbesListResponse,
   type ProgressReviewRequest,
@@ -38,8 +35,8 @@ import type { BackupService } from '../backup/backup-service.js';
 import {
   ExerciseNotFoundError,
   ExerciseStaleError,
+  IntelligenceService,
   JournalValidationError,
-  type IntelligenceService,
 } from '../intelligence/index.js';
 import {
   GameNotFoundError,
@@ -83,7 +80,6 @@ export interface CreateAppServerOptions {
   readonly kataGo?: KataGoSupervisor | null;
   readonly backupService?: BackupService | null;
   readonly intelligenceService?: IntelligenceService | null;
-  readonly storage?: 'json' | 'sqlite';
   readonly dbIntegrityOk?: boolean;
   readonly allowedTailscaleUsers?: readonly string[];
 }
@@ -249,8 +245,18 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
     sseHub,
     kataGo = null,
     backupService = gameService.backupService ?? null,
-    intelligenceService = gameService.intelligenceService ?? null,
   } = options;
+  let ownedIntelligenceService: IntelligenceService | null = null;
+  const intelligenceService =
+    options.intelligenceService ??
+    gameService.intelligenceService ??
+    (ownedIntelligenceService = new IntelligenceService({
+      repo: gameService.repo,
+      catalog: gameService.catalog,
+      orchestrator: gameService.orchestrator,
+      backupService,
+      autoStartWorker: false,
+    }));
   const allowlist = new Set(
     (options.allowedTailscaleUsers ?? []).map((u) => u.trim().toLowerCase()).filter(Boolean),
   );
@@ -300,7 +306,7 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             nodeVersion: process.version,
             kataGoAvailable: gameService.kataGo !== null,
             ...(runtimeInfo ? { kataGoBackend: runtimeInfo.backend, kataGoMaxVisits: runtimeInfo.maxVisits } : {}),
-            ...(options.storage !== undefined ? { storage: options.storage } : {}),
+            storage: 'sqlite',
             ...(options.dbIntegrityOk !== undefined ? { dbIntegrityOk: options.dbIntegrityOk } : {}),
             ...(backupService ? { backupWarning } : {}),
           } satisfies HealthResponse);
@@ -437,19 +443,6 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             sendJson(res, 405, { error: 'Method not allowed' });
             return;
           }
-          if (!intelligenceService) {
-            sendJson(res, 200, {
-              storageSupported: false,
-              pendingJobsCount: 0,
-              failedJobsCount: 0,
-              reviewedGamesCount: 0,
-              concepts: [],
-              tendency: null,
-              recentDeltas: [],
-              gamesWithReviewStatus: [],
-            } satisfies IntelligenceOverviewResponse);
-            return;
-          }
           sendJson(res, 200, await intelligenceService.getOverview());
           return;
         }
@@ -457,13 +450,6 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
         if (pathname === '/api/intelligence/catch-up') {
           if (method !== 'POST') {
             sendJson(res, 405, { error: 'Method not allowed' });
-            return;
-          }
-          if (!intelligenceService) {
-            sendJson(res, 400, {
-              error: 'Historical intelligence requires SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
-              code: 'IntelligenceNotConfigured',
-            } satisfies ApiErrorResponse);
             return;
           }
           let catchUpBody: CatchUpReviewsRequest = {};
@@ -506,13 +492,6 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
         if (pathname === '/api/intelligence/progress-review') {
           if (method !== 'POST') {
             sendJson(res, 405, { error: 'Method not allowed' });
-            return;
-          }
-          if (!intelligenceService) {
-            sendJson(res, 400, {
-              error: 'Historical intelligence requires SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
-              code: 'IntelligenceNotConfigured',
-            } satisfies ApiErrorResponse);
             return;
           }
           const body = (await readJsonBody(req)) as ProgressReviewRequest;
@@ -565,15 +544,6 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
           if (spoilers !== 'true' && spoilers !== 'false') {
             throw new HttpValidationError('spoilers must be true or false');
           }
-          if (!intelligenceService) {
-            sendJson(res, 200, {
-              personaId,
-              theme,
-              spoilersEnabled: false,
-              payload: null,
-            } satisfies PersonaMemoriesResponse);
-            return;
-          }
           sendJson(
             res,
             200,
@@ -585,13 +555,6 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
         if (pathname === '/api/intelligence/exercises/generate') {
           if (method !== 'POST') {
             sendJson(res, 405, { error: 'Method not allowed' });
-            return;
-          }
-          if (!intelligenceService) {
-            sendJson(res, 400, {
-              error: 'Comprehension exercises require SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
-              code: 'IntelligenceNotConfigured',
-            } satisfies ApiErrorResponse);
             return;
           }
           const body = (await readJsonBody(req)) as GenerateExerciseRequest;
@@ -640,13 +603,6 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
         if (pathname === '/api/intelligence/exercises/evaluate') {
           if (method !== 'POST') {
             sendJson(res, 405, { error: 'Method not allowed' });
-            return;
-          }
-          if (!intelligenceService) {
-            sendJson(res, 400, {
-              error: 'Comprehension exercises require SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
-              code: 'IntelligenceNotConfigured',
-            } satisfies ApiErrorResponse);
             return;
           }
           const body = (await readJsonBody(req)) as Partial<EvaluateExerciseRequest>;
@@ -709,10 +665,6 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             if (spoilersParam !== null && spoilersParam !== 'true' && spoilersParam !== 'false') {
               throw new HttpValidationError('spoilers must be true or false');
             }
-            if (!intelligenceService) {
-              sendJson(res, 200, { entries: [] } satisfies JournalListResponse);
-              return;
-            }
             sendJson(
               res,
               200,
@@ -725,13 +677,6 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             return;
           }
           if (method === 'POST') {
-            if (!intelligenceService) {
-              sendJson(res, 400, {
-                error: 'Comprehension journal requires SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
-                code: 'IntelligenceNotConfigured',
-              } satisfies ApiErrorResponse);
-              return;
-            }
             const body = (await readJsonBody(req)) as unknown as CreateJournalEntryRequest;
             if (typeof body.playerNote !== 'string' || !body.playerNote.trim()) {
               throw new HttpValidationError('playerNote must be a non-empty string');
@@ -798,13 +743,6 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             sendJson(res, 405, { error: 'Method not allowed' });
             return;
           }
-          if (!intelligenceService) {
-            sendJson(res, 400, {
-              error: 'Comprehension journal requires SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
-              code: 'IntelligenceNotConfigured',
-            } satisfies ApiErrorResponse);
-            return;
-          }
           const body = (await readJsonBody(req)) as { gameId?: unknown; candidateId?: unknown };
           if (typeof body.gameId !== 'string' || !body.gameId.trim() || body.gameId.length > 200) {
             throw new HttpValidationError('gameId must be a non-empty string <= 200 chars');
@@ -845,13 +783,6 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
           }
           if (method !== 'PATCH') {
             sendJson(res, 405, { error: 'Method not allowed' });
-            return;
-          }
-          if (!intelligenceService) {
-            sendJson(res, 400, {
-              error: 'Persona memories require SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
-              code: 'IntelligenceNotConfigured',
-            } satisfies ApiErrorResponse);
             return;
           }
           const body = (await readJsonBody(req)) as UpdatePersonaMemoryRequest;
@@ -918,19 +849,6 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             if (spoilersParam !== null && spoilersParam !== 'true' && spoilersParam !== 'false') {
               throw new HttpValidationError('spoilers must be true or false');
             }
-            if (!intelligenceService) {
-              await gameService.getSnapshot(decodedGameId);
-              sendJson(res, 200, {
-                gameId: decodedGameId,
-                status: 'idle',
-                job: null,
-                review: null,
-                candidates: [],
-                perceptionDelta: null,
-                staleReason: 'Requires SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
-              });
-              return;
-            }
             sendJson(
               res,
               200,
@@ -944,13 +862,6 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
           if (segments.length === 6 && segments[5] === 'retry') {
             if (method !== 'POST') {
               sendJson(res, 405, { error: 'Method not allowed' });
-              return;
-            }
-            if (!intelligenceService) {
-              sendJson(res, 400, {
-                error: 'Post-game review requires SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
-                code: 'IntelligenceNotConfigured',
-              } satisfies ApiErrorResponse);
               return;
             }
             try {
@@ -969,13 +880,6 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
             entryId = decodeURIComponent(segments[2]!);
           } catch {
             throw new HttpValidationError('Malformed entryId path segment');
-          }
-          if (!intelligenceService) {
-            sendJson(res, 400, {
-              error: 'Comprehension journal requires SQLite storage (DAO_OF_GO_STORAGE=sqlite)',
-              code: 'IntelligenceNotConfigured',
-            } satisfies ApiErrorResponse);
-            return;
           }
           if (method === 'PATCH') {
             const body = (await readJsonBody(req)) as UpdateJournalEntryRequest;
@@ -1242,6 +1146,9 @@ export function createAppServer(options: CreateAppServerOptions): AppServerInsta
         new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
       ]);
       sseHub.closeAll();
+      if (ownedIntelligenceService) {
+        await ownedIntelligenceService.close().catch(() => {});
+      }
       if (kataGo) {
         await kataGo.shutdown().catch(() => {});
       }

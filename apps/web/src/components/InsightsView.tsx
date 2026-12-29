@@ -3852,7 +3852,7 @@ export function InsightsView(props: InsightsViewProps) {
   );
 
   useEffect(() => {
-    if (!overview?.storageSupported || !latestFinishedGame) {
+    if (!overview || !latestFinishedGame) {
       setLatestReviewResponse(null);
       return;
     }
@@ -3874,7 +3874,7 @@ export function InsightsView(props: InsightsViewProps) {
         setLoadingLatestReview(false);
       });
     return () => controller.abort();
-  }, [overview?.storageSupported, latestFinishedGame?.gameId, latestReviewOverviewStatus, themeMode, spoilersEnabled, refreshTick]);
+  }, [overview, latestFinishedGame?.gameId, latestReviewOverviewStatus, themeMode, spoilersEnabled, refreshTick]);
 
   useEffect(() => {
     if (
@@ -4009,24 +4009,7 @@ export function InsightsView(props: InsightsViewProps) {
           </section>
         )}
 
-        {overview && !overview.storageSupported && (
-          <section className={SURFACE_PANEL}>
-            <Badge tone="--accent-amber">SQLite Storage Required</Badge>
-            <h2 className="mt-2 text-lg font-semibold">Post-Game Intelligence Unavailable</h2>
-            <p className="mt-1.5 max-w-2xl text-sm text-[var(--text-secondary)]">
-              Post-game intelligence, comprehension tracking, persona memories, and the study journal require SQLite storage (
-              <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-xs">DAO_OF_GO_STORAGE=sqlite</code>
-              ).
-            </p>
-            <div className="mt-4">
-              <button type="button" className={PRIMARY_BUTTON} onClick={onBack}>
-                {backLabel}
-              </button>
-            </div>
-          </section>
-        )}
-
-        {overview && overview.storageSupported && (
+        {overview && (
           <>
             <nav aria-label="Insights sections">
               <div

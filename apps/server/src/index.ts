@@ -17,13 +17,12 @@ import {
   SseHub,
   type AppServerInstance,
 } from './http/index.js';
-import { JsonFileGameRepository } from './repository/json-file-repository.js';
 import { SqliteGameRepository } from './repository/sqlite-repository.js';
 
 export const SERVER_PACKAGE = '@dao-of-go/server';
 
 export interface ServerBootstrapOptions {
-  readonly dataDir?: string;
+  readonly sqlitePath?: string;
   readonly allowedTailscaleUsers?: readonly string[];
   readonly kataGo?: KataGoSupervisor | null;
   readonly staticDir?: string | null;
@@ -260,40 +259,31 @@ async function resolveOptionalKataGoSupervisor(options?: {
 export async function createConfiguredServer(
   options?: ServerBootstrapOptions,
 ): Promise<AppServerInstance> {
-  const dataDir =
-    options?.dataDir ??
-    process.env.DAO_OF_GO_DATA_DIR ??
-    path.resolve(process.cwd(), 'data/games');
+  const sqlitePath =
+    options?.sqlitePath ??
+    (process.env.DAO_OF_GO_SQLITE_PATH?.trim() || path.resolve(process.cwd(), 'data/dao-of-go.sqlite'));
 
-  const storage = process.env.DAO_OF_GO_STORAGE ?? 'json';
-  if (storage !== 'json' && storage !== 'sqlite') {
-    throw new Error(`Invalid DAO_OF_GO_STORAGE "${storage}"`);
-  }
-  const repo = storage === 'sqlite'
-    ? new SqliteGameRepository(process.env.DAO_OF_GO_SQLITE_PATH ?? path.resolve(dataDir, '..', 'dao-of-go.sqlite'))
-    : new JsonFileGameRepository(dataDir);
+  const repo = new SqliteGameRepository(sqlitePath);
   await repo.init();
 
-  let dbIntegrityOk: boolean | undefined;
+  const integrity = await repo.checkIntegrity('quick');
+  const dbIntegrityOk = integrity.ok;
+  if (!integrity.ok) {
+    console.warn('SQLite boot integrity quick_check reported issues:', integrity.messages.join('; '));
+  }
+
   let backupService: BackupService | null = options?.backupService ?? null;
-  if (repo instanceof SqliteGameRepository) {
-    const integrity = await repo.checkIntegrity('quick');
-    dbIntegrityOk = integrity.ok;
-    if (!integrity.ok) {
-      console.warn('SQLite boot integrity quick_check reported issues:', integrity.messages.join('; '));
-    }
-    const backupRepoUrl = options?.backupRepoUrl !== undefined
-      ? options.backupRepoUrl
-      : process.env.DAO_OF_GO_BACKUP_REPO?.trim() || null;
-    if (!backupService && backupRepoUrl) {
-      backupService = new BackupService({
-        repo,
-        repoUrl: backupRepoUrl,
-        worktreeDir: options?.backupWorktreeDir ?? (process.env.DAO_OF_GO_BACKUP_WORKTREE?.trim() || undefined),
-        autoBackupEnabled: options?.autoBackupEnabled ?? (process.env.DAO_OF_GO_BACKUP_AUTO === 'true'),
-        allowLocalMirror: options?.allowLocalMirror ?? (process.env.DAO_OF_GO_ALLOW_LOCAL_BACKUP === 'true'),
-      });
-    }
+  const backupRepoUrl = options?.backupRepoUrl !== undefined
+    ? options.backupRepoUrl
+    : process.env.DAO_OF_GO_BACKUP_REPO?.trim() || null;
+  if (!backupService && backupRepoUrl) {
+    backupService = new BackupService({
+      repo,
+      repoUrl: backupRepoUrl,
+      worktreeDir: options?.backupWorktreeDir ?? (process.env.DAO_OF_GO_BACKUP_WORKTREE?.trim() || undefined),
+      autoBackupEnabled: options?.autoBackupEnabled ?? (process.env.DAO_OF_GO_BACKUP_AUTO === 'true'),
+      allowLocalMirror: options?.allowLocalMirror ?? (process.env.DAO_OF_GO_ALLOW_LOCAL_BACKUP === 'true'),
+    });
   }
 
   const kataGo =
@@ -307,16 +297,13 @@ export async function createConfiguredServer(
       console.warn('Could not discover AI provider models on startup:', err);
     });
   }
-  const intelligenceService =
-    repo instanceof SqliteGameRepository
-      ? new IntelligenceService({
-          repo,
-          catalog,
-          orchestrator,
-          backupService,
-          autoStartWorker: options?.autoStartIntelligenceWorker ?? true,
-        })
-      : null;
+  const intelligenceService = new IntelligenceService({
+    repo,
+    catalog,
+    orchestrator,
+    backupService,
+    autoStartWorker: options?.autoStartIntelligenceWorker ?? true,
+  });
   const sseHub = new SseHub();
   const gameService = new GameService({
     repo,
@@ -358,7 +345,6 @@ export async function createConfiguredServer(
     kataGo,
     backupService,
     intelligenceService,
-    storage,
     dbIntegrityOk,
     allowedTailscaleUsers: options?.allowedTailscaleUsers ?? envUsers,
     staticDir: options?.staticDir === undefined ? process.env.DAO_OF_GO_STATIC_DIR : options.staticDir,
@@ -377,27 +363,20 @@ export async function createConfiguredServer(
       backupService.catchUpIfNeeded('startup_catchup');
     });
   }
-  if (intelligenceService) {
-    app.server.once('listening', () => {
-      void intelligenceService.catchUpStaleReviews({ maxGames: 50 }).catch((err: unknown) => {
-        console.warn('Could not catch up stale post-game reviews on startup:', err);
-      });
+  app.server.once('listening', () => {
+    void intelligenceService.catchUpStaleReviews({ maxGames: 50 }).catch((err: unknown) => {
+      console.warn('Could not catch up stale post-game reviews on startup:', err);
     });
-  }
-  if (repo instanceof SqliteGameRepository || backupService || intelligenceService) {
-    return {
-      ...app,
-      async close() {
-        await app.close();
-        await intelligenceService?.close();
-        await backupService?.waitForIdle();
-        if (repo instanceof SqliteGameRepository) {
-          await repo.close();
-        }
-      },
-    };
-  }
-  return app;
+  });
+  return {
+    ...app,
+    async close() {
+      await app.close();
+      await intelligenceService.close();
+      await backupService?.waitForIdle();
+      await repo.close();
+    },
+  };
 }
 
 async function main(): Promise<void> {

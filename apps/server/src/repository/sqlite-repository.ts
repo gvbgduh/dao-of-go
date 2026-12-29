@@ -48,13 +48,50 @@ import type {
   UndoneMoveSummary,
   UndoneTurnSummary,
 } from '@dao-of-go/shared';
-import { assertValidGameId, GameRepositoryBase } from './json-file-repository.js';
+import { GoGameSession } from '@dao-of-go/go-core';
+import { exportGameToSgf } from '@dao-of-go/go-core/sgf';
 import {
   SQLITE_CONNECTION_PRAGMAS,
   SQLITE_SCHEMA_VERSION,
   SQLITE_V2_SCHEMA_SQL,
 } from './sqlite-schema.js';
-import { GameNotFoundError } from './types.js';
+import {
+  type AppendAskBanterInput,
+  type AppendAskBanterResult,
+  type CommitEngineTurnInput,
+  type CompleteTurnNarrationInput,
+  type CompleteTurnNarrationResult,
+  type CreateGameInput,
+  type CreateOrResumeTurnInput,
+  type CreateOrResumeTurnResult,
+  GameNotFoundError,
+  IdempotencyMismatchError,
+  InvalidGameIdError,
+  InvalidTurnStateError,
+  RevisionConflictError,
+  SupersededAttemptError,
+  type UndoToMoveCountInput,
+  type UndoToRevisionInput,
+  type UpdateScoringInput,
+  type UpdateSettingsInput,
+} from './types.js';
+
+const VALID_GAME_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
+
+export function assertValidGameId(gameId: string): void {
+  if (!VALID_GAME_ID_PATTERN.test(gameId)) {
+    throw new InvalidGameIdError(gameId);
+  }
+}
+
+function appendCheckpoint(
+  existing: readonly RevisionCheckpoint[],
+  gameRevision: number,
+  moveCount: number,
+  phase: GamePhase,
+): readonly RevisionCheckpoint[] {
+  return [...existing, { gameRevision, moveCount, phase }];
+}
 
 // DatabaseSync busy waits would block a transaction spanning awaits on another
 // connection in this process. Queue that work before acquiring SQLite's lock.
@@ -450,12 +487,11 @@ function mapBackupRunRow(row: Record<string, unknown>): SqliteBackupRunRecord {
   } as SqliteBackupRunRecord;
 }
 
-export class SqliteGameRepository extends GameRepositoryBase {
+export class SqliteGameRepository {
   readonly dbPath: string;
   private database: DatabaseSync | null = null;
 
   constructor(dbPath: string) {
-    super();
     this.dbPath = dbPath === ':memory:' ? dbPath : path.resolve(dbPath);
   }
 
@@ -573,7 +609,7 @@ export class SqliteGameRepository extends GameRepositoryBase {
     });
   }
 
-  protected async withGameLock<T>(gameId: string, fn: () => Promise<T>): Promise<T> {
+  private async withGameLock<T>(gameId: string, fn: () => Promise<T>): Promise<T> {
     assertValidGameId(gameId);
     return queueDatabaseWork(async () => {
       const database = await this.openDatabase();
@@ -589,7 +625,44 @@ export class SqliteGameRepository extends GameRepositoryBase {
     });
   }
 
-  override async loadGame(gameId: string): Promise<StoredGame> {
+  async deleteGame(gameId: string): Promise<void> {
+    await this.withGameLock(gameId, async () => {
+      await this.deleteGameUnsafe(gameId);
+    });
+  }
+
+  async createGame(input: CreateGameInput): Promise<StoredGame> {
+    return this.withGameLock(input.gameId, async () => {
+      if (await this.gameExistsUnsafe(input.gameId)) {
+        throw new Error(`Game "${input.gameId}" already exists`);
+      }
+
+      const now = new Date().toISOString();
+      const initialMoves = input.initialMoves ? [...input.initialMoves] : [];
+      const initialBanterHistory = input.initialBanterHistory ? [...input.initialBanterHistory] : [];
+      const game: StoredGame = {
+        schemaVersion: 1,
+        gameId: input.gameId,
+        gameRevision: 1,
+        phase: 'playing',
+        rules: input.rules,
+        moves: initialMoves,
+        settings: input.settings,
+        turns: [],
+        banterHistory: initialBanterHistory,
+        deadStoneVertices: [],
+        finalScore: null,
+        revisionCheckpoints: [{ gameRevision: 1, moveCount: initialMoves.length, phase: 'playing' }],
+        latestEventId: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await this.writeGameUnsafe(game);
+      return structuredClone(game);
+    });
+  }
+
+  async loadGame(gameId: string): Promise<StoredGame> {
     assertValidGameId(gameId);
     return queueDatabaseWork(async () => {
       const database = await this.openDatabase();
@@ -605,7 +678,765 @@ export class SqliteGameRepository extends GameRepositoryBase {
     });
   }
 
-  override async listGames(): Promise<readonly GameListSummary[]> {
+  async saveGame(game: StoredGame, expectedGameRevision: number): Promise<StoredGame> {
+    return this.withGameLock(game.gameId, async () => {
+      const current = await this.readGameUnsafe(game.gameId);
+      if (current.gameRevision !== expectedGameRevision) {
+        throw new RevisionConflictError(expectedGameRevision, current.gameRevision);
+      }
+      const nextRevision = current.gameRevision + 1;
+      const next: StoredGame = {
+        ...game,
+        gameId: current.gameId,
+        gameRevision: nextRevision,
+        latestEventId: Math.max(game.latestEventId, current.latestEventId),
+        revisionCheckpoints: appendCheckpoint(
+          current.revisionCheckpoints,
+          nextRevision,
+          game.moves.length,
+          game.phase,
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+      await this.writeGameUnsafe(next);
+      return structuredClone(next);
+    });
+  }
+
+  async createOrResumeTurn(input: CreateOrResumeTurnInput): Promise<CreateOrResumeTurnResult> {
+    return this.withGameLock(input.gameId, async () => {
+      const game = await this.readGameUnsafe(input.gameId);
+      const existingIdx = game.turns.findIndex((t) => t.requestId === input.requestId);
+      if (existingIdx >= 0) {
+        const existing = game.turns[existingIdx]!;
+        const samePayload =
+          existing.playerColor === input.playerColor &&
+          existing.playerMoveGtp === input.playerMove.gtpCoord &&
+          existing.playerMoveSgf === input.playerMove.sgfCoord &&
+          existing.playerCapturedCount === input.playerMove.capturedCount &&
+          existing.playerMessage === input.playerMessage &&
+          (input.recommendationTelemetry === undefined ||
+            existing.recommendationTelemetry === undefined ||
+            isDeepStrictEqual(existing.recommendationTelemetry, input.recommendationTelemetry));
+        if (!samePayload) {
+          throw new IdempotencyMismatchError(input.requestId);
+        }
+        if (
+          input.expectedGameRevision !== existing.preTurnGameRevision &&
+          input.expectedGameRevision !== game.gameRevision
+        ) {
+          throw new RevisionConflictError(input.expectedGameRevision, game.gameRevision);
+        }
+
+        // If still in engine_pending and caller supplies a new attemptId, fence prior attempt by updating attemptId.
+        if (existing.phase === 'engine_pending' && existing.attemptId !== input.attemptId) {
+          const updatedTurn: TurnRecord = {
+            ...existing,
+            attemptId: input.attemptId,
+            updatedAt: new Date().toISOString(),
+          };
+          const nextTurns = game.turns.slice();
+          nextTurns[existingIdx] = updatedTurn;
+          const updatedGame: StoredGame = {
+            ...game,
+            turns: nextTurns,
+            updatedAt: updatedTurn.updatedAt,
+          };
+          await this.writeGameUnsafe(updatedGame);
+          return {
+            game: structuredClone(updatedGame),
+            turn: structuredClone(updatedTurn),
+            idempotentHit: true,
+          };
+        }
+
+        return {
+          game: structuredClone(game),
+          turn: structuredClone(existing),
+          idempotentHit: true,
+        };
+      }
+
+      if (game.gameRevision !== input.expectedGameRevision) {
+        throw new RevisionConflictError(input.expectedGameRevision, game.gameRevision);
+      }
+      if (game.phase !== 'playing') {
+        throw new InvalidTurnStateError(`Cannot start turn while game phase is "${game.phase}"`);
+      }
+      const activePending = game.turns.find(
+        (t) => t.phase === 'engine_pending' || t.phase === 'narration_pending',
+      );
+      if (activePending) {
+        throw new InvalidTurnStateError(
+          `Turn ${activePending.turnId} is still in "${activePending.phase}"`,
+        );
+      }
+
+      const now = new Date().toISOString();
+      const nextRevision = game.gameRevision + 1;
+      const nextMoves = [...game.moves, input.playerMove];
+      const turn: TurnRecord = {
+        turnId: `turn_${crypto.randomUUID()}`,
+        turnNumber: game.turns.length + 1,
+        requestId: input.requestId,
+        attemptId: input.attemptId,
+        preTurnGameRevision: game.gameRevision,
+        gameRevision: nextRevision,
+        phase: 'engine_pending',
+        playerColor: input.playerColor,
+        playerMoveNumber: input.playerMove.moveNumber,
+        playerMoveGtp: input.playerMove.gtpCoord,
+        playerMoveSgf: input.playerMove.sgfCoord,
+        playerCapturedCount: input.playerMove.capturedCount,
+        playerMessage: input.playerMessage,
+        playerAssessment: null,
+        ...(input.recommendationTelemetry !== undefined
+          ? { recommendationTelemetry: input.recommendationTelemetry }
+          : {}),
+        aiColor: null,
+        aiMoveNumber: null,
+        aiMoveGtp: null,
+        aiMoveSgf: null,
+        aiCapturedCount: 0,
+        aiAssessment: null,
+        candidateShortlist: [],
+        selectedCandidateId: null,
+        aiMessage: null,
+        aiMood: null,
+        aiCoaching: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const updated: StoredGame = {
+        ...game,
+        gameRevision: nextRevision,
+        phase: input.nextPhaseAfterPlayer,
+        moves: nextMoves,
+        turns: [...game.turns, turn],
+        revisionCheckpoints: appendCheckpoint(
+          game.revisionCheckpoints,
+          nextRevision,
+          nextMoves.length,
+          input.nextPhaseAfterPlayer,
+        ),
+        updatedAt: now,
+      };
+      await this.writeGameUnsafe(updated);
+      return {
+        game: structuredClone(updated),
+        turn: structuredClone(turn),
+        idempotentHit: false,
+      };
+    });
+  }
+
+  async commitEngineTurnResult(input: CommitEngineTurnInput): Promise<StoredGame> {
+    return this.withGameLock(input.gameId, async () => {
+      const game = await this.readGameUnsafe(input.gameId);
+      const turnIdx = game.turns.findIndex((t) => t.turnId === input.turnId);
+      if (turnIdx < 0) {
+        throw new InvalidTurnStateError(`Turn "${input.turnId}" not found`);
+      }
+      const turn = game.turns[turnIdx]!;
+
+      if (turn.attemptId !== input.attemptId) {
+        throw new SupersededAttemptError(turn.attemptId, input.attemptId);
+      }
+
+      if (turn.phase === 'narration_pending' || turn.phase === 'complete') {
+        return structuredClone(game);
+      }
+      if (game.gameRevision !== input.expectedGameRevision) {
+        throw new RevisionConflictError(input.expectedGameRevision, game.gameRevision);
+      }
+      if (turn.phase !== 'engine_pending') {
+        throw new InvalidTurnStateError(
+          `Expected turn "${turn.turnId}" in engine_pending, got "${turn.phase}"`,
+        );
+      }
+
+      const now = new Date().toISOString();
+      const nextRevision = game.gameRevision + 1;
+      const updatedTurn: TurnRecord = {
+        ...turn,
+        gameRevision: nextRevision,
+        phase: 'narration_pending',
+        playerAssessment: input.playerAssessment,
+        aiColor: input.aiColor,
+        aiMoveNumber: input.aiMove ? input.aiMove.moveNumber : null,
+        aiMoveGtp: input.aiMove?.gtpCoord ?? null,
+        aiMoveSgf: input.aiMove?.sgfCoord ?? null,
+        aiCapturedCount: input.aiMove?.capturedCount ?? 0,
+        aiAssessment: input.aiAssessment,
+        ...(input.recommendedNextMoves ? { recommendedNextMoves: input.recommendedNextMoves } : {}),
+        ...(input.candidateSelectionTelemetry ? { candidateSelectionTelemetry: input.candidateSelectionTelemetry } : {}),
+        candidateShortlist: input.candidateShortlist,
+        updatedAt: now,
+      };
+
+      const nextTurns = game.turns.slice();
+      nextTurns[turnIdx] = updatedTurn;
+      const nextMoves = input.aiMove ? [...game.moves, input.aiMove] : game.moves;
+
+      const updated: StoredGame = {
+        ...game,
+        gameRevision: nextRevision,
+        phase: input.nextPhaseAfterAi,
+        moves: nextMoves,
+        turns: nextTurns,
+        revisionCheckpoints: appendCheckpoint(
+          game.revisionCheckpoints,
+          nextRevision,
+          nextMoves.length,
+          input.nextPhaseAfterAi,
+        ),
+        updatedAt: now,
+      };
+      await this.writeGameUnsafe(updated);
+      return structuredClone(updated);
+    });
+  }
+
+  async completeTurnNarration(input: CompleteTurnNarrationInput): Promise<CompleteTurnNarrationResult> {
+    return this.withGameLock(input.gameId, async () => {
+      const game = await this.readGameUnsafe(input.gameId);
+      const turnIdx = game.turns.findIndex((t) => t.turnId === input.turnId);
+      if (turnIdx < 0) {
+        throw new InvalidTurnStateError(`Turn "${input.turnId}" not found`);
+      }
+      const turn = game.turns[turnIdx]!;
+
+      if (turn.attemptId !== input.attemptId) {
+        throw new SupersededAttemptError(turn.attemptId, input.attemptId);
+      }
+
+      if (turn.phase === 'complete') {
+        return {
+          game: structuredClone(game),
+          committed: false,
+        };
+      }
+      if (game.gameRevision !== input.expectedGameRevision) {
+        throw new RevisionConflictError(input.expectedGameRevision, game.gameRevision);
+      }
+      if (turn.phase !== 'narration_pending') {
+        throw new InvalidTurnStateError(
+          `Expected turn "${turn.turnId}" in narration_pending, got "${turn.phase}"`,
+        );
+      }
+
+      const now = new Date().toISOString();
+      const nextRevision = game.gameRevision + 1;
+      const updatedTurn: TurnRecord = {
+        ...turn,
+        gameRevision: nextRevision,
+        phase: 'complete',
+        selectedCandidateId: input.selectedCandidateId,
+        aiMessage: input.aiMessage,
+        aiMood: input.aiMood,
+        aiCoaching: input.aiCoaching,
+        ...(input.fallbackUsed !== undefined ? { fallbackUsed: input.fallbackUsed } : {}),
+        ...(input.fallbackReason !== undefined ? { fallbackReason: input.fallbackReason } : {}),
+        updatedAt: now,
+      };
+
+      const nextTurns = game.turns.slice();
+      nextTurns[turnIdx] = updatedTurn;
+
+      const entryTheme = input.theme ?? game.settings.theme;
+      const entryPersonaId = input.personaId ?? game.settings.personaId;
+
+      const newBanter: BanterEntry[] = [];
+      if (turn.playerMessage) {
+        newBanter.push({
+          entryId: `banter_${crypto.randomUUID()}`,
+          turnNumber: turn.turnNumber,
+          turnId: turn.turnId,
+          gameRevision: nextRevision,
+          speakerRole: 'player',
+          speakerName: input.playerSpeakerName,
+          message: turn.playerMessage,
+          theme: entryTheme,
+          personaId: entryPersonaId,
+          containsReminiscenceLore: input.playerContainsReminiscenceLore ?? false,
+          createdAt: now,
+        });
+      }
+      if (input.aiMessage !== null && input.aiMessage.trim().length > 0) {
+        newBanter.push({
+          entryId: `banter_${crypto.randomUUID()}`,
+          turnNumber: turn.turnNumber,
+          turnId: turn.turnId,
+          gameRevision: nextRevision,
+          speakerRole: 'ai',
+          speakerName: input.speakerName,
+          message: input.aiMessage,
+          ...(input.aiMood ? { mood: input.aiMood } : {}),
+          coaching: input.aiCoaching,
+          theme: entryTheme,
+          personaId: entryPersonaId,
+          containsReminiscenceLore: input.containsReminiscenceLore,
+          providerId: input.providerId,
+          model: input.model,
+          ...(input.fallbackUsed !== undefined ? { fallbackUsed: input.fallbackUsed } : {}),
+          ...(input.fallbackReason !== undefined ? { fallbackReason: input.fallbackReason } : {}),
+          createdAt: now,
+        });
+      }
+
+      const updated: StoredGame = {
+        ...game,
+        gameRevision: nextRevision,
+        turns: nextTurns,
+        banterHistory: [...game.banterHistory, ...newBanter],
+        revisionCheckpoints: appendCheckpoint(
+          game.revisionCheckpoints,
+          nextRevision,
+          game.moves.length,
+          game.phase,
+        ),
+        updatedAt: now,
+      };
+      await this.writeGameUnsafe(updated);
+      return {
+        game: structuredClone(updated),
+        committed: true,
+      };
+    });
+  }
+
+  async appendAskBanter(input: AppendAskBanterInput): Promise<AppendAskBanterResult> {
+    return this.withGameLock(input.gameId, async () => {
+      const game = await this.readGameUnsafe(input.gameId);
+      const askTurnId = `ask_${input.requestId}`;
+      const existingPlayerEntry = game.banterHistory.find(
+        (b) => b.turnId === askTurnId && b.speakerRole === 'player',
+      );
+      if (existingPlayerEntry) {
+        if (existingPlayerEntry.message !== input.playerQuestion) {
+          throw new IdempotencyMismatchError(input.requestId);
+        }
+        return { game: structuredClone(game), committed: false };
+      }
+      if (game.gameRevision !== input.expectedGameRevision) {
+        throw new RevisionConflictError(input.expectedGameRevision, game.gameRevision);
+      }
+
+      const now = new Date().toISOString();
+      const nextRevision = game.gameRevision + 1;
+      const turnNumber = game.turns.length;
+      const entryTheme = input.theme ?? game.settings.theme;
+      const entryPersonaId = input.personaId ?? game.settings.personaId;
+      const playerContainsLore =
+        input.playerContainsReminiscenceLore ?? input.containsReminiscenceLore;
+
+      const updated: StoredGame = {
+        ...game,
+        gameRevision: nextRevision,
+        banterHistory: [
+          ...game.banterHistory,
+          {
+            entryId: `banter_${crypto.randomUUID()}`,
+            turnNumber,
+            turnId: askTurnId,
+            gameRevision: nextRevision,
+            speakerRole: 'player',
+            speakerName: input.playerSpeakerName,
+            message: input.playerQuestion,
+            theme: entryTheme,
+            personaId: entryPersonaId,
+            containsReminiscenceLore: playerContainsLore,
+            createdAt: now,
+          },
+          {
+            entryId: `banter_${crypto.randomUUID()}`,
+            turnNumber,
+            turnId: askTurnId,
+            gameRevision: nextRevision,
+            speakerRole: 'ai',
+            speakerName: input.aiSpeakerName,
+            message: input.aiMessage,
+            mood: input.aiMood,
+            coaching: input.aiCoaching,
+            theme: entryTheme,
+            personaId: entryPersonaId,
+            containsReminiscenceLore: input.containsReminiscenceLore,
+            providerId: input.providerId,
+            model: input.model,
+            ...(input.fallbackUsed !== undefined ? { fallbackUsed: input.fallbackUsed } : {}),
+            ...(input.fallbackReason !== undefined ? { fallbackReason: input.fallbackReason } : {}),
+            createdAt: now,
+          },
+        ],
+        revisionCheckpoints: appendCheckpoint(
+          game.revisionCheckpoints,
+          nextRevision,
+          game.moves.length,
+          game.phase,
+        ),
+        updatedAt: now,
+      };
+      await this.writeGameUnsafe(updated);
+      return { game: structuredClone(updated), committed: true };
+    });
+  }
+
+  private buildUndoState(
+    game: StoredGame,
+    targetMoveCount: number,
+    targetPhase: GamePhase,
+    maxKeptRevision: number | null,
+  ): StoredGame {
+    const keptMoves = game.moves.slice(0, targetMoveCount);
+    const replayed = GoGameSession.replayFromPrefix(game.rules, keptMoves, {
+      targetPhase,
+    });
+
+    const isHumanLocal = game.settings.opponentMode === 'human_local';
+
+    // Preserve exact move-to-turn ownership even under partial takebacks (AI undone, player move kept).
+    const keptTurns: TurnRecord[] = [];
+    for (const turn of game.turns) {
+      if (turn.playerMoveNumber > targetMoveCount) {
+        break;
+      }
+      if (isHumanLocal || (turn.aiMoveNumber !== null && turn.aiMoveNumber <= targetMoveCount)) {
+        keptTurns.push(turn);
+      } else {
+        // Player move retained while AI move was undone: strip AI move, recommendations, selection telemetry & narration cleanly.
+        const {
+          candidateSelectionTelemetry: _droppedSel,
+          recommendedNextMoves: _droppedRecs,
+          ...keptTurnRest
+        } = turn;
+        keptTurns.push({
+          ...keptTurnRest,
+          aiColor: null,
+          aiMoveNumber: null,
+          aiMoveGtp: null,
+          aiMoveSgf: null,
+          aiCapturedCount: 0,
+          aiAssessment: null,
+          candidateShortlist: [],
+          selectedCandidateId: null,
+          aiMessage: null,
+          aiMood: null,
+          aiCoaching: null,
+          phase: 'complete',
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    const keptTurnIds = new Set(keptTurns.map((t) => t.turnId));
+    const keptBanter = game.banterHistory.filter((b) => {
+      if (maxKeptRevision !== null && b.gameRevision > maxKeptRevision) {
+        return false;
+      }
+      if (b.turnId === 'opening_ai_move') {
+        return targetMoveCount >= 1;
+      }
+      if (b.turnId.startsWith('ask_')) {
+        if (b.turnNumber > keptTurns.length) return false;
+        if (!isHumanLocal && b.turnNumber === keptTurns.length && keptTurns.length > 0) {
+          const lastKeptTurn = keptTurns[keptTurns.length - 1]!;
+          if (lastKeptTurn.aiMoveNumber === null && b.gameRevision > lastKeptTurn.gameRevision) {
+            return false;
+          }
+        }
+        return true;
+      }
+      const parentTurn = keptTurns.find((t) => t.turnId === b.turnId);
+      if (!parentTurn || !keptTurnIds.has(b.turnId)) return false;
+      // If AI move of a partial turn was undone, only keep player message banter.
+      if (!isHumanLocal && parentTurn.aiMoveNumber === null && b.speakerRole === 'ai') return false;
+      return true;
+    });
+
+    const now = new Date().toISOString();
+    const nextRevision = game.gameRevision + 1;
+    const nextPhase = replayed.getPhase();
+
+    const removedMoves: UndoneMoveSummary[] = game.moves.slice(targetMoveCount).map((m) => ({
+      moveNumber: m.moveNumber,
+      color: m.color,
+      gtpCoord: m.gtpCoord,
+      capturedCount: m.capturedCount,
+    }));
+    const keptBanterIds = new Set(keptBanter.map((b) => b.entryId));
+    const removedBanter = game.banterHistory.filter((b) => !keptBanterIds.has(b.entryId));
+    const undoneTurns: UndoneTurnSummary[] = [];
+    for (const turn of game.turns) {
+      const playerUndone = turn.playerMoveNumber > targetMoveCount;
+      const aiUndone = !isHumanLocal && turn.aiMoveNumber !== null && turn.aiMoveNumber > targetMoveCount;
+      if (!playerUndone && !aiUndone) continue;
+      undoneTurns.push({
+        turnId: turn.turnId,
+        turnNumber: turn.turnNumber,
+        playerColor: turn.playerColor,
+        playerMoveNumber: turn.playerMoveNumber,
+        playerMoveGtp: turn.playerMoveGtp,
+        playerMessage: turn.playerMessage,
+        playerMoveQuality: turn.playerAssessment?.moveQuality ?? null,
+        playerScoreLoss: turn.playerAssessment?.scoreLoss ?? null,
+        playerTacticalSummary: turn.playerAssessment?.tacticalFacts.summary ?? null,
+        aiColor: turn.aiColor,
+        aiMoveNumber: turn.aiMoveNumber,
+        aiMoveGtp: turn.aiMoveGtp,
+        aiTacticalSummary: turn.aiAssessment?.tacticalFacts.summary ?? null,
+        selectedCandidateId: turn.selectedCandidateId,
+        pickedNonDefault: turn.candidateSelectionTelemetry?.pickedNonDefault ?? false,
+        ...(turn.candidateSelectionTelemetry
+          ? { candidateSelectionTelemetry: turn.candidateSelectionTelemetry }
+          : {}),
+        ...(turn.recommendationTelemetry
+          ? { recommendationTelemetry: turn.recommendationTelemetry }
+          : {}),
+      });
+    }
+    const existingBranches = game.undoneBranches ?? [];
+    const nextUndoneBranches: UndoneBranchRecord[] =
+      removedMoves.length > 0 || removedBanter.length > 0 || undoneTurns.length > 0
+        ? [
+            ...existingBranches,
+            {
+              undoId: `undo_${crypto.randomUUID()}`,
+              undoneAt: now,
+              fromRevision: game.gameRevision,
+              toRevision: nextRevision,
+              fromMoveCount: game.moves.length,
+              toMoveCount: targetMoveCount,
+              undoneMoves: removedMoves,
+              undoneTurns,
+              undoneBanter: removedBanter,
+            },
+          ]
+        : [...existingBranches];
+
+    return {
+      ...game,
+      gameRevision: nextRevision,
+      phase: nextPhase,
+      moves: replayed.getMoves(),
+      turns: keptTurns,
+      banterHistory: keptBanter,
+      ...(nextUndoneBranches.length > 0 ? { undoneBranches: nextUndoneBranches } : {}),
+      deadStoneVertices: [],
+      finalScore: null,
+      revisionCheckpoints: appendCheckpoint(
+        game.revisionCheckpoints,
+        nextRevision,
+        keptMoves.length,
+        nextPhase,
+      ),
+      updatedAt: now,
+    };
+  }
+
+  async undoToMoveCount(input: UndoToMoveCountInput): Promise<StoredGame> {
+    return this.withGameLock(input.gameId, async () => {
+      const game = await this.readGameUnsafe(input.gameId);
+      if (game.gameRevision !== input.expectedGameRevision) {
+        throw new RevisionConflictError(input.expectedGameRevision, game.gameRevision);
+      }
+      if (
+        !Number.isInteger(input.targetMoveCount) ||
+        input.targetMoveCount < 0 ||
+        input.targetMoveCount > game.moves.length
+      ) {
+        throw new InvalidTurnStateError(
+          `Cannot undo to moveCount ${input.targetMoveCount} out of ${game.moves.length}`,
+        );
+      }
+      const updated = this.buildUndoState(game, input.targetMoveCount, 'playing', null);
+      await this.writeGameUnsafe(updated);
+      return structuredClone(updated);
+    });
+  }
+
+  async undoToRevision(input: UndoToRevisionInput): Promise<StoredGame> {
+    return this.withGameLock(input.gameId, async () => {
+      const game = await this.readGameUnsafe(input.gameId);
+      if (game.gameRevision !== input.expectedGameRevision) {
+        throw new RevisionConflictError(input.expectedGameRevision, game.gameRevision);
+      }
+      const checkpoint = game.revisionCheckpoints.find(
+        (cp) => cp.gameRevision === input.targetRevision,
+      );
+      if (!checkpoint || checkpoint.moveCount > game.moves.length) {
+        throw new InvalidTurnStateError(
+          `Target revision ${input.targetRevision} is not a reachable ancestor in "${input.gameId}"`,
+        );
+      }
+      const updated = this.buildUndoState(
+        game,
+        checkpoint.moveCount,
+        checkpoint.phase === 'finished' ? 'scoring' : checkpoint.phase,
+        input.targetRevision,
+      );
+      await this.writeGameUnsafe(updated);
+      return structuredClone(updated);
+    });
+  }
+
+  async updateSettings(input: UpdateSettingsInput): Promise<StoredGame> {
+    return this.withGameLock(input.gameId, async () => {
+      const game = await this.readGameUnsafe(input.gameId);
+      if (game.gameRevision !== input.expectedGameRevision) {
+        throw new RevisionConflictError(input.expectedGameRevision, game.gameRevision);
+      }
+      const nextRevision = game.gameRevision + 1;
+      let turns = game.turns;
+      if (input.latestTurnRecommendedNextMoves !== undefined && game.turns.length > 0) {
+        const lastIdx = game.turns.length - 1;
+        const lastTurn = game.turns[lastIdx]!;
+        if (lastTurn.phase === 'complete' || lastTurn.phase === 'narration_pending') {
+          let nextLast: TurnRecord;
+          if (input.latestTurnRecommendedNextMoves === null) {
+            const { recommendedNextMoves: _removed, ...rest } = lastTurn;
+            nextLast = rest;
+          } else {
+            nextLast = {
+              ...lastTurn,
+              recommendedNextMoves: input.latestTurnRecommendedNextMoves,
+            };
+          }
+          const nextTurns = game.turns.slice();
+          nextTurns[lastIdx] = nextLast;
+          turns = nextTurns;
+        }
+      }
+      const updated: StoredGame = {
+        ...game,
+        gameRevision: nextRevision,
+        rules: input.rules ?? game.rules,
+        settings: { ...game.settings, ...input.patch },
+        turns,
+        revisionCheckpoints: appendCheckpoint(
+          game.revisionCheckpoints,
+          nextRevision,
+          game.moves.length,
+          game.phase,
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+      await this.writeGameUnsafe(updated);
+      return structuredClone(updated);
+    });
+  }
+
+  async updateScoring(input: UpdateScoringInput): Promise<StoredGame> {
+    return this.withGameLock(input.gameId, async () => {
+      const game = await this.readGameUnsafe(input.gameId);
+      if (game.gameRevision !== input.expectedGameRevision) {
+        throw new RevisionConflictError(input.expectedGameRevision, game.gameRevision);
+      }
+
+      const now = new Date().toISOString();
+      const nextRevision = game.gameRevision + 1;
+
+      if (input.action === 'set_dead_stones') {
+        if (game.phase !== 'scoring') {
+          throw new InvalidTurnStateError(`Cannot update dead stones in phase "${game.phase}"`);
+        }
+        const updated: StoredGame = {
+          ...game,
+          gameRevision: nextRevision,
+          deadStoneVertices: input.deadStoneVertices ?? [],
+          revisionCheckpoints: appendCheckpoint(
+            game.revisionCheckpoints,
+            nextRevision,
+            game.moves.length,
+            game.phase,
+          ),
+          updatedAt: now,
+        };
+        await this.writeGameUnsafe(updated);
+        return structuredClone(updated);
+      }
+
+      if (input.action === 'dispute') {
+        if (game.phase !== 'scoring') {
+          throw new InvalidTurnStateError(`Cannot dispute scoring in phase "${game.phase}"`);
+        }
+        const session = GoGameSession.replayFromPrefix(game.rules, game.moves, {
+          targetPhase: game.phase,
+        });
+        session.disputeScoring();
+        const nextPhase = session.getPhase();
+        const updated: StoredGame = {
+          ...game,
+          gameRevision: nextRevision,
+          phase: nextPhase,
+          deadStoneVertices: [],
+          finalScore: null,
+          revisionCheckpoints: appendCheckpoint(
+            game.revisionCheckpoints,
+            nextRevision,
+            game.moves.length,
+            nextPhase,
+          ),
+          updatedAt: now,
+        };
+        await this.writeGameUnsafe(updated);
+        return structuredClone(updated);
+      }
+
+      if (game.phase !== 'scoring') {
+        throw new InvalidTurnStateError(`Cannot finalize scoring in phase "${game.phase}"`);
+      }
+      const updated: StoredGame = {
+        ...game,
+        gameRevision: nextRevision,
+        phase: 'finished',
+        deadStoneVertices: input.deadStoneVertices ?? game.deadStoneVertices,
+        finalScore: input.finalScore ?? null,
+        revisionCheckpoints: appendCheckpoint(
+          game.revisionCheckpoints,
+          nextRevision,
+          game.moves.length,
+          'finished',
+        ),
+        updatedAt: now,
+      };
+      await this.writeGameUnsafe(updated);
+      return structuredClone(updated);
+    });
+  }
+
+  async recordLatestEventId(gameId: string, latestEventId: number): Promise<void> {
+    await this.withGameLock(gameId, async () => {
+      const game = await this.readGameUnsafe(gameId);
+      if (latestEventId <= game.latestEventId) return;
+      const updated: StoredGame = {
+        ...game,
+        latestEventId,
+      };
+      await this.writeGameUnsafe(updated);
+    });
+  }
+
+  async exportSgf(gameId: string): Promise<string> {
+    const game = await this.loadGame(gameId);
+    const result =
+      game.finalScore && game.finalScore.winner !== 'Draw'
+        ? `${game.finalScore.winner}+${game.finalScore.margin}`
+        : game.finalScore?.winner === 'Draw'
+          ? '0'
+          : undefined;
+    const isHumanLocal = game.settings.opponentMode === 'human_local';
+    const humanColor = game.settings.playerColor ?? 'B';
+    return exportGameToSgf({
+      rules: game.rules,
+      moves: game.moves,
+      playerBlack: isHumanLocal ? 'Black' : humanColor === 'B' ? 'Player' : game.settings.personaId,
+      playerWhite: isHumanLocal ? 'White' : humanColor === 'W' ? 'Player' : game.settings.personaId,
+      result,
+    });
+  }
+
+  async listGames(): Promise<readonly GameListSummary[]> {
     return queueDatabaseWork(async () => {
       const database = await this.openDatabase();
       const rows = database
@@ -1354,15 +2185,15 @@ export class SqliteGameRepository extends GameRepositoryBase {
     });
   }
 
-  protected async readGameUnsafe(gameId: string): Promise<StoredGame> {
+  private async readGameUnsafe(gameId: string): Promise<StoredGame> {
     return this.readGameWithDb(this.database!, gameId);
   }
 
-  protected async writeGameUnsafe(game: StoredGame): Promise<void> {
+  private async writeGameUnsafe(game: StoredGame): Promise<void> {
     this.writeGameWithDb(this.database!, game);
   }
 
-  protected async deleteGameUnsafe(gameId: string): Promise<void> {
+  private async deleteGameUnsafe(gameId: string): Promise<void> {
     const info = this.database!.prepare('DELETE FROM games WHERE game_id = ?').run(gameId);
     if (info.changes === 0) {
       throw new GameNotFoundError(gameId);
@@ -1389,18 +2220,8 @@ export class SqliteGameRepository extends GameRepositoryBase {
     this.bumpChangeGenerationWithDb(this.database!);
   }
 
-  protected async gameExistsUnsafe(gameId: string): Promise<boolean> {
+  private async gameExistsUnsafe(gameId: string): Promise<boolean> {
     return this.database!.prepare('SELECT 1 FROM games WHERE game_id = ?').get(gameId) !== undefined;
-  }
-
-  protected async listGameIds(): Promise<readonly string[]> {
-    return queueDatabaseWork(async () => {
-      const database = await this.openDatabase();
-      return database
-        .prepare('SELECT game_id FROM games ORDER BY game_id')
-        .all()
-        .map((row) => String(row.game_id));
-    });
   }
 
   async importGame(game: StoredGame): Promise<boolean> {

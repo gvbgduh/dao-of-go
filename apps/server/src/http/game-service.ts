@@ -103,7 +103,7 @@ import {
   isPrivateHistorySharingAllowed,
 } from '../intelligence/deterministic-extractor.js';
 import type { IntelligenceService } from '../intelligence/index.js';
-import type { GameRepository } from '../repository/types.js';
+import type { SqliteGameRepository } from '../repository/sqlite-repository.js';
 import {
   IdempotencyMismatchError,
   InvalidTurnStateError,
@@ -128,7 +128,7 @@ export type {
 } from '@dao-of-go/shared';
 
 export interface GameServiceOptions {
-  readonly repo: GameRepository;
+  readonly repo: SqliteGameRepository;
   readonly orchestrator: AiOrchestrator;
   readonly catalog: CuratedRosterCatalog;
   readonly sseHub: SseHub;
@@ -275,7 +275,7 @@ function normalizeRecommendationTelemetry(
 }
 
 export class GameService {
-  readonly repo: GameRepository;
+  readonly repo: SqliteGameRepository;
   readonly orchestrator: AiOrchestrator;
   readonly catalog: CuratedRosterCatalog;
   readonly sseHub: SseHub;

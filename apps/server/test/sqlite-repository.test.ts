@@ -8,13 +8,14 @@ import type { GameSettings, StoredGame, TurnAssessment } from '@dao-of-go/shared
 import { createRulesConfig, GoGameSession, scoreGame } from '@dao-of-go/go-core';
 import { parseSgfToGame } from '@dao-of-go/go-core/sgf';
 import { createConfiguredServer } from '../src/index.js';
-import { JsonFileGameRepository } from '../src/repository/json-file-repository.js';
-import {
-  applyOwnerLegacyRecommendationBackfill,
-  migrateJsonGamesToSqlite,
-} from '../src/repository/migrate.js';
 import { SqliteGameRepository } from '../src/repository/sqlite-repository.js';
-import { IdempotencyMismatchError, RevisionConflictError, SupersededAttemptError } from '../src/repository/types.js';
+import {
+  GameNotFoundError,
+  IdempotencyMismatchError,
+  InvalidGameIdError,
+  RevisionConflictError,
+  SupersededAttemptError,
+} from '../src/repository/types.js';
 
 const settings: GameSettings = {
   flow: 'duel', engineMode: 'offline_demo', personaId: 'club-rival', humanSLProfile: 'rank_10k',
@@ -37,7 +38,7 @@ async function fixture() {
     cleanups.push(() => repo.close());
     return repo;
   };
-  return { dbPath, jsonDataDir: path.join(dir, 'json'), open };
+  return { dir, dbPath, open };
 }
 
 it('persists staged turns, fences superseded workers and protects revisions across connections', async () => {
@@ -117,28 +118,24 @@ it('persists staged turns, fences superseded workers and protects revisions acro
     .toEqual([player.move]);
 });
 
-it('migrates complete JSON game state, verifies reruns, and preserves scoring and SGF', async () => {
-  const { dbPath, jsonDataDir, open } = await fixture();
-  const source = new JsonFileGameRepository(jsonDataDir);
+it('persists scoring, white-player SGF, human_local half-move undo, and rejects invalid/missing gameIds', async () => {
+  const { open } = await fixture();
+  const repo = open();
+  await repo.init();
+  await expect(repo.loadGame('../etc/passwd')).rejects.toBeInstanceOf(InvalidGameIdError);
+  await expect(repo.loadGame('missing-game')).rejects.toBeInstanceOf(GameNotFoundError);
+  await expect(repo.deleteGame('missing-game')).rejects.toBeInstanceOf(GameNotFoundError);
+
   const gameId = 'final';
   const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'japanese' });
-  const created = await source.createGame({ gameId, rules, settings });
+  const created = await repo.createGame({ gameId, rules, settings });
   const session = GoGameSession.create(rules);
   session.playGtp('B', 'D4');
   session.playGtp('W', 'pass');
   session.playGtp('B', 'pass');
-  const scoring = await source.saveGame({ ...created, moves: session.getMoves(), phase: 'scoring' }, 1);
-  await source.recordLatestEventId(gameId, 9);
-  const inFlightWrite = path.join(jsonDataDir, '.dao-go-repo.final.123.active.tmp');
-  await fs.writeFile(inFlightWrite, 'temporary source data');
-  const input = { jsonDataDir, sqliteDbPath: dbPath };
-  expect(await migrateJsonGamesToSqlite(input)).toEqual({ migrated: 1, skipped: 0, total: 1 });
-  expect(await migrateJsonGamesToSqlite(input)).toEqual({ migrated: 0, skipped: 1, total: 1 });
-  expect(await fs.readFile(inFlightWrite, 'utf8')).toBe('temporary source data');
+  const scoring = await repo.saveGame({ ...created, moves: session.getMoves(), phase: 'scoring' }, 1);
+  await repo.recordLatestEventId(gameId, 9);
 
-  const repo = open();
-  expect(await repo.loadGame(gameId)).toEqual(await source.loadGame(gameId));
-  expect(await repo.listGames()).toEqual(await source.listGames());
   const marked = await repo.updateScoring({
     gameId, expectedGameRevision: scoring.gameRevision, action: 'set_dead_stones', deadStoneVertices: [[3, 5]],
   });
@@ -165,7 +162,6 @@ it('migrates complete JSON game state, verifies reruns, and preserves scoring an
   });
   expect((await repo.listGames()).find((g) => g.gameId === 'white-won')?.status).toBe('won');
   expect(await repo.exportSgf('white-won')).toContain('PW[Player]');
-  await expect(migrateJsonGamesToSqlite(input)).rejects.toThrow('different data');
   expect(await repo.loadGame(gameId)).toEqual(final);
 
   const localGame = await repo.createGame({
@@ -177,7 +173,8 @@ it('migrates complete JSON game state, verifies reruns, and preserves scoring an
   expect(localGame.settings.remarkStyle).toBe('short_subtext');
   const s2 = GoGameSession.create(rules);
   const b1 = s2.playGtp('B', 'C3');
-  if (!b1.ok) throw new Error('expected legal move');
+  const w1 = s2.playGtp('W', 'E5');
+  if (!b1.ok || !w1.ok) throw new Error('expected legal move');
   const startedLocal = await repo.createOrResumeTurn({
     gameId: 'sqlite-local-2p',
     expectedGameRevision: localGame.gameRevision,
@@ -200,31 +197,76 @@ it('migrates complete JSON game state, verifies reruns, and preserves scoring an
     aiAssessment: null,
     candidateShortlist: [],
   });
-  const afterSilent = await repo.completeTurnNarration({
+  const afterT1 = await repo.completeTurnNarration({
     gameId: 'sqlite-local-2p',
     turnId: startedLocal.turn.turnId,
     attemptId: 'local-att-1',
     expectedGameRevision: afterEng.gameRevision,
     selectedCandidateId: null,
-    aiMessage: null,
-    aiMood: null,
+    aiMessage: 'Quietly staking the corner.',
+    aiMood: 'calm',
     aiCoaching: null,
     speakerName: 'Club Rival',
     playerSpeakerName: 'Black',
     containsReminiscenceLore: false,
   });
-  expect(afterSilent.game.banterHistory).toHaveLength(0);
+  expect(afterT1.game.banterHistory).toHaveLength(1);
+
+  const t2 = await repo.createOrResumeTurn({
+    gameId: 'sqlite-local-2p',
+    expectedGameRevision: afterT1.game.gameRevision,
+    requestId: 'local-req-2',
+    attemptId: 'local-att-2',
+    playerColor: 'W',
+    playerMove: w1.move,
+    nextPhaseAfterPlayer: 'playing',
+    playerMessage: null,
+  });
+  const afterEng2 = await repo.commitEngineTurnResult({
+    gameId: 'sqlite-local-2p',
+    turnId: t2.turn.turnId,
+    attemptId: 'local-att-2',
+    expectedGameRevision: t2.game.gameRevision,
+    playerAssessment: null,
+    aiColor: null,
+    aiMove: null,
+    nextPhaseAfterAi: 'playing',
+    aiAssessment: null,
+    candidateShortlist: [],
+  });
+  const afterSilent = await repo.completeTurnNarration({
+    gameId: 'sqlite-local-2p',
+    turnId: t2.turn.turnId,
+    attemptId: 'local-att-2',
+    expectedGameRevision: afterEng2.gameRevision,
+    selectedCandidateId: null,
+    aiMessage: null,
+    aiMood: null,
+    aiCoaching: null,
+    speakerName: 'Club Rival',
+    playerSpeakerName: 'White',
+    containsReminiscenceLore: false,
+  });
+  expect(afterSilent.game.banterHistory).toHaveLength(1);
   expect((await repo.listGames()).find((g) => g.gameId === 'sqlite-local-2p')?.opponentMode).toBe('human_local');
   const localSgf = await repo.exportSgf('sqlite-local-2p');
   expect(localSgf).toContain('PB[Black]');
   expect(localSgf).toContain('PW[White]');
+
+  const halfUndone = await repo.undoToMoveCount({
+    gameId: 'sqlite-local-2p',
+    expectedGameRevision: afterSilent.game.gameRevision,
+    targetMoveCount: 1,
+  });
+  expect(halfUndone.moves.map((m) => m.gtpCoord)).toEqual(['C3']);
+  expect(halfUndone.turns).toHaveLength(1);
+  expect(halfUndone.banterHistory).toHaveLength(1);
 });
 
-it('selects SQLite at server bootstrap with the configured or default database path', async () => {
-  const { dbPath, jsonDataDir } = await fixture();
-  vi.stubEnv('DAO_OF_GO_STORAGE', 'sqlite');
+it('always boots SQLite at server bootstrap with explicit or env-configured database path', async () => {
+  const { dir, dbPath } = await fixture();
   vi.stubEnv('DAO_OF_GO_SQLITE_PATH', dbPath);
-  const configured = await createConfiguredServer({ dataDir: jsonDataDir, kataGo: null, staticDir: null });
+  const configured = await createConfiguredServer({ kataGo: null, staticDir: null });
   try {
     const created = await configured.gameService.createGame({ gameId: 'bootstrap' });
     expect(created.gameRevision).toBe(1);
@@ -236,10 +278,11 @@ it('selects SQLite at server bootstrap with the configured or default database p
     await configured.close();
   }
   vi.stubEnv('DAO_OF_GO_SQLITE_PATH', undefined);
-  const defaults = await createConfiguredServer({ dataDir: jsonDataDir, kataGo: null, staticDir: null });
+  const explicitPath = path.join(dir, 'explicit.sqlite');
+  const defaults = await createConfiguredServer({ sqlitePath: explicitPath, kataGo: null, staticDir: null });
   try {
     expect(defaults.gameService.repo).toMatchObject({
-      dbPath: path.resolve(jsonDataDir, '..', 'dao-of-go.sqlite'),
+      dbPath: explicitPath,
     });
   } finally {
     await defaults.close();
@@ -282,7 +325,7 @@ function makeRichAssessment(rules: ReturnType<typeof createRulesConfig>, overrid
 }
 
 it('round-trips StoredGame losslessly, strips duplicated rules in game_turns, and upgrades legacy v1 DBs', async () => {
-  const { dbPath, jsonDataDir, open } = await fixture();
+  const { dir, dbPath, open } = await fixture();
   const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'chinese' });
   const session = GoGameSession.create(rules);
   const m1 = session.playGtp('B', 'D4');
@@ -290,9 +333,11 @@ it('round-trips StoredGame losslessly, strips duplicated rules in game_turns, an
   const m3 = session.playGtp('B', 'pass');
   if (!m1.ok || !m2.ok || !m3.ok) throw new Error('Expected legal moves');
 
-  const jsonRepo = new JsonFileGameRepository(jsonDataDir);
-  await jsonRepo.createGame({
-    gameId: 'json-telemetry',
+  const telemetryRepo = new SqliteGameRepository(path.join(dir, 'telemetry.sqlite'));
+  cleanups.push(() => telemetryRepo.close());
+  await telemetryRepo.init();
+  await telemetryRepo.createGame({
+    gameId: 'sqlite-telemetry',
     rules,
     settings: { ...settings, remarkStyle: 'short_subtext', recommendationCount: 4 },
   });
@@ -306,18 +351,19 @@ it('round-trips StoredGame losslessly, strips duplicated rules in game_turns, an
     moveSource: 'recommendation_chip',
     source: 'live_client',
   } as const;
-  const jsonTurnResult = await jsonRepo.createOrResumeTurn({
-    gameId: 'json-telemetry',
+  const telemetryTurnResult = await telemetryRepo.createOrResumeTurn({
+    gameId: 'sqlite-telemetry',
     expectedGameRevision: 1,
-    requestId: 'req-json-1',
-    attemptId: 'att-json-1',
+    requestId: 'req-telemetry-1',
+    attemptId: 'att-telemetry-1',
     playerColor: 'B',
     playerMove: m1.move,
     nextPhaseAfterPlayer: 'playing',
     playerMessage: 'Checking chip move',
     recommendationTelemetry: telemetry,
   });
-  expect(jsonTurnResult.turn.recommendationTelemetry).toEqual(telemetry);
+  expect(telemetryTurnResult.turn.recommendationTelemetry).toEqual(telemetry);
+  await telemetryRepo.close();
 
   const richGame: StoredGame = {
     schemaVersion: 1,
@@ -768,156 +814,6 @@ it('supports artifacts/FTS, journal entries, background jobs, backup runs, integ
   }
 });
 
-it('applies owner legacy recommendation telemetry backfill accurately during migration', async () => {
-  const { dbPath, jsonDataDir, open } = await fixture();
-  const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'chinese' });
-  const source = new JsonFileGameRepository(jsonDataDir);
-
-  const noRecGame = await source.createGame({
-    gameId: 'game_930892e5-ecb5-4232-a31d-5cddb2238c78',
-    rules,
-    settings,
-  });
-  const s1 = GoGameSession.create(rules);
-  const m1 = s1.playGtp('B', 'C3');
-  if (!m1.ok) throw new Error('expected legal move');
-  await source.createOrResumeTurn({
-    gameId: noRecGame.gameId,
-    expectedGameRevision: 1,
-    requestId: 'nr-1',
-    attemptId: 'nr-a1',
-    playerColor: 'B',
-    playerMove: m1.move,
-    nextPhaseAfterPlayer: 'playing',
-    playerMessage: null,
-  });
-
-  const withRecGame = await source.createGame({
-    gameId: 'game_0f846cd8-7785-49c1-b908-c55cb7bd6c47',
-    rules,
-    settings: { ...settings, recommendationCount: 2 },
-  });
-  const s2 = GoGameSession.create(rules);
-  const p1 = s2.playGtp('B', 'D4');
-  const a1 = s2.playGtp('W', 'F6');
-  const p2 = s2.playGtp('B', 'E4');
-  if (!p1.ok || !a1.ok || !p2.ok) throw new Error('expected legal moves');
-  const t1 = await source.createOrResumeTurn({
-    gameId: withRecGame.gameId,
-    expectedGameRevision: 1,
-    requestId: 'wr-1',
-    attemptId: 'wr-a1',
-    playerColor: 'B',
-    playerMove: p1.move,
-    nextPhaseAfterPlayer: 'playing',
-    playerMessage: null,
-  });
-  const afterEng1 = await source.commitEngineTurnResult({
-    gameId: withRecGame.gameId,
-    turnId: t1.turn.turnId,
-    attemptId: 'wr-a1',
-    expectedGameRevision: t1.game.gameRevision,
-    playerAssessment: null,
-    aiColor: 'W',
-    aiMove: a1.move,
-    nextPhaseAfterAi: 'playing',
-    aiAssessment: null,
-    recommendedNextMoves: [
-      { gtpCoord: 'E4', winrate: 0.52, scoreLead: 0.3, visits: 25, pv: ['E4'] },
-      { gtpCoord: 'E3', winrate: 0.51, scoreLead: 0.2, visits: 20, pv: ['E3'] },
-      { gtpCoord: 'F4', winrate: 0.50, scoreLead: 0.1, visits: 15, pv: ['F4'] },
-    ],
-    candidateShortlist: [],
-  });
-  const afterNar1 = await source.completeTurnNarration({
-    gameId: withRecGame.gameId,
-    turnId: t1.turn.turnId,
-    attemptId: 'wr-a1',
-    expectedGameRevision: afterEng1.gameRevision,
-    selectedCandidateId: null,
-    aiMessage: 'Nice.',
-    aiMood: 'calm',
-    aiCoaching: null,
-    speakerName: 'Club Rival',
-    playerSpeakerName: 'Player',
-    containsReminiscenceLore: false,
-  });
-  await source.createOrResumeTurn({
-    gameId: withRecGame.gameId,
-    expectedGameRevision: afterNar1.game.gameRevision,
-    requestId: 'wr-2',
-    attemptId: 'wr-a2',
-    playerColor: 'B',
-    playerMove: p2.move,
-    nextPhaseAfterPlayer: 'playing',
-    playerMessage: null,
-  });
-
-  const normalGame = await source.createGame({
-    gameId: 'unrelated-game',
-    rules,
-    settings,
-  });
-  expect(applyOwnerLegacyRecommendationBackfill(normalGame)).toBe(normalGame);
-
-  const migration = await migrateJsonGamesToSqlite({
-    jsonDataDir,
-    sqliteDbPath: dbPath,
-    transformGame: applyOwnerLegacyRecommendationBackfill,
-  });
-  expect(migration).toEqual({ migrated: 3, skipped: 0, total: 3 });
-
-  const repo = open();
-  const migratedNoRec = await repo.loadGame(noRecGame.gameId);
-  expect(migratedNoRec.turns[0]?.recommendationTelemetry).toEqual({
-    available: false,
-    shownAtCommit: false,
-    revealedDuringTurn: false,
-    countShown: 0,
-    shownCoords: [],
-    matchedShownCoord: null,
-    moveSource: 'unknown',
-    source: 'owner_backfill',
-  });
-
-  const migratedWithRec = await repo.loadGame(withRecGame.gameId);
-  expect(migratedWithRec.turns[0]?.recommendationTelemetry).toBeUndefined();
-  expect(migratedWithRec.turns[1]?.recommendationTelemetry).toEqual({
-    available: true,
-    shownAtCommit: true,
-    revealedDuringTurn: true,
-    countShown: 2,
-    shownCoords: ['E4', 'E3'],
-    matchedShownCoord: true,
-    moveSource: 'unknown',
-    source: 'owner_backfill',
-  });
-
-  // Existing live_client telemetry is never overwritten by applyOwnerLegacyRecommendationBackfill
-  const liveTelemetry = {
-    available: true,
-    shownAtCommit: true,
-    revealedDuringTurn: true,
-    countShown: 1,
-    shownCoords: ['Q16'],
-    matchedShownCoord: false,
-    moveSource: 'board',
-    source: 'live_client',
-  } as const;
-  const withLive = {
-    ...migratedWithRec,
-    turns: migratedWithRec.turns.map((t, idx) =>
-      idx === 1 ? { ...t, recommendationTelemetry: liveTelemetry } : t,
-    ),
-  };
-  expect(applyOwnerLegacyRecommendationBackfill(withLive).turns[1]?.recommendationTelemetry).toEqual(
-    liveTelemetry,
-  );
-
-  // JSON source files remain untouched (no recommendationTelemetry added to source JSON)
-  expect((await source.loadGame(withRecGame.gameId)).turns[1]?.recommendationTelemetry).toBeUndefined();
-});
-
 it('persists undo_events with verbatim banter, analysis-grade undoneTurns, and candidateSelectionTelemetry, and upgrades existing v2 DBs cleanly', async () => {
   const { dbPath, open } = await fixture();
 
@@ -1071,10 +967,9 @@ it('persists undo_events with verbatim banter, analysis-grade undoneTurns, and c
 });
 
 it('exposes aiProviderId, aiModel, and aiThinkingLevel in listGames with non-fallback banter fallback', async () => {
-  const { jsonDataDir, open } = await fixture();
+  const { open } = await fixture();
   const repo = open();
   await repo.init();
-  const jsonRepo = new JsonFileGameRepository(jsonDataDir);
   const rules = createRulesConfig({ boardSize: 9, rulesetPreset: 'chinese' });
 
   const explicitSettings: GameSettings = {
@@ -1082,14 +977,12 @@ it('exposes aiProviderId, aiModel, and aiThinkingLevel in listGames with non-fal
     aiConfig: { providerId: 'codex', model: 'gpt-6.3-astra', thinkingLevel: 'medium' },
   };
   await repo.createGame({ gameId: 'model-explicit', rules, settings: explicitSettings });
-  await jsonRepo.createGame({ gameId: 'model-explicit', rules, settings: explicitSettings });
 
   const fallbackSettings: GameSettings = {
     ...settings,
     aiConfig: { providerId: 'agy', model: null, thinkingLevel: 'high' },
   };
   const gSql = await repo.createGame({ gameId: 'model-banter', rules, settings: fallbackSettings });
-  const gJson = await jsonRepo.createGame({ gameId: 'model-banter', rules, settings: fallbackSettings });
   const banter = [
     {
       entryId: 'b_real',
@@ -1121,26 +1014,14 @@ it('exposes aiProviderId, aiModel, and aiThinkingLevel in listGames with non-fal
     },
   ];
   await repo.saveGame({ ...gSql, banterHistory: banter }, gSql.gameRevision);
-  await jsonRepo.saveGame({ ...gJson, banterHistory: banter }, gJson.gameRevision);
 
   const sqlList = await repo.listGames();
-  const jsonList = await jsonRepo.listGames();
   expect(sqlList.find((g) => g.gameId === 'model-explicit')).toMatchObject({
     aiProviderId: 'codex',
     aiModel: 'gpt-6.3-astra',
     aiThinkingLevel: 'medium',
   });
   expect(sqlList.find((g) => g.gameId === 'model-banter')).toMatchObject({
-    aiProviderId: 'agy',
-    aiModel: 'gemini-4-neon-high',
-    aiThinkingLevel: 'high',
-  });
-  expect(jsonList.find((g) => g.gameId === 'model-explicit')).toMatchObject({
-    aiProviderId: 'codex',
-    aiModel: 'gpt-6.3-astra',
-    aiThinkingLevel: 'medium',
-  });
-  expect(jsonList.find((g) => g.gameId === 'model-banter')).toMatchObject({
     aiProviderId: 'agy',
     aiModel: 'gemini-4-neon-high',
     aiThinkingLevel: 'high',

@@ -191,22 +191,3 @@ export interface UpdateScoringInput {
   readonly deadStoneVertices?: readonly BoardVertex[];
   readonly finalScore?: ChineseAreaScoreBreakdown | null;
 }
-
-export interface GameRepository {
-  init(): Promise<void>;
-  createGame(input: CreateGameInput): Promise<StoredGame>;
-  loadGame(gameId: string): Promise<StoredGame>;
-  listGames(): Promise<readonly GameListSummary[]>;
-  deleteGame(gameId: string): Promise<void>;
-  saveGame(game: StoredGame, expectedGameRevision: number): Promise<StoredGame>;
-  createOrResumeTurn(input: CreateOrResumeTurnInput): Promise<CreateOrResumeTurnResult>;
-  commitEngineTurnResult(input: CommitEngineTurnInput): Promise<StoredGame>;
-  completeTurnNarration(input: CompleteTurnNarrationInput): Promise<CompleteTurnNarrationResult>;
-  appendAskBanter(input: AppendAskBanterInput): Promise<AppendAskBanterResult>;
-  undoToMoveCount(input: UndoToMoveCountInput): Promise<StoredGame>;
-  undoToRevision(input: UndoToRevisionInput): Promise<StoredGame>;
-  updateSettings(input: UpdateSettingsInput): Promise<StoredGame>;
-  updateScoring(input: UpdateScoringInput): Promise<StoredGame>;
-  recordLatestEventId(gameId: string, latestEventId: number): Promise<void>;
-  exportSgf(gameId: string): Promise<string>;
-}

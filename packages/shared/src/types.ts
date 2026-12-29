@@ -771,7 +771,7 @@ export interface HealthResponse {
   readonly kataGoAvailable: boolean;
   readonly kataGoBackend?: string | null;
   readonly kataGoMaxVisits?: number | null;
-  readonly storage?: 'json' | 'sqlite';
+  readonly storage?: 'sqlite';
   readonly dbIntegrityOk?: boolean;
   readonly backupWarning?: string | null;
 }

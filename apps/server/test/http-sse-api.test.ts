@@ -12,7 +12,6 @@ import { AiOrchestrator } from '../src/ai/orchestrator.js';
 import type { AiProvider, HarnessProbeResult } from '../src/ai/types.js';
 import { BackupService } from '../src/backup/index.js';
 import { createAppServer, GameService, SseHub, RESERVED_SERVER_PORTS, type AppServerInstance } from '../src/http/index.js';
-import { JsonFileGameRepository } from '../src/repository/json-file-repository.js';
 import { SqliteGameRepository } from '../src/repository/sqlite-repository.js';
 
 interface ParsedSseFrame {
@@ -120,7 +119,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
   }> {
     const dir =
       opts?.dataDir ?? (await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-http-test-')));
-    const repo = new JsonFileGameRepository(dir);
+    const repo = new SqliteGameRepository(path.join(dir, 'dao-of-go.sqlite'));
     await repo.init();
     const catalog = await loadCuratedRosterFromDisk();
     const orchestrator = new AiOrchestrator({
@@ -141,6 +140,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
     const bound = await app.listen(0, '127.0.0.1');
     cleanups.push(async () => {
       await app.close();
+      await repo.close();
       if (!opts?.keepDataDir) {
         await fs.rm(dir, { recursive: true, force: true });
       }
@@ -154,9 +154,12 @@ describe('Backend HTTP & Resumable SSE API', () => {
 
   it.each(['resume', 'take back'])('can %s a saved turn with a filtered player message', async (action) => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-pending-test-'));
-    cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
-    const repo = new JsonFileGameRepository(dir);
+    const repo = new SqliteGameRepository(path.join(dir, 'pending.sqlite'));
     await repo.init();
+    cleanups.push(async () => {
+      await repo.close();
+      await fs.rm(dir, { recursive: true, force: true });
+    });
     const catalog = await loadCuratedRosterFromDisk();
     const orchestrator = new AiOrchestrator({ catalog });
     const service = new GameService({ repo, catalog, orchestrator, sseHub: new SseHub() });
@@ -938,7 +941,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
 
   it('transitions naturally through consecutive passes into scoring and supports dispute + oversized 413 handling', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-pass-flow-'));
-    const repo = new JsonFileGameRepository(dir);
+    const repo = new SqliteGameRepository(path.join(dir, 'pass-flow.sqlite'));
     await repo.init();
     const catalog = await loadCuratedRosterFromDisk();
     const orchestrator = new AiOrchestrator({ catalog });
@@ -980,6 +983,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
     const bound = await app.listen(0, '127.0.0.1');
     cleanups.push(async () => {
       await app.close();
+      await repo.close();
       await fs.rm(dir, { recursive: true, force: true });
     });
     const baseUrl = `http://127.0.0.1:${bound.port}`;
@@ -1057,8 +1061,8 @@ describe('Backend HTTP & Resumable SSE API', () => {
       enteredAskCommit = resolve;
     });
 
-    class HoldingAskRepo extends JsonFileGameRepository {
-      override async appendAskBanter(input: Parameters<JsonFileGameRepository['appendAskBanter']>[0]) {
+    class HoldingAskRepo extends SqliteGameRepository {
+      override async appendAskBanter(input: Parameters<SqliteGameRepository['appendAskBanter']>[0]) {
         enteredAskCommit();
         await new Promise<void>((resolve) => {
           holdAskResolve = resolve;
@@ -1067,7 +1071,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
       }
     }
 
-    const repo = new HoldingAskRepo(dir);
+    const repo = new HoldingAskRepo(path.join(dir, 'inflight-sse.sqlite'));
     await repo.init();
     const catalog = await loadCuratedRosterFromDisk();
     const orchestrator = new AiOrchestrator({ catalog });
@@ -1075,7 +1079,10 @@ describe('Backend HTTP & Resumable SSE API', () => {
     const gameService = new GameService({ repo, orchestrator, catalog, sseHub });
     const app = createAppServer({ gameService, sseHub });
     const bound = await app.listen(0, '127.0.0.1');
-    cleanups.push(() => app.close());
+    cleanups.push(async () => {
+      await app.close();
+      await repo.close();
+    });
     const baseUrl = `http://127.0.0.1:${bound.port}`;
 
     const initial = await gameService.createGame({ gameId: 'inflight-sse', boardSize: 9 });
@@ -1531,7 +1538,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
     const orchestrator = new AiOrchestrator({ catalog, customProviders: [spyProvider] });
     const sseHub = new SseHub({ keepaliveIntervalMs: 10_000 });
     const gameService = new GameService({ repo, orchestrator, catalog, sseHub });
-    const app = createAppServer({ gameService, sseHub, storage: 'sqlite', dbIntegrityOk: true });
+    const app = createAppServer({ gameService, sseHub, dbIntegrityOk: true });
     const bound = await app.listen(0, '127.0.0.1');
     const baseUrl = `http://127.0.0.1:${bound.port}`;
     cleanups.push(async () => {
@@ -1763,14 +1770,11 @@ describe('Backend HTTP & Resumable SSE API', () => {
     expect(localTurn2.turn.aiMessage).toContain('On-demand answer delivered.');
   });
 
-  it('normalizes legacy remarkStyle="off" games on load in both SQLite and JSON repositories', async () => {
+  it('normalizes legacy remarkStyle="off" games on load in SQLite repository', async () => {
     const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-legacy-off-'));
     const dbPath = path.join(tmpRoot, 'legacy.sqlite');
-    const jsonDir = path.join(tmpRoot, 'json-games');
     const sqliteRepo = new SqliteGameRepository(dbPath);
-    const jsonRepo = new JsonFileGameRepository(jsonDir);
     await sqliteRepo.init();
-    await jsonRepo.init();
     cleanups.push(async () => {
       await sqliteRepo.close();
       await fs.rm(tmpRoot, { recursive: true, force: true });
@@ -1799,15 +1803,6 @@ describe('Backend HTTP & Resumable SSE API', () => {
     const loadedSql = await sqliteRepo.loadGame(createdSql.gameId);
     expect(loadedSql.settings.coachingFrequency).toBe('off');
     expect(loadedSql.settings.remarkStyle).toBe('standard');
-
-    const createdJson = await jsonRepo.createGame({ gameId: 'legacy-json', rules, settings: legacySettings });
-    const rawJsonPath = path.join(jsonDir, `${createdJson.gameId}.json`);
-    const rawJson = JSON.parse(await fs.readFile(rawJsonPath, 'utf8'));
-    rawJson.settings.remarkStyle = 'off';
-    await fs.writeFile(rawJsonPath, JSON.stringify(rawJson, null, 2));
-    const loadedJson = await jsonRepo.loadGame(createdJson.gameId);
-    expect(loadedJson.settings.coachingFrequency).toBe('off');
-    expect(loadedJson.settings.remarkStyle).toBe('standard');
   });
 
   it('persists recommendationProfile, recomputes latest recommendations on live PATCH, and recommends PASS instead of settled self-atari noise', async () => {
@@ -1948,7 +1943,7 @@ describe('Backend HTTP & Resumable SSE API', () => {
       sseHub,
       kataGo: fakeKataGo as unknown as import('@dao-of-go/go-core/katago').KataGoSupervisor,
     });
-    const app = createAppServer({ gameService, sseHub, storage: 'sqlite', dbIntegrityOk: true });
+    const app = createAppServer({ gameService, sseHub, dbIntegrityOk: true });
     const bound = await app.listen(0, '127.0.0.1');
     const baseUrl = `http://127.0.0.1:${bound.port}`;
     cleanups.push(async () => {
@@ -2151,7 +2146,6 @@ describe('Backend HTTP & Resumable SSE API', () => {
       gameService,
       sseHub,
       backupService,
-      storage: 'sqlite',
       dbIntegrityOk: integrity.ok,
       allowedTailscaleUsers: ['owner@ts.net'],
     });
@@ -2505,9 +2499,12 @@ describe('Backend HTTP & Resumable SSE API', () => {
 
   it('grounds live Ask with single-call KataGo baseline, ownership safety, pass check, and zero-duplicate probes', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-live-ask-'));
-    cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
-    const repo = new JsonFileGameRepository(dir);
+    const repo = new SqliteGameRepository(path.join(dir, 'live-ask.sqlite'));
     await repo.init();
+    cleanups.push(async () => {
+      await repo.close();
+      await fs.rm(dir, { recursive: true, force: true });
+    });
     const catalog = await loadCuratedRosterFromDisk();
     const capturedPrompts: string[] = [];
     const probeProvider: AiProvider = {
@@ -2657,9 +2654,12 @@ describe('Backend HTTP & Resumable SSE API', () => {
 
     // 4) Partial undo strips stale recommendedNextMoves so engine-down Ask cannot leak them
     const undoDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dao-of-go-partial-undo-'));
-    cleanups.push(() => fs.rm(undoDir, { recursive: true, force: true }));
-    const undoRepo = new JsonFileGameRepository(undoDir);
+    const undoRepo = new SqliteGameRepository(path.join(undoDir, 'partial-undo.sqlite'));
     await undoRepo.init();
+    cleanups.push(async () => {
+      await undoRepo.close();
+      await fs.rm(undoDir, { recursive: true, force: true });
+    });
     const undoPrompts: string[] = [];
     const undoOrch = new AiOrchestrator({
       catalog,

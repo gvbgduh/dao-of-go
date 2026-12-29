@@ -38,7 +38,7 @@ import {
   OpenAiCompatibleRestProvider,
 } from '../src/ai/providers/byok-rest-provider.js';
 import { readBoundedRegularFile, runIsolatedCommand } from '../src/ai/cli-runner.js';
-import { JsonFileGameRepository } from '../src/repository/json-file-repository.js';
+import { SqliteGameRepository } from '../src/repository/sqlite-repository.js';
 import type { AiProvider, CliHarnessDescriptor } from '../src/ai/types.js';
 
 function makeCandidateShortlist(gameRevision: number): readonly CandidateMove[] {
@@ -771,28 +771,31 @@ describe('Pluggable CLI-first AI orchestrator & Max-Context-First', () => {
     });
     expect(crossFallback.fallbackUsed).toBe(true);
 
-    const repoDir = path.join(dir, 'repo');
-    const repo = new JsonFileGameRepository(repoDir);
+    const repo = new SqliteGameRepository(path.join(dir, 'ask-lore.sqlite'));
     await repo.init();
-    const askGame = await repo.createGame({
-      gameId: 'ask-lore-filter-game',
-      rules: game.rules,
-      settings: game.settings,
-    });
-    const withLoreAsk = (await repo.appendAskBanter({
-      gameId: askGame.gameId,
-      expectedGameRevision: askGame.gameRevision,
-      requestId: 'ask_lore_1',
-      playerSpeakerName: 'Player',
-      playerQuestion: 'Tell me about Yun Zhi and Master Seventh.',
-      aiSpeakerName: 'Seventh-Peak Dry Master',
-      aiMessage: 'That memory belongs to another time.',
-      aiMood: 'calm',
-      aiCoaching: null,
-      containsReminiscenceLore: true,
-    })).game;
-    const offFiltered = withLoreAsk.banterHistory.filter((b) => !b.containsReminiscenceLore);
-    expect(offFiltered.length).toBe(0);
+    try {
+      const askGame = await repo.createGame({
+        gameId: 'ask-lore-filter-game',
+        rules: game.rules,
+        settings: game.settings,
+      });
+      const withLoreAsk = (await repo.appendAskBanter({
+        gameId: askGame.gameId,
+        expectedGameRevision: askGame.gameRevision,
+        requestId: 'ask_lore_1',
+        playerSpeakerName: 'Player',
+        playerQuestion: 'Tell me about Yun Zhi and Master Seventh.',
+        aiSpeakerName: 'Seventh-Peak Dry Master',
+        aiMessage: 'That memory belongs to another time.',
+        aiMood: 'calm',
+        aiCoaching: null,
+        containsReminiscenceLore: true,
+      })).game;
+      const offFiltered = withLoreAsk.banterHistory.filter((b) => !b.containsReminiscenceLore);
+      expect(offFiltered.length).toBe(0);
+    } finally {
+      await repo.close();
+    }
 
     // 7. Turn-0 Ask compaction prevents floor exhaustion & OfflineDemo mistakes_only gates coaching cleanly.
     const manyTurnZeroAsks = Array.from({ length: 45 }, (_, idx) => ({
