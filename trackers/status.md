@@ -10,6 +10,16 @@
 
 ---
 
+## 2026-12-29 — Issue `#14 (Themeable board & Azure Light board)` Rescoped, `#15 (Testing, E2E & AI evals)` Filed & Astra 6.3 Surgical Review of `#10 (Enriched Analysis, KataGo broker & Daoist intent)`
+
+- **`#14 (Themeable board & Azure Light board)` revised by Astra 6.3:** Removed all hour/session ETAs and stakeholder/budget framing from GitHub Issue `#14`; replaced with `Size: L` and per-slice relative complexity (`Small` / `Medium` / `Large`) + technical drivers while keeping the full registry, shader, contrast, and guardrail spec intact.
+- **`#15 (Testing, E2E & AI evals)` filed:** Opened repo-wide testing, in-repo Playwright `npm run test:e2e`, and offline/live AI coaching evaluation infrastructure issue (`Size: L`, no time ETAs). `#10 (Enriched Analysis, KataGo broker & Daoist intent)` contributes study integration tests, disclosure safety fixtures, a focused 3-viewport browser study journey, and offline/live study eval modes directly toward it.
+- **Astra 6.3 surgical review of `#10 (Enriched Analysis, KataGo broker & Daoist intent)` accepted:**
+  - **Keep additive & low-risk:** zero SQLite schema changes (`enrichedAnalysis` stored in `settings_extra_json.extraFields`, default `true`), zero extra KataGo/LLM calls on ordinary `playTurn`, unchanged candidate generation/selection/sampling, retrospective `MoveIntentBrief` derived on demand from existing turn fields, displayed-recommendation precedence when answering `"Why E5?"`, single request-scoped Ask analysis context sharing the existing `10s` deadline, contextual `More ▾` quick-study actions that preserve the player's ghost stone, and fixing the active-play `isGameReviewAsk` disclosure escalation bug in `prompt-builder.ts`.
+  - **Explicitly deferred (to avoid cutting deep into stable flows):** persisted `ai_move_intent_json` column, candidate-selection intent previews (which could bias opponent move choice), quadrant `avoidMoves` `regionalAssessment`, `reviewTurningPoints` broker query, and automatic `pipeline-service.ts` post-game counterfactual enrichment.
+
+---
+
 ## 2026-12-29 — `#9 (GPU auto-discovery, brilliant & Platinum)` Complete: Zero-Sudo RTX 4070 CUDA, Unified Platinum Palette, Deps & CI
 
 - **Dependencies & CI (`9727b88`, `4e7ce66`):**
