@@ -92,6 +92,36 @@ The Go rules engine keeps track of the board. KataGo assesses positions and sele
 
 You can change those choices independently. For supported models in `codex` and `agy`, the grouped **Reasoning Level** picker lets you choose how much thought goes into a reply.
 
+### Play from anywhere with Tailscale
+
+Dao of Go and Tailscale are a match made in heaven. Run KataGo (GPU or CPU) and your local AI providers on one machine, then pick up the same game from your phone, tablet, second laptop or another PC anywhere on your private tailnet.
+
+Your desktop does the thinking. Your phone gets the credit.
+
+Tailscale's [Personal plan is free](https://tailscale.com/pricing). [Install Tailscale](https://tailscale.com/download) on your devices and sign into the same tailnet.
+
+1. Start Dao of Go on the host machine with `HOST=127.0.0.1 PORT=8788 npm start`.
+2. Enable MagicDNS and [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) in your Tailscale admin settings.
+3. Check `tailscale serve status`, then use [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) to give the app a private HTTPS address:
+
+   ```sh
+   tailscale serve --bg http://127.0.0.1:8788
+   ```
+
+   If port `443` is already in use, choose a free port instead:
+
+   ```sh
+   tailscale serve --bg --https=8445 http://127.0.0.1:8788
+   ```
+
+   Leave existing mappings alone. Never use `tailscale funnel` for private play.
+
+4. **Optional:** To restrict access to your Tailscale account, set `TAILSCALE_ALLOWED_USERS=you@example.com` in `.env.local` and restart Dao of Go. All routes except `/api/health` now require Tailscale's verified `Tailscale-User-Login` header for an allowed user. Opening `http://127.0.0.1:8788` directly returns `403`, while `/api/health` stays reachable for health checks.
+
+Open the HTTPS address printed by Serve on any of your devices. Tailscale handles HTTPS automatically. On iPhone or iPad, open it in Safari and choose **Share → Add to Home Screen**.
+
+Prefer to let your coding agent handle the setup and walk you through it? See [INSTALL_WITH_AGENT.md](INSTALL_WITH_AGENT.md).
+
 ---
 
 ## Screenshots
@@ -304,7 +334,7 @@ Always verify that your destination repository is private. Never use this public
 
 | Document | What's inside |
 | --- | --- |
-| [Install with an AI agent](INSTALL_WITH_AGENT.md) | Copy-paste prompt, zero-sudo GPU/KataGo install playbook and troubleshooting for CLI/IDE agents |
+| [Install with an AI agent](INSTALL_WITH_AGENT.md) | Copy-paste prompts, zero-sudo GPU/KataGo installation, private Tailscale setup and troubleshooting for CLI/IDE agents |
 | [Requirements](docs/requirements.md) | Product goals, requirements and scope |
 | [Game overview](docs/game-overview.md) | Play modes, rules, turn loop and themes |
 | [Technical design](docs/design-overview.md) | Rendering, Go engine, AI orchestration and deployment |

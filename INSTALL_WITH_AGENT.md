@@ -130,6 +130,80 @@ Give the user a concise summary containing:
 
 ---
 
+## Optional: Play from Other Devices with Tailscale (Free)
+
+Run Dao of Go, KataGo and your local AI providers on one machine and play from your phone, tablet, second laptop or another PC over your private tailnet. Tailscale's [Personal plan is free](https://tailscale.com/pricing).
+
+### Copy-Paste Prompt for Your Agent
+
+```text
+Help me set up private multi-device play for Dao of Go using Tailscale Serve. Follow the Tailscale section in INSTALL_WITH_AGENT.md. Check existing Serve mappings first, ask before changing anything, preserve all existing mappings, keep Dao of Go on loopback and never enable Funnel. Guide me through MagicDNS and HTTPS, ask whether I want an identity allowlist, verify the HTTPS health endpoint and give me the URL to open on my other devices.
+```
+
+### Agent Setup Playbook
+
+1. **Check Tailscale and existing mappings.** Help the user [install Tailscale](https://tailscale.com/download) if needed and sign into the same tailnet on the host and their other devices. Before making any Serve changes, run:
+
+   ```sh
+   tailscale serve status
+   ```
+
+   **Never overwrite, remove or reset existing ports or mappings.** If Dao of Go already has a working mapping, reuse it. Otherwise, propose port `443` if available or an unused HTTPS port such as `8445`. Show the user the proposed mapping and **wait for confirmation before applying it**.
+
+   **WSL2:** Tailscale usually runs on the Windows host. In that case, run all `tailscale serve` commands from Windows PowerShell or Windows Terminal using a PowerShell profile. Keep Dao of Go running inside WSL2.
+
+2. **Verify the loopback server.** Keep `HOST=127.0.0.1` and use the configured `PORT` (default `8788`). If the server is already running, verify it instead of starting a second instance. Otherwise, start it from the repository root:
+
+   ```sh
+   HOST=127.0.0.1 PORT=8788 npm start
+   ```
+
+   Confirm `http://127.0.0.1:8788/api/health` returns `"ok": true` from the host running Tailscale. On WSL2 with Windows-hosted Tailscale, check this from PowerShell with `curl.exe -fsS http://127.0.0.1:8788/api/health`. If it fails, diagnose localhost forwarding before proceeding. Keep the server bound to loopback.
+
+3. **Enable private HTTPS.** Guide the user through enabling MagicDNS and [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) in their Tailscale admin settings. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) handles certificate provisioning and renewal automatically.
+
+4. **Apply the approved mapping.** Recheck `tailscale serve status` immediately before making changes. If the proposed port is now occupied, stop and confirm a different free port with the user.
+
+   For an available default HTTPS port (`443`):
+
+   ```sh
+   tailscale serve --bg http://127.0.0.1:8788
+   ```
+
+   If `443` is occupied and `8445` is available and approved:
+
+   ```sh
+   tailscale serve --bg --https=8445 http://127.0.0.1:8788
+   ```
+
+   Substitute the actual app `PORT` if different. Run only the command matching the approved mapping, then check `tailscale serve status` again to confirm existing mappings are intact.
+
+   **Never use `tailscale funnel` for private play.** Funnel publishes the service to the public internet. Only consider it if the user explicitly requests public access.
+
+5. **Offer an optional identity allowlist.** Ask whether the user wants to restrict access to specific Tailscale identities. With approval, add their Tailscale login to `.env.local` and restart Dao of Go:
+
+   ```dotenv
+   TAILSCALE_ALLOWED_USERS=you@example.com
+   ```
+
+   Replace the example with the user's actual Tailscale login. Keep `.env.local` private and out of Git.
+
+   When the allowlist is set, every route except `/api/health` requires a verified `Tailscale-User-Login` header supplied by Serve that matches an allowed user. Direct browser requests to `http://127.0.0.1:8788` return `403` because they lack that header. This is expected. `/api/health` remains reachable for health checks.
+
+   Keep the upstream server on loopback because it trusts the identity header supplied by Serve.
+
+6. **Verify access and hand off the URL.** Use the actual HTTPS address printed by Serve. From a connected tailnet device, verify that the health endpoint returns `"ok": true`:
+
+   ```text
+   https://<your-machine>.<your-tailnet>.ts.net[:<port>]/api/health
+   ```
+
+   Omit the port for `443`. For the example alternate port, use `:8445`. Open the app's root URL as an allowed user and confirm Sanctuary Hall loads. A successful health check alone does not verify identity access.
+
+   Share the working HTTPS URL with the user privately, confirm whether the allowlist is enabled and remind them to leave the host machine running. On iPhone or iPad, open the URL in Safari and choose **Share → Add to Home Screen**.
+
+---
+
 ## Troubleshooting & Diagnostics Playbook
 
 If the user asks you to debug an existing install, run these read-only checks first (never print `.env.local` contents, API keys, or personal game transcripts, and never delete `data/`):
