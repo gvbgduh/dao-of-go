@@ -4,9 +4,17 @@
 
 > **Update Policy:** Update this tracker regularly at intermediate logical checkpoints and at the end of every work session per [AGENTS.md](../AGENTS.md). Keep durable specs in [docs/](../docs/design-overview.md) and living trackers here in `trackers/`. Never write bare task/decision IDs without a short parenthetical disclosure.
 
-**Current Phase:** `#13 (Portable Node, SQLite-only & native OS)` **Complete & Closed (`2026-12-30`)** + Closing Double-Pass Dead-Stone Fix Live
-**Active Focus:** Shipped all 6 phases of `#13 (Portable Node, SQLite-only & native OS)` (`b3b27bf`..`15e9faf`) and settled closing double-pass dead-stone assessment/recommendation fix (`3700546`), verified live on `127.0.0.1:5179` / `:8445` with `16` SQLite games intact. Next: `#16 (Code-split Three.js & secondary views)` (`Size: S`) and pre-launch showcase `#7 (Player Game Guide & tutorials)` / `#8 (GitHub Pages blog & launch)`.
+**Current Phase:** `#13 (Portable Node, SQLite-only & native OS)` **Complete & Closed (`2026-12-30`)** + Closing Double-Pass Dead-Stone Fix Live + Multi-OS CI Matrix PR
+**Active Focus:** Shipped `#13 (Portable Node, SQLite-only & native OS)` (`b3b27bf`..`15e9faf`), settled closing double-pass dead-stone scoring (`3700546`), and added cross-platform native installer & live HTTP/SSE/SQLite smoke CI (`ubuntu-latest`, `macos-latest`, `windows-latest`, `npm run test:smoke`) via a PR-first workflow (`AGENTS.md` === `CLAUDE.md` updated). Next: `#16 (Code-split Three.js & secondary views)` (`Size: S`) and pre-launch showcase `#7 (Player Game Guide & tutorials)` / `#8 (GitHub Pages blog & launch)`.
 **Last Updated:** 2026-12-30
+
+---
+
+## 2026-12-30 — Multi-OS Native Install & Live Smoke CI + PR-First Workflow
+
+- Added cross-platform live smoke integration script [`scripts/ci-smoke-integration.mjs`](../scripts/ci-smoke-integration.mjs) (`npm run test:smoke`): boots the real built server on an ephemeral loopback port + isolated temp SQLite database, verifies `/api/health`, SPA HTML, `/api/roster`, `/api/providers`, live `offline_demo` turn + SSE lifecycle (`turn_started` -> `move_committed` -> `narration_delta` -> `turn_completed`), `Ask`, `.sgf` export, 2-player pass-to-scoring finalize + background intelligence review (`ready`), and offline `db-check.mjs`.
+- Added `native-install-smoke` GitHub Actions matrix (`ubuntu-latest`, `macos-latest`, `windows-latest`) running `./install.sh --skip-katago --yes` / `.\install.ps1 -SkipKataGo -Yes` (exercising real portable Node 26 bootstrap when needed), `verify:roster`, `doctor`, `npm run test:smoke`, and cross-platform Vitest subsets, plus safe Windows junction cleanup in `install.ps1`.
+- Adopted a **PR-first workflow** in [`AGENTS.md`](../AGENTS.md) === [`CLAUDE.md`](../CLAUDE.md), [`CONTRIBUTING.md`](../CONTRIBUTING.md), and [`trackers/prompt.md`](prompt.md): work on focused branches (`feat/...`, `fix/...`, `ci/...`, `docs/...`), verify multi-OS CI on PRs targeting `main`, and never push directly to `main`.
 
 ---
 

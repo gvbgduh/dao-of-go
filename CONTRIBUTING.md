@@ -11,6 +11,7 @@ npm ci
 npm run build
 npm --workspace=@dao-of-go/web run build
 npm run doctor
+npm run test:smoke
 npm test -- apps/server/test
 ```
 
@@ -33,4 +34,4 @@ The sole game store is `SqliteGameRepository` (`node:sqlite`, `SQLITE_SCHEMA_VER
 - Keep `AGENTS.md` and `CLAUDE.md` byte-for-byte identical. Verify with `cmp -s AGENTS.md CLAUDE.md`.
 - Follow the **Task & Decision ID Disclosure Rule**. Pair each ID with a short parenthetical title, such as `M6-3 (OSS contributor onboarding)` or `D8 (Spoiler Mode toggle)`. A dedicated table ID cell may use a bare ID when the adjacent cell gives its title.
 - Keep game data, logs, SGF exports, credentials, and `.env.local` out of commits. Keep the default experience spoiler-free.
-- Every push to `main` and pull request runs `.github/workflows/ci.yml` (`build-and-test` + `security-audit` with `npm audit --audit-level=moderate` and tracked-file privacy checks), with weekly Dependabot updates configured in `.github/dependabot.yml`.
+- Use feature branches (`feat/...`, `fix/...`, `ci/...`, `docs/...`) and Pull Requests targeting `main` — never push directly to `main`. Every Pull Request and push to `main` runs `.github/workflows/ci.yml` (`build-and-test`, `native-install-smoke` across `ubuntu-latest` / `macos-latest` / `windows-latest`, and `security-audit` with `npm audit --audit-level=moderate` and tracked-file privacy checks), with weekly Dependabot updates configured in `.github/dependabot.yml`.

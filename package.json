@@ -17,6 +17,7 @@
     "build": "tsc --build",
     "typecheck": "tsc --build --noEmit",
     "test": "vitest run",
+    "test:smoke": "node scripts/ci-smoke-integration.mjs",
     "verify:roster": "node scripts/run-verify-roster.mjs",
     "dev:server": "npm --workspace=@dao-of-go/server run dev",
     "dev:web": "npm --workspace=@dao-of-go/web run dev",
