@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en" data-appearance="azure-dark" data-prose="classic">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#080b10">
+  <title>Interactive Workflow Walkthroughs | Dao of Go</title>
+  <meta name="description" content="Install Dao of Go, start a gentle 9×9 guided game, question KataGo recommendations, and turn personalized game reviews into a study routine.">
+  <link rel="canonical" href="https://gvbgduh.github.io/dao-of-go/tutorials/">
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-32.png">
+  <link rel="stylesheet" href="../assets/styles.css">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Dao of Go">
+  <meta property="og:title" content="Interactive Workflow Walkthroughs | Dao of Go">
+  <meta property="og:description" content="Four interactive walkthroughs take you from local installation to your first guided game and personal study journal.">
+  <meta property="og:url" content="https://gvbgduh.github.io/dao-of-go/tutorials/">
+  <meta property="og:image" content="https://gvbgduh.github.io/dao-of-go/assets/og-social-preview.png">
+  <meta property="og:image:alt" content="Dao of Go — a 3D Go board with KataGo analysis and guided study">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Interactive Workflow Walkthroughs | Dao of Go">
+  <meta name="twitter:description" content="Set up Dao of Go, practice with a mentor, explore alternatives, and revisit your decisions.">
+  <meta name="twitter:image" content="https://gvbgduh.github.io/dao-of-go/assets/og-social-preview.png">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="../" aria-label="Dao of Go home">
+        <img src="../assets/icon-512.png" width="40" height="40" alt="">
+        <span>Dao of Go</span>
+      </a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a class="nav-link" href="../">Home</a>
+        <a class="nav-link" href="../guide/">Player Guide</a>
+        <a class="nav-link" href="./" aria-current="page">Walkthroughs</a>
+        <a class="nav-link" href="https://github.com/gvbgduh/dao-of-go" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <div class="header-controls">
+        <button type="button" class="btn btn-pill" data-toggle-appearance aria-pressed="false" aria-label="Toggle light and dark appearance"><span data-appearance-label>Azure Dark Pavilion</span></button>
+        <button type="button" class="btn btn-pill" data-toggle-prose aria-pressed="false" aria-label="Toggle Classic and Xianxia prose"><span data-prose-label>Classic Mode</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="container">
+    <section class="page-hero" aria-labelledby="page-title">
+      <p class="eyebrow">Dao of Go · Hands-on player guide</p>
+      <h1 id="page-title">Interactive Workflow Walkthroughs</h1>
+      <p class="lead">
+        Get comfortable with the 3D board for Go, Weiqi, and Baduk.
+        Set up KataGo with Human-SL, play a gentle first game, and use
+        personalized game reviews to decide what to practice next.
+      </p>
+      <p>
+        Follow four steps in each walkthrough. Use Next and Previous to explore
+        the examples, or Reset to start over. The previews use synthetic positions
+        and leave your local game untouched.
+      </p>
+    </section>
+
+    <aside class="callout glass-panel" aria-labelledby="codex-title">
+      <div class="callout-content">
+        <p class="eyebrow">New to Go?</p>
+        <h2 id="codex-title">Start with the Interactive Codex &amp; Scriptures Pavilion</h2>
+        <p>
+          Open <strong>Flow 1 — Interactive Codex</strong> in Sanctuary Hall
+          for 22 hands-on lessons covering Go rules, tactics, and strategy.
+          Visit the Scriptures Pavilion, called the Go Library in Classic Mode,
+          for short explanations and comprehensive chapters.
+        </p>
+        <p>
+          Return here when you want to configure the app, play with a mentor,
+          or build a study routine.
+        </p>
+      </div>
+      <figure>
+        <img src="../assets/screenshots/desktop-codex-scriptures.webp"
+             alt="The in-app Interactive Codex and Scriptures Pavilion with Go lessons and reference material"
+             decoding="async" fetchpriority="high">
+        <figcaption>Sanctuary Hall → Flow 1 → Interactive Codex</figcaption>
+      </figure>
+    </aside>
+
+    <noscript>
+      <p class="callout">JavaScript enables step navigation. You can also read all the steps below in order.</p>
+    </noscript>
+
+    <div class="walkthrough-grid">
+      <section class="walkthrough-card glass-panel" data-widget="walkthrough">
+        <h2>1 — Zero-Sudo Installation &amp; Backend Verification</h2>
+        <p>Set up a local copy and check that the backend responds before starting a game.</p>
+
+        <div class="step-stage" data-step data-step-title="Install locally">
+          <h3>Clone the repository and choose your installer</h3>
+          <p>
+            Run the first two commands, then choose the installer for your operating system.
+            Linux and WSL2 can install portable Node 26 without sudo.
+          </p>
+          <div class="step-ui-mock">
+            <pre><code>git clone https://github.com/gvbgduh/dao-of-go.git
+cd dao-of-go</code></pre>
+            <p><strong>Linux, WSL2, or macOS</strong></p>
+            <pre><code>./install.sh --with-katago</code></pre>
+            <p><strong>Windows PowerShell</strong></p>
+            <pre><code>.\install.ps1 -WithKataGo</code></pre>
+          </div>
+          <p>For Offline Demo, replace the installer flag with <code>--skip-katago</code> or <code>-SkipKataGo</code> on Windows.</p>
+        </div>
+
+        <div class="step-stage" data-step data-step-title="Check backend health">
+          <h3>Verify the local service</h3>
+          <p>
+            Follow the installer's startup instructions. With the service running,
+            open the health endpoint in a browser or run this command in another terminal.
+          </p>
+          <div class="step-ui-mock">
+            <p><strong>Backend health</strong> · Local machine</p>
+            <pre><code>curl http://127.0.0.1:8788/api/health</code></pre>
+            <p>Expected result · A successful response from the service</p>
+          </div>
+          <p>If the connection fails, check the server terminal and the <code>HOST</code> and <code>PORT</code> settings in <code>.env.local</code>.</p>
+        </div>
+
+        <div class="step-stage" data-step data-step-title="Choose a mentor backend">
+          <h3>Choose how the mentor answers</h3>
+          <p>
+            Start with Offline Demo for a session without accounts or keys.
+            For generated commentary, choose a supported provider and configure it locally.
+          </p>
+          <div class="step-ui-mock">
+            <ul>
+              <li><strong>Sandboxed CLI</strong> · <code>codex</code> or <code>agy</code></li>
+              <li><strong>Local Ollama</strong> · <code>qwen2.5:14b</code> by default</li>
+              <li><strong>BYOK</strong> · OpenAI or Anthropic API</li>
+              <li><strong>Offline Demo</strong> · No credentials required</li>
+            </ul>
+          </div>
+          <p>Keep credentials in <code>.env.local</code>. The <code>claude</code> and <code>kimi</code> CLI harnesses are disabled.</p>
+        </div>
+
+        <div class="step-stage" data-step data-step-title="Open Sanctuary Hall">
+          <h3>Launch the app in your browser</h3>
+          <p>
+            Restart the service if you changed its configuration. Open the local
+            address shown by the launcher and look for Sanctuary Hall.
+          </p>
+          <div class="step-ui-mock">
+            <p><strong>Default browser address</strong></p>
+            <pre><code>http://127.0.0.1:8788/</code></pre>
+            <p>Sanctuary Hall · Choose a flow</p>
+            <p>Spoiler Mode · <strong>OFF by default</strong></p>
+          </div>
+          <p>For human-calibrated play, select KataGo + Human-SL when available. Offline Demo also lets you explore the interface.</p>
+        </div>
+      </section>
+
+      <section class="walkthrough-card glass-panel" data-widget="walkthrough">
+        <h2>2 — Starting a Gentle 9×9 Guided Session</h2>
+        <p>Choose a familiar vocabulary, find a beginner mentor, and make the board easier to read.</p>
+
+        <div class="step-stage" data-step data-step-title="Choose your vocabulary">
+          <h3>Pick the interface language style</h3>
+          <p>
+            In the app, select Classic Mode for familiar coaching terms or
+            Xianxia Flavor for cultivation-themed names. Both lead to the same guided workflow.
+          </p>
+          <div class="step-ui-mock">
+            <p><strong>Classic Mode</strong> · Guided Tutor</p>
+            <p><strong>Xianxia Flavor</strong> · Guided Cultivation</p>
+          </div>
+          <p>This example follows the Classic labels and includes their Xianxia equivalents.</p>
+        </div>
+
+        <div class="step-stage" data-step data-step-title="Enter Flow 2">
+          <h3>Open the guided game setup</h3>
+          <p>
+            From Sanctuary Hall, choose <strong>Flow 2</strong>.
+            Set the board size to 9×9 and leave Chinese Area selected for this session.
+          </p>
+          <div class="step-ui-mock">
+            <p><strong>Flow 2</strong> · Guided Tutor / Guided Cultivation</p>
+            <p>Board size · <strong>9×9</strong></p>
+            <p>Ruleset · Chinese Area</p>
+          </div>
+          <p>A shorter game makes it easier to revisit a few decisions immediately afterward.</p>
+        </div>
+
+        <div class="step-stage" data-step data-step-title="Play gently">
+          <h3>Dial down the opening pace to 18k</h3>
+          <p>
+            Coach Sato is the default 10k mentor. Click
+            <strong>Play gently (Beginner · 18k)</strong> to override the playing rank to 18k while keeping Coach Sato selected, or switch to <strong>Clara (Warm Beginner Coach)</strong> from the Mentor selector.
+          </p>
+          <div class="step-ui-mock">
+            <p>Gentle shortcut · <strong>Play gently (Beginner · 18k)</strong> (keeps current mentor)</p>
+            <p>Optional persona · <strong>Mentor → Warm Beginner Coach (Clara) · 18k</strong></p>
+            <p>Xianxia · Senior, please go easy on me (18k)</p>
+          </div>
+          <p>Check Rank Override if you previously set a playing rank; it persists across mentor changes.</p>
+        </div>
+
+        <div class="step-stage" data-step data-step-title="Read the board">
+          <h3>Turn on the study overlays</h3>
+          <p>
+            Enable <strong>Liberties</strong> and <strong>Recommend</strong>.
+            Open the <strong>ⓘ Board Legend</strong> to match the colored rings
+            with their move-quality labels.
+          </p>
+          <div class="step-ui-mock">
+            <p>Liberties · <strong>ON</strong>　 Recommend · <strong>ON</strong></p>
+            <p>Recommendations · 5 shown by default</p>
+            <p>ⓘ Board Legend · Gold — Optimal · Purple — Strong · Blue — Solid</p>
+          </div>
+          <p>Recommendation Level defaults to Superhuman. You can change it independently of Clara's playing rank.</p>
+        </div>
+      </section>
+
+      <section class="walkthrough-card glass-panel" data-widget="walkthrough">
+        <h2>3 — Questioning KataGo</h2>
+        <p>Use Why, Compare, Recommend OFF, and Undo to examine a decision before moving on.</p>
+
+        <div class="step-stage" data-step data-step-title="Ask Why">
+          <h3>Investigate the top recommendation</h3>
+          <p>
+            With Recommend on and KataGo available, open <strong>More ▾ → Why &lt;move&gt;?</strong>
+            The menu uses the current top recommendation. Here the example move is E6.
+          </p>
+          <div class="step-ui-mock">
+            <p>Recommend · <strong>ON</strong></p>
+            <p>More ▾ → <strong>Why E6?</strong></p>
+            <p>Enriched Analysis · ON by default</p>
+          </div>
+          <p>If your ghost stone already sits on E6, look for <strong>Explain E6</strong> instead.</p>
+        </div>
+
+        <div class="step-stage" data-step data-step-title="Compare a ghost move">
+          <h3>Test your own idea before placing it</h3>
+          <p>
+            Click an alternative intersection, such as C3, to preview a ghost stone.
+            Open More and choose Compare. Your ghost stays on C3 while you read the explanation.
+          </p>
+          <div class="step-ui-mock">
+            <p>Ghost · <strong>C3</strong>　 Top recommendation · E6</p>
+            <p>More ▾ → <strong>Compare C3 vs E6</strong></p>
+            <p>Board state · C3 preview preserved</p>
+          </div>
+          <p>Before reading the comparison, name one advantage you expect from each choice.</p>
+        </div>
+
+        <div class="step-stage" data-step data-step-title="Study without suggestions">
+          <h3>Switch Recommend OFF</h3>
+          <p>
+            Turn off Recommend to hide recommendation actions. Use Ask for a conceptual
+            explanation without suggested empty-point coordinates.
+          </p>
+          <div class="step-ui-mock">
+            <p>Recommend · <strong>OFF</strong></p>
+            <p>Ask · “What should I pay attention to before I commit?”</p>
+            <p><samp>Answering… Recommend unlocks shortly</samp></p>
+          </div>
+          <p>The toggle briefly locks while Ask is answering. Wait for the reply, then choose your move.</p>
+        </div>
+
+        <div class="step-stage" data-step data-step-title="Commit or undo">
+          <h3>Review the outcome of your choice</h3>
+          <p>
+            Select <strong>Place</strong> to commit. On 9×9, an ordinary score drop
+            above 2.0 and up to 4.0 points falls in the grey Mistake tier.
+          </p>
+          <div class="step-ui-mock">
+            <p>Turn Timeline · <strong>Mistake</strong> · 2.6 pts lost</p>
+            <p>Keep playing　|　Undo · Take back one half-turn</p>
+          </div>
+          <p>Use Undo to revisit the choice. Watch how the AI adapts its follow-up away from previously undone choices.</p>
+        </div>
+      </section>
+
+      <section class="walkthrough-card glass-panel" data-widget="walkthrough">
+        <h2>4 — Settling Borders, Scoring &amp; Studying Your Chronicle</h2>
+        <p>Finish a game, inspect the result, and save a position worth revisiting.</p>
+
+        <div class="step-stage" data-step data-step-title="Recognize Pass ★">
+          <h3>Check the closing recommendation</h3>
+          <p>With Recommend on, look for <strong>Pass ★</strong> when KataGo considers passing optimal or tied for best in a settled position.</p>
+          <div class="step-ui-mock">
+            <p>Recommendation · <strong>Pass ★</strong></p>
+            <p>More ▾ → Why pass now?</p>
+          </div>
+          <p>Read the explanation before passing. A board move can still appear when it ties with Pass.</p>
+        </div>
+
+        <div class="step-stage" data-step data-step-title="Confirm the score">
+          <h3>Inspect the proposed marks</h3>
+          <p>Open the docked Scoring bar and select Auto-Mark. Review the proposed changes before applying them.</p>
+          <div class="step-ui-mock">
+            <p><strong>Scoring → Auto-Mark → Apply (N) → Confirm &amp; Score</strong></p>
+            <p>Other options · Play On · ? Scoring formula</p>
+          </div>
+          <p>N represents the pending count. Choose Play On if the position needs more work, or confirm when you agree with the marks.</p>
+        </div>
+
+        <div class="step-stage" data-step data-step-title="Explore your Chronicle">
+          <h3>Find one decision to study</h3>
+          <p>Open <strong>Study Insights &amp; Journal</strong>. Begin with the overview, then select the finished game and examine your progress.</p>
+          <div class="step-ui-mock">
+            <p><strong>At a Glance</strong> · Your Path in Xianxia</p>
+            <p><strong>Game Reviews</strong> · Shapes &amp; Patterns Spotted</p>
+            <p><strong>Comprehension &amp; Progress</strong> · Assisted and unassisted play</p>
+          </div>
+          <p>Pick one recurring pattern from the review and turn it into a question for your next session.</p>
+        </div>
+
+        <div class="step-stage" data-step data-step-title="Save and replay">
+          <h3>Leave yourself a useful note</h3>
+          <p>In My Journal, save a note about the selected turn. Use <strong>Replay on Board →</strong> to return to that position.</p>
+          <div class="step-ui-mock">
+            <p><strong>My Journal</strong> · Move 24</p>
+            <blockquote>Next time, compare two plans before turning Recommend back on.</blockquote>
+            <p>Save note · Replay on Board → <code>?move=24</code></p>
+          </div>
+          <p>The <code>?move=</code> parameter identifies the replay turn. Revisit it with Recommend off and see whether your reasoning has changed.</p>
+        </div>
+      </section>
+    </div>
+
+    <section class="cta-strip glass-panel" aria-labelledby="next-title">
+      <h2 id="next-title">Continue your practice</h2>
+      <p>Explore the settings, watch a guided session, or get the source code.</p>
+      <div class="cta-actions">
+        <a class="btn btn-primary" href="../guide/">Player Guide</a>
+        <a class="btn btn-secondary" href="../#demo">Showcase &amp; Demo Video</a>
+        <a class="btn btn-secondary" href="https://github.com/gvbgduh/dao-of-go" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p><a href="../">Dao of Go</a> · Open source under the MIT License</p>
+    </div>
+  </footer>
+  <script src="../assets/site.js" defer></script>
+  <script src="../assets/widgets.js" defer></script>
+</body>
+</html>

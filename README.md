@@ -4,9 +4,15 @@
 
 # Dao of Go
 
-Learn Go, play a few games, and trade insults with an eccentric immortal.
+<p align="center">
+  <a href="https://gvbgduh.github.io/dao-of-go/"><b>Live Showcase &amp; Demo Video</b></a> ·
+  <a href="https://gvbgduh.github.io/dao-of-go/guide/"><b>Player Guide</b></a> ·
+  <a href="https://gvbgduh.github.io/dao-of-go/tutorials/"><b>Interactive Walkthroughs</b></a>
+</p>
 
-Dao of Go is a local-first Go (Weiqi) app with a crystal-glass board, KataGo-powered opponents and AI characters who can explain your moves, answer questions and occasionally question your wisdom.
+Learn Go (Weiqi / Baduk), explore a 3D crystal-glass board, and question an adaptive AI tutor backed by KataGo Human-SL and personalized game reviews.
+
+Dao of Go is a local-first Go application pairing a deterministic rules engine with KataGo + Human-SL sparring (`20k–9d`), interactive Enriched Analysis (`Why`, `Compare`, `Recommend OFF`), and SQLite-backed personalized game reviews — available in both grounded **Classic** coaching and playful **Xianxia** cultivation prose.
 
 Play a quick 9×9 game over coffee, spend an evening on a full-sized board, or hand your phone to a friend and settle an argument about who actually understands liberties.
 
@@ -100,40 +106,24 @@ Prefer to let your coding agent handle the setup and walk you through it? See [I
 ### Full-Sized 19×19 Crystal-Glass Goban
 
 <p align="center">
-  <img src="docs/screenshots/desktop-match-19x19.png" alt="Desktop 19 by 19 Guided Cultivation match on the Starry Sky backdrop with chamfered crystal bezel, translucent stones and Turn Timeline" width="960" />
+  <img src="docs/screenshots/desktop-match-19x19.png" alt="Desktop 19 by 19 Focused Sparring match on the Starry Sky backdrop with chamfered crystal bezel, translucent stones and Turn Timeline" width="960" />
   <br />
-  <sub><b>Desktop · 19×19 Classical Board</b> · Chamfered crystal-glass bezel, corner filigree, opponent presence and full-game Turn Timeline.</sub>
+  <sub><b>Desktop · 19×19 Crystal-Glass Board</b> · Chamfered glass bezel, translucent crystal stones, opponent presence and full-game Turn Timeline.</sub>
 </p>
 
-### Sanctuary Hall
-
-<p align="center">
-  <img src="docs/screenshots/desktop-sanctuary-hall.png" alt="Sanctuary Hall with Interactive Codex, Guided Cultivation, Daoist Duel, Pass and Play and the saved games ledger" width="960" />
-  <br />
-  <sub><b>Sanctuary Hall</b> · Choose a lesson, practice with a mentor, challenge a fellow Daoist, play a friend or resume a saved game.</sub>
-</p>
-
-### Guided Cultivation (9×9)
-
-<p align="center">
-  <img src="docs/screenshots/desktop-match-9x9-tutor.png" alt="Desktop 9 by 9 Guided Cultivation match with graded recommendation rings, liberty dots and the Turn Timeline" width="960" />
-  <br />
-  <sub><b>Desktop · 9×9 Guided Cultivation</b> · Seven-tier recommendation rings, liberty dots and a Turn Timeline for revisiting the game.</sub>
-</p>
-
-### Take the board with you
+### Chronicle & Personalized Game Reviews
 
 <table align="center">
   <tr>
-    <td align="center" valign="top" width="60%">
-      <img src="docs/screenshots/ipad-match-13x13.png" alt="iPad 13 by 13 Daoist Duel on the Moonlit Jade Pavilion backdrop" width="430" />
+    <td align="center" valign="top" width="66%">
+      <img src="docs/screenshots/desktop-chronicle-your-path.png" alt="Study Insights & Journal showing What You've Discovered, Moments to Celebrate, Decisions to Revisit and longitudinal comprehension notes" width="620" />
       <br />
-      <sub><b>iPad · 13×13 Daoist Duel</b><br />Moonlit Jade Pavilion, opponent banter and touch-friendly controls.</sub>
+      <sub><b>Chronicle &amp; Study Insights</b><br />Patterns spotted, moments to celebrate, decisions to revisit and journal board replays.</sub>
     </td>
-    <td align="center" valign="top" width="40%">
-      <img src="docs/screenshots/iphone-match-9x9.png" alt="iPhone 9 by 9 Guided Cultivation with active recommendation and liberty aids and one-hand placement controls" width="286" />
+    <td align="center" valign="top" width="34%">
+      <img src="docs/screenshots/iphone-match-9x9.png" alt="Mobile 9 by 9 Guided Tutor with 7-tier recommendation rings, coach reply and one-hand placement controls" width="260" />
       <br />
-      <sub><b>iPhone · 9×9 Guided Cultivation</b><br />Graded recommendations, active learning aids and one-hand stone placement.</sub>
+      <sub><b>Mobile · 9×9 Guided Tutor</b><br />Seven-tier recommendation rings, coach dialogue and touch-friendly controls.</sub>
     </td>
   </tr>
 </table>
@@ -174,7 +164,7 @@ A settled closing pass can earn **Pass ★**. Leave agreed dead stones in place 
 - **Liberties** shows where groups can breathe and helps you spot stones in danger.
 - **Recommend** displays 3, 5, 7 or 9 candidate moves using seven point-loss tiers from **Gold to Dark Red** shared across board rings, chat quality tags and the `ⓘ` board-size legend (with exact lower-exclusive point-loss ranges for `9×9`, `13×13` and `19×19`). Exceptional played moves can earn a separate glowing **Platinum `Brilliant`** badge.
 - **Ask** lets you question your mentor without committing a move.
-- **Enriched Analysis** *(on by default for new and existing games; toggle anytime in Settings)* unlocks quick-study buttons in **More ▾** — **Why \<move\>?** / **Explain \<move\>**, **Compare \<ghost\> vs \<topRec\>** (keeping your ghost stone on the board), **Why pass now?**, and **Why did you play \<move\>?** — and grounds freeform questions like *"What if E6 -> D6 -> F5?"* in verified KataGo continuations and plain-language contrasts, with zero extra engine or LLM calls on ordinary turns.
+- **Quick-study & Enriched Analysis:** During live Guided Tutor or 2P Local play, **More ▾** exposes **Why \<move\>?** / **Explain \<move\>**, **Compare \<ghost\> vs \<topRec\>** (keeping your ghost stone on the board), **Why pass now?** (when `PASS` is top-recommended and no legal ghost stone is selected), and **Why did you play \<move\>?** With **Enriched Analysis** enabled *(on by default for new and existing games; toggle anytime in Settings)*, the server runs a bounded KataGo counterfactual broker to ground those prompts and freeform questions like *"What if E6 -> D6 -> F5?"* in verified continuations and plain-language contrasts, with zero extra engine or LLM calls on ordinary turns.
 - **Turn Timeline** lets you revisit earlier positions and commentary.
 - **Undo** gives you another chance when an inspired sacrifice turns out to be a mistake.
 
