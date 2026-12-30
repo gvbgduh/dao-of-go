@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, useEffect, useRef, useState } from 'react';
 import { BookOpen, Gem, Swords, Sprout, Users } from 'lucide-react';
 import type { BackupStatusResponse, BoardSize, GameListSummary, ProvidersListResponse, PublicRosterSummary, ThemeMode } from '@dao-of-go/shared';
 import { createGame, deleteGame, fetchBackupStatus, fetchGames, fetchHealth, fetchProviders, fetchRoster, probeProviders, triggerBackupRun } from '../api/client';
 import type { AppearanceTheme, BackdropId, Flow2TutorSetupProps } from './entryTypes';
-import { CodexView } from './codex/CodexView';
+import { LazyViewBoundary } from './LazyViewBoundary';
 import { SavedGamesLedger } from './SavedGamesLedger';
+
+const CodexView = lazy(() => import('./codex/CodexView').then((m) => ({ default: m.CodexView })));
 import { Flow2TutorSetup } from './Flow2TutorSetup';
 import { Flow3DuelSetup } from './Flow3DuelSetup';
 import { LocalHumanSetup } from './LocalHumanSetup';
@@ -180,11 +182,28 @@ export function EntryHub(props: EntryHubProps) {
   const kata = providers?.kataGoAvailable ?? health;
   const cliCount = providers?.providers.filter(p => p.enabled && p.tier === 'cli').length;
   const openCodex = props.onOpenCodex ?? setLocalCodex;
-  if (localCodex) return <CodexView appearance={props.appearance} onAppearanceChange={props.onAppearanceChange}
-    themeMode={theme} onThemeModeChange={setTheme} initialSection={localCodex.section} initialLessonId={localCodex.lessonId}
-    onBack={() => setLocalCodex(null)} onStartGuidedTraining={options => {
-      setSize(options?.boardSize); setLocalCodex(null); setActiveSetup('flow2');
-    }}/>;
+  if (localCodex) {
+    return (
+      <LazyViewBoundary
+        label="Loading Interactive Codex…"
+        resetKey={`${localCodex.section ?? 'lessons'}:${localCodex.lessonId ?? ''}`}
+        onBack={() => setLocalCodex(null)}
+      >
+        <CodexView
+          appearance={props.appearance}
+          onAppearanceChange={props.onAppearanceChange}
+          themeMode={theme}
+          onThemeModeChange={setTheme}
+          initialSection={localCodex.section}
+          initialLessonId={localCodex.lessonId}
+          onBack={() => setLocalCodex(null)}
+          onStartGuidedTraining={options => {
+            setSize(options?.boardSize); setLocalCodex(null); setActiveSetup('flow2');
+          }}
+        />
+      </LazyViewBoundary>
+    );
+  }
   return <main className="sanctuary max-w-7xl mx-auto px-4 py-5 sm:px-6">
     <header className="hall-bar"><strong className="hall-brand"><Gem aria-hidden="true"/> Dao of Go</strong>
       <div className="hall-controls"><button onClick={() => props.onAppearanceChange(props.appearance === 'azure-dark' ? 'azure-light' : 'azure-dark')}>
