@@ -1,11 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BoardSize, ThemeMode } from '@dao-of-go/shared';
-import { MatchView } from './components/MatchView';
 import { EntryHub } from './components/EntryHub';
-import { CodexView } from './components/codex/CodexView';
-import { InsightsView, type InsightsTab } from './components/InsightsView';
+import type { InsightsTab } from './components/InsightsView';
+import { LazyViewBoundary } from './components/LazyViewBoundary';
 import { backdrops } from './components/Flow2TutorSetup';
 import type { AppearanceTheme, BackdropId } from './components/entryTypes';
+
+const MatchView = lazy(() => import('./components/MatchView').then((m) => ({ default: m.MatchView })));
+const CodexView = lazy(() => import('./components/codex/CodexView').then((m) => ({ default: m.CodexView })));
+const InsightsView = lazy(() => import('./components/InsightsView').then((m) => ({ default: m.InsightsView })));
 
 interface CodexTarget {
   readonly section?: 'lessons' | 'pavilion';
@@ -178,30 +181,37 @@ export function App() {
   }
 
   if (route.id) {
+    const returnToSanctuary = () => {
+      setHubPreset((prev) => ({ flow: null, key: prev.key + 1 }));
+      navigate({ id: null, view: null });
+    };
     return (
       <>
         <div inert={Boolean(matchCodex) || undefined} className="h-dvh w-full min-w-0">
-          <MatchView
-            key={route.id + '/' + route.review + '/' + (route.move ?? '')}
-            gameId={route.id}
-            initialReviewMode={route.review}
-            initialMoveNumber={route.move}
-            appearance={appearance}
-            onAppearanceChange={setAppearance}
-            backdrop={backdrop}
-            onBackdropChange={setBackdrop}
-            paused={Boolean(matchCodex)}
-            onBackToSanctuary={() => {
-              setHubPreset((prev) => ({ flow: null, key: prev.key + 1 }));
-              navigate({ id: null, view: null });
-            }}
-            onOpenCodex={(target) => {
-              if (!matchCodex && document.activeElement instanceof HTMLElement) {
-                codexReturnFocusRef.current = document.activeElement;
-              }
-              setMatchCodex(target ?? { section: 'lessons' });
-            }}
-          />
+          <LazyViewBoundary
+            label="Loading match…"
+            resetKey={route.id}
+            onBack={returnToSanctuary}
+          >
+            <MatchView
+              key={route.id + '/' + route.review + '/' + (route.move ?? '')}
+              gameId={route.id}
+              initialReviewMode={route.review}
+              initialMoveNumber={route.move}
+              appearance={appearance}
+              onAppearanceChange={setAppearance}
+              backdrop={backdrop}
+              onBackdropChange={setBackdrop}
+              paused={Boolean(matchCodex)}
+              onBackToSanctuary={returnToSanctuary}
+              onOpenCodex={(target) => {
+                if (!matchCodex && document.activeElement instanceof HTMLElement) {
+                  codexReturnFocusRef.current = document.activeElement;
+                }
+                setMatchCodex(target ?? { section: 'lessons' });
+              }}
+            />
+          </LazyViewBoundary>
         </div>
         {matchCodex && (
           <div
@@ -213,17 +223,24 @@ export function App() {
             aria-label="Interactive Codex"
             className="fixed inset-0 z-[80] overflow-y-auto bg-[var(--bg-canvas)] outline-none"
           >
-            <CodexView
-              appearance={appearance}
-              onAppearanceChange={setAppearance}
-              themeMode={matchCodex.themeMode ?? themeMode}
-              onThemeModeChange={(next) => setMatchCodex((curr) => (curr ? { ...curr, themeMode: next } : curr))}
-              initialSection={matchCodex.section}
-              initialLessonId={matchCodex.lessonId}
-              returnLabel="← Return to Match"
+            <LazyViewBoundary
+              label="Loading Interactive Codex…"
+              resetKey={`${matchCodex.section ?? 'lessons'}:${matchCodex.lessonId ?? ''}`}
+              backLabel="Close Codex"
               onBack={() => setMatchCodex(null)}
-              onStartGuidedTraining={startGuidedFromCodex}
-            />
+            >
+              <CodexView
+                appearance={appearance}
+                onAppearanceChange={setAppearance}
+                themeMode={matchCodex.themeMode ?? themeMode}
+                onThemeModeChange={(next) => setMatchCodex((curr) => (curr ? { ...curr, themeMode: next } : curr))}
+                initialSection={matchCodex.section}
+                initialLessonId={matchCodex.lessonId}
+                returnLabel="← Return to Match"
+                onBack={() => setMatchCodex(null)}
+                onStartGuidedTraining={startGuidedFromCodex}
+              />
+            </LazyViewBoundary>
           </div>
         )}
       </>
@@ -231,39 +248,53 @@ export function App() {
   }
 
   if (route.view === 'codex') {
+    const returnFromCodex = () => {
+      setHubPreset((prev) => ({ flow: null, key: prev.key + 1 }));
+      navigate({ id: null, view: null });
+    };
     return (
-      <CodexView
-        appearance={appearance}
-        onAppearanceChange={setAppearance}
-        themeMode={themeMode}
-        onThemeModeChange={setThemeMode}
-        initialSection={route.section}
-        initialLessonId={route.lesson}
-        onBack={() => {
-          setHubPreset((prev) => ({ flow: null, key: prev.key + 1 }));
-          navigate({ id: null, view: null });
-        }}
-        onStartGuidedTraining={startGuidedFromCodex}
-      />
+      <LazyViewBoundary
+        label="Loading Interactive Codex…"
+        resetKey={`${route.section}:${route.lesson ?? ''}`}
+        onBack={returnFromCodex}
+      >
+        <CodexView
+          appearance={appearance}
+          onAppearanceChange={setAppearance}
+          themeMode={themeMode}
+          onThemeModeChange={setThemeMode}
+          initialSection={route.section}
+          initialLessonId={route.lesson}
+          onBack={returnFromCodex}
+          onStartGuidedTraining={startGuidedFromCodex}
+        />
+      </LazyViewBoundary>
     );
   }
 
   if (route.view === 'insights') {
+    const returnFromInsights = () => {
+      setHubPreset((prev) => ({ flow: null, key: prev.key + 1 }));
+      navigate({ id: null, view: null });
+    };
     return (
-      <InsightsView
-        appearance={appearance}
-        onAppearanceChange={setAppearance}
-        themeMode={themeMode}
-        onThemeModeChange={setThemeMode}
-        initialTab={route.insightsTab}
-        initialGameId={route.insightsGameId}
-        onBack={() => {
-          setHubPreset((prev) => ({ flow: null, key: prev.key + 1 }));
-          navigate({ id: null, view: null });
-        }}
-        onOpenGame={(id, review, move) => navigate({ id, review, move })}
-        onOpenCodex={(target) => navigate({ view: 'codex', section: target?.section, lessonId: target?.lessonId })}
-      />
+      <LazyViewBoundary
+        label="Loading Chronicle & Journal…"
+        resetKey={`${route.insightsTab ?? 'home'}:${route.insightsGameId ?? ''}`}
+        onBack={returnFromInsights}
+      >
+        <InsightsView
+          appearance={appearance}
+          onAppearanceChange={setAppearance}
+          themeMode={themeMode}
+          onThemeModeChange={setThemeMode}
+          initialTab={route.insightsTab}
+          initialGameId={route.insightsGameId}
+          onBack={returnFromInsights}
+          onOpenGame={(id, review, move) => navigate({ id, review, move })}
+          onOpenCodex={(target) => navigate({ view: 'codex', section: target?.section, lessonId: target?.lessonId })}
+        />
+      </LazyViewBoundary>
     );
   }
 

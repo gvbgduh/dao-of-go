@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatDrivingModelLabel,
   formatMoveGradeRange,
@@ -21,7 +21,8 @@ import {
 import { buildGuidedStudyActions } from '../go/studyPrompts';
 import { useGameController } from '../hooks/useGameController';
 import { ClarityBoard2D } from './board/ClarityBoard2D';
-import { GlassGobanScene, type CameraPose, type Metrics } from './board/GlassGobanScene';
+import type { CameraPose, Metrics } from './board/GlassGobanScene';
+import { Board3DLoadBoundary, Board3DSuspenseFallback } from './LazyViewBoundary';
 import {
   INITIAL_GESTURE_DIAGNOSTICS,
   RECOMMENDATION_TIER_COLORS,
@@ -240,6 +241,10 @@ export function MatchView(props: MatchViewProps) {
   const [clarity, setClarity] = useState(false);
   const [lost, setLost] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+  const LazyGlassGobanScene = useMemo(
+    () => lazy(() => import('./board/GlassGobanScene').then((m) => ({ default: m.GlassGobanScene }))),
+    [retryKey],
+  );
   const [angle, setAngle] = useState<ThreeDAnglePreset>(readSavedAngle);
   const [camera, setCamera] = useState<CameraPreset>(angle);
   const [cameraRevision, bumpCamera] = useState(0);
@@ -910,12 +915,18 @@ export function MatchView(props: MatchViewProps) {
           {clarity
             ? <ClarityBoard2D {...boardProps} tapResetKey={positionKey}
                 zoom={zoom} zoomRevision={zoomRevision} onZoomChange={setDisplayZoom} onHoverCoord={hoverCoord} onGestureEvent={handleGestureEvent}/>
-            : <GlassGobanScene {...boardProps} tapResetKey={positionKey} canvasRetryKey={retryKey}
-                cameraPreset={camera} cameraRevision={cameraRevision} restore3DPose={restorePose} saved3DPose={savedPose}
-                topdownZoom={zoom} zoomRevision={zoomRevision} onTopdownZoomChange={setDisplayZoom} backdrop={props.backdrop}
-                mood={game.latestVisualMood} quality={quality} reducedMotion={reducedMotion} xianxiaTheme={theme === 'xianxia'}
-                paused={boardPaused}
-                onHoverCoord={hoverCoord} onGestureEvent={handleGestureEvent} onWebglError={loseContext} onFps={handleFps}/>}
+            : (
+              <Board3DLoadBoundary key={retryKey} onError={loseContext}>
+                <Suspense fallback={<Board3DSuspenseFallback />}>
+                  <LazyGlassGobanScene {...boardProps} tapResetKey={positionKey} canvasRetryKey={retryKey}
+                    cameraPreset={camera} cameraRevision={cameraRevision} restore3DPose={restorePose} saved3DPose={savedPose}
+                    topdownZoom={zoom} zoomRevision={zoomRevision} onTopdownZoomChange={setDisplayZoom} backdrop={props.backdrop}
+                    mood={game.latestVisualMood} quality={quality} reducedMotion={reducedMotion} xianxiaTheme={theme === 'xianxia'}
+                    paused={boardPaused}
+                    onHoverCoord={hoverCoord} onGestureEvent={handleGestureEvent} onWebglError={loseContext} onFps={handleFps}/>
+                </Suspense>
+              </Board3DLoadBoundary>
+            )}
           {!isDesktop && (
             <button ref={drawerTriggerRef} className={control + ' absolute left-2 top-2 gap-1.5'}
               onClick={() => setDrawer(true)}>
