@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en" data-appearance="azure-dark" data-prose="classic">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Player Guide &amp; Configuration Manual | Dao of Go</title>
+  <meta name="description" content="Install Dao of Go, configure KataGo and Human-SL, understand seven-tier move grading, and explore assisted and unassisted Go study workflows.">
+  <meta name="theme-color" content="#080b10">
+  <link rel="canonical" href="https://gvbgduh.github.io/dao-of-go/guide/">
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-32.png">
+  <link rel="stylesheet" href="../assets/styles.css">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Dao of Go">
+  <meta property="og:title" content="Dao of Go — Player Guide &amp; Configuration Manual">
+  <meta property="og:description" content="From installation to personalized game reviews. Explore engine settings, move grades, commentary and independent study.">
+  <meta property="og:url" content="https://gvbgduh.github.io/dao-of-go/guide/">
+  <meta property="og:image" content="https://gvbgduh.github.io/dao-of-go/assets/og-social-preview.png">
+  <meta property="og:image:alt" content="Dao of Go — a 3D Go board and intelligent study companion">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Dao of Go — Player Guide &amp; Configuration Manual">
+  <meta name="twitter:description" content="Configure your opponent, choose your coaching style and study Go at your own pace.">
+  <meta name="twitter:image" content="https://gvbgduh.github.io/dao-of-go/assets/og-social-preview.png">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="../">
+        <img src="../assets/icon-512.png" width="40" height="40" alt="">
+        <span>Dao of Go</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a class="nav-link" href="../">Home</a>
+        <a class="nav-link" href="./" aria-current="page">Player Guide</a>
+        <a class="nav-link" href="../tutorials/">Walkthroughs</a>
+        <a class="nav-link" href="https://github.com/gvbgduh/dao-of-go" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <div class="header-controls">
+        <button type="button" class="btn btn-pill" data-toggle-appearance aria-pressed="false" aria-label="Toggle light and dark appearance"><span data-appearance-label>Azure Dark Pavilion</span></button>
+        <button type="button" class="btn btn-pill" data-toggle-prose aria-pressed="false" aria-label="Toggle Classic and Xianxia prose"><span data-prose-label>Classic Mode</span></button>
+      </div>
+    </div>
+  </header>
+  <main id="main" class="container">
+    <header class="page-hero">
+      <p class="eyebrow">Dao of Go · Documentation</p>
+      <h1>Player Guide &amp; Configuration Manual</h1>
+      <p class="lead">Make the 3D board your own. Play Go (Weiqi / Baduk) against KataGo with Human-SL, choose when your mentor speaks, and turn finished games into personalized game reviews.</p>
+      <p>Start with the Offline Demo or install the full engine. The interactive examples below let you explore settings before your first match.</p>
+    </header>
+    <div class="callout">
+      <h2>Learning the rules of Go?</h2>
+      <p>For rules, captures, ko, eyes or ladders, open the in-app <strong>Interactive Codex (22 lessons)</strong> and <strong>Scriptures Pavilion / Go Library</strong> through Sanctuary Hall or <code>?view=codex</code>.</p>
+      <p>This guide covers <strong>Dao of Go setup, rank, commentary and analysis settings, seven-tier grading, and study workflows</strong>. For guided practice with the app, visit the <a href="../tutorials/">Walkthroughs</a>.</p>
+    </div>
+    <div class="article-layout">
+      <aside class="toc glass-panel" aria-label="Guide contents">
+        <nav aria-labelledby="toc-title">
+          <h2 id="toc-title">On this page</h2>
+          <ol>
+            <li><a href="#setup">Setup &amp; backends</a></li>
+            <li><a href="#portals">Sanctuary Hall</a></li>
+            <li><a href="#orthogonality">Rank &amp; commentary</a></li>
+            <li><a href="#grading">Move grading</a></li>
+            <li><a href="#study-tools">Analysis &amp; study</a></li>
+            <li><a href="#board-controls">Board controls &amp; scoring</a></li>
+            <li><a href="#chronicle">Chronicle &amp; Journal</a></li>
+          </ol>
+        </nav>
+      </aside>
+      <article class="article-content">
+        <section id="setup" aria-labelledby="setup-title">
+          <p class="eyebrow">01 · Getting started</p>
+          <h2 id="setup-title">Setup &amp; backends</h2>
+          <p>Download or clone the <a href="https://github.com/gvbgduh/dao-of-go" target="_blank" rel="noopener noreferrer">Dao of Go repository</a>. Open a terminal in its root directory and run the installer for your operating system.</p>
+          <h3>Linux / WSL2 · x64</h3>
+          <div class="code-block">
+            <pre><code id="install-linux">./install.sh --with-katago</code></pre>
+            <button type="button" class="copy-btn" data-copy-target="install-linux" aria-label="Copy Linux or WSL2 installation command">Copy</button>
+          </div>
+          <p>The installer provides portable Node 26 in <code>data/node/</code>. NVIDIA setups can use CUDA 12.8 and cuDNN 9.8 libraries under <code>data/katago/lib/</code> without sudo. CPU alternatives are <code>eigenavx2</code> and <code>eigen</code>.</p>
+          <h3>macOS · Apple silicon or Intel</h3>
+          <div class="code-block">
+            <pre><code id="install-macos">./install.sh --with-katago</code></pre>
+            <button type="button" class="copy-btn" data-copy-target="install-macos" aria-label="Copy macOS installation command">Copy</button>
+          </div>
+          <p>The installer uses Homebrew KataGo and checks the Apple Metal backend.</p>
+          <h3>Windows · x64 PowerShell</h3>
+          <div class="code-block">
+            <pre><code id="install-windows">.\install.ps1 -WithKataGo</code></pre>
+            <button type="button" class="copy-btn" data-copy-target="install-windows" aria-label="Copy Windows installation command">Copy</button>
+          </div>
+          <p>Windows tries OpenCL GPU acceleration, then the AVX2 and standard CPU backends. Append <code>-Backend cuda</code> to request CUDA.</p>
+          <h3>Offline Demo</h3>
+          <p>Try the app without KataGo, API keys or accounts. To install without the engine, use the appropriate command below.</p>
+          <div class="code-block">
+            <pre><code id="install-demo-unix">./install.sh --skip-katago</code></pre>
+            <button type="button" class="copy-btn" data-copy-target="install-demo-unix" aria-label="Copy Linux or macOS Offline Demo command">Copy</button>
+          </div>
+          <div class="code-block">
+            <pre><code id="install-demo-windows">.\install.ps1 -SkipKataGo</code></pre>
+            <button type="button" class="copy-btn" data-copy-target="install-demo-windows" aria-label="Copy Windows Offline Demo command">Copy</button>
+          </div>
+          <h3>Choose a playing engine</h3>
+          <dl>
+            <dt><strong>KataGo + Human-SL</strong></dt>
+            <dd>KataGo v1.18.1 pairs <code>b18c384nbt</code> with <code>b18c384nbt-humanv0</code> for human-calibrated play from 20k to 9d.</dd>
+            <dt><strong>KataGo Standard</strong></dt>
+            <dd>Use superhuman analysis without the Human-SL playing prior.</dd>
+            <dt><strong>Offline Demo</strong></dt>
+            <dd>Explore the interface and local workflows without installing an analysis engine.</dd>
+          </dl>
+          <p>Search defaults are <strong>400 visits on GPU</strong> and <strong>120 on CPU</strong>. Higher visit limits give the engine more search time and can lengthen replies.</p>
+          <h3>How the app fits together</h3>
+          <p>The React 19 and Three.js interface displays the board. The deterministic <code>packages/go-core</code> handles legality and scoring. KataGo evaluates positions, while a separate language backend explains the evidence.</p>
+          <p>Node.js v26.13.1 or later is required, with v26.14.0 tested. Built-in <code>node:sqlite</code> stores games locally with write-ahead logging and full-text search. No native <code>node-gyp</code> database addon is required.</p>
+          <h3>Mentor language backends</h3>
+          <ul>
+            <li><strong>Local Ollama</strong> uses <code>qwen2.5:14b</code> by default.</li>
+            <li><strong>Bring your own key (BYOK)</strong> connects to OpenAI or Anthropic through their REST APIs. Keep keys in your local environment.</li>
+            <li><strong>Sandboxed CLI</strong> supports <code>codex</code> and <code>agy</code>. Both fail closed if their required restrictions cannot be applied.</li>
+          </ul>
+          <details>
+            <summary>CLI isolation details</summary>
+            <p><code>codex</code> runs ephemerally in an empty temporary directory with read-only access. User configuration, rules, hooks, shell tools and MCP servers are disabled. The Git repository check is skipped.</p>
+            <p><code>agy</code> uses its sandbox, disables slash commands and applies deny-all settings. The <code>claude</code> and <code>kimi</code> CLI harnesses are disabled.</p>
+          </details>
+          <h3>Configuration reference</h3>
+          <p>These 12 settings are available in <code>.env.local</code>. Keep this file private and configure only the services you use.</p>
+          <div class="table-wrap">
+            <table>
+              <caption>Local server, engine, mentor and storage settings</caption>
+              <thead><tr><th scope="col">Variable</th><th scope="col">Purpose</th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>HOST</code></th><td>Server bind address. Defaults to <code>127.0.0.1</code>.</td></tr>
+                <tr><th scope="row"><code>PORT</code></th><td>Server port. Defaults to <code>8788</code>.</td></tr>
+                <tr><th scope="row"><code>DAO_OF_GO_STATIC_DIR</code></th><td>Directory containing the built web interface.</td></tr>
+                <tr><th scope="row"><code>DAO_OF_GO_SQLITE_PATH</code></th><td>Location of the local SQLite database.</td></tr>
+                <tr><th scope="row"><code>KATAGO_MAX_VISITS</code></th><td>Override the engine search budget.</td></tr>
+                <tr><th scope="row"><code>OLLAMA_BASE_URL</code></th><td>Endpoint for the local Ollama service.</td></tr>
+                <tr><th scope="row"><code>OLLAMA_MODEL</code></th><td>Local language model. Defaults to <code>qwen2.5:14b</code>.</td></tr>
+                <tr><th scope="row"><code>OPENAI_API_KEY</code></th><td>Optional OpenAI REST API credential.</td></tr>
+                <tr><th scope="row"><code>ANTHROPIC_API_KEY</code></th><td>Optional Anthropic REST API credential.</td></tr>
+                <tr><th scope="row"><code>TAILSCALE_ALLOWED_USERS</code></th><td>Allowlist for Tailscale access.</td></tr>
+                <tr><th scope="row"><code>DAO_OF_GO_SHARE_PRIVATE_HISTORY_WITH_EXTERNAL_LLM</code></th><td>Explicit permission to share private history with an external language model.</td></tr>
+                <tr><th scope="row"><code>DAO_OF_GO_BACKUP_REPO</code></th><td>Optional private Git LFS backup destination.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section id="portals" aria-labelledby="portals-title">
+          <p class="eyebrow">02 · Choose a session</p>
+          <h2 id="portals-title">The four portals of Sanctuary Hall</h2>
+          <h3>Interactive Codex</h3>
+          <p>Choose among 22 hands-on lessons. The accompanying Scriptures Pavilion, called Go Library in Classic prose, offers Simple and Comprehensive chapters, 28 Chinese glossary terms, four historical eras and 20 wisdom entries.</p>
+          <h3>Guided Tutor / Guided Cultivation</h3>
+          <p>Start with Stoic Club Sensei (Coach Sato), known as Seventh-Peak Dry Master in Xianxia, at 10k. For a gentler opening session, choose Warm Beginner Coach (Clara) / Gentle Academy Elder at 18k.</p>
+          <p>The shortcuts <strong>Play gently (Beginner · 18k)</strong> and <strong>Senior, please go easy on me (18k)</strong> take you straight to the beginner setting.</p>
+          <h3>Focused Sparring / Daoist Duel</h3>
+          <p>Browse the Core or All opponent lists, or select <strong>Roll Fresh Cultivator</strong> to generate a new opponent. Choose one of five 3D backdrops.</p>
+          <ul>
+            <li>Starry Night / Astral Starry Void</li>
+            <li>Minimal Dark / Dark Void Minimal</li>
+            <li>Deep Abyss / Nine Serenities Abyss</li>
+            <li>Lantern Pavilion / Moonlit Jade Pavilion</li>
+            <li>Obsidian Studio / Classic Obsidian Zen</li>
+          </ul>
+          <h3>Local 2-Player / Pass &amp; Play (2P)</h3>
+          <p>Share one board and alternate Black and White. Referee commentary is optional. Export the game as <code>.sgf</code> with the neutral player labels <code>PB[Black]PW[White]</code>.</p>
+        </section>
+        <section id="orthogonality" aria-labelledby="orthogonality-title">
+          <p class="eyebrow">03 · Match configuration</p>
+          <h2 id="orthogonality-title">Three rank settings, two commentary controls</h2>
+          <p>You can face a gentle opponent, inspect superhuman recommendations and still have your moves assessed at the match rank. Each setting answers a different question.</p>
+          <dl>
+            <dt><strong>Rank Override</strong> — How strong is my opponent?</dt>
+            <dd>Sets the Human-SL playing profile from 20k to 9d. Your override persists when you switch personas.</dd>
+            <dt><strong>Recommendation Level</strong> — Whose suggestions do I see?</dt>
+            <dd>Choose Superhuman (default) or a Human-SL rank from 20k to 9d for board rings and explanations. Display 3, 5, 7 or 9 candidates. The default is 5.</dd>
+            <dt><strong>Move Assessment</strong> — How is my play evaluated?</dt>
+            <dd>Assessment stays anchored to the match rank. Changing the recommendation profile leaves that reference intact.</dd>
+          </dl>
+          <div class="callout" data-prose-block="classic">
+            <strong>Try a coaching session.</strong>
+            <p>Set your opponent to 18k, keep Superhuman recommendations and choose Mistakes only. You can inspect stronger alternatives while playing at a comfortable pace.</p>
+          </div>
+          <div class="callout" data-prose-block="xianxia" hidden>
+            <strong>Train with the Gentle Academy Elder.</strong>
+            <p>Request an 18k duel, consult Superhuman guidance and invite the elder to speak only when you make a mistake. Your assessment remains tied to the duel.</p>
+          </div>
+          <h3>Coaching Frequency / Referee Commentary</h3>
+          <div class="table-wrap">
+            <table>
+              <caption>When automatic remarks appear</caption>
+              <thead><tr><th scope="col">Frequency</th><th scope="col">Against AI</th><th scope="col">2P Local</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Active</th><td>Regular turn coaching and opponent remarks.</td><td>Regular referee commentary.</td></tr>
+                <tr><th scope="row">Mistakes only</th><td>Routine turns still generate opponent narration/banter; unsolicited coaching focuses on mistakes.</td><td>Referee speaks only on mistakes, captures ≥4 stones, ko, self-atari, Brilliant moves, or notes.</td></tr>
+                <tr><th scope="row">On demand</th><td>Opponent banter continues each turn without unsolicited coaching.</td><td>Attach a note to Place or request help explicitly.</td></tr>
+                <tr><th scope="row">Off</th><td>Zero automatic turn language-model calls.</td><td>Silent even when a note accompanies Place.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Explicit <strong>Ask</strong>, <strong>Hint / Elder</strong>, <strong>Ask Why</strong>, <strong>Coaching Tip</strong> and <strong>Review Game</strong> depend on match mode, phase, move history and request lock rather than unsolicited turn triggers.</p>
+          <p>At widths of 1024 pixels or more, use the one-tap <strong>Remarks</strong> pill. On narrower screens, open <strong>More ▾ → Turn Remarks</strong>.</p>
+          <h3>Remark Style</h3>
+          <p><strong>Standard</strong> gives full replies. <strong>Short &amp; Witty</strong> keeps turn remarks to one or two sentences and Ask replies to two to four concise sentences. The style also applies to explicit requests when automatic commentary is Off.</p>
+          <h3>Explore the settings matrix</h3>
+          <p>Switch match modes, adjust rank and commentary, then toggle board recommendations and a player note. Watch which parts of the experience change independently.</p>
+          <div class="widget-panel glass-panel" data-widget="settings-matrix"></div>
+        </section>
+        <section id="grading" aria-labelledby="grading-title">
+          <p class="eyebrow">04 · Reading the board</p>
+          <h2 id="grading-title">Seven-tier move grading &amp; Platinum Brilliant</h2>
+          <p>Move grades express estimated score loss in points. The same palette appears on board rings, Turn Timeline pills, Chronicle entries and the <strong>ⓘ</strong> legend. Larger boards allow wider score-drop ranges.</p>
+          <figure>
+            <img src="../assets/screenshots/desktop-legend-platinum.webp" loading="lazy" decoding="async" alt="Desktop move legend showing the seven score-drop grades and separate Platinum Brilliant distinction.">
+            <figcaption>Open the board legend to check the current size’s thresholds and special markers.</figcaption>
+          </figure>
+          <div class="table-wrap">
+            <table>
+              <caption>Move score-drop thresholds in points, from <code>MOVE_GRADE_THRESHOLDS</code></caption>
+              <thead><tr><th scope="col">Grade</th><th scope="col">Colour</th><th scope="col">9×9</th><th scope="col">13×13</th><th scope="col">19×19</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Optimal</th><td>Gold</td><td>≤ 0.3</td><td>≤ 0.3</td><td>≤ 0.3</td></tr>
+                <tr><th scope="row">Strong</th><td>Purple</td><td>&gt; 0.3 to 0.8</td><td>&gt; 0.3 to 1.0</td><td>&gt; 0.3 to 1.2</td></tr>
+                <tr><th scope="row">Solid</th><td>Blue</td><td>&gt; 0.8 to 1.4</td><td>&gt; 1.0 to 1.7</td><td>&gt; 1.2 to 2.1</td></tr>
+                <tr><th scope="row">Playable</th><td>Green</td><td>&gt; 1.4 to 2.0</td><td>&gt; 1.7 to 2.5</td><td>&gt; 2.1 to 3.0</td></tr>
+                <tr><th scope="row">Mistake</th><td>Grey</td><td>&gt; 2.0 to 4.0</td><td>&gt; 2.5 to 5.5</td><td>&gt; 3.0 to 6.5</td></tr>
+                <tr><th scope="row">Bad</th><td>Light red</td><td>&gt; 4.0 to 8.0</td><td>&gt; 5.5 to 10.5</td><td>&gt; 6.5 to 13.0</td></tr>
+                <tr><th scope="row">Severe blunder</th><td>Dark red</td><td>&gt; 8.0</td><td>&gt; 10.5</td><td>&gt; 13.0</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Each listed upper bound is inclusive. Optimal and Strong count as good moves. Solid and Playable are inaccuracies. Bad and Severe blunder mark the two blunder bands.</p>
+          <div class="callout">
+            <p><strong>9×9 exception.</strong> A forced self-atari with a score drop greater than 2.0 points receives Severe blunder, overriding its ordinary colour band.</p>
+          </div>
+          <h3>✦ Platinum Brilliant</h3>
+          <p>This separate glowing distinction rewards a rare hidden best move that beats Human-SL’s top expectation. It requires <code>katago_human_sl</code>, a non-pass verified top best move (≤0.5 pts loss floor), low Human-SL policy prior, a decisive lead over the runner-up, ≥40 root visits (with top and runner-up visit floors), and a finite contested win rate between 4% and 96% inclusive.</p>
+          <h3>Pass ★ in the endgame</h3>
+          <p>On a settled board, Pass ★ appears when passing is optimal or tied for best. The display suppresses misleading low-visit self-atari throw-ins and preserves the leading board move when passing is co-optimal.</p>
+          <h3>Try the grade explorer</h3>
+          <p>Change the board size and score drop. On 9×9, toggle forced self-atari and compare values just below and above 2.0 points.</p>
+          <div class="widget-panel glass-panel" data-widget="grade-explorer"></div>
+        </section>
+        <section id="study-tools" aria-labelledby="study-title">
+          <p class="eyebrow">05 · Study at your own pace</p>
+          <h2 id="study-title">Enriched Analysis &amp; unassisted study</h2>
+          <p><strong>Enriched Analysis is ON by default.</strong> During live Guided Tutor or 2P Local play, <strong>More ▾</strong> exposes quick-study buttons; Enriched Analysis lets the server’s KataGo broker gather bounded counterfactual evidence for them and freeform Ask.</p>
+          <figure>
+            <img src="../assets/screenshots/desktop-enriched-debate.webp" loading="lazy" decoding="async" alt="Enriched Analysis conversation alongside the board, with candidate moves available for discussion.">
+            <figcaption>Use the position in front of you to ask about a candidate or revisit the opponent’s last decision.</figcaption>
+          </figure>
+          <h3>With Recommend ON</h3>
+          <p>Preview a move with a ghost stone, then open <strong>More ▾</strong>. The available actions follow the current position.</p>
+          <ul>
+            <li><strong>Why &lt;topRec&gt;?</strong> explains the leading suggestion. When your ghost matches it, the action reads <strong>Explain &lt;topRec&gt;</strong>.</li>
+            <li><strong>Compare &lt;ghost&gt; vs &lt;topRec&gt;</strong> examines both choices while preserving your ghost stone.</li>
+            <li><strong>Why pass now?</strong> appears when passing is top-recommended and no legal ghost stone is selected.</li>
+            <li><strong>Why did you play &lt;aiMove&gt;?</strong> gives a retrospective account grounded in the opponent’s move intent and available evidence.</li>
+          </ul>
+          <h3>Ask a precise question</h3>
+          <p>Try a synthetic example such as <q>What if E6 → D6 → F5?</q>, <q>Compare C3 vs G5</q>, <q>Why E6?</q> or <q>Why did you play D5?</q></p>
+          <p>The KataGo broker can run up to two CPU probes or three GPU probes within a shared ten-second deadline. This bounds the additional engine work for a question.</p>
+          <h3>With Recommend OFF</h3>
+          <p>Recommendation actions disappear during active play. When Enriched Analysis has position evidence, the mentor discusses concepts without suggesting empty-point intersections, while player-supplied and occupied coordinates stay discussable and full coordinate reviews unlock once scoring or finished. Mid-game <strong>Review Game</strong> also stays conceptual.</p>
+          <p>Try asking <q>What changed after the last exchange?</q> The output guard filters raw empty-point coordinates. On tiny shapes, indirect geometric descriptions can still suggest a location.</p>
+          <div class="callout">
+            <p><strong>Spoiler Mode is OFF by default.</strong> Keep it off for independent study. While Ask is processing, Recommend temporarily locks and displays <q>Answering… Recommend unlocks shortly</q>.</p>
+          </div>
+          <h3>Try the study simulator</h3>
+          <p>Open the simulated More ▾ menu, compare a ghost move, then switch Recommend OFF and submit an Ask request to see the temporary lock.</p>
+          <div class="widget-panel glass-panel" data-widget="study-simulator"></div>
+        </section>
+        <section id="board-controls" aria-labelledby="controls-title">
+          <p class="eyebrow">06 · At the board</p>
+          <h2 id="controls-title">Board ergonomics, Undo &amp; scoring</h2>
+          <h3>Find a comfortable view</h3>
+          <p><strong>Front (Centered)</strong> is the default 3D camera. Try <strong>Orbit (Hero)</strong>, <strong>65° Compare</strong>, <strong>Side 3/4</strong> or <strong>Low Horizon</strong> for another perspective.</p>
+          <p>Switch to <strong>Top-Down</strong> for overhead study, with 1×, 1.8× and 2.6× zoom. Use <strong>Flip to 3D</strong> to return, or select <strong>2D Clarity Mode</strong> for a flat board.</p>
+          <h3>Place and reconsider</h3>
+          <ol>
+            <li>Select an intersection to preview a ghost stone.</li>
+            <li>Nudge the preview with <kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> for precise placement.</li>
+            <li>Attach an optional note and choose <strong>Place</strong>. At 768 pixels and above, the right-hand Place column spans two rows.</li>
+            <li>Use <strong>Undo</strong> for half-turn takebacks. The AI adapts away from choices you have undone.</li>
+          </ol>
+          <h3>Finish a game</h3>
+          <p>Expand the docked <strong>Scoring</strong> bar when you are ready to settle the position.</p>
+          <ol>
+            <li>Select <strong>Auto-Mark</strong> and inspect the proposed dead-stone markings.</li>
+            <li>Choose <strong>Apply (N)</strong> to apply the indicated number of changes.</li>
+            <li>Choose <strong>Play On</strong> to resume the game or <strong>Confirm &amp; Score</strong> to finalize the result.</li>
+          </ol>
+          <p>Open the <strong>?</strong> formula explainer to inspect the calculation. The game core supports five rulesets.</p>
+          <ul>
+            <li><strong>Chinese Area</strong> is the default.</li>
+            <li><strong>AGA</strong> accounts for pass stones and White’s final pass.</li>
+            <li><strong>Japanese Territory</strong> includes territory and seki detection.</li>
+            <li><strong>New Zealand</strong> and <strong>Tromp-Taylor</strong> are also available.</li>
+          </ul>
+        </section>
+        <section id="chronicle" aria-labelledby="chronicle-title">
+          <p class="eyebrow">07 · After the match</p>
+          <h2 id="chronicle-title">Chronicle, Study Insights &amp; Journal</h2>
+          <p>Open Chronicle after a session to revisit decisions, track recurring patterns and choose a focus for your next game. Classic and Xianxia prose use different names for some tabs.</p>
+          <figure>
+            <img src="../assets/screenshots/desktop-chronicle.webp" loading="lazy" decoding="async" alt="Desktop Chronicle showing study insights and navigation between game reviews, progress, study partners and journal entries.">
+            <figcaption>Use the five Chronicle tabs to move from a broad progress summary to an individual board position.</figcaption>
+          </figure>
+          <h3>1. At a Glance / Your Path</h3>
+          <p>Start with the overview of your study history. Look for a recent session worth revisiting before opening its detailed review.</p>
+          <h3>2. Game Reviews</h3>
+          <p>Read the coaching digest, inspect <strong>Shapes &amp; Patterns Spotted</strong> and revisit <strong>Post-Game Reflections</strong>. Pick one decision to examine on the board.</p>
+          <h3>3. Comprehension &amp; Progress</h3>
+          <p>The <strong>10-Concept Go Rubric</strong> tracks five mastery stages from Recognition to Contextual Mastery. Compare assisted and unassisted statistics to see how your independent play is developing.</p>
+          <p>Use <strong>Longitudinal Progress Review</strong> to examine changes across games, then choose a Reflection Exercise for your next session.</p>
+          <h3>4. Study Partners / Fellow Daoists</h3>
+          <p>Inspect your mentors’ saved memories. They stay separated by theme and spoiler context. Use <strong>Edit</strong>, <strong>Suppress</strong> or <strong>Delete</strong> to manage individual memories.</p>
+          <h3>5. My Journal</h3>
+          <p>Keep your own notes alongside collapsible agent drafts. Follow a journal entry’s <code>?move=</code> replay link to restore the corresponding board position and reconsider your decision.</p>
+          <div class="callout">
+            <h3>Your history stays under your control</h3>
+            <p>Game records live in local SQLite. Private history is excluded from external language-model requests unless you explicitly enable sharing. An external mentor service still receives the current context required to answer your request.</p>
+            <p>Export individual games as <code>.sgf</code>. Optional Git LFS backups require a private repository, enforce a privacy check and verify data using SHA-256. Spoiler Mode remains OFF by default.</p>
+          </div>
+          <p>Ready to put these settings together? Follow the <a href="../tutorials/">step-by-step Walkthroughs</a> or return to the <a href="#setup">installation instructions</a>.</p>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>Dao of Go · MIT License</p>
+      <nav aria-label="Footer">
+        <a href="../">Home</a>
+        <a href="../tutorials/">Walkthroughs</a>
+        <a href="https://github.com/gvbgduh/dao-of-go" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="#main">Back to top ↑</a>
+      </nav>
+    </div>
+  </footer>
+  <script src="../assets/site.js" defer></script>
+  <script src="../assets/widgets.js" defer></script>
+</body>
+</html>

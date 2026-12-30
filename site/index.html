@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en" data-appearance="azure-dark" data-prose="classic">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#080b10">
+  <title>Dao of Go — 3D Go, Weiqi &amp; Baduk with KataGo and AI Coaching</title>
+  <meta name="description" content="Play Go, Weiqi or Baduk on a 3D board with KataGo, Human-SL opponents and personalized game reviews. Explore the guided demo and the engineering behind Dao of Go.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Dao of Go — Two Worlds. One Game.">
+  <meta property="og:description" content="A 3D Go studio with human-calibrated opponents, grounded coaching and a Chronicle of your progress.">
+  <meta property="og:image" content="https://gvbgduh.github.io/dao-of-go/assets/og-social-preview.png">
+  <meta property="og:image:alt" content="Dao of Go, a 3D Go board and coaching studio">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Dao of Go — Two Worlds. One Game.">
+  <meta name="twitter:description" content="Play, question the engine and revisit the decisions that shaped your game.">
+  <meta name="twitter:image" content="https://gvbgduh.github.io/dao-of-go/assets/og-social-preview.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png">
+  <link rel="apple-touch-icon" href="./assets/icon-512.png">
+  <link rel="stylesheet" href="./assets/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./" aria-label="Dao of Go home">
+        <img src="./assets/icon-512.png" alt="" width="40" height="40">
+        <span>Dao of Go</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a class="nav-link" href="./" aria-current="page">Home</a>
+        <a class="nav-link" href="./guide/">Player Guide</a>
+        <a class="nav-link" href="./tutorials/">Walkthroughs</a>
+        <a class="nav-link" href="https://github.com/gvbgduh/dao-of-go" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <div class="header-controls">
+        <button type="button" class="btn btn-pill" data-toggle-appearance aria-pressed="false"><span data-appearance-label>Azure Dark Pavilion</span></button>
+        <button type="button" class="btn btn-pill" data-toggle-prose aria-pressed="false"><span data-prose-label>Classic Mode</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow">Open source · MIT licensed · Local-first</p>
+          <h1 id="hero-title">Dao of Go</h1>
+          <p class="hero-tagline" data-prose-classic="Two worlds. One game." data-prose-xianxia="Two realms. One path.">Two worlds. One game.</p>
+          <p class="lead">
+            Play Go, also known as Weiqi or Baduk, on a 3D board.
+            Meet opponents calibrated by KataGo and Human-SL, then turn your
+            toughest decisions into personalized game reviews.
+          </p>
+          <div data-prose-block="classic">
+            <p>Pull up a chair with Coach Sato. Try a move, ask what it changes,
+              and decide when you want to see the engine’s answer.</p>
+          </div>
+          <div data-prose-block="xianxia" hidden>
+            <p>Enter the pavilion of the Seventh-Peak Dry Master. Set down a
+              tentative stone, question your teacher and seek your own path across the board.</p>
+          </div>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#demo">Watch the guided demo</a>
+            <a class="btn btn-secondary" href="./guide/">Player Guide</a>
+            <a class="btn" href="./tutorials/">Walkthroughs</a>
+          </div>
+          <div class="install-box">
+            <p class="eyebrow">Quick start · Linux, WSL2 or macOS</p>
+            <p>From the cloned repository, install with KataGo.</p>
+            <div class="install-row">
+              <pre><code id="quickstart-cmd">./install.sh --with-katago</code></pre>
+              <button type="button" class="btn btn-pill" data-copy-target="quickstart-cmd" aria-label="Copy installation command">Copy</button>
+            </div>
+            <p class="muted">Windows PowerShell users can run <code>.\install.ps1 -WithKataGo</code>.
+              The <a href="./guide/">setup guide</a> also covers Offline Demo.</p>
+          </div>
+        </div>
+        <figure class="hero-visual glass-panel">
+          <img src="./assets/screenshots/desktop-match-19x19.webp" alt="A full 19×19 match in Dao of Go with a three-dimensional board and coaching controls" fetchpriority="high" decoding="async">
+          <figcaption>
+            <span data-prose-classic="Guided Tutor" data-prose-xianxia="Guided Cultivation">Guided Tutor</span>
+            · 19×19 · Switch between 3D and 2D Clarity Mode.
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" id="demo" aria-labelledby="demo-title">
+      <div class="container">
+        <header class="section-heading">
+          <p class="eyebrow">Guided play · 137s · AI waits accelerated 8x</p>
+          <h2 id="demo-title">Follow one decision through a game</h2>
+          <p>Meet your coach, test an alternative and see how a moment of greed
+            becomes a question worth revisiting. Choose a chapter to jump ahead.</p>
+        </header>
+        <div class="video-shell glass-panel">
+          <video data-demo-video controls playsinline preload="metadata" poster="./assets/media/demo-poster.jpg">
+            <source src="./assets/media/demo-guided-play.mp4" type="video/mp4">
+            <source src="./assets/media/demo-guided-play.webm" type="video/webm">
+            <p>Download the guided demo in <a href="./assets/media/demo-guided-play.mp4">MP4</a>
+              or <a href="./assets/media/demo-guided-play.webm">WebM</a> format.</p>
+          </video>
+          <div class="chapter-grid" role="group" aria-label="Guided demo chapters">
+            <button type="button" class="btn chapter-btn" data-video-jump="0.0">
+              <span class="chapter-time">0:00</span> Ch 1 · Two Worlds. One Game.
+            </button>
+            <button type="button" class="btn chapter-btn" data-video-jump="8.75">
+              <span class="chapter-time">0:09</span> Ch 2 · Meet Coach Sato
+            </button>
+            <button type="button" class="btn chapter-btn" data-video-jump="26.13">
+              <span class="chapter-time">0:26</span> Ch 3 · See What the Engine Sees
+            </button>
+            <button type="button" class="btn chapter-btn" data-video-jump="34.93">
+              <span class="chapter-time">0:35</span> Ch 4 · But What If I Play Here?
+            </button>
+            <button type="button" class="btn chapter-btn" data-video-jump="58.96">
+              <span class="chapter-time">0:59</span> Ch 5 · A Lesson in Greed
+            </button>
+            <button type="button" class="btn chapter-btn" data-video-jump="76.32">
+              <span class="chapter-time">1:16</span> Ch 6 · Your Turn to Think
+            </button>
+            <button type="button" class="btn chapter-btn" data-video-jump="101.61">
+              <span class="chapter-time">1:42</span> Ch 7 · Every Game Becomes a Lesson
+            </button>
+          </div>
+        </div>
+        <p class="muted">Full runtime 2:17.3 ·
+          <a href="./assets/media/demo-guided-play.mp4" download>Download MP4 (4.32 MB)</a> ·
+          <a href="./assets/media/demo-guided-play.webm" download>Download WebM (4.05 MB)</a>
+        </p>
+      </div>
+    </section>
+
+    <section class="section" id="launch" aria-labelledby="launch-title">
+      <div class="container">
+        <article class="glass-panel">
+          <div class="prose">
+            <header>
+              <p class="eyebrow">Launch essay · Engineering Dao of Go</p>
+              <h2 id="launch-title">What should a Go coach be allowed to say?</h2>
+              <p class="lead">You have a move in mind. The engine prefers another.
+                Before you commit, you want to know what your idea gives up.
+                That small question shaped the architecture of Dao of Go.</p>
+            </header>
+
+            <h3>Three jobs, three sources of authority</h3>
+            <p>The board has the first word. A deterministic TypeScript package,
+              <code>packages/go-core</code>, owns legality, captures, ko, suicide
+              rules and scoring. We tested it against independent implementations
+              across 9×9, 13×13 and 19×19 boards using differential fuzzing.</p>
+            <p>Chinese Area is the default. AGA, Japanese Territory, New Zealand
+              and Tromp-Taylor are also available. Each ruleset supplies its own
+              constraints, including the details that matter when both players pass.</p>
+            <p>KataGo evaluates the position. Human-SL adds a model of human
+              choices from <strong>20k–9d</strong>. You can play a 10k opponent
+              while studying superhuman recommendations. Move assessment stays
+              anchored to the match rank, so changing your hints preserves a
+              consistent standard for reviewing your play.</p>
+            <p>The language model has a narrower job. It explains the evidence
+              supplied by the rules engine and KataGo. This separation lets you
+              change the mentor’s voice without changing which moves are legal
+              or how the position was evaluated.</p>
+
+            <h3>Making room for “what if?”</h3>
+            <p>Enriched Analysis is on by default. With recommendations visible,
+              choose <strong>Why</strong> to explore the leading suggestion.
+              Place a tentative ghost stone and choose <strong>Compare</strong>
+              to examine both ideas. Your ghost stays on the board while you read.</p>
+            <p>A bounded KataGo query broker handles questions such as
+              <q>What if E6 → D6 → F5?</q> It can request at most two probes on
+              CPU or three on GPU, with a shared <strong>10s deadline</strong>.
+              The coach can investigate a variation without starting an open-ended search.</p>
+            <p>With <strong>Recommend OFF</strong> during active play, the study
+              actions that reveal empty suggestions disappear. A conceptual summary
+              retains useful position facts while hiding unplayed empty-point
+              coordinates (player-supplied and occupied stones stay discussable, and
+              full coordinate reviews unlock once scoring or finished).</p>
+            <p>Across six synthetic positions, four modes and two models,
+              <strong>48/48 live evaluations</strong> completed with zero fallbacks
+              and zero empty-coordinate leaks. Both models scored 1.000 for
+              accuracy and grounding in the broker-enriched mode.</p>
+            <aside class="callout">
+              <h4>Where the guard still has limits</h4>
+              <p>The validator tests how evidence is presented. It catches raw
+                coordinate spoilers, but language can still give away a point on
+                a tiny shape. A phrase like <q>the bend of the three-point space</q>
+                may leave only one plausible answer.</p>
+            </aside>
+
+            <h3>Five models, 120 evaluations</h3>
+            <p>We put Opus 5.5, Neon, Carbon, Sol 6.2 and Astra 6.3 through
+              eight synthetic 9×9 positions in three modes. First they reasoned
+              blind, then reconciled their claims with evidence, then answered
+              with evidence available from the start.</p>
+            <p>Every model made mistakes when blind. Reconciliation required
+              <strong>11–31 explicit claim retractions per model</strong>.
+              In grounded mode, all five completed all eight positions with
+              <strong>1.000 factual accuracy</strong>, <strong>1.000 grounding</strong>
+              and 0.950 counterfactual consistency. No contradicted claims were
+              flagged in that mode.</p>
+            <p>These results describe a small, controlled corpus. They give us
+              a reason to supply evidence before asking a coach to explain a move,
+              and a repeatable way to test future changes.</p>
+
+            <h3>A review that remembers earlier games</h3>
+            <p>The Chronicle brings game reviews, reflection exercises and your
+              journal together. Its local store uses Node’s built-in
+              <code>node:sqlite</code> and FTS5 full-text search to retrieve
+              relevant passages from earlier sessions.</p>
+            <p>In the longitudinal retrieval benchmark, a focused context pack
+              used 354 tokens against a 1,198-token raw prompt baseline.
+              That is a <strong>70.5% token reduction</strong> while passing
+              the benchmark’s retrieval parity check.</p>
+
+            <h3>How long should a question take?</h3>
+            <p>We benchmarked KataGo v1.18.1 with the Human-SL 10k profile
+              on WSL2 Ubuntu 24.04, using an Intel Core i5-11600KF and an
+              NVIDIA GeForce RTX 4070. The matched positions show how much
+              additional search fits inside a short pause.</p>
+            <div class="table-wrap">
+              <table>
+                <caption>KataGo search latency and throughput on the benchmark host</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Backend</th>
+                    <th scope="col">Visits</th>
+                    <th scope="col">Matched median</th>
+                    <th scope="col">Speedup vs CPU 120v</th>
+                    <th scope="col">Visits/s</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">CPU · eigenavx2</th>
+                    <td>120</td><td>9,814 ms</td><td>Baseline</td><td>13.2</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">RTX 4070 · CUDA</th>
+                    <td>120</td><td>178 ms</td><td>~55.1×</td><td>718.9</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">RTX 4070 · CUDA</th>
+                    <td>400</td><td>463 ms</td><td>~21.2×</td><td>855.3</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="muted">Latency and speedups use three matched positions.
+              GPU throughput covers all six sampled positions, whose median
+              latencies were 179 ms at 120 visits and 495 ms at 400 visits.</p>
+            <p>The GPU default is 400 visits, giving roughly 3.3 times the
+              search budget of the 120-visit CPU default. Actual timings depend
+              on your hardware and the position.</p>
+
+            <h3>Keeping study private</h3>
+            <p>Games live in a local SQLite database and can be exported
+              individually as SGF files. Ollama supports local inference.
+              Offline Demo works without KataGo, API keys or an account.
+              External providers are optional, with a separate setting for
+              sharing private history.</p>
+            <p>The <code>codex</code> and <code>agy</code> command-line harnesses
+              fail closed when their sandbox requirements cannot be met.
+              Codex runs in an empty, read-only working environment with shell
+              tools and hooks disabled. Agy uses a sandbox with deny-all settings.
+              The <code>claude</code> and <code>kimi</code> harnesses are disabled.</p>
+            <p><strong>D8 (Spoiler Mode toggle) stays OFF by default.</strong>
+              The examples and validation positions shown here are synthetic.
+              No personal game logs or private conversations are included.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="gallery" aria-labelledby="gallery-title">
+      <div class="container">
+        <header class="section-heading">
+          <p class="eyebrow">Inside Dao of Go · Desktop &amp; mobile</p>
+          <h2 id="gallery-title" data-prose-classic="From the first move to the game review" data-prose-xianxia="From the first stone to the Chronicle">From the first move to the game review</h2>
+          <p>Explore the board, the study tools and the places where your games are remembered.</p>
+        </header>
+        <div class="figure-grid">
+          <figure class="shot-card">
+            <a href="./assets/screenshots/desktop-match-19x19.webp">
+              <img src="./assets/screenshots/desktop-match-19x19.webp" alt="Desktop match with a 19×19 Go board and turn controls" loading="lazy" decoding="async">
+            </a>
+            <figcaption><strong>The full board.</strong> Adjust the camera, switch to a top-down view or use 2D Clarity Mode.</figcaption>
+          </figure>
+          <figure class="shot-card">
+            <a href="./assets/screenshots/desktop-enriched-debate.webp">
+              <img src="./assets/screenshots/desktop-enriched-debate.webp" alt="Enriched Analysis conversation alongside a Go position" loading="lazy" decoding="async">
+            </a>
+            <figcaption><strong>Question a recommendation.</strong> Compare a tentative move with the engine’s preferred continuation.</figcaption>
+          </figure>
+          <figure class="shot-card">
+            <a href="./assets/screenshots/desktop-legend-platinum.webp">
+              <img src="./assets/screenshots/desktop-legend-platinum.webp" alt="Move assessment legend with the separate platinum Brilliant designation" loading="lazy" decoding="async">
+            </a>
+            <figcaption><strong>Read the move legend.</strong> Seven score-drop tiers share a palette. A separate platinum ✦ marks rare Brilliant moves.</figcaption>
+          </figure>
+          <figure class="shot-card">
+            <a href="./assets/screenshots/desktop-chronicle.webp">
+              <img src="./assets/screenshots/desktop-chronicle.webp" alt="Chronicle dashboard for game reviews and learning progress" loading="lazy" decoding="async">
+            </a>
+            <figcaption><strong>Revisit your games.</strong> Follow recurring patterns, compare assisted and unassisted play, and keep a journal.</figcaption>
+          </figure>
+          <figure class="shot-card">
+            <a href="./assets/screenshots/desktop-sanctuary-hall.webp">
+              <img src="./assets/screenshots/desktop-sanctuary-hall.webp" alt="Sanctuary Hall with four portals into learning and play" loading="lazy" decoding="async">
+            </a>
+            <figcaption><strong>Choose a session.</strong> Enter the Codex, meet a tutor, spar with an opponent or share a local board.</figcaption>
+          </figure>
+          <figure class="shot-card">
+            <a href="./assets/screenshots/desktop-codex-scriptures.webp">
+              <img src="./assets/screenshots/desktop-codex-scriptures.webp" alt="Interactive Codex and Scriptures Pavilion learning interface" loading="lazy" decoding="async">
+            </a>
+            <figcaption><strong>New to Go?</strong> Start with the 22 hands-on lessons in the in-app Interactive Codex &amp; Scriptures Pavilion.</figcaption>
+          </figure>
+          <figure class="shot-card">
+            <a href="./assets/screenshots/desktop-pass-and-play.webp">
+              <img src="./assets/screenshots/desktop-pass-and-play.webp" alt="Local two-player Go match with shared board controls" loading="lazy" decoding="async">
+            </a>
+            <figcaption><strong>Pass &amp; Play.</strong> Alternate Black and White on one device, with optional referee commentary.</figcaption>
+          </figure>
+          <figure class="shot-card">
+            <a href="./assets/screenshots/iphone-match-9x9.webp">
+              <img src="./assets/screenshots/iphone-match-9x9.webp" alt="Portrait iPhone view of a 9×9 match and mobile controls" loading="lazy" decoding="async">
+            </a>
+            <figcaption><strong>A smaller screen.</strong> Play a 9×9 session and reach study actions through the More menu.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="start-title">
+      <div class="container glass-panel">
+        <h2 id="start-title" data-prose-classic="Ready for your first match?" data-prose-xianxia="Ready to enter the pavilion?">Ready for your first match?</h2>
+        <p>Use the Player Guide for installation and configuration. Follow the
+          Walkthroughs to set up a practice game, question a move and review your progress.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="./guide/">Set up Dao of Go</a>
+          <a class="btn btn-secondary" href="./tutorials/">Explore study workflows</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p><strong>Dao of Go</strong> · Open source under the MIT License</p>
+      <nav aria-label="Footer">
+        <a href="./guide/">Player Guide</a>
+        <a href="./tutorials/">Walkthroughs</a>
+        <a href="https://github.com/gvbgduh/dao-of-go" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </footer>
+  <script src="./assets/site.js" defer></script>
+</body>
+</html>
